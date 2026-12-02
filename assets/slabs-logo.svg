@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
+  <defs>
+    <linearGradient id="slabs-top" x1="20" y1="22" x2="108" y2="54" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ea580c"/>
+      <stop offset="55%" stop-color="#f97316"/>
+      <stop offset="100%" stop-color="#fb923c"/>
+    </linearGradient>
+    <linearGradient id="slabs-left" x1="20" y1="42" x2="64" y2="68" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#c2410c"/>
+      <stop offset="100%" stop-color="#ea580c"/>
+    </linearGradient>
+    <linearGradient id="slabs-right" x1="64" y1="68" x2="108" y2="42" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#fb923c"/>
+      <stop offset="100%" stop-color="#fdba74"/>
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" rx="24" fill="#09090b"/>
+  <!-- Bottom slab -->
+  <polygon points="64,68 106,86 64,104 22,86" fill="url(#slabs-top)"/>
+  <polygon points="22,86 64,104 64,116 22,98" fill="url(#slabs-left)"/>
+  <polygon points="106,86 64,104 64,116 106,98" fill="url(#slabs-right)"/>
+  <!-- Middle slab -->
+  <polygon points="64,46 106,64 64,82 22,64" fill="url(#slabs-top)"/>
+  <polygon points="22,64 64,82 64,94 22,76" fill="url(#slabs-left)"/>
+  <polygon points="106,64 64,82 64,94 106,76" fill="url(#slabs-right)"/>
+  <!-- Top slab -->
+  <polygon points="64,14 106,36 64,58 22,36" fill="url(#slabs-top)"/>
+  <polygon points="22,36 64,58 64,70 22,48" fill="url(#slabs-left)"/>
+  <polygon points="106,36 64,58 64,70 106,48" fill="url(#slabs-right)"/>
+</svg>

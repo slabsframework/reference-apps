@@ -1,9 +1,13 @@
+<p align="left">
+  <img src="assets/slabs-logo.svg" alt="Slabs logo" width="56" height="56" />
+</p>
+
 # Slabs Examples
 
 This Cargo workspace rebuilds three Ruby on Rails applications in Rust using the [`sogamoso/slabs`](https://github.com/sogamoso/slabs) web framework. Each app uses self-contained Transaction Scripts under `slabs/<feature>/<action>.rs`, background jobs under `jobs/`, raw SQLite queries via SQLx, and server-rendered Maud HTML with HTMX, Alpine.js, Basecoat UI, and Tailwind CSS v4.
 
 - **Framework repository:** [`sogamoso/slabs`](https://github.com/sogamoso/slabs)
-- **Documentation site:** [`sogamoso/slabs-docs`](https://github.com/sogamoso/slabs-docs)
+- **Live documentation site:** [sogamoso.github.io/slabs-docs](https://sogamoso.github.io/slabs-docs/) ([`sogamoso/slabs-docs`](https://github.com/sogamoso/slabs-docs))
 
 ## Included apps
 

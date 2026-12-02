@@ -1,5 +1,10 @@
-use axum::http::StatusCode;
+use axum::{
+    body::Body,
+    http::{header, Method, Request, StatusCode},
+};
+use chrono::Utc;
 use serde_json::{json, Value};
+use slabs::webhooks::Webhooks;
 
 #[tokio::test]
 async fn fizzy_full_workflow_magic_link_bearer_filters_webhooks_and_entropy() {
@@ -230,6 +235,120 @@ async fn fizzy_full_workflow_magic_link_bearer_filters_webhooks_and_entropy() {
         .and_then(|v| v.to_str().ok())
         .expect("x-request-id header");
     assert!(req_id.starts_with("req_"));
+
+    // 12. PWA manifest, service worker, and OpenAPI 3.1 export
+    let pwa_manifest = app.get("/manifest.webmanifest").await;
+    assert_eq!(pwa_manifest.status, StatusCode::OK);
+    let pwa_json: Value = pwa_manifest.json();
+    assert_eq!(pwa_json["name"], "Fizzy");
+    assert_eq!(pwa_json["display"], "standalone");
+
+    let sw = app.get("/service-worker.js").await;
+    assert_eq!(sw.status, StatusCode::OK);
+    assert!(sw.text().contains("fizzy-v1"));
+
+    let openapi: Value = app.get("/_slabs/openapi.json").await.json();
+    assert_eq!(openapi["openapi"], "3.1.0");
+    assert_eq!(openapi["info"]["title"], "fizzy");
+    assert_eq!(
+        openapi["paths"]["/api/boards/{board_id}/cards"]["post"]["requestBody"]["content"]
+            ["application/json"]["schema"]["required"][0],
+        "title"
+    );
+
+    // 13. Multi-field Validate 422 response & transactional card audit log
+    let invalid_card = app
+        .post_json_with_bearer(
+            &format!("/api/boards/{board_id}/cards"),
+            &bearer,
+            &json!({ "title": "   " }),
+        )
+        .await;
+    assert_eq!(invalid_card.status, StatusCode::UNPROCESSABLE_ENTITY);
+    let invalid_body: Value = invalid_card.json();
+    assert_eq!(invalid_body["error"], "validation_error");
+    assert!(invalid_body["fields"]["title"].is_array());
+
+    let audit_res: Value = app
+        .get_with_bearer(&format!("/api/cards/{card1_id}/audit"), &bearer)
+        .await
+        .json();
+    let audit_entries = audit_res["entries"].as_array().unwrap();
+    assert_eq!(audit_entries.len(), 1);
+    assert_eq!(audit_entries[0]["action"], "card.created");
+    assert_eq!(audit_entries[0]["target_id"], card1_id);
+
+    // 14. Inbound webhook HMAC verification, timestamp window, and replay idempotency
+    let inbound_secret = app.ctx.config.secret_key.clone();
+    let inbound_body = json!({
+        "event_id": "evt_inbound_001",
+        "event_type": "external.sync",
+        "data": { "board_id": board_id }
+    })
+    .to_string();
+    let inbound_sig = Webhooks::sign_payload(&inbound_secret, &inbound_body);
+    let now_ts = Utc::now().timestamp().to_string();
+
+    let inbound_first = app
+        .request(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/webhooks/inbound")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header("x-slabs-timestamp", &now_ts)
+                .header("x-slabs-signature", &inbound_sig)
+                .body(Body::from(inbound_body.clone()))
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(inbound_first.status, StatusCode::OK);
+    let inbound_first_json: Value = inbound_first.json();
+    assert_eq!(inbound_first_json["status"], "processed");
+
+    let inbound_replay = app
+        .request(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/webhooks/inbound")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header("x-slabs-timestamp", &now_ts)
+                .header("x-slabs-signature", &inbound_sig)
+                .body(Body::from(inbound_body.clone()))
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(inbound_replay.status, StatusCode::OK);
+    let inbound_replay_json: Value = inbound_replay.json();
+    assert_eq!(inbound_replay_json["status"], "duplicate");
+
+    let inbound_bad_sig = app
+        .request(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/webhooks/inbound")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header("x-slabs-timestamp", &now_ts)
+                .header("x-slabs-signature", "sha256=0000")
+                .body(Body::from(inbound_body.clone()))
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(inbound_bad_sig.status, StatusCode::UNAUTHORIZED);
+
+    let stale_ts = (Utc::now().timestamp() - 900).to_string();
+    let inbound_stale = app
+        .request(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/webhooks/inbound")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header("x-slabs-timestamp", &stale_ts)
+                .header("x-slabs-signature", &inbound_sig)
+                .body(Body::from(inbound_body))
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(inbound_stale.status, StatusCode::UNAUTHORIZED);
 
     for _ in 0..5 {
         let ok = app

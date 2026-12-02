@@ -12,7 +12,28 @@ use slabs::prelude::*;
 pub fn slab() -> SlabDef {
     SlabDef::post("/api/boards/{board_id}/cards", handle)
         .name("cards.create_card")
-        .summary("Create a card with an atomic per-account sequential number, record event, dispatch webhooks, and broadcast SSE")
+        .summary("Create a card with an atomic per-account sequential number, record event & audit log, dispatch webhooks, and broadcast SSE")
+        .input_schema(json!({
+            "type": "object",
+            "required": ["title"],
+            "properties": {
+                "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+                "description": { "type": "string", "maxLength": 20000 },
+                "column_id": { "type": ["string", "null"] },
+                "due_on": { "type": ["string", "null"] }
+            }
+        }))
+        .output_schema(json!({
+            "type": "object",
+            "required": ["id", "board_id", "number", "title", "status"],
+            "properties": {
+                "id": { "type": "string" },
+                "board_id": { "type": "string" },
+                "number": { "type": "integer" },
+                "title": { "type": "string" },
+                "status": { "type": "string" }
+            }
+        }))
 }
 
 #[derive(Debug, Deserialize)]
@@ -49,9 +70,13 @@ async fn handle(
 ) -> SlabResult<(StatusCode, Json<Output>)> {
     let principal = ctx.auth.require_write_auth(&jar, &headers).await?;
     let title = input.title.trim();
-    if title.is_empty() {
-        return Err(SlabError::validation("title", "card title cannot be empty"));
-    }
+    let description = input.description.trim();
+
+    let mut v = Validate::new();
+    v.required("title", title)
+        .max_len("title", title, 200)
+        .max_len("description", description, 20_000);
+    v.finish()?;
 
     let mut tx = ctx.db.begin().await?;
 
@@ -153,6 +178,17 @@ async fn handle(
             &board_id,
             "card_published",
             &json!({ "card_id": card_id, "number": number, "title": title }),
+        )
+        .await?;
+
+    ctx.audit
+        .record_in_tx(
+            &mut tx,
+            Some(&principal.user_id),
+            "card.created",
+            "card",
+            &card_id,
+            &json!({ "board_id": board_id, "title": title }),
         )
         .await?;
 

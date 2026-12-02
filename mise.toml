@@ -1,0 +1,4 @@
+[tools]
+"github:nextest-rs/nextest" = "latest"
+"github:tailwindlabs/tailwindcss" = "latest"
+rust = "latest"

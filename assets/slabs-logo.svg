@@ -1,30 +1,60 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
   <defs>
-    <linearGradient id="slabs-top" x1="20" y1="22" x2="108" y2="54" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#ea580c"/>
-      <stop offset="55%" stop-color="#f97316"/>
-      <stop offset="100%" stop-color="#fb923c"/>
+    <!-- Top slab: Tokyo Night cyan-blue -->
+    <linearGradient id="slab-1-top" x1="20" y1="36" x2="108" y2="36" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#2ac3de"/>
+      <stop offset="100%" stop-color="#7dcfff"/>
     </linearGradient>
-    <linearGradient id="slabs-left" x1="20" y1="42" x2="64" y2="68" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#c2410c"/>
-      <stop offset="100%" stop-color="#ea580c"/>
+    <linearGradient id="slab-1-left" x1="20" y1="36" x2="64" y2="70" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#007197"/>
+      <stop offset="100%" stop-color="#0db9d7"/>
     </linearGradient>
-    <linearGradient id="slabs-right" x1="64" y1="68" x2="108" y2="42" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#fb923c"/>
-      <stop offset="100%" stop-color="#fdba74"/>
+    <linearGradient id="slab-1-right" x1="64" y1="70" x2="108" y2="36" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#2ac3de"/>
+      <stop offset="100%" stop-color="#7dcfff"/>
+    </linearGradient>
+
+    <!-- Middle slab: Tokyo Night signature blue -->
+    <linearGradient id="slab-2-top" x1="20" y1="64" x2="108" y2="64" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#2e7de9"/>
+      <stop offset="100%" stop-color="#7aa2f7"/>
+    </linearGradient>
+    <linearGradient id="slab-2-left" x1="20" y1="64" x2="64" y2="94" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#2959aa"/>
+      <stop offset="100%" stop-color="#3d59a1"/>
+    </linearGradient>
+    <linearGradient id="slab-2-right" x1="64" y1="94" x2="108" y2="64" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#5a86e8"/>
+      <stop offset="100%" stop-color="#7aa2f7"/>
+    </linearGradient>
+
+    <!-- Bottom slab: Tokyo Night purple-magenta -->
+    <linearGradient id="slab-3-top" x1="20" y1="86" x2="108" y2="86" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#9854f1"/>
+      <stop offset="100%" stop-color="#bb9af7"/>
+    </linearGradient>
+    <linearGradient id="slab-3-left" x1="20" y1="86" x2="64" y2="116" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#6a3cb8"/>
+      <stop offset="100%" stop-color="#7847bd"/>
+    </linearGradient>
+    <linearGradient id="slab-3-right" x1="64" y1="116" x2="108" y2="86" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#9d7cd8"/>
+      <stop offset="100%" stop-color="#bb9af7"/>
     </linearGradient>
   </defs>
-  <rect width="128" height="128" rx="24" fill="#09090b"/>
+
   <!-- Bottom slab -->
-  <polygon points="64,68 106,86 64,104 22,86" fill="url(#slabs-top)"/>
-  <polygon points="22,86 64,104 64,116 22,98" fill="url(#slabs-left)"/>
-  <polygon points="106,86 64,104 64,116 106,98" fill="url(#slabs-right)"/>
+  <polygon points="64,68 110,87 64,106 18,87" fill="url(#slab-3-top)"/>
+  <polygon points="18,87 64,106 64,119 18,100" fill="url(#slab-3-left)"/>
+  <polygon points="110,87 64,106 64,119 110,100" fill="url(#slab-3-right)"/>
+
   <!-- Middle slab -->
-  <polygon points="64,46 106,64 64,82 22,64" fill="url(#slabs-top)"/>
-  <polygon points="22,64 64,82 64,94 22,76" fill="url(#slabs-left)"/>
-  <polygon points="106,64 64,82 64,94 106,76" fill="url(#slabs-right)"/>
+  <polygon points="64,44 110,63 64,82 18,63" fill="url(#slab-2-top)"/>
+  <polygon points="18,63 64,82 64,95 18,76" fill="url(#slab-2-left)"/>
+  <polygon points="110,63 64,82 64,95 110,76" fill="url(#slab-2-right)"/>
+
   <!-- Top slab -->
-  <polygon points="64,14 106,36 64,58 22,36" fill="url(#slabs-top)"/>
-  <polygon points="22,36 64,58 64,70 22,48" fill="url(#slabs-left)"/>
-  <polygon points="106,36 64,58 64,70 106,48" fill="url(#slabs-right)"/>
+  <polygon points="64,10 110,33 64,56 18,33" fill="url(#slab-1-top)"/>
+  <polygon points="18,33 64,56 64,69 18,46" fill="url(#slab-1-left)"/>
+  <polygon points="110,33 64,56 64,69 110,46" fill="url(#slab-1-right)"/>
 </svg>

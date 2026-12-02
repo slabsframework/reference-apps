@@ -106,6 +106,7 @@ async fn handle(
 
     let styles = ctx.assets.stylesheet_urls();
     let scripts = ctx.assets.behavior_urls();
+    let (jar, flash) = htmx::take_flash(&ctx.auth, jar);
 
     let body = maud! {
         div class="grid h-screen grid-cols-[260px_1fr] bg-background text-foreground" x-data="{}" {
@@ -167,6 +168,9 @@ async fn handle(
                 }
                 // Hidden listener receives HTMX OOB swaps for live boost updates
                 div class="hidden" sse-swap="boost-updated" hx-swap="none" {}
+                @if flash.is_some() {
+                    div class="px-5 pt-3" { (html::flash_banner(flash.as_ref())) }
+                }
                 section id="feed"
                         class="flex flex-1 flex-col gap-3 overflow-y-auto p-5"
                         sse-swap="message-created"
@@ -213,11 +217,14 @@ async fn handle(
         }
     };
 
-    Ok(html::document(
-        &format!("#{} · {}", active_room.name, account_name),
-        &styles,
-        &scripts,
-        body,
+    Ok((
+        jar,
+        html::document(
+            &format!("#{} · {}", active_room.name, account_name),
+            &styles,
+            &scripts,
+            body,
+        ),
     )
-    .into_response())
+        .into_response())
 }

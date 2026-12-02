@@ -4,21 +4,30 @@ use axum::{
     Json,
 };
 use axum_extra::extract::CookieJar;
+use serde::Serialize;
 use slabs::prelude::*;
+use std::time::Duration;
 
 pub fn slab() -> SlabDef {
     SlabDef::post("/api/uploads", handle)
         .name("uploads.upload_file")
         .summary(
-            "Upload a file attachment via multipart form into slabs-storage with SHA-256 checksum",
+            "Upload a file attachment via multipart form into slabs-storage with SHA-256 checksum and expiring signed URL",
         )
+}
+
+#[derive(Debug, Serialize)]
+pub struct Output {
+    #[serde(flatten)]
+    pub blob: BlobMeta,
+    pub signed_url: String,
 }
 
 async fn handle(
     State(ctx): State<AppCtx>,
     jar: CookieJar,
     mut multipart: Multipart,
-) -> SlabResult<(StatusCode, Json<BlobMeta>)> {
+) -> SlabResult<(StatusCode, Json<Output>)> {
     let _session = ctx.auth.require_session(&jar).await?;
 
     while let Some(field) = multipart
@@ -44,11 +53,15 @@ async fn handle(
                 ));
             }
 
-            let meta = ctx
+            let blob = ctx
                 .storage
                 .put(&filename, content_type.as_deref(), bytes)
                 .await?;
-            return Ok((StatusCode::CREATED, Json(meta)));
+            let token =
+                ctx.auth
+                    .sign_token("blob_download", &blob.id, Duration::from_secs(3600))?;
+            let signed_url = format!("/uploads/{}?token={token}", blob.id);
+            return Ok((StatusCode::CREATED, Json(Output { blob, signed_url })));
         }
     }
 

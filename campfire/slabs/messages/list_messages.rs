@@ -3,24 +3,16 @@ use axum::{
     Json,
 };
 use axum_extra::extract::CookieJar;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use slabs::prelude::*;
 use std::collections::HashMap;
 
 pub fn slab() -> SlabDef {
     SlabDef::get("/api/rooms/{room_id}/messages", handle)
         .name("messages.list_messages")
-        .summary("List recent messages in a room with aggregated emoji boosts")
-}
-
-#[derive(Debug, Deserialize)]
-pub struct Params {
-    #[serde(default = "default_limit")]
-    pub limit: i64,
-}
-
-fn default_limit() -> i64 {
-    50
+        .summary(
+            "List recent messages in a room with cursor pagination and aggregated emoji boosts",
+        )
 }
 
 #[derive(Debug, Serialize)]
@@ -43,6 +35,8 @@ pub struct MessageItem {
 #[derive(Debug, Serialize)]
 pub struct Output {
     pub messages: Vec<MessageItem>,
+    pub next_cursor: Option<String>,
+    pub has_more: bool,
 }
 
 #[derive(sqlx::FromRow)]
@@ -66,10 +60,11 @@ async fn handle(
     State(ctx): State<AppCtx>,
     jar: CookieJar,
     Path(room_id): Path<String>,
-    Query(params): Query<Params>,
+    Query(page): Query<Pagination>,
 ) -> SlabResult<Json<Output>> {
     let session = ctx.auth.require_session(&jar).await?;
-    let limit = params.limit.clamp(1, 200);
+    let limit = usize::try_from(page.clamped_limit(50, 200)).unwrap_or(50);
+    let fetch_limit = page.fetch_limit(50, 200);
 
     let allowed: Option<(i64,)> = sqlx::query_as(
         "SELECT 1 FROM rooms r
@@ -85,19 +80,35 @@ async fn handle(
         return Err(SlabError::forbidden("no access to this room"));
     }
 
-    let mut rows: Vec<MessageRow> = sqlx::query_as(
-        "SELECT id, room_id, author_name, body, attachment_blob_id, created_at
-         FROM messages
-         WHERE room_id = ?
-         ORDER BY created_at DESC, id DESC
-         LIMIT ?",
-    )
-    .bind(&room_id)
-    .bind(limit)
-    .fetch_all(ctx.db.pool())
-    .await?;
+    let rows: Vec<MessageRow> = if let Some(cursor) = page.cursor.as_deref() {
+        sqlx::query_as(
+            "SELECT id, room_id, author_name, body, attachment_blob_id, created_at
+             FROM messages
+             WHERE room_id = ? AND id < ?
+             ORDER BY id DESC
+             LIMIT ?",
+        )
+        .bind(&room_id)
+        .bind(cursor)
+        .bind(fetch_limit)
+        .fetch_all(ctx.db.pool())
+        .await?
+    } else {
+        sqlx::query_as(
+            "SELECT id, room_id, author_name, body, attachment_blob_id, created_at
+             FROM messages
+             WHERE room_id = ?
+             ORDER BY id DESC
+             LIMIT ?",
+        )
+        .bind(&room_id)
+        .bind(fetch_limit)
+        .fetch_all(ctx.db.pool())
+        .await?
+    };
 
-    rows.reverse();
+    let mut cursor_page = CursorPage::from_rows(rows, limit, |r| r.id.clone());
+    cursor_page.items.reverse();
 
     let boost_rows: Vec<BoostRow> = sqlx::query_as(
         "SELECT b.message_id, b.emoji, COUNT(*) AS count
@@ -122,7 +133,8 @@ async fn handle(
             });
     }
 
-    let messages = rows
+    let messages = cursor_page
+        .items
         .into_iter()
         .map(|r| {
             let boosts = boost_map.remove(&r.id).unwrap_or_default();
@@ -138,5 +150,9 @@ async fn handle(
         })
         .collect();
 
-    Ok(Json(Output { messages }))
+    Ok(Json(Output {
+        messages,
+        next_cursor: cursor_page.next_cursor,
+        has_more: cursor_page.has_more,
+    }))
 }

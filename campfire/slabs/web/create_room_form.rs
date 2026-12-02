@@ -1,4 +1,8 @@
-use axum::{extract::State, response::Response, Form};
+use axum::{
+    extract::State,
+    response::{IntoResponse, Response},
+    Form,
+};
 use axum_extra::extract::CookieJar;
 use serde::Deserialize;
 use slabs::prelude::*;
@@ -6,7 +10,7 @@ use slabs::prelude::*;
 pub fn slab() -> SlabDef {
     SlabDef::post("/web/rooms", handle)
         .name("web.create_room_form")
-        .summary("HTMX form action creating a new room and redirecting via HX-Redirect")
+        .summary("HTMX form action creating a new room, setting a signed flash cookie, and redirecting via HX-Redirect")
 }
 
 #[derive(Debug, Deserialize)]
@@ -52,5 +56,10 @@ async fn handle(
     .await?;
     tx.commit().await?;
 
-    Ok(htmx::redirect(&format!("/rooms/{room_id}")))
+    let jar = htmx::set_flash(
+        &ctx.auth,
+        jar,
+        &Flash::success(format!("Created room #{name}.")),
+    );
+    Ok((jar, htmx::redirect(&format!("/rooms/{room_id}"))).into_response())
 }

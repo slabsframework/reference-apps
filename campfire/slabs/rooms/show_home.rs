@@ -21,8 +21,10 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<Respons
             .await?;
 
     let Some((_account_id, account_name, join_code)) = account else {
+        let (jar, flash) = htmx::take_flash(&ctx.auth, jar);
         let body = maud! {
-            main class="mx-auto max-w-md px-4 py-16" {
+            main class="mx-auto max-w-md px-4 py-16 space-y-4" {
+                (html::flash_banner(flash.as_ref()))
                 section class="card p-6 space-y-4" {
                     header class="space-y-1" {
                         h1 class="text-xl font-semibold tracking-tight" { "🔥 Set up Campfire on Slabs" }
@@ -45,7 +47,11 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<Respons
                 }
             }
         };
-        return Ok(html::document("Setup · Campfire", &styles, &scripts, body).into_response());
+        return Ok((
+            jar,
+            html::document("Setup · Campfire", &styles, &scripts, body),
+        )
+            .into_response());
     };
 
     if let Some(session) = ctx.auth.optional_session(&jar).await? {
@@ -65,8 +71,10 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<Respons
         }
     }
 
+    let (jar, flash) = htmx::take_flash(&ctx.auth, jar);
     let body = maud! {
         main class="mx-auto max-w-md px-4 py-16 space-y-6" {
+            (html::flash_banner(flash.as_ref()))
             section class="card p-6 space-y-4" {
                 h1 class="text-xl font-semibold tracking-tight" { "🔥 Sign in to " (account_name) }
                 form class="form space-y-3"
@@ -96,13 +104,16 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<Respons
         }
     };
 
-    Ok(html::document(
-        &format!("Sign in · {account_name}"),
-        &styles,
-        &scripts,
-        body,
+    Ok((
+        jar,
+        html::document(
+            &format!("Sign in · {account_name}"),
+            &styles,
+            &scripts,
+            body,
+        ),
     )
-    .into_response())
+        .into_response())
 }
 
 #[cfg(test)]

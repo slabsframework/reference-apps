@@ -37,28 +37,21 @@ async fn handle(
     let handle = input.handle.trim().trim_start_matches('@').to_lowercase();
     let email = input.email.trim().to_lowercase();
 
-    if name.is_empty() {
-        return Err(SlabError::validation("name", "cannot be empty"));
-    }
-    if handle.is_empty()
-        || !handle
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '_')
-    {
-        return Err(SlabError::validation(
+    let mut v = Validate::new();
+    v.required("join_code", &input.join_code)
+        .required("name", name)
+        .required("handle", &handle)
+        .check(
             "handle",
+            handle.is_empty()
+                || handle
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '_'),
             "must be alphanumeric or underscore",
-        ));
-    }
-    if !email.contains('@') {
-        return Err(SlabError::validation("email", "must be a valid email"));
-    }
-    if input.password.len() < 8 {
-        return Err(SlabError::validation(
-            "password",
-            "must be at least 8 characters",
-        ));
-    }
+        )
+        .email("email", &email)
+        .min_len("password", &input.password, 8);
+    v.finish()?;
 
     let password_hash = ctx.auth.hash_password(&input.password)?;
     let mut tx = ctx.db.begin().await?;

@@ -1,0 +1,56 @@
+use axum::{
+    extract::State,
+    http::{header, HeaderValue, StatusCode},
+    response::IntoResponse,
+};
+use serde_json::json;
+use slabs::prelude::*;
+
+pub fn slab() -> SlabDef {
+    SlabDef::get("/manifest.webmanifest", handle)
+        .name("pwa.manifest")
+        .summary("Serve the Campfire Progressive Web App manifest")
+}
+
+async fn handle(State(ctx): State<AppCtx>) -> impl IntoResponse {
+    let icon_url = ctx.assets.url("icon.svg");
+    let body = json!({
+        "name": "Campfire",
+        "short_name": "Campfire",
+        "start_url": "/",
+        "display": "standalone",
+        "background_color": "#1a1b26",
+        "theme_color": "#1a1b26",
+        "icons": [
+            {
+                "src": icon_url,
+                "sizes": "any",
+                "type": "image/svg+xml",
+                "purpose": "any maskable"
+            }
+        ]
+    })
+    .to_string();
+
+    (
+        StatusCode::OK,
+        [(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("application/manifest+json; charset=utf-8"),
+        )],
+        body,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::http::StatusCode;
+
+    #[tokio::test]
+    async fn serves_pwa_manifest() {
+        let app = crate::test_app().await;
+        let res = app.get("/manifest.webmanifest").await;
+        assert_eq!(res.status, StatusCode::OK);
+        assert!(res.text().contains("\"display\":\"standalone\""));
+    }
+}

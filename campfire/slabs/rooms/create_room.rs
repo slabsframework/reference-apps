@@ -1,12 +1,33 @@
 use axum::{extract::State, http::StatusCode, Json};
 use axum_extra::extract::CookieJar;
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use slabs::prelude::*;
 
 pub fn slab() -> SlabDef {
     SlabDef::post("/api/rooms", handle)
         .name("rooms.create_room")
         .summary("Create an open, closed, or direct room, enroll creator, bust cache, and publish realtime event")
+        .input_schema(json!({
+            "type": "object",
+            "required": ["name"],
+            "properties": {
+                "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+                "kind": { "type": "string", "enum": ["open", "closed", "direct"], "default": "open" }
+            }
+        }))
+        .output_schema(json!({
+            "type": "object",
+            "required": ["id", "account_id", "name", "kind", "creator_id", "created_at"],
+            "properties": {
+                "id": { "type": "string" },
+                "account_id": { "type": "string" },
+                "name": { "type": "string" },
+                "kind": { "type": "string" },
+                "creator_id": { "type": "string" },
+                "created_at": { "type": "string" }
+            }
+        }))
 }
 
 #[derive(Debug, Deserialize)]
@@ -37,15 +58,13 @@ async fn handle(
 ) -> SlabResult<(StatusCode, Json<Output>)> {
     let session = ctx.auth.require_session(&jar).await?;
     let name = input.name.trim();
-    if name.is_empty() {
-        return Err(SlabError::validation("name", "room name cannot be empty"));
-    }
-    if !matches!(input.kind.as_str(), "open" | "closed" | "direct") {
-        return Err(SlabError::validation(
-            "kind",
-            "must be open, closed, or direct",
-        ));
-    }
+    let mut v = Validate::new();
+    v.required("name", name).max_len("name", name, 80).one_of(
+        "kind",
+        &input.kind,
+        &["open", "closed", "direct"],
+    );
+    v.finish()?;
 
     let mut tx = ctx.db.begin().await?;
 

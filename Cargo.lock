@@ -40,9 +40,9 @@ checksum = "57b212daf2e827b1ccdd778b7eb48ba433e58cb0e4f27b43cd6b7a608425a014"
 
 [[package]]
 name = "android_system_properties"
-version = "0.1.6"
+version = "0.1.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ae221649c9976a6f6c56ae1facf410f3ddb33cc661c4b7b61020a912d4237fbc"
+checksum = "204ddd8b860c1ff4b89d3cef1d23180caa4d0c34d34c9c2b009bc441ffb94d0f"
 dependencies = [
  "libc",
 ]
@@ -2038,8 +2038,8 @@ checksum = "0c790de23124f9ab44544d7ac05d60440adc586479ce501c1d6d7da3cd8c9cf5"
 
 [[package]]
 name = "slabs-assets"
-version = "0.1.0"
-source = "git+https://github.com/sogamoso/slabs.git#7fc0c113b577b17749f2cea92d33cae0864eda64"
+version = "0.2.0"
+source = "git+https://github.com/sogamoso/slabs.git#3879dc6a9310cf7ab21d261b4226536a3f0e1b32"
 dependencies = [
  "bytes",
  "hex",
@@ -2049,11 +2049,12 @@ dependencies = [
 
 [[package]]
 name = "slabs-auth"
-version = "0.1.0"
-source = "git+https://github.com/sogamoso/slabs.git#7fc0c113b577b17749f2cea92d33cae0864eda64"
+version = "0.2.0"
+source = "git+https://github.com/sogamoso/slabs.git#3879dc6a9310cf7ab21d261b4226536a3f0e1b32"
 dependencies = [
  "argon2",
  "axum-extra",
+ "base64 0.22.1",
  "chrono",
  "hex",
  "hmac",
@@ -2068,13 +2069,13 @@ dependencies = [
 
 [[package]]
 name = "slabs-build"
-version = "0.1.0"
-source = "git+https://github.com/sogamoso/slabs.git#7fc0c113b577b17749f2cea92d33cae0864eda64"
+version = "0.2.0"
+source = "git+https://github.com/sogamoso/slabs.git#3879dc6a9310cf7ab21d261b4226536a3f0e1b32"
 
 [[package]]
 name = "slabs-cache"
-version = "0.1.0"
-source = "git+https://github.com/sogamoso/slabs.git#7fc0c113b577b17749f2cea92d33cae0864eda64"
+version = "0.2.0"
+source = "git+https://github.com/sogamoso/slabs.git#3879dc6a9310cf7ab21d261b4226536a3f0e1b32"
 dependencies = [
  "chrono",
  "serde",
@@ -2086,8 +2087,8 @@ dependencies = [
 
 [[package]]
 name = "slabs-core"
-version = "0.1.0"
-source = "git+https://github.com/sogamoso/slabs.git#7fc0c113b577b17749f2cea92d33cae0864eda64"
+version = "0.2.0"
+source = "git+https://github.com/sogamoso/slabs.git#3879dc6a9310cf7ab21d261b4226536a3f0e1b32"
 dependencies = [
  "axum",
  "hex",
@@ -2103,17 +2104,20 @@ dependencies = [
 
 [[package]]
 name = "slabs-db"
-version = "0.1.0"
-source = "git+https://github.com/sogamoso/slabs.git#7fc0c113b577b17749f2cea92d33cae0864eda64"
+version = "0.2.0"
+source = "git+https://github.com/sogamoso/slabs.git#3879dc6a9310cf7ab21d261b4226536a3f0e1b32"
 dependencies = [
+ "chrono",
+ "serde",
+ "serde_json",
  "slabs-core",
  "sqlx",
 ]
 
 [[package]]
 name = "slabs-framework"
-version = "0.1.0"
-source = "git+https://github.com/sogamoso/slabs.git#7fc0c113b577b17749f2cea92d33cae0864eda64"
+version = "0.2.0"
+source = "git+https://github.com/sogamoso/slabs.git#3879dc6a9310cf7ab21d261b4226536a3f0e1b32"
 dependencies = [
  "axum",
  "slabs-assets",
@@ -2137,21 +2141,25 @@ dependencies = [
 
 [[package]]
 name = "slabs-html"
-version = "0.1.0"
-source = "git+https://github.com/sogamoso/slabs.git#7fc0c113b577b17749f2cea92d33cae0864eda64"
+version = "0.2.0"
+source = "git+https://github.com/sogamoso/slabs.git#3879dc6a9310cf7ab21d261b4226536a3f0e1b32"
 dependencies = [
  "axum",
+ "axum-extra",
+ "base64 0.22.1",
  "http",
  "maud",
  "pulldown-cmark",
+ "serde",
+ "serde_json",
  "slabs-auth",
  "slabs-core",
 ]
 
 [[package]]
 name = "slabs-http"
-version = "0.1.0"
-source = "git+https://github.com/sogamoso/slabs.git#7fc0c113b577b17749f2cea92d33cae0864eda64"
+version = "0.2.0"
+source = "git+https://github.com/sogamoso/slabs.git#3879dc6a9310cf7ab21d261b4226536a3f0e1b32"
 dependencies = [
  "axum",
  "futures-util",
@@ -2174,8 +2182,8 @@ dependencies = [
 
 [[package]]
 name = "slabs-jobs"
-version = "0.1.0"
-source = "git+https://github.com/sogamoso/slabs.git#7fc0c113b577b17749f2cea92d33cae0864eda64"
+version = "0.2.0"
+source = "git+https://github.com/sogamoso/slabs.git#3879dc6a9310cf7ab21d261b4226536a3f0e1b32"
 dependencies = [
  "chrono",
  "serde",
@@ -2187,8 +2195,8 @@ dependencies = [
 
 [[package]]
 name = "slabs-mail"
-version = "0.1.0"
-source = "git+https://github.com/sogamoso/slabs.git#7fc0c113b577b17749f2cea92d33cae0864eda64"
+version = "0.2.0"
+source = "git+https://github.com/sogamoso/slabs.git#3879dc6a9310cf7ab21d261b4226536a3f0e1b32"
 dependencies = [
  "chrono",
  "lettre",
@@ -2203,8 +2211,8 @@ dependencies = [
 
 [[package]]
 name = "slabs-realtime"
-version = "0.1.0"
-source = "git+https://github.com/sogamoso/slabs.git#7fc0c113b577b17749f2cea92d33cae0864eda64"
+version = "0.2.0"
+source = "git+https://github.com/sogamoso/slabs.git#3879dc6a9310cf7ab21d261b4226536a3f0e1b32"
 dependencies = [
  "axum",
  "futures-util",
@@ -2216,8 +2224,8 @@ dependencies = [
 
 [[package]]
 name = "slabs-storage"
-version = "0.1.0"
-source = "git+https://github.com/sogamoso/slabs.git#7fc0c113b577b17749f2cea92d33cae0864eda64"
+version = "0.2.0"
+source = "git+https://github.com/sogamoso/slabs.git#3879dc6a9310cf7ab21d261b4226536a3f0e1b32"
 dependencies = [
  "bytes",
  "chrono",
@@ -2235,8 +2243,8 @@ dependencies = [
 
 [[package]]
 name = "slabs-test"
-version = "0.1.0"
-source = "git+https://github.com/sogamoso/slabs.git#7fc0c113b577b17749f2cea92d33cae0864eda64"
+version = "0.2.0"
+source = "git+https://github.com/sogamoso/slabs.git#3879dc6a9310cf7ab21d261b4226536a3f0e1b32"
 dependencies = [
  "axum",
  "bytes",
@@ -2253,8 +2261,8 @@ dependencies = [
 
 [[package]]
 name = "slabs-webhooks"
-version = "0.1.0"
-source = "git+https://github.com/sogamoso/slabs.git#7fc0c113b577b17749f2cea92d33cae0864eda64"
+version = "0.2.0"
+source = "git+https://github.com/sogamoso/slabs.git#3879dc6a9310cf7ab21d261b4226536a3f0e1b32"
 dependencies = [
  "chrono",
  "hex",

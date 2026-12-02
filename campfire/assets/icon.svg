@@ -1,60 +1,16 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
-  <defs>
-    <!-- Top slab: Tokyo Night cyan-blue -->
-    <linearGradient id="slab-1-top" x1="20" y1="36" x2="108" y2="36" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#2ac3de"/>
-      <stop offset="100%" stop-color="#7dcfff"/>
-    </linearGradient>
-    <linearGradient id="slab-1-left" x1="20" y1="36" x2="64" y2="70" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#007197"/>
-      <stop offset="100%" stop-color="#0db9d7"/>
-    </linearGradient>
-    <linearGradient id="slab-1-right" x1="64" y1="70" x2="108" y2="36" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#2ac3de"/>
-      <stop offset="100%" stop-color="#7dcfff"/>
-    </linearGradient>
+  <!-- Slab 1 (left, deep Tokyo violet-indigo) -->
+  <polygon points="14,32 36,24 44,28 22,36" fill="#6d56b0" stroke="#6d56b0" stroke-width="0.6" stroke-linejoin="round"/>
+  <polygon points="14,32 22,36 22,114 14,108" fill="#3a2f66" stroke="#3a2f66" stroke-width="0.6" stroke-linejoin="round"/>
+  <polygon points="22,36 44,28 44,106 22,114" fill="#4f3e8c" stroke="#4f3e8c" stroke-width="0.6" stroke-linejoin="round"/>
 
-    <!-- Middle slab: Tokyo Night signature blue -->
-    <linearGradient id="slab-2-top" x1="20" y1="64" x2="108" y2="64" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#2e7de9"/>
-      <stop offset="100%" stop-color="#7aa2f7"/>
-    </linearGradient>
-    <linearGradient id="slab-2-left" x1="20" y1="64" x2="64" y2="94" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#2959aa"/>
-      <stop offset="100%" stop-color="#3d59a1"/>
-    </linearGradient>
-    <linearGradient id="slab-2-right" x1="64" y1="94" x2="108" y2="64" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#5a86e8"/>
-      <stop offset="100%" stop-color="#7aa2f7"/>
-    </linearGradient>
+  <!-- Slab 2 (center, deep Tokyo sapphire blue) -->
+  <polygon points="50,20 72,12 80,16 58,24" fill="#4d72c4" stroke="#4d72c4" stroke-width="0.6" stroke-linejoin="round"/>
+  <polygon points="50,20 58,24 58,114 50,108" fill="#21386e" stroke="#21386e" stroke-width="0.6" stroke-linejoin="round"/>
+  <polygon points="58,24 80,16 80,106 58,114" fill="#2f4f96" stroke="#2f4f96" stroke-width="0.6" stroke-linejoin="round"/>
 
-    <!-- Bottom slab: Tokyo Night purple-magenta -->
-    <linearGradient id="slab-3-top" x1="20" y1="86" x2="108" y2="86" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#9854f1"/>
-      <stop offset="100%" stop-color="#bb9af7"/>
-    </linearGradient>
-    <linearGradient id="slab-3-left" x1="20" y1="86" x2="64" y2="116" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#6a3cb8"/>
-      <stop offset="100%" stop-color="#7847bd"/>
-    </linearGradient>
-    <linearGradient id="slab-3-right" x1="64" y1="116" x2="108" y2="86" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#9d7cd8"/>
-      <stop offset="100%" stop-color="#bb9af7"/>
-    </linearGradient>
-  </defs>
-
-  <!-- Bottom slab -->
-  <polygon points="64,68 110,87 64,106 18,87" fill="url(#slab-3-top)"/>
-  <polygon points="18,87 64,106 64,119 18,100" fill="url(#slab-3-left)"/>
-  <polygon points="110,87 64,106 64,119 110,100" fill="url(#slab-3-right)"/>
-
-  <!-- Middle slab -->
-  <polygon points="64,44 110,63 64,82 18,63" fill="url(#slab-2-top)"/>
-  <polygon points="18,63 64,82 64,95 18,76" fill="url(#slab-2-left)"/>
-  <polygon points="110,63 64,82 64,95 110,76" fill="url(#slab-2-right)"/>
-
-  <!-- Top slab -->
-  <polygon points="64,10 110,33 64,56 18,33" fill="url(#slab-1-top)"/>
-  <polygon points="18,33 64,56 64,69 18,46" fill="url(#slab-1-left)"/>
-  <polygon points="110,33 64,56 64,69 110,46" fill="url(#slab-1-right)"/>
+  <!-- Slab 3 (right, deep Tokyo slate-teal) -->
+  <polygon points="86,38 108,30 116,34 94,42" fill="#2889a3" stroke="#2889a3" stroke-width="0.6" stroke-linejoin="round"/>
+  <polygon points="86,38 94,42 94,114 86,108" fill="#104457" stroke="#104457" stroke-width="0.6" stroke-linejoin="round"/>
+  <polygon points="94,42 116,34 116,106 94,114" fill="#18647d" stroke="#18647d" stroke-width="0.6" stroke-linejoin="round"/>
 </svg>

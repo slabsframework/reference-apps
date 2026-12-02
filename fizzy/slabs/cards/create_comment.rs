@@ -1,0 +1,140 @@
+use axum::{
+    extract::{Path, State},
+    http::{HeaderMap, StatusCode},
+    Json,
+};
+use axum_extra::extract::CookieJar;
+use chrono::Utc;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use slabs::prelude::*;
+
+pub fn slab() -> SlabDef {
+    SlabDef::post("/api/cards/{card_id}/comments", handle)
+        .name("cards.create_comment")
+        .summary("Add a comment to a card, touch last_active_at, record event, notify watchers, and dispatch webhooks")
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Input {
+    pub body: String,
+}
+
+#[derive(Debug, Serialize, sqlx::FromRow)]
+pub struct Output {
+    pub id: String,
+    pub card_id: String,
+    pub creator_id: Option<String>,
+    pub body: String,
+    pub created_at: String,
+}
+
+async fn handle(
+    State(ctx): State<AppCtx>,
+    jar: CookieJar,
+    headers: HeaderMap,
+    Path(card_id): Path<String>,
+    Json(input): Json<Input>,
+) -> SlabResult<(StatusCode, Json<Output>)> {
+    let principal = ctx.auth.require_write_auth(&jar, &headers).await?;
+    let body = input.body.trim();
+    if body.is_empty() {
+        return Err(SlabError::validation(
+            "body",
+            "comment body cannot be empty",
+        ));
+    }
+
+    let mut tx = ctx.db.begin().await?;
+
+    let card: Option<(String, String, i64, String)> = sqlx::query_as(
+        "SELECT c.account_id, c.board_id, c.number, c.title
+         FROM cards c
+         JOIN boards b ON b.id = c.board_id
+         LEFT JOIN accesses a ON a.board_id = b.id AND a.user_id = ?
+         WHERE c.id = ? AND (b.all_access = 1 OR a.id IS NOT NULL)",
+    )
+    .bind(&principal.user_id)
+    .bind(&card_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+
+    let Some((account_id, board_id, number, title)) = card else {
+        return Err(SlabError::not_found("card not found or no access"));
+    };
+
+    let now_str = Utc::now().to_rfc3339();
+    let comment_id = id::new("cmt");
+
+    sqlx::query(
+        "INSERT INTO comments (id, account_id, card_id, creator_id, body, is_system, created_at)
+         VALUES (?, ?, ?, ?, ?, 0, ?)",
+    )
+    .bind(&comment_id)
+    .bind(&account_id)
+    .bind(&card_id)
+    .bind(&principal.user_id)
+    .bind(body)
+    .bind(&now_str)
+    .execute(&mut *tx)
+    .await?;
+
+    sqlx::query("UPDATE cards SET last_active_at = ?, updated_at = ? WHERE id = ?")
+        .bind(&now_str)
+        .bind(&now_str)
+        .bind(&card_id)
+        .execute(&mut *tx)
+        .await?;
+
+    sqlx::query(
+        "INSERT INTO events (id, account_id, board_id, card_id, creator_id, action, particulars_json, created_at)
+         VALUES (?, ?, ?, ?, ?, 'comment_created', ?, ?)",
+    )
+    .bind(id::new("evt"))
+    .bind(&account_id)
+    .bind(&board_id)
+    .bind(&card_id)
+    .bind(&principal.user_id)
+    .bind(json!({ "comment_id": comment_id }).to_string())
+    .bind(&now_str)
+    .execute(&mut *tx)
+    .await?;
+
+    ctx.jobs
+        .enqueue_in_tx(
+            &mut tx,
+            "notify_card_watchers",
+            json!({
+                "account_id": account_id,
+                "board_id": board_id,
+                "card_id": card_id,
+                "actor_id": principal.user_id,
+                "action": "comment_created",
+                "summary": format!("New comment on #{number} ({title})"),
+            }),
+        )
+        .await?;
+
+    ctx.webhooks
+        .dispatch_in_tx(
+            &mut tx,
+            &board_id,
+            "comment_created",
+            &json!({ "card_id": card_id, "comment_id": comment_id, "number": number, "body": body }),
+        )
+        .await?;
+
+    let comment: Output = sqlx::query_as(
+        "SELECT id, card_id, creator_id, body, created_at FROM comments WHERE id = ?",
+    )
+    .bind(&comment_id)
+    .fetch_one(&mut *tx)
+    .await?;
+
+    tx.commit().await?;
+
+    ctx.realtime
+        .publish_json(&format!("board:{board_id}"), "comment.created", &comment);
+
+    Ok((StatusCode::CREATED, Json(comment)))
+}

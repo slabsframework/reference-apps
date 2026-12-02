@@ -1,0 +1,174 @@
+use axum::{
+    extract::{Path, State},
+    http::{HeaderMap, StatusCode},
+    Json,
+};
+use axum_extra::extract::CookieJar;
+use chrono::Utc;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use slabs::prelude::*;
+
+pub fn slab() -> SlabDef {
+    SlabDef::post("/api/boards/{board_id}/cards", handle)
+        .name("cards.create_card")
+        .summary("Create a card with an atomic per-account sequential number, record event, dispatch webhooks, and broadcast SSE")
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Input {
+    pub title: String,
+    #[serde(default)]
+    pub description: String,
+    pub column_id: Option<String>,
+    pub due_on: Option<String>,
+}
+
+#[derive(Debug, Serialize, sqlx::FromRow)]
+pub struct Output {
+    pub id: String,
+    pub account_id: String,
+    pub board_id: String,
+    pub column_id: Option<String>,
+    pub creator_id: String,
+    pub number: i64,
+    pub status: String,
+    pub title: String,
+    pub description: String,
+    pub due_on: Option<String>,
+    pub last_active_at: String,
+    pub created_at: String,
+}
+
+async fn handle(
+    State(ctx): State<AppCtx>,
+    jar: CookieJar,
+    headers: HeaderMap,
+    Path(board_id): Path<String>,
+    Json(input): Json<Input>,
+) -> SlabResult<(StatusCode, Json<Output>)> {
+    let principal = ctx.auth.require_write_auth(&jar, &headers).await?;
+    let title = input.title.trim();
+    if title.is_empty() {
+        return Err(SlabError::validation("title", "card title cannot be empty"));
+    }
+
+    let mut tx = ctx.db.begin().await?;
+
+    let board: Option<(String, String)> = sqlx::query_as(
+        "SELECT b.account_id, b.name
+         FROM boards b
+         LEFT JOIN accesses a ON a.board_id = b.id AND a.user_id = ?
+         WHERE b.id = ? AND (b.all_access = 1 OR a.id IS NOT NULL)",
+    )
+    .bind(&principal.user_id)
+    .bind(&board_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+
+    let Some((account_id, board_name)) = board else {
+        return Err(SlabError::forbidden("board not found or no access"));
+    };
+
+    if let Some(col_id) = &input.column_id {
+        let valid_col: Option<(i64,)> =
+            sqlx::query_as("SELECT 1 FROM columns WHERE id = ? AND board_id = ?")
+                .bind(col_id)
+                .bind(&board_id)
+                .fetch_optional(&mut *tx)
+                .await?;
+        if valid_col.is_none() {
+            return Err(SlabError::validation(
+                "column_id",
+                "column does not belong to this board",
+            ));
+        }
+    }
+
+    // Atomic per-account card number increment (just like Fizzy's accounts.cards_count)
+    let (number,): (i64,) = sqlx::query_as(
+        "UPDATE accounts SET cards_count = cards_count + 1 WHERE id = ? RETURNING cards_count",
+    )
+    .bind(&account_id)
+    .fetch_one(&mut *tx)
+    .await?;
+
+    let card_id = id::new("crd");
+    let now_str = Utc::now().to_rfc3339();
+
+    sqlx::query(
+        "INSERT INTO cards
+            (id, account_id, board_id, column_id, creator_id, number, status, title, description, due_on, last_active_at, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, 'published', ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(&card_id)
+    .bind(&account_id)
+    .bind(&board_id)
+    .bind(&input.column_id)
+    .bind(&principal.user_id)
+    .bind(number)
+    .bind(title)
+    .bind(input.description.trim())
+    .bind(&input.due_on)
+    .bind(&now_str)
+    .bind(&now_str)
+    .bind(&now_str)
+    .execute(&mut *tx)
+    .await?;
+
+    let event_id = id::new("evt");
+    let particulars = json!({ "title": title, "number": number }).to_string();
+    sqlx::query(
+        "INSERT INTO events (id, account_id, board_id, card_id, creator_id, action, particulars_json, created_at)
+         VALUES (?, ?, ?, ?, ?, 'card_published', ?, ?)",
+    )
+    .bind(&event_id)
+    .bind(&account_id)
+    .bind(&board_id)
+    .bind(&card_id)
+    .bind(&principal.user_id)
+    .bind(&particulars)
+    .bind(&now_str)
+    .execute(&mut *tx)
+    .await?;
+
+    ctx.jobs
+        .enqueue_in_tx(
+            &mut tx,
+            "notify_card_watchers",
+            json!({
+                "account_id": account_id,
+                "board_id": board_id,
+                "card_id": card_id,
+                "actor_id": principal.user_id,
+                "action": "card_published",
+                "summary": format!("New card #{number} in {board_name}: {title}"),
+            }),
+        )
+        .await?;
+
+    ctx.webhooks
+        .dispatch_in_tx(
+            &mut tx,
+            &board_id,
+            "card_published",
+            &json!({ "card_id": card_id, "number": number, "title": title }),
+        )
+        .await?;
+
+    let card: Output = sqlx::query_as(
+        "SELECT id, account_id, board_id, column_id, creator_id, number, status, title,
+                description, due_on, last_active_at, created_at
+         FROM cards WHERE id = ?",
+    )
+    .bind(&card_id)
+    .fetch_one(&mut *tx)
+    .await?;
+
+    tx.commit().await?;
+
+    ctx.realtime
+        .publish_json(&format!("board:{board_id}"), "card.created", &card);
+
+    Ok((StatusCode::CREATED, Json(card)))
+}

@@ -1,0 +1,245 @@
+use axum::{
+    extract::{Path, State},
+    response::{IntoResponse, Redirect, Response},
+};
+use axum_extra::extract::CookieJar;
+use slabs::prelude::*;
+
+pub fn slab() -> SlabDef {
+    SlabDef::get("/boards/{board_id}", handle)
+        .name("boards.show_board")
+        .summary("Hypermedia SSR Kanban board using Tailwind v4 + Basecoat shadcn + HTMX SSE + Alpine.js")
+}
+
+#[derive(sqlx::FromRow)]
+struct BoardLink {
+    id: String,
+    name: String,
+}
+
+#[derive(sqlx::FromRow)]
+struct ColRow {
+    id: String,
+    name: String,
+    color: String,
+}
+
+#[derive(sqlx::FromRow)]
+struct CardRow {
+    id: String,
+    column_id: Option<String>,
+    number: i64,
+    title: String,
+    is_golden: bool,
+    steps_total: i64,
+    steps_done: i64,
+    comments_count: i64,
+}
+
+async fn handle(
+    State(ctx): State<AppCtx>,
+    jar: CookieJar,
+    Path(board_id): Path<String>,
+) -> SlabResult<Response> {
+    let Some(session) = ctx.auth.optional_session(&jar).await? else {
+        return Ok(Redirect::to("/").into_response());
+    };
+
+    let (user_name, user_handle): (String, String) =
+        sqlx::query_as("SELECT name, handle FROM users WHERE id = ?")
+            .bind(&session.user_id)
+            .fetch_one(ctx.db.pool())
+            .await?;
+
+    let boards: Vec<BoardLink> = sqlx::query_as(
+        "SELECT b.id, b.name FROM boards b
+         LEFT JOIN accesses a ON a.board_id = b.id AND a.user_id = ?
+         WHERE b.all_access = 1 OR a.id IS NOT NULL
+         ORDER BY b.created_at ASC",
+    )
+    .bind(&session.user_id)
+    .fetch_all(ctx.db.pool())
+    .await?;
+
+    let active = boards
+        .iter()
+        .find(|b| b.id == board_id)
+        .ok_or_else(|| SlabError::forbidden("board not found or no access"))?;
+
+    let columns: Vec<ColRow> = sqlx::query_as(
+        "SELECT id, name, color FROM columns WHERE board_id = ? ORDER BY position ASC, created_at ASC",
+    )
+    .bind(&board_id)
+    .fetch_all(ctx.db.pool())
+    .await?;
+
+    let cards: Vec<CardRow> = sqlx::query_as(
+        "SELECT c.id, c.column_id, c.number, c.title,
+                (g.id IS NOT NULL) AS is_golden,
+                (SELECT COUNT(*) FROM steps s WHERE s.card_id = c.id) AS steps_total,
+                (SELECT COUNT(*) FROM steps s WHERE s.card_id = c.id AND s.completed = 1) AS steps_done,
+                (SELECT COUNT(*) FROM comments cm WHERE cm.card_id = c.id AND cm.is_system = 0) AS comments_count
+         FROM cards c
+         LEFT JOIN closures cl ON cl.card_id = c.id
+         LEFT JOIN card_not_nows nn ON nn.card_id = c.id
+         LEFT JOIN card_goldnesses g ON g.card_id = c.id
+         WHERE c.board_id = ? AND c.status = 'published' AND cl.id IS NULL AND nn.id IS NULL
+         ORDER BY c.last_active_at DESC, c.id DESC",
+    )
+    .bind(&board_id)
+    .fetch_all(ctx.db.pool())
+    .await?;
+
+    let styles = ctx.assets.stylesheet_urls();
+    let scripts = ctx.assets.behavior_urls();
+
+    let render_card = |c: &CardRow| -> Markup {
+        maud! {
+            article id=(format!("card-{}", c.id))
+                    class=(if c.is_golden {
+                        "rounded-lg border border-yellow-500/70 bg-background p-3 space-y-2 shadow-xs"
+                    } else {
+                        "rounded-lg border border-border bg-background p-3 space-y-2 shadow-xs"
+                    }) {
+                div class="text-sm leading-snug" {
+                    span class="font-mono text-xs text-muted-foreground mr-1.5" { "#" (c.number) }
+                    button type="button"
+                           class="text-left font-medium hover:underline cursor-pointer"
+                           hx-get=(format!("/web/cards/{}", c.id))
+                           hx-target="#card-dialog-body"
+                           hx-swap="morph:innerHTML"
+                           onclick="document.getElementById('card-dialog').showModal()" {
+                        (c.title)
+                    }
+                    @if c.is_golden { " ⭐" }
+                }
+                div class="text-xs text-muted-foreground" {
+                    "Steps: " (c.steps_done) "/" (c.steps_total) " · Comments: " (c.comments_count)
+                }
+                div class="flex flex-wrap gap-1" {
+                    @for col in &columns {
+                        button class="badge-outline cursor-pointer hover:bg-accent"
+                               hx-post=(format!("/web/cards/{}/triage", c.id))
+                               hx-vals=(format!(r#"{{"column_id":"{}"}}"#, col.id))
+                               hx-swap="none" {
+                            "→ " (col.name)
+                        }
+                    }
+                    button class="badge-outline cursor-pointer hover:bg-accent"
+                           hx-post=(format!("/web/cards/{}/goldness", c.id))
+                           hx-swap="none" { "⭐" }
+                    button class="badge-outline cursor-pointer hover:bg-accent"
+                           hx-post=(format!("/web/cards/{}/not-now", c.id))
+                           hx-swap="none" { "Not Now" }
+                    button class="badge-outline cursor-pointer hover:bg-accent"
+                           hx-post=(format!("/web/cards/{}/closure", c.id))
+                           hx-swap="none" { "Done" }
+                }
+            }
+        }
+    };
+
+    let body = maud! {
+        div class="min-h-screen flex flex-col bg-background text-foreground"
+            x-data="{}"
+            "@keydown.window"="if ($event.key === 'c' && !['INPUT','TEXTAREA','SELECT'].includes($event.target.tagName)) { $event.preventDefault(); $refs.newCard.focus(); }"
+            hx-ext="sse"
+            sse-connect=(format!("/boards/{board_id}/events")) {
+            // Hidden SSE sink applies standard HTMX hx-swap-oob updates for live multi-user Kanban sync
+            div class="hidden" sse-swap="board-oob" hx-swap="none" {}
+
+            header class="flex items-center justify-between gap-4 border-b border-border bg-card px-5 py-3" {
+                div class="flex items-center gap-3" {
+                    strong class="text-base font-semibold tracking-tight" { "🫧 Fizzy on Slabs" }
+                    nav class="flex items-center gap-1.5" {
+                        @for b in &boards {
+                            a class=(if b.id == board_id { "badge" } else { "badge-outline hover:bg-accent" })
+                              href=(format!("/boards/{}", b.id)) { (b.name) }
+                        }
+                    }
+                }
+                div class="flex items-center gap-2 text-sm" {
+                    span class="text-muted-foreground" { (user_name) " (@" (user_handle) ")" }
+                    button class="badge-outline cursor-pointer hover:bg-accent"
+                           type="button"
+                           popovertarget="fizzy-shortcuts-popover" { "? Keys" }
+                    a class="badge-outline hover:bg-accent" href="/_slabs/manifest" target="_blank" { "Manifest" }
+                    a class="badge-outline hover:bg-accent" href="/_slabs/mail" target="_blank" { "Dev Mail" }
+                    button class="btn-sm-ghost"
+                           type="button"
+                           "@click"="document.documentElement.classList.toggle('dark')" { "◐" }
+                }
+            }
+
+            div id="fizzy-shortcuts-popover"
+                popover="auto"
+                class="card m-auto max-w-xs p-4 space-y-2 shadow-lg" {
+                h3 class="text-sm font-semibold" { "Keyboard Shortcuts" }
+                div class="flex justify-between text-xs text-muted-foreground" {
+                    span { "New card" }
+                    kbd class="rounded border border-border px-1.5 py-0.5 font-mono" { "c" }
+                }
+                div class="flex justify-between text-xs text-muted-foreground" {
+                    span { "Close modal / popover" }
+                    kbd class="rounded border border-border px-1.5 py-0.5 font-mono" { "Esc" }
+                }
+            }
+
+            dialog id="card-dialog" class="dialog max-w-lg w-full rounded-xl border border-border bg-card p-0 text-foreground backdrop:bg-black/60" {
+                div id="card-dialog-body" class="p-6" {
+                    p class="text-sm text-muted-foreground" { "Loading card..." }
+                }
+            }
+
+            div class="flex flex-wrap items-center gap-2 border-b border-border px-5 py-3" {
+                form class="flex flex-wrap items-center gap-2"
+                     hx-get=(format!("/web/boards/{board_id}/cards"))
+                     hx-trigger="change, input delay:200ms from:input"
+                     hx-target="#board-columns"
+                     hx-swap="morph:innerHTML" {
+                    select name="state" class="select w-auto text-sm" {
+                        option value="open" { "Active" }
+                        option value="awaiting_triage" { "Awaiting Triage" }
+                        option value="not_now" { "Not Now" }
+                        option value="closed" { "Closed" }
+                    }
+                    input name="q" class="input w-56 text-sm" placeholder="FTS5 search...";
+                    input name="tag" class="input w-36 text-sm" placeholder="Tag...";
+                }
+                form class="ml-auto flex items-center gap-2"
+                     hx-post=(format!("/web/boards/{board_id}/cards"))
+                     hx-swap="none"
+                     "hx-on::after-request"="this.reset()" {
+                    input class="input w-64 text-sm" name="title" placeholder="New card (press c)..." x-ref="newCard" required;
+                    button class="btn-sm" type="submit" { "+ Card" }
+                }
+            }
+
+            main id="board-columns" class="flex flex-1 items-start gap-4 overflow-x-auto p-5" {
+                section class="card w-80 shrink-0 p-3 space-y-3" {
+                    h2 class="text-sm font-semibold text-muted-foreground" { "Awaiting Triage" }
+                    div id="col-triage-cards" class="flex flex-col gap-2" {
+                        @for c in cards.iter().filter(|c| c.column_id.is_none()) {
+                            (render_card(c))
+                        }
+                    }
+                }
+                @for col in &columns {
+                    section class="card w-80 shrink-0 p-3 space-y-3" style=(format!("border-top:3px solid {};", col.color)) {
+                        h2 class="text-sm font-semibold" { (col.name) }
+                        div id=(format!("col-{}-cards", col.id)) class="flex flex-col gap-2" {
+                            @for c in cards.iter().filter(|c| c.column_id.as_deref() == Some(col.id.as_str())) {
+                                (render_card(c))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+
+    Ok(
+        html::document(&format!("{} · Fizzy", active.name), &styles, &scripts, body)
+            .into_response(),
+    )
+}

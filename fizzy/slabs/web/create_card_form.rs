@@ -1,0 +1,129 @@
+use axum::{
+    extract::{Path, State},
+    Form,
+};
+use axum_extra::extract::CookieJar;
+use chrono::Utc;
+use serde::Deserialize;
+use serde_json::json;
+use slabs::prelude::*;
+
+pub fn slab() -> SlabDef {
+    SlabDef::post("/web/boards/{board_id}/cards", handle)
+        .name("web.create_card_form")
+        .summary("HTMX Transaction Script: create card and broadcast hx-swap-oob afterbegin into #col-triage-cards")
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Input {
+    pub title: String,
+}
+
+async fn handle(
+    State(ctx): State<AppCtx>,
+    jar: CookieJar,
+    Path(board_id): Path<String>,
+    Form(input): Form<Input>,
+) -> SlabResult<Markup> {
+    let session = ctx.auth.require_session(&jar).await?;
+    let title = input.title.trim();
+    if title.is_empty() {
+        return Ok(maud! {});
+    }
+
+    let mut tx = ctx.db.begin().await?;
+    let board: Option<(String,)> = sqlx::query_as(
+        "SELECT b.account_id FROM boards b
+         LEFT JOIN accesses a ON a.board_id = b.id AND a.user_id = ?
+         WHERE b.id = ? AND (b.all_access = 1 OR a.id IS NOT NULL)",
+    )
+    .bind(&session.user_id)
+    .bind(&board_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+
+    let Some((account_id,)) = board else {
+        return Err(SlabError::forbidden("board not found or no access"));
+    };
+
+    let (number,): (i64,) = sqlx::query_as(
+        "UPDATE accounts SET cards_count = cards_count + 1 WHERE id = ? RETURNING cards_count",
+    )
+    .bind(&account_id)
+    .fetch_one(&mut *tx)
+    .await?;
+
+    let card_id = id::new("crd");
+    let now_str = Utc::now().to_rfc3339();
+    sqlx::query(
+        "INSERT INTO cards
+            (id, account_id, board_id, column_id, creator_id, number, status, title, description, last_active_at, created_at, updated_at)
+         VALUES (?, ?, ?, NULL, ?, ?, 'published', ?, '', ?, ?, ?)",
+    )
+    .bind(&card_id)
+    .bind(&account_id)
+    .bind(&board_id)
+    .bind(&session.user_id)
+    .bind(number)
+    .bind(title)
+    .bind(&now_str)
+    .bind(&now_str)
+    .bind(&now_str)
+    .execute(&mut *tx)
+    .await?;
+
+    sqlx::query(
+        "INSERT INTO events (id, account_id, board_id, card_id, creator_id, action, particulars_json, created_at)
+         VALUES (?, ?, ?, ?, ?, 'card_published', ?, ?)",
+    )
+    .bind(id::new("evt"))
+    .bind(&account_id)
+    .bind(&board_id)
+    .bind(&card_id)
+    .bind(&session.user_id)
+    .bind(json!({ "title": title, "number": number }).to_string())
+    .bind(&now_str)
+    .execute(&mut *tx)
+    .await?;
+
+    let columns: Vec<(String, String)> = sqlx::query_as(
+        "SELECT id, name FROM columns WHERE board_id = ? ORDER BY position ASC, created_at ASC",
+    )
+    .bind(&board_id)
+    .fetch_all(&mut *tx)
+    .await?;
+
+    tx.commit().await?;
+
+    let card_html = maud! {
+        article id=(format!("card-{card_id}")) class="rounded-lg border border-border bg-background p-3 space-y-2 shadow-xs" {
+            div class="text-sm leading-snug" {
+                span class="font-mono text-xs text-muted-foreground mr-1.5" { "#" (number) }
+                strong class="font-medium" { (title) }
+            }
+            div class="text-xs text-muted-foreground" { "Steps: 0/0 · Comments: 0" }
+            div class="flex flex-wrap gap-1" {
+                @for (col_id, col_name) in &columns {
+                    button class="badge-outline cursor-pointer hover:bg-accent"
+                           hx-post=(format!("/web/cards/{card_id}/triage"))
+                           hx-vals=(format!(r#"{{"column_id":"{col_id}"}}"#))
+                           hx-swap="none" {
+                        "→ " (col_name)
+                    }
+                }
+                button class="badge-outline cursor-pointer hover:bg-accent" hx-post=(format!("/web/cards/{card_id}/goldness")) hx-swap="none" { "⭐" }
+                button class="badge-outline cursor-pointer hover:bg-accent" hx-post=(format!("/web/cards/{card_id}/not-now")) hx-swap="none" { "Not Now" }
+                button class="badge-outline cursor-pointer hover:bg-accent" hx-post=(format!("/web/cards/{card_id}/closure")) hx-swap="none" { "Done" }
+            }
+        }
+    };
+
+    let oob = htmx::oob("col-triage-cards", "afterbegin", card_html);
+    ctx.realtime.publish_html(
+        &format!("board:{board_id}"),
+        "board-oob",
+        oob.clone().into_string(),
+    );
+
+    Ok(oob)
+}

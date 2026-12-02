@@ -1,0 +1,153 @@
+use axum::{
+    extract::{Path, State},
+    http::HeaderMap,
+    Json,
+};
+use axum_extra::extract::CookieJar;
+use chrono::Utc;
+use serde::{Deserialize, Serialize};
+use slabs::prelude::*;
+
+pub fn slab() -> SlabDef {
+    SlabDef::patch("/api/books/{book_id}", handle)
+        .name("books.update_book")
+        .summary("Update a book's metadata, theme, visibility, and re-slugify its title")
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Input {
+    pub title: Option<String>,
+    pub subtitle: Option<String>,
+    pub author: Option<String>,
+    pub theme: Option<String>,
+    pub published: Option<bool>,
+    pub everyone_access: Option<bool>,
+}
+
+#[derive(Debug, Serialize, sqlx::FromRow)]
+pub struct BookRow {
+    pub id: String,
+    pub title: String,
+    pub subtitle: String,
+    pub author: String,
+    pub slug: String,
+    pub theme: String,
+    pub published: bool,
+    pub everyone_access: bool,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+async fn handle(
+    State(ctx): State<AppCtx>,
+    jar: CookieJar,
+    headers: HeaderMap,
+    Path(book_id): Path<String>,
+    Json(input): Json<Input>,
+) -> SlabResult<Json<BookRow>> {
+    let principal = ctx.auth.require_write_auth(&jar, &headers).await?;
+
+    let mut tx = ctx.db.begin().await?;
+
+    let current: BookRow = sqlx::query_as(
+        "SELECT id, title, subtitle, author, slug, theme,
+                (published != 0) AS published,
+                (everyone_access != 0) AS everyone_access,
+                created_at, updated_at
+         FROM books
+         WHERE id = ?",
+    )
+    .bind(&book_id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| SlabError::not_found("book not found"))?;
+
+    let can_edit = if principal.role == "admin" {
+        true
+    } else {
+        let level: Option<(String,)> = sqlx::query_as(
+            "SELECT level FROM accesses WHERE book_id = ? AND user_id = ? AND level = 'editor'",
+        )
+        .bind(&book_id)
+        .bind(&principal.user_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        level.is_some()
+    };
+
+    if !can_edit {
+        return Err(SlabError::forbidden("editor permission required"));
+    }
+
+    let title = match input.title {
+        Some(t) => {
+            let trimmed = t.trim().to_string();
+            if trimmed.is_empty() {
+                return Err(SlabError::validation("title", "cannot be empty"));
+            }
+            trimmed
+        }
+        None => current.title,
+    };
+
+    let theme = match input.theme {
+        Some(t) => {
+            let lower = t.trim().to_lowercase();
+            if !matches!(
+                lower.as_str(),
+                "black" | "blue" | "green" | "magenta" | "orange" | "violet" | "white"
+            ) {
+                return Err(SlabError::validation(
+                    "theme",
+                    "must be one of black, blue, green, magenta, orange, violet, white",
+                ));
+            }
+            lower
+        }
+        None => current.theme,
+    };
+
+    let subtitle = input
+        .subtitle
+        .map_or(current.subtitle, |s| s.trim().to_string());
+    let author = input
+        .author
+        .map_or(current.author, |s| s.trim().to_string());
+    let published = input.published.unwrap_or(current.published);
+    let everyone_access = input.everyone_access.unwrap_or(current.everyone_access);
+    let slug = slug::slugify(&title);
+    let now = Utc::now().to_rfc3339();
+
+    sqlx::query(
+        "UPDATE books
+         SET title = ?, subtitle = ?, author = ?, slug = ?, theme = ?,
+             published = ?, everyone_access = ?, updated_at = ?
+         WHERE id = ?",
+    )
+    .bind(&title)
+    .bind(&subtitle)
+    .bind(&author)
+    .bind(&slug)
+    .bind(&theme)
+    .bind(i64::from(published))
+    .bind(i64::from(everyone_access))
+    .bind(&now)
+    .bind(&book_id)
+    .execute(&mut *tx)
+    .await?;
+
+    tx.commit().await?;
+
+    Ok(Json(BookRow {
+        id: book_id,
+        title,
+        subtitle,
+        author,
+        slug,
+        theme,
+        published,
+        everyone_access,
+        created_at: current.created_at,
+        updated_at: now,
+    }))
+}

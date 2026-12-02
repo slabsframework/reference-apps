@@ -1,0 +1,97 @@
+use axum::{extract::State, http::StatusCode, Json};
+use axum_extra::extract::CookieJar;
+use serde::{Deserialize, Serialize};
+use slabs::prelude::*;
+
+pub fn slab() -> SlabDef {
+    SlabDef::post("/api/rooms", handle)
+        .name("rooms.create_room")
+        .summary("Create an open, closed, or direct room, enroll creator, bust cache, and publish realtime event")
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Input {
+    pub name: String,
+    #[serde(default = "default_kind")]
+    pub kind: String,
+}
+
+fn default_kind() -> String {
+    "open".to_string()
+}
+
+#[derive(Debug, Serialize, sqlx::FromRow)]
+pub struct Output {
+    pub id: String,
+    pub account_id: String,
+    pub name: String,
+    pub kind: String,
+    pub creator_id: String,
+    pub created_at: String,
+}
+
+async fn handle(
+    State(ctx): State<AppCtx>,
+    jar: CookieJar,
+    Json(input): Json<Input>,
+) -> SlabResult<(StatusCode, Json<Output>)> {
+    let session = ctx.auth.require_session(&jar).await?;
+    let name = input.name.trim();
+    if name.is_empty() {
+        return Err(SlabError::validation("name", "room name cannot be empty"));
+    }
+    if !matches!(input.kind.as_str(), "open" | "closed" | "direct") {
+        return Err(SlabError::validation(
+            "kind",
+            "must be open, closed, or direct",
+        ));
+    }
+
+    let mut tx = ctx.db.begin().await?;
+
+    let (account_id,): (String,) = sqlx::query_as("SELECT account_id FROM users WHERE id = ?")
+        .bind(&session.user_id)
+        .fetch_one(&mut *tx)
+        .await?;
+
+    let room_id = id::new("rm");
+    sqlx::query(
+        "INSERT INTO rooms (id, account_id, name, kind, creator_id)
+         VALUES (?, ?, ?, ?, ?)",
+    )
+    .bind(&room_id)
+    .bind(&account_id)
+    .bind(name)
+    .bind(&input.kind)
+    .bind(&session.user_id)
+    .execute(&mut *tx)
+    .await?;
+
+    let mem_id = id::new("mem");
+    sqlx::query(
+        "INSERT INTO memberships (id, room_id, user_id, involvement)
+         VALUES (?, ?, ?, 'everything')",
+    )
+    .bind(&mem_id)
+    .bind(&room_id)
+    .bind(&session.user_id)
+    .execute(&mut *tx)
+    .await?;
+
+    let room: Output = sqlx::query_as(
+        "SELECT id, account_id, name, kind, creator_id, created_at FROM rooms WHERE id = ?",
+    )
+    .bind(&room_id)
+    .fetch_one(&mut *tx)
+    .await?;
+
+    tx.commit().await?;
+
+    ctx.cache
+        .delete(&format!("rooms:list:{}", session.user_id))
+        .await?;
+    ctx.realtime
+        .publish_json(&format!("account:{account_id}"), "room.created", &room);
+
+    Ok((StatusCode::CREATED, Json(room)))
+}

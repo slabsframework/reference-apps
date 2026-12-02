@@ -1,0 +1,36 @@
+[package]
+name = "campfire"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Full-stack group chat (inspired by basecamp/once-campfire) built on Slabs Transaction Scripts"
+
+[dependencies]
+axum.workspace = true
+axum-extra.workspace = true
+bytes.workspace = true
+chrono.workspace = true
+futures-util.workspace = true
+http.workspace = true
+maud.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+slabs.workspace = true
+sqlx.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[build-dependencies]
+slabs-build.workspace = true
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
+await_holding_lock = "deny"
+await_holding_refcell_ref = "deny"

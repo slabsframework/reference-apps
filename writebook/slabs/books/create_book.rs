@@ -6,12 +6,40 @@ use axum::{
 use axum_extra::extract::CookieJar;
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use slabs::prelude::*;
 
 pub fn slab() -> SlabDef {
     SlabDef::post("/api/books", handle)
         .name("books.create_book")
         .summary("Create a book with validated theme and slug, granting the creator editor access")
+        .input_schema(json!({
+            "type": "object",
+            "required": ["title"],
+            "properties": {
+                "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+                "subtitle": { "type": "string" },
+                "author": { "type": "string" },
+                "theme": {
+                    "type": "string",
+                    "enum": ["black", "blue", "green", "magenta", "orange", "violet", "white"],
+                    "default": "blue"
+                },
+                "published": { "type": "boolean", "default": false },
+                "everyone_access": { "type": "boolean", "default": false }
+            }
+        }))
+        .output_schema(json!({
+            "type": "object",
+            "required": ["id", "title", "slug", "theme", "published"],
+            "properties": {
+                "id": { "type": "string" },
+                "title": { "type": "string" },
+                "slug": { "type": "string" },
+                "theme": { "type": "string" },
+                "published": { "type": "boolean" }
+            }
+        }))
 }
 
 #[derive(Debug, Deserialize)]
@@ -56,20 +84,19 @@ async fn handle(
     let principal = ctx.auth.require_write_auth(&jar, &headers).await?;
 
     let title = input.title.trim();
-    if title.is_empty() {
-        return Err(SlabError::validation("title", "cannot be empty"));
-    }
-
     let theme = input.theme.trim().to_lowercase();
-    if !matches!(
-        theme.as_str(),
-        "black" | "blue" | "green" | "magenta" | "orange" | "violet" | "white"
-    ) {
-        return Err(SlabError::validation(
+
+    let mut v = Validate::new();
+    v.required("title", title)
+        .max_len("title", title, 160)
+        .one_of(
             "theme",
-            "must be one of black, blue, green, magenta, orange, violet, white",
-        ));
-    }
+            &theme,
+            &[
+                "black", "blue", "green", "magenta", "orange", "violet", "white",
+            ],
+        );
+    v.finish()?;
 
     let subtitle = input.subtitle.trim().to_string();
     let author = input.author.trim().to_string();

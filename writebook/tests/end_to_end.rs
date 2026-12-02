@@ -453,4 +453,47 @@ async fn writebook_full_lifecycle_auth_access_markdown_pictures_concurrency_reor
     let row_html = htmx_add.text();
     assert!(row_html.contains("Betting Table"));
     assert!(row_html.contains(&format!("/b/{book_id}/shape-up-handbook/")));
+
+    // 13. PWA manifest, service worker, and OpenAPI 3.1 export
+    let pwa_manifest = app.get("/manifest.webmanifest").await;
+    assert_eq!(pwa_manifest.status, StatusCode::OK);
+    let pwa_json: Value = pwa_manifest.json();
+    assert_eq!(pwa_json["name"], "Writebook");
+    assert_eq!(pwa_json["display"], "standalone");
+
+    let sw = app.get("/service-worker.js").await;
+    assert_eq!(sw.status, StatusCode::OK);
+    assert!(sw.text().contains("writebook-v1"));
+
+    let openapi: Value = app.get("/_slabs/openapi.json").await.json();
+    assert_eq!(openapi["openapi"], "3.1.0");
+    assert_eq!(openapi["info"]["title"], "writebook");
+    assert_eq!(
+        openapi["paths"]["/api/books"]["post"]["requestBody"]["content"]["application/json"]
+            ["schema"]["required"][0],
+        "title"
+    );
+
+    // 14. Multi-field Validate 422 response & transactional book audit log
+    let bad_book = app
+        .post_json_with_bearer(
+            "/api/books",
+            &admin_bearer,
+            &json!({ "title": "   ", "theme": "neon" }),
+        )
+        .await;
+    assert_eq!(bad_book.status, StatusCode::UNPROCESSABLE_ENTITY);
+    let bad_book_body: Value = bad_book.json();
+    assert_eq!(bad_book_body["error"], "validation_error");
+    assert!(bad_book_body["fields"]["title"].is_array());
+    assert!(bad_book_body["fields"]["theme"].is_array());
+
+    let audit_res: Value = app
+        .get_with_bearer(&format!("/api/books/{book_id}/audit"), &admin_bearer)
+        .await
+        .json();
+    let audit_entries = audit_res["entries"].as_array().unwrap();
+    assert_eq!(audit_entries.len(), 1);
+    assert_eq!(audit_entries[0]["action"], "book.published");
+    assert_eq!(audit_entries[0]["target_id"], book_id);
 }

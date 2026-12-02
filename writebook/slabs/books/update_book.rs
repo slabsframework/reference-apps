@@ -6,12 +6,13 @@ use axum::{
 use axum_extra::extract::CookieJar;
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use slabs::prelude::*;
 
 pub fn slab() -> SlabDef {
     SlabDef::patch("/api/books/{book_id}", handle)
         .name("books.update_book")
-        .summary("Update a book's metadata, theme, visibility, and re-slugify its title")
+        .summary("Update a book's metadata, theme, visibility, re-slugify its title, and record an audit entry")
 }
 
 #[derive(Debug, Deserialize)]
@@ -135,6 +136,30 @@ async fn handle(
     .bind(&book_id)
     .execute(&mut *tx)
     .await?;
+
+    let action = if published && !current.published {
+        "book.published"
+    } else if !published && current.published {
+        "book.unpublished"
+    } else {
+        "book.updated"
+    };
+
+    ctx.audit
+        .record_in_tx(
+            &mut tx,
+            Some(&principal.user_id),
+            action,
+            "book",
+            &book_id,
+            &json!({
+                "title": title,
+                "theme": theme,
+                "published": published,
+                "everyone_access": everyone_access,
+            }),
+        )
+        .await?;
 
     tx.commit().await?;
 

@@ -230,7 +230,6 @@ async fn handle(
                     button class="btn" type="submit" { "Send" }
                 }
             }
-            (html::bug_report_widget(ctx.config.bug_reporter_enabled, file!(), None))
         }
     };
 

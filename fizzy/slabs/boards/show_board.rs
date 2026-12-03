@@ -251,7 +251,6 @@ async fn handle(
                 }
             }
 
-            (html::bug_report_widget(ctx.config.bug_reporter_enabled, file!(), None))
         }
     };
 

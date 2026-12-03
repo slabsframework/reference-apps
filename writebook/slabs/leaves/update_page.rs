@@ -203,3 +203,98 @@ async fn handle(
         updated_at: now,
     }))
 }
+
+#[cfg(test)]
+mod tests {
+    use axum::http::StatusCode;
+    use serde_json::{json, Value};
+
+    #[tokio::test]
+    async fn updates_page_and_detects_stale_fingerprint_conflicts() {
+        let app = crate::test_app().await;
+
+        let setup = app
+            .post_json(
+                "/api/first_run",
+                &json!({
+                    "account_name": "Edit Press",
+                    "admin_name": "Ada",
+                    "admin_email": "ada@example.com",
+                    "password": "super-secret-password"
+                }),
+            )
+            .await;
+        let admin_cookie = setup.session_cookie().unwrap();
+        let setup_body: Value = setup.json();
+        let join_code = setup_body["join_code"].as_str().unwrap();
+
+        let member_cookie = app
+            .post_json(
+                &format!("/api/join/{join_code}"),
+                &json!({
+                    "name": "Reader",
+                    "email": "reader@example.com",
+                    "password": "member-secret-password"
+                }),
+            )
+            .await
+            .session_cookie()
+            .unwrap();
+
+        let book: Value = app
+            .post_json_with_cookie(
+                "/api/books",
+                &admin_cookie,
+                &json!({ "title": "Living Book", "published": true }),
+            )
+            .await
+            .json();
+        let book_id = book["id"].as_str().unwrap();
+
+        let page: Value = app
+            .post_json_with_cookie(
+                &format!("/api/books/{book_id}/pages"),
+                &admin_cookie,
+                &json!({ "title": "Draft", "body": "v1" }),
+            )
+            .await
+            .json();
+        let leaf_id = page["id"].as_str().unwrap();
+        let fp1 = page["fingerprint"].as_str().unwrap().to_string();
+        let url = format!("/api/books/{book_id}/pages/{leaf_id}");
+
+        assert_eq!(
+            app.patch_json_with_cookie(&url, &member_cookie, &json!({ "body": "nope" }))
+                .await
+                .status,
+            StatusCode::FORBIDDEN
+        );
+
+        let updated = app
+            .patch_json_with_cookie(
+                &url,
+                &admin_cookie,
+                &json!({
+                    "title": "Revised Draft",
+                    "body": "v2",
+                    "expected_fingerprint": fp1
+                }),
+            )
+            .await;
+        assert_eq!(updated.status, StatusCode::OK);
+        let updated_body: Value = updated.json();
+        assert_eq!(updated_body["slug"], "revised-draft");
+        assert_eq!(updated_body["body"], "v2");
+        assert_ne!(updated_body["fingerprint"].as_str().unwrap(), fp1);
+
+        // Reusing stale fingerprint fails with 409 Conflict
+        let conflict = app
+            .patch_json_with_cookie(
+                &url,
+                &admin_cookie,
+                &json!({ "body": "v3", "expected_fingerprint": fp1 }),
+            )
+            .await;
+        assert_eq!(conflict.status, StatusCode::CONFLICT);
+    }
+}

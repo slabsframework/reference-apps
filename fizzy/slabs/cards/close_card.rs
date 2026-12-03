@@ -109,3 +109,93 @@ async fn handle(
 
     Ok((StatusCode::OK, Json(output)))
 }
+
+#[cfg(test)]
+mod tests {
+    use axum::http::StatusCode;
+    use serde_json::{json, Value};
+
+    #[tokio::test]
+    async fn closes_card_clears_not_now_and_rejects_unauthorized_or_missing() {
+        let app = crate::test_app().await;
+
+        assert_eq!(
+            app.post_json("/api/cards/crd_missing/closure", &json!({}))
+                .await
+                .status,
+            StatusCode::UNAUTHORIZED
+        );
+
+        app.post_json(
+            "/api/auth/magic-link",
+            &json!({ "email": "close@example.com" }),
+        )
+        .await;
+        let code = app.sent_emails().await[0]
+            .subject
+            .rsplit(": ")
+            .next()
+            .unwrap()
+            .to_string();
+        let auth_res = app
+            .post_json(
+                "/api/auth/magic-link/consume",
+                &json!({ "email": "close@example.com", "code": code, "name": "Close" }),
+            )
+            .await;
+        let cookie = auth_res.session_cookie().unwrap();
+        let board_id = auth_res.json::<Value>()["default_board_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        assert_eq!(
+            app.post_empty_with_cookie("/api/cards/crd_missing/closure", &cookie)
+                .await
+                .status,
+            StatusCode::NOT_FOUND
+        );
+
+        let card: Value = app
+            .post_json_with_cookie(
+                &format!("/api/boards/{board_id}/cards"),
+                &cookie,
+                &json!({ "title": "Close me" }),
+            )
+            .await
+            .json();
+        let card_id = card["id"].as_str().unwrap();
+
+        app.post_empty_with_cookie(&format!("/api/cards/{card_id}/not-now"), &cookie)
+            .await;
+
+        let closed = app
+            .post_empty_with_cookie(&format!("/api/cards/{card_id}/closure"), &cookie)
+            .await;
+        assert_eq!(closed.status, StatusCode::OK);
+        assert_eq!(closed.json::<Value>()["closed"], true);
+
+        let detail: Value = app
+            .get_with_cookie(&format!("/api/cards/{card_id}"), &cookie)
+            .await
+            .json();
+        assert_eq!(detail["is_closed"], true);
+        assert_eq!(detail["is_not_now"], false);
+
+        // Repeat closure is idempotent and does not duplicate card_closed events
+        assert_eq!(
+            app.post_empty_with_cookie(&format!("/api/cards/{card_id}/closure"), &cookie)
+                .await
+                .status,
+            StatusCode::OK
+        );
+        let (closed_events,): (i64,) = sqlx::query_as(
+            "SELECT COUNT(*) FROM events WHERE card_id = ? AND action = 'card_closed'",
+        )
+        .bind(card_id)
+        .fetch_one(app.ctx.db.pool())
+        .await
+        .unwrap();
+        assert_eq!(closed_events, 1);
+    }
+}

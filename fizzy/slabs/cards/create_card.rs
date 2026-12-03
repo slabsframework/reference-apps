@@ -209,3 +209,94 @@ async fn handle(
 
     Ok((StatusCode::CREATED, Json(card)))
 }
+
+#[cfg(test)]
+mod tests {
+    use axum::http::StatusCode;
+    use serde_json::{json, Value};
+
+    #[tokio::test]
+    async fn creates_sequential_cards_and_validates_board_and_column() {
+        let app = crate::test_app().await;
+
+        assert_eq!(
+            app.post_json("/api/boards/brd_x/cards", &json!({ "title": "Anon" }))
+                .await
+                .status,
+            StatusCode::UNAUTHORIZED
+        );
+
+        app.post_json(
+            "/api/auth/magic-link",
+            &json!({ "email": "cards@example.com" }),
+        )
+        .await;
+        let code = app.sent_emails().await[0]
+            .subject
+            .rsplit(": ")
+            .next()
+            .unwrap()
+            .to_string();
+        let auth_res = app
+            .post_json(
+                "/api/auth/magic-link/consume",
+                &json!({ "email": "cards@example.com", "code": code, "name": "Cards" }),
+            )
+            .await;
+        let cookie = auth_res.session_cookie().unwrap();
+        let board_id = auth_res.json::<Value>()["default_board_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        let blank = app
+            .post_json_with_cookie(
+                &format!("/api/boards/{board_id}/cards"),
+                &cookie,
+                &json!({ "title": "  " }),
+            )
+            .await;
+        assert_eq!(blank.status, StatusCode::UNPROCESSABLE_ENTITY);
+
+        let bad_col = app
+            .post_json_with_cookie(
+                &format!("/api/boards/{board_id}/cards"),
+                &cookie,
+                &json!({ "title": "Bad col", "column_id": "col_other" }),
+            )
+            .await;
+        assert_eq!(bad_col.status, StatusCode::UNPROCESSABLE_ENTITY);
+
+        let bad_board = app
+            .post_json_with_cookie(
+                "/api/boards/brd_missing/cards",
+                &cookie,
+                &json!({ "title": "Nope" }),
+            )
+            .await;
+        assert_eq!(bad_board.status, StatusCode::FORBIDDEN);
+
+        let mut rx = app.ctx.realtime.subscribe(&format!("board:{board_id}"));
+        let c1_res = app
+            .post_json_with_cookie(
+                &format!("/api/boards/{board_id}/cards"),
+                &cookie,
+                &json!({ "title": "First card", "description": "Details" }),
+            )
+            .await;
+        assert_eq!(c1_res.status, StatusCode::CREATED);
+        let c1: Value = c1_res.json();
+        assert_eq!(c1["number"], 1);
+        assert_eq!(rx.try_recv().unwrap().event, "card.created");
+
+        let c2: Value = app
+            .post_json_with_cookie(
+                &format!("/api/boards/{board_id}/cards"),
+                &cookie,
+                &json!({ "title": "Second card" }),
+            )
+            .await
+            .json();
+        assert_eq!(c2["number"], 2);
+    }
+}

@@ -58,3 +58,79 @@ async fn handle(
     );
     Ok(oob)
 }
+
+#[cfg(test)]
+mod tests {
+    use axum::http::StatusCode;
+    use serde_json::{json, Value};
+
+    #[tokio::test]
+    async fn closes_card_via_htmx_form_and_broadcasts_oob_delete() {
+        let app = crate::test_app().await;
+
+        assert_eq!(
+            app.post_form_with_cookie("/web/cards/crd_x/closure", "", "")
+                .await
+                .status,
+            StatusCode::UNAUTHORIZED
+        );
+
+        app.post_json(
+            "/api/auth/magic-link",
+            &json!({ "email": "wclose@example.com" }),
+        )
+        .await;
+        let code = app.sent_emails().await[0]
+            .subject
+            .rsplit(": ")
+            .next()
+            .unwrap()
+            .to_string();
+        let auth_res = app
+            .post_json(
+                "/api/auth/magic-link/consume",
+                &json!({ "email": "wclose@example.com", "code": code, "name": "Close" }),
+            )
+            .await;
+        let cookie = auth_res.session_cookie().unwrap();
+        let board_id = auth_res.json::<Value>()["default_board_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        assert_eq!(
+            app.post_form_with_cookie("/web/cards/crd_missing/closure", &cookie, "")
+                .await
+                .status,
+            StatusCode::NOT_FOUND
+        );
+
+        let card: Value = app
+            .post_json_with_cookie(
+                &format!("/api/boards/{board_id}/cards"),
+                &cookie,
+                &json!({ "title": "Close via form" }),
+            )
+            .await
+            .json();
+        let card_id = card["id"].as_str().unwrap();
+
+        let mut rx = app.ctx.realtime.subscribe(&format!("board:{board_id}"));
+        let res = app
+            .post_form_with_cookie(&format!("/web/cards/{card_id}/closure"), &cookie, "")
+            .await;
+        assert_eq!(res.status, StatusCode::OK);
+        let html = res.text();
+        assert!(html.contains(&format!("id=\"card-{card_id}\"")));
+        assert!(html.contains("hx-swap-oob=\"delete\""));
+        assert_eq!(rx.try_recv().unwrap().event, "board-oob");
+
+        let (closed_count,): (i64,) =
+            sqlx::query_as("SELECT COUNT(*) FROM closures WHERE card_id = ?")
+                .bind(card_id)
+                .fetch_one(app.ctx.db.pool())
+                .await
+                .unwrap();
+        assert_eq!(closed_count, 1);
+    }
+}

@@ -91,3 +91,94 @@ async fn handle(
         }),
     ))
 }
+
+#[cfg(test)]
+mod tests {
+    use axum::http::StatusCode;
+    use serde_json::{json, Value};
+
+    #[tokio::test]
+    async fn creates_ordered_steps_and_rejects_invalid_requests() {
+        let app = crate::test_app().await;
+
+        assert_eq!(
+            app.post_json("/api/cards/crd_x/steps", &json!({ "content": "One" }))
+                .await
+                .status,
+            StatusCode::UNAUTHORIZED
+        );
+
+        app.post_json(
+            "/api/auth/magic-link",
+            &json!({ "email": "steps@example.com" }),
+        )
+        .await;
+        let code = app.sent_emails().await[0]
+            .subject
+            .rsplit(": ")
+            .next()
+            .unwrap()
+            .to_string();
+        let auth_res = app
+            .post_json(
+                "/api/auth/magic-link/consume",
+                &json!({ "email": "steps@example.com", "code": code, "name": "Stepper" }),
+            )
+            .await;
+        let cookie = auth_res.session_cookie().unwrap();
+        let board_id = auth_res.json::<Value>()["default_board_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        let card: Value = app
+            .post_json_with_cookie(
+                &format!("/api/boards/{board_id}/cards"),
+                &cookie,
+                &json!({ "title": "Checklist card" }),
+            )
+            .await
+            .json();
+        let card_id = card["id"].as_str().unwrap();
+
+        let blank = app
+            .post_json_with_cookie(
+                &format!("/api/cards/{card_id}/steps"),
+                &cookie,
+                &json!({ "content": "   " }),
+            )
+            .await;
+        assert_eq!(blank.status, StatusCode::UNPROCESSABLE_ENTITY);
+
+        let missing = app
+            .post_json_with_cookie(
+                "/api/cards/crd_missing/steps",
+                &cookie,
+                &json!({ "content": "Ghost" }),
+            )
+            .await;
+        assert_eq!(missing.status, StatusCode::NOT_FOUND);
+
+        let s0_res = app
+            .post_json_with_cookie(
+                &format!("/api/cards/{card_id}/steps"),
+                &cookie,
+                &json!({ "content": "Write tests" }),
+            )
+            .await;
+        assert_eq!(s0_res.status, StatusCode::CREATED);
+        let s0: Value = s0_res.json();
+        assert_eq!(s0["position"], 0);
+        assert_eq!(s0["completed"], false);
+
+        let s1: Value = app
+            .post_json_with_cookie(
+                &format!("/api/cards/{card_id}/steps"),
+                &cookie,
+                &json!({ "content": "Ship it" }),
+            )
+            .await
+            .json();
+        assert_eq!(s1["position"], 1);
+    }
+}

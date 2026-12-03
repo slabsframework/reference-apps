@@ -121,3 +121,77 @@ async fn handle(
     );
     Ok(oob)
 }
+
+#[cfg(test)]
+mod tests {
+    use axum::http::StatusCode;
+    use serde_json::{json, Value};
+
+    #[tokio::test]
+    async fn toggles_goldness_via_htmx_form_and_broadcasts_oob_outer_html() {
+        let app = crate::test_app().await;
+
+        assert_eq!(
+            app.post_form_with_cookie("/web/cards/crd_x/goldness", "", "")
+                .await
+                .status,
+            StatusCode::UNAUTHORIZED
+        );
+
+        app.post_json(
+            "/api/auth/magic-link",
+            &json!({ "email": "wgold@example.com" }),
+        )
+        .await;
+        let code = app.sent_emails().await[0]
+            .subject
+            .rsplit(": ")
+            .next()
+            .unwrap()
+            .to_string();
+        let auth_res = app
+            .post_json(
+                "/api/auth/magic-link/consume",
+                &json!({ "email": "wgold@example.com", "code": code, "name": "Gold" }),
+            )
+            .await;
+        let cookie = auth_res.session_cookie().unwrap();
+        let board_id = auth_res.json::<Value>()["default_board_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        assert_eq!(
+            app.post_form_with_cookie("/web/cards/crd_missing/goldness", &cookie, "")
+                .await
+                .status,
+            StatusCode::NOT_FOUND
+        );
+
+        let card: Value = app
+            .post_json_with_cookie(
+                &format!("/api/boards/{board_id}/cards"),
+                &cookie,
+                &json!({ "title": "Starred item" }),
+            )
+            .await
+            .json();
+        let card_id = card["id"].as_str().unwrap();
+
+        let mut rx = app.ctx.realtime.subscribe(&format!("board:{board_id}"));
+        let on = app
+            .post_form_with_cookie(&format!("/web/cards/{card_id}/goldness"), &cookie, "")
+            .await;
+        assert_eq!(on.status, StatusCode::OK);
+        let on_html = on.text();
+        assert!(on_html.contains("hx-swap-oob=\"outerHTML\""));
+        assert!(on_html.contains("border-yellow-500/70"));
+        assert_eq!(rx.try_recv().unwrap().event, "board-oob");
+
+        let off = app
+            .post_form_with_cookie(&format!("/web/cards/{card_id}/goldness"), &cookie, "")
+            .await;
+        assert_eq!(off.status, StatusCode::OK);
+        assert!(!off.text().contains("border-yellow-500/70"));
+    }
+}

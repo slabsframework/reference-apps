@@ -114,3 +114,69 @@ async fn handle(
 
     Ok((StatusCode::CREATED, Json(room)))
 }
+
+#[cfg(test)]
+mod tests {
+    use axum::http::StatusCode;
+    use serde_json::{json, Value};
+
+    #[tokio::test]
+    async fn create_room_validates_enrolls_creator_invalidates_cache_and_publishes() {
+        let app = crate::test_app().await;
+
+        let anon = app
+            .post_json("/api/rooms", &json!({ "name": "Design" }))
+            .await;
+        assert_eq!(anon.status, StatusCode::UNAUTHORIZED);
+
+        let setup_res = app
+            .post_json(
+                "/api/setup",
+                &json!({
+                    "account_name": "Rooms HQ",
+                    "admin_name": "Alice",
+                    "admin_handle": "alice",
+                    "admin_email": "alice@example.com",
+                    "password": "password123"
+                }),
+            )
+            .await;
+        let cookie = setup_res.session_cookie().unwrap();
+        let setup: Value = setup_res.json();
+        let account_id = setup["account_id"].as_str().unwrap();
+
+        let bad_kind = app
+            .post_json_with_cookie(
+                "/api/rooms",
+                &cookie,
+                &json!({ "name": "Design", "kind": "secret" }),
+            )
+            .await;
+        assert_eq!(bad_kind.status, StatusCode::UNPROCESSABLE_ENTITY);
+
+        // Warm the cached room list before creation
+        let before: Value = app.get_with_cookie("/api/rooms", &cookie).await.json();
+        assert_eq!(before["rooms"].as_array().unwrap().len(), 1);
+
+        let mut rx = app.ctx.realtime.subscribe(&format!("account:{account_id}"));
+
+        let created = app
+            .post_json_with_cookie(
+                "/api/rooms",
+                &cookie,
+                &json!({ "name": "Design", "kind": "closed" }),
+            )
+            .await;
+        assert_eq!(created.status, StatusCode::CREATED);
+        let room: Value = created.json();
+        assert!(room["id"].as_str().unwrap().starts_with("rm_"));
+        assert_eq!(room["name"], "Design");
+        assert_eq!(room["kind"], "closed");
+
+        let evt = rx.try_recv().expect("expected room.created event");
+        assert_eq!(evt.event, "room.created");
+
+        let after: Value = app.get_with_cookie("/api/rooms", &cookie).await.json();
+        assert_eq!(after["rooms"].as_array().unwrap().len(), 2);
+    }
+}

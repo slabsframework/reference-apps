@@ -225,3 +225,77 @@ async fn handle(
     )
     .into_response())
 }
+
+#[cfg(test)]
+mod tests {
+    use axum::http::StatusCode;
+    use serde_json::{json, Value};
+
+    #[tokio::test]
+    async fn renders_book_toc_with_editor_dialog_and_hides_private_books() {
+        let app = crate::test_app().await;
+
+        let setup = app
+            .post_json(
+                "/api/first_run",
+                &json!({
+                    "account_name": "Web Press",
+                    "admin_name": "Ada",
+                    "admin_email": "ada@example.com",
+                    "password": "super-secret-password"
+                }),
+            )
+            .await;
+        let cookie = setup.session_cookie().unwrap();
+
+        let pub_book: Value = app
+            .post_json_with_cookie(
+                "/api/books",
+                &cookie,
+                &json!({ "title": "Field Guide", "author": "Ada", "published": true }),
+            )
+            .await
+            .json();
+        let pub_id = pub_book["id"].as_str().unwrap();
+        let pub_slug = pub_book["slug"].as_str().unwrap();
+
+        app.post_json_with_cookie(
+            &format!("/api/books/{pub_id}/pages"),
+            &cookie,
+            &json!({ "title": "Getting Started", "body": "Welcome" }),
+        )
+        .await;
+
+        let guest = app.get(&format!("/b/{pub_id}/{pub_slug}")).await;
+        assert_eq!(guest.status, StatusCode::OK);
+        let guest_html = guest.text();
+        assert!(guest_html.contains("Field Guide"));
+        assert!(guest_html.contains("Getting Started"));
+        assert!(!guest_html.contains("new-page-dialog"));
+
+        let editor = app
+            .get_with_cookie(&format!("/b/{pub_id}/{pub_slug}"), &cookie)
+            .await;
+        assert_eq!(editor.status, StatusCode::OK);
+        assert!(editor.text().contains("new-page-dialog"));
+
+        let priv_book: Value = app
+            .post_json_with_cookie(
+                "/api/books",
+                &cookie,
+                &json!({ "title": "Secret Notes", "published": false, "everyone_access": false }),
+            )
+            .await
+            .json();
+        assert_eq!(
+            app.get(&format!(
+                "/b/{}/{}",
+                priv_book["id"].as_str().unwrap(),
+                priv_book["slug"].as_str().unwrap()
+            ))
+            .await
+            .status,
+            StatusCode::NOT_FOUND
+        );
+    }
+}

@@ -61,3 +61,81 @@ async fn handle(
 
     Ok((jar.add(cookie), htmx::redirect("/")).into_response())
 }
+
+#[cfg(test)]
+mod tests {
+    use axum::{
+        body::Body,
+        http::{header, Method, Request, StatusCode},
+    };
+    use serde_json::json;
+
+    fn sign_in_post(cookie: Option<&str>, body: &str) -> Request<Body> {
+        let mut builder = Request::builder()
+            .method(Method::POST)
+            .uri("/web/sign-in")
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .header("hx-request", "true")
+            .header("sec-fetch-site", "same-origin");
+        if let Some(c) = cookie {
+            builder = builder.header(header::COOKIE, c);
+        }
+        builder.body(Body::from(body.to_string())).unwrap()
+    }
+
+    #[tokio::test]
+    async fn sign_in_form_rejects_bad_password_and_rotates_session_on_success() {
+        let app = crate::test_app().await;
+
+        let setup_res = app
+            .post_json(
+                "/api/setup",
+                &json!({
+                    "account_name": "SignIn Web",
+                    "admin_name": "Alice",
+                    "admin_handle": "alice",
+                    "admin_email": "alice@example.com",
+                    "password": "password123"
+                }),
+            )
+            .await;
+        let old_cookie = setup_res.session_cookie().unwrap();
+
+        let bad = app
+            .request(sign_in_post(
+                None,
+                "email=alice%40example.com&password=wrongpassword",
+            ))
+            .await;
+        assert_eq!(bad.status, StatusCode::OK);
+        assert!(bad.text().contains("Invalid email or password."));
+        assert!(bad.session_cookie().is_none());
+
+        let ok = app
+            .request(sign_in_post(
+                Some(&old_cookie),
+                "email=alice%40example.com&password=password123",
+            ))
+            .await;
+        assert_eq!(ok.status, StatusCode::OK);
+        assert_eq!(
+            ok.headers.get("hx-redirect").and_then(|v| v.to_str().ok()),
+            Some("/")
+        );
+        let new_cookie = ok.session_cookie().expect("expected rotated cookie");
+        assert_ne!(old_cookie, new_cookie);
+
+        assert_eq!(
+            app.get_with_cookie("/api/auth/me", &old_cookie)
+                .await
+                .status,
+            StatusCode::UNAUTHORIZED
+        );
+        assert_eq!(
+            app.get_with_cookie("/api/auth/me", &new_cookie)
+                .await
+                .status,
+            StatusCode::OK
+        );
+    }
+}

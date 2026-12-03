@@ -74,3 +74,120 @@ async fn handle(
     let events: Vec<EventItem> = qb.build_query_as().fetch_all(ctx.db.pool()).await?;
     Ok(Json(Output { events }))
 }
+
+#[cfg(test)]
+mod tests {
+    use axum::http::StatusCode;
+    use serde_json::{json, Value};
+
+    #[tokio::test]
+    async fn lists_board_events_and_hides_private_board_activity() {
+        let app = crate::test_app().await;
+
+        assert_eq!(
+            app.get("/api/events").await.status,
+            StatusCode::UNAUTHORIZED
+        );
+
+        app.post_json(
+            "/api/auth/magic-link",
+            &json!({ "email": "evowner@example.com" }),
+        )
+        .await;
+        let owner_code = app.sent_emails().await[0]
+            .subject
+            .rsplit(": ")
+            .next()
+            .unwrap()
+            .to_string();
+        let owner_res = app
+            .post_json(
+                "/api/auth/magic-link/consume",
+                &json!({ "email": "evowner@example.com", "code": owner_code, "name": "Owner" }),
+            )
+            .await;
+        let owner_cookie = owner_res.session_cookie().unwrap();
+        let owner: Value = owner_res.json();
+        let public_board_id = owner["default_board_id"].as_str().unwrap();
+        let join_code = owner["join_code"].as_str().unwrap().to_string();
+
+        let priv_board: Value = app
+            .post_json_with_cookie(
+                "/api/boards",
+                &owner_cookie,
+                &json!({ "name": "Secret Ops", "all_access": false }),
+            )
+            .await
+            .json();
+        let priv_board_id = priv_board["id"].as_str().unwrap();
+
+        app.post_json_with_cookie(
+            &format!("/api/boards/{public_board_id}/cards"),
+            &owner_cookie,
+            &json!({ "title": "Public card" }),
+        )
+        .await;
+        app.post_json_with_cookie(
+            &format!("/api/boards/{priv_board_id}/cards"),
+            &owner_cookie,
+            &json!({ "title": "Secret card" }),
+        )
+        .await;
+
+        let owner_events: Value = app
+            .get_with_cookie(
+                &format!("/api/events?board_id={priv_board_id}"),
+                &owner_cookie,
+            )
+            .await
+            .json();
+        assert_eq!(owner_events["events"].as_array().unwrap().len(), 1);
+        assert_eq!(owner_events["events"][0]["action"], "card_published");
+
+        // Second member should not see events from the private board
+        app.post_json(
+            "/api/auth/magic-link",
+            &json!({ "email": "evmember@example.com" }),
+        )
+        .await;
+        let member_code = app
+            .sent_emails()
+            .await
+            .into_iter()
+            .find(|e| e.to_addr == "evmember@example.com")
+            .unwrap()
+            .subject
+            .rsplit(": ")
+            .next()
+            .unwrap()
+            .to_string();
+        let member_cookie = app
+            .post_json(
+                "/api/auth/magic-link/consume",
+                &json!({
+                    "email": "evmember@example.com",
+                    "code": member_code,
+                    "join_code": join_code
+                }),
+            )
+            .await
+            .session_cookie()
+            .unwrap();
+
+        let member_priv: Value = app
+            .get_with_cookie(
+                &format!("/api/events?board_id={priv_board_id}"),
+                &member_cookie,
+            )
+            .await
+            .json();
+        assert!(member_priv["events"].as_array().unwrap().is_empty());
+
+        let member_all: Value = app
+            .get_with_cookie("/api/events", &member_cookie)
+            .await
+            .json();
+        assert_eq!(member_all["events"].as_array().unwrap().len(), 1);
+        assert_eq!(member_all["events"][0]["board_id"], public_board_id);
+    }
+}

@@ -179,3 +179,97 @@ async fn handle(
         }),
     ))
 }
+
+#[cfg(test)]
+mod tests {
+    use axum::http::StatusCode;
+    use serde_json::{json, Value};
+
+    #[tokio::test]
+    async fn creates_ordered_pages_and_enforces_editor_guards() {
+        let app = crate::test_app().await;
+
+        let setup = app
+            .post_json(
+                "/api/first_run",
+                &json!({
+                    "account_name": "Pages Press",
+                    "admin_name": "Ada",
+                    "admin_email": "ada@example.com",
+                    "password": "super-secret-password"
+                }),
+            )
+            .await;
+        let admin_cookie = setup.session_cookie().unwrap();
+        let setup_body: Value = setup.json();
+        let join_code = setup_body["join_code"].as_str().unwrap();
+
+        let member_cookie = app
+            .post_json(
+                &format!("/api/join/{join_code}"),
+                &json!({
+                    "name": "Reader",
+                    "email": "reader@example.com",
+                    "password": "member-secret-password"
+                }),
+            )
+            .await
+            .session_cookie()
+            .unwrap();
+
+        let book: Value = app
+            .post_json_with_cookie(
+                "/api/books",
+                &admin_cookie,
+                &json!({ "title": "Manual", "published": true }),
+            )
+            .await
+            .json();
+        let book_id = book["id"].as_str().unwrap();
+        let url = format!("/api/books/{book_id}/pages");
+
+        assert_eq!(
+            app.post_json(&url, &json!({ "title": "Guest Page" }))
+                .await
+                .status,
+            StatusCode::UNAUTHORIZED
+        );
+        assert_eq!(
+            app.post_json_with_cookie(&url, &member_cookie, &json!({ "title": "Reader Page" }))
+                .await
+                .status,
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(
+            app.post_json_with_cookie(&url, &admin_cookie, &json!({ "title": "   " }))
+                .await
+                .status,
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
+
+        let p1 = app
+            .post_json_with_cookie(
+                &url,
+                &admin_cookie,
+                &json!({ "title": "Chapter 1", "body": "First body" }),
+            )
+            .await;
+        assert_eq!(p1.status, StatusCode::CREATED);
+        let p1_body: Value = p1.json();
+        assert_eq!(p1_body["kind"], "page");
+        assert_eq!(p1_body["slug"], "chapter-1");
+        assert!(!p1_body["fingerprint"].as_str().unwrap().is_empty());
+
+        let p2: Value = app
+            .post_json_with_cookie(
+                &url,
+                &admin_cookie,
+                &json!({ "title": "Chapter 2", "body": "Second body" }),
+            )
+            .await
+            .json();
+        assert!(
+            p2["position_score"].as_f64().unwrap() > p1_body["position_score"].as_f64().unwrap()
+        );
+    }
+}

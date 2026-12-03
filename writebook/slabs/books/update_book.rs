@@ -181,3 +181,79 @@ async fn handle(
         updated_at: now,
     }))
 }
+
+#[cfg(test)]
+mod tests {
+    use axum::http::StatusCode;
+    use serde_json::{json, Value};
+
+    #[tokio::test]
+    async fn updates_book_reslugifies_and_enforces_editor_permission() {
+        let app = crate::test_app().await;
+
+        let setup = app
+            .post_json(
+                "/api/first_run",
+                &json!({
+                    "account_name": "Update Press",
+                    "admin_name": "Ada",
+                    "admin_email": "ada@example.com",
+                    "password": "super-secret-password"
+                }),
+            )
+            .await;
+        let admin_cookie = setup.session_cookie().unwrap();
+        let setup_body: Value = setup.json();
+        let join_code = setup_body["join_code"].as_str().unwrap();
+
+        let member = app
+            .post_json(
+                &format!("/api/join/{join_code}"),
+                &json!({
+                    "name": "Reader",
+                    "email": "reader@example.com",
+                    "password": "member-secret-password"
+                }),
+            )
+            .await;
+        let member_cookie = member.session_cookie().unwrap();
+
+        let book: Value = app
+            .post_json_with_cookie(
+                "/api/books",
+                &admin_cookie,
+                &json!({ "title": "Old Title", "published": true }),
+            )
+            .await
+            .json();
+        let book_id = book["id"].as_str().unwrap();
+        let url = format!("/api/books/{book_id}");
+
+        assert_eq!(
+            app.patch_json_with_cookie(&url, &member_cookie, &json!({ "title": "Hijack" }))
+                .await
+                .status,
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(
+            app.patch_json_with_cookie(&url, &admin_cookie, &json!({ "theme": "rainbow" }))
+                .await
+                .status,
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
+
+        let patched = app
+            .patch_json_with_cookie(
+                &url,
+                &admin_cookie,
+                &json!({ "title": "New Edition", "theme": "violet", "published": false }),
+            )
+            .await;
+        assert_eq!(patched.status, StatusCode::OK);
+        let body: Value = patched.json();
+        assert_eq!(body["title"], "New Edition");
+        assert_eq!(body["slug"], "new-edition");
+        assert_eq!(body["theme"], "violet");
+        assert_eq!(body["published"], false);
+    }
+}

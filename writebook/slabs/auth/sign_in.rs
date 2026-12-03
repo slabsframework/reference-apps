@@ -92,3 +92,67 @@ async fn handle(
         }),
     ))
 }
+
+#[cfg(test)]
+mod tests {
+    use axum::http::StatusCode;
+    use serde_json::{json, Value};
+
+    #[tokio::test]
+    async fn signs_in_valid_user_and_rejects_bad_credentials() {
+        let app = crate::test_app().await;
+
+        app.post_json(
+            "/api/first_run",
+            &json!({
+                "account_name": "SignIn Press",
+                "admin_name": "Ada",
+                "admin_email": "ada@example.com",
+                "password": "super-secret-password"
+            }),
+        )
+        .await;
+
+        let wrong_pw = app
+            .post_json(
+                "/api/session",
+                &json!({
+                    "email": "ada@example.com",
+                    "password": "wrong-password"
+                }),
+            )
+            .await;
+        assert_eq!(wrong_pw.status, StatusCode::UNAUTHORIZED);
+
+        let unknown = app
+            .post_json(
+                "/api/session",
+                &json!({
+                    "email": "nobody@example.com",
+                    "password": "super-secret-password"
+                }),
+            )
+            .await;
+        assert_eq!(unknown.status, StatusCode::UNAUTHORIZED);
+
+        let ok = app
+            .post_json(
+                "/api/session",
+                &json!({
+                    "email": "ADA@example.com",
+                    "password": "super-secret-password"
+                }),
+            )
+            .await;
+        assert_eq!(ok.status, StatusCode::OK);
+        let cookie = ok.session_cookie().unwrap();
+        let body: Value = ok.json();
+        assert_eq!(body["email"], "ada@example.com");
+        assert_eq!(body["role"], "admin");
+
+        let authed = app
+            .post_json_with_cookie("/api/books", &cookie, &json!({ "title": "Auth Check" }))
+            .await;
+        assert_eq!(authed.status, StatusCode::CREATED);
+    }
+}

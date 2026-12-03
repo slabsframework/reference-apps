@@ -62,3 +62,66 @@ async fn handle(
         }),
     ))
 }
+
+#[cfg(test)]
+mod tests {
+    use axum::{
+        body::Body,
+        http::{header, Method, Request, StatusCode},
+    };
+    use serde_json::{json, Value};
+
+    #[tokio::test]
+    async fn issues_bearer_token_and_enforces_auth_and_validation() {
+        let app = crate::test_app().await;
+
+        let unauth = app
+            .post_json("/api/tokens", &json!({ "description": "CLI" }))
+            .await;
+        assert_eq!(unauth.status, StatusCode::UNAUTHORIZED);
+
+        let setup = app
+            .post_json(
+                "/api/first_run",
+                &json!({
+                    "account_name": "Token Press",
+                    "admin_name": "Ada",
+                    "admin_email": "ada@example.com",
+                    "password": "super-secret-password"
+                }),
+            )
+            .await;
+        let cookie = setup.session_cookie().unwrap();
+
+        let bad_perm = app
+            .post_json_with_cookie(
+                "/api/tokens",
+                &cookie,
+                &json!({ "description": "Bad", "permission": "admin" }),
+            )
+            .await;
+        assert_eq!(bad_perm.status, StatusCode::UNPROCESSABLE_ENTITY);
+
+        let res = app
+            .post_json_with_cookie(
+                "/api/tokens",
+                &cookie,
+                &json!({ "description": "Read CLI", "permission": "read" }),
+            )
+            .await;
+        assert_eq!(res.status, StatusCode::CREATED);
+        let body: Value = res.json();
+        assert_eq!(body["permission"], "read");
+        let token = body["token"].as_str().unwrap();
+
+        // Read-only Bearer token cannot call write-authenticated endpoint -> 403
+        let write_req = Request::builder()
+            .method(Method::POST)
+            .uri("/api/tokens")
+            .header(header::AUTHORIZATION, format!("Bearer {token}"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(r#"{"description":"Nested"}"#))
+            .unwrap();
+        assert_eq!(app.request(write_req).await.status, StatusCode::FORBIDDEN);
+    }
+}

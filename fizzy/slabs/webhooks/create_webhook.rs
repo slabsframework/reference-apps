@@ -116,3 +116,123 @@ async fn handle(
         }),
     ))
 }
+
+#[cfg(test)]
+mod tests {
+    use axum::http::StatusCode;
+    use serde_json::{json, Value};
+
+    #[tokio::test]
+    async fn registers_webhook_and_enforces_validation_and_creator_or_admin_guard() {
+        let app = crate::test_app().await;
+
+        assert_eq!(
+            app.post_json(
+                "/api/boards/brd_x/webhooks",
+                &json!({
+                    "name": "Anon",
+                    "url": "https://hooks.example.com/fizzy",
+                    "subscribed_actions": ["card_published"]
+                }),
+            )
+            .await
+            .status,
+            StatusCode::UNAUTHORIZED
+        );
+
+        app.post_json(
+            "/api/auth/magic-link",
+            &json!({ "email": "whadmin@example.com" }),
+        )
+        .await;
+        let admin_code = app.sent_emails().await[0]
+            .subject
+            .rsplit(": ")
+            .next()
+            .unwrap()
+            .to_string();
+        let admin_res = app
+            .post_json(
+                "/api/auth/magic-link/consume",
+                &json!({ "email": "whadmin@example.com", "code": admin_code, "name": "Admin" }),
+            )
+            .await;
+        let admin_cookie = admin_res.session_cookie().unwrap();
+        let admin: Value = admin_res.json();
+        let board_id = admin["default_board_id"].as_str().unwrap();
+        let join_code = admin["join_code"].as_str().unwrap().to_string();
+
+        let no_actions = app
+            .post_json_with_cookie(
+                &format!("/api/boards/{board_id}/webhooks"),
+                &admin_cookie,
+                &json!({
+                    "name": "Empty",
+                    "url": "https://hooks.example.com/fizzy",
+                    "subscribed_actions": []
+                }),
+            )
+            .await;
+        assert_eq!(no_actions.status, StatusCode::UNPROCESSABLE_ENTITY);
+
+        let created = app
+            .post_json_with_cookie(
+                &format!("/api/boards/{board_id}/webhooks"),
+                &admin_cookie,
+                &json!({
+                    "name": "CI Hook",
+                    "url": "https://hooks.example.com/fizzy",
+                    "subscribed_actions": ["card_published", "card_closed"]
+                }),
+            )
+            .await;
+        assert_eq!(created.status, StatusCode::CREATED);
+        let body: Value = created.json();
+        assert_eq!(body["active"], true);
+        assert!(!body["signing_secret"].as_str().unwrap().is_empty());
+        assert_eq!(body["events"], json!(["card_published", "card_closed"]));
+
+        // Regular member who is not the board creator must be forbidden from registering webhooks
+        app.post_json(
+            "/api/auth/magic-link",
+            &json!({ "email": "whmember@example.com" }),
+        )
+        .await;
+        let member_code = app
+            .sent_emails()
+            .await
+            .into_iter()
+            .find(|e| e.to_addr == "whmember@example.com")
+            .unwrap()
+            .subject
+            .rsplit(": ")
+            .next()
+            .unwrap()
+            .to_string();
+        let member_cookie = app
+            .post_json(
+                "/api/auth/magic-link/consume",
+                &json!({
+                    "email": "whmember@example.com",
+                    "code": member_code,
+                    "join_code": join_code
+                }),
+            )
+            .await
+            .session_cookie()
+            .unwrap();
+
+        let forbidden = app
+            .post_json_with_cookie(
+                &format!("/api/boards/{board_id}/webhooks"),
+                &member_cookie,
+                &json!({
+                    "name": "Rogue Hook",
+                    "url": "https://hooks.example.com/rogue",
+                    "subscribed_actions": ["card_published"]
+                }),
+            )
+            .await;
+        assert_eq!(forbidden.status, StatusCode::FORBIDDEN);
+    }
+}

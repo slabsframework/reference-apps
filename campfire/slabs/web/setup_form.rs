@@ -140,3 +140,73 @@ async fn handle(
     )
         .into_response())
 }
+
+#[cfg(test)]
+mod tests {
+    use axum::{
+        body::Body,
+        http::{header, Method, Request, StatusCode},
+    };
+
+    fn setup_form_post(body: &str) -> Request<Body> {
+        Request::builder()
+            .method(Method::POST)
+            .uri("/web/setup")
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .header("hx-request", "true")
+            .header("sec-fetch-site", "same-origin")
+            .body(Body::from(body.to_string()))
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn setup_form_validates_creates_workspace_and_redirects_on_repeat() {
+        let app = crate::test_app().await;
+
+        let invalid = app
+            .request(setup_form_post(
+                "account_name=Acme&admin_name=Alice&admin_handle=alice&admin_email=bad-email&password=short",
+            ))
+            .await;
+        assert_eq!(invalid.status, StatusCode::OK);
+        assert!(invalid.text().contains("password"));
+        assert!(invalid.session_cookie().is_none());
+
+        let ok = app
+            .request(setup_form_post(
+                "account_name=Acme&admin_name=Alice&admin_handle=%40Alice&admin_email=alice%40example.com&password=password123",
+            ))
+            .await;
+        assert_eq!(ok.status, StatusCode::OK);
+        let cookie = ok.session_cookie().expect("expected session cookie");
+        let redirect = ok
+            .headers
+            .get("hx-redirect")
+            .and_then(|v| v.to_str().ok())
+            .unwrap();
+        assert!(redirect.starts_with("/rooms/rm_"));
+
+        let me = app.get_with_cookie("/api/auth/me", &cookie).await;
+        assert_eq!(me.status, StatusCode::OK);
+
+        // Repeat setup redirects home without creating a second account
+        let repeat = app
+            .request(setup_form_post(
+                "account_name=Second&admin_name=Bob&admin_handle=bob&admin_email=bob%40example.com&password=password123",
+            ))
+            .await;
+        assert_eq!(repeat.status, StatusCode::OK);
+        assert_eq!(
+            repeat
+                .headers
+                .get("hx-redirect")
+                .and_then(|v| v.to_str().ok()),
+            Some("/")
+        );
+        let (accounts,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM accounts")
+            .fetch_one(app.ctx.db.pool())
+            .await
+            .unwrap();
+        assert_eq!(accounts, 1);
+    }
+}

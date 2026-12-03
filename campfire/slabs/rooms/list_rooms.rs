@@ -56,3 +56,76 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<Json<Ou
 
     Ok(Json(output))
 }
+
+#[cfg(test)]
+mod tests {
+    use axum::http::StatusCode;
+    use serde_json::{json, Value};
+
+    #[tokio::test]
+    async fn list_rooms_hides_closed_rooms_from_non_members_and_counts_messages() {
+        let app = crate::test_app().await;
+
+        let anon = app.get("/api/rooms").await;
+        assert_eq!(anon.status, StatusCode::UNAUTHORIZED);
+
+        let setup_res = app
+            .post_json(
+                "/api/setup",
+                &json!({
+                    "account_name": "Rooms List HQ",
+                    "admin_name": "Alice",
+                    "admin_handle": "alice",
+                    "admin_email": "alice@example.com",
+                    "password": "password123"
+                }),
+            )
+            .await;
+        let admin_cookie = setup_res.session_cookie().unwrap();
+        let setup: Value = setup_res.json();
+        let general_id = setup["general_room_id"].as_str().unwrap();
+        let join_code = setup["join_code"].as_str().unwrap();
+
+        app.post_json_with_cookie(
+            &format!("/api/rooms/{general_id}/messages"),
+            &admin_cookie,
+            &json!({ "body": "Hello room" }),
+        )
+        .await;
+        app.post_json_with_cookie(
+            "/api/rooms",
+            &admin_cookie,
+            &json!({ "name": "Secret", "kind": "closed" }),
+        )
+        .await;
+
+        let admin_rooms: Value = app
+            .get_with_cookie("/api/rooms", &admin_cookie)
+            .await
+            .json();
+        let admin_list = admin_rooms["rooms"].as_array().unwrap();
+        assert_eq!(admin_list.len(), 2);
+        let general = admin_list.iter().find(|r| r["name"] == "General").unwrap();
+        assert_eq!(general["message_count"], 1);
+        assert_eq!(general["is_member"], true);
+
+        let bob_res = app
+            .post_json(
+                "/api/auth/sign-up",
+                &json!({
+                    "join_code": join_code,
+                    "name": "Bob",
+                    "handle": "bob",
+                    "email": "bob@example.com",
+                    "password": "password123"
+                }),
+            )
+            .await;
+        let bob_cookie = bob_res.session_cookie().unwrap();
+
+        let bob_rooms: Value = app.get_with_cookie("/api/rooms", &bob_cookie).await.json();
+        let bob_list = bob_rooms["rooms"].as_array().unwrap();
+        assert_eq!(bob_list.len(), 1);
+        assert_eq!(bob_list[0]["name"], "General");
+    }
+}

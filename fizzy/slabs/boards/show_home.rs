@@ -75,3 +75,50 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<Respons
 
     Ok(html::document("Sign in · Fizzy", &styles, &scripts, body).into_response())
 }
+
+#[cfg(test)]
+mod tests {
+    use axum::http::{header, StatusCode};
+    use serde_json::{json, Value};
+
+    #[tokio::test]
+    async fn renders_sign_in_for_guests_and_redirects_authenticated_users_to_board() {
+        let app = crate::test_app().await;
+
+        let guest = app.get("/").await;
+        assert_eq!(guest.status, StatusCode::OK);
+        let html = guest.text();
+        assert!(html.contains("Sign in to Fizzy"));
+        assert!(html.contains("/web/magic-link"));
+
+        app.post_json(
+            "/api/auth/magic-link",
+            &json!({ "email": "home@example.com" }),
+        )
+        .await;
+        let code = app.sent_emails().await[0]
+            .subject
+            .rsplit(": ")
+            .next()
+            .unwrap()
+            .to_string();
+        let auth_res = app
+            .post_json(
+                "/api/auth/magic-link/consume",
+                &json!({ "email": "home@example.com", "code": code, "name": "Home" }),
+            )
+            .await;
+        let cookie = auth_res.session_cookie().unwrap();
+        let board_id = auth_res.json::<Value>()["default_board_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        let authed = app.get_with_cookie("/", &cookie).await;
+        assert_eq!(authed.status, StatusCode::SEE_OTHER);
+        assert_eq!(
+            authed.headers.get(header::LOCATION).unwrap(),
+            &format!("/boards/{board_id}")
+        );
+    }
+}

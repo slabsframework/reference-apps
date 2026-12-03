@@ -111,3 +111,96 @@ async fn handle(
 
     Ok(oob_markup)
 }
+
+#[cfg(test)]
+mod tests {
+    use axum::{
+        body::Body,
+        http::{header, Method, Request, StatusCode},
+    };
+    use serde_json::{json, Value};
+
+    fn boost_post(uri: &str, cookie: Option<&str>, body: &str) -> Request<Body> {
+        let mut builder = Request::builder()
+            .method(Method::POST)
+            .uri(uri)
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .header("hx-request", "true")
+            .header("sec-fetch-site", "same-origin");
+        if let Some(c) = cookie {
+            builder = builder.header(header::COOKIE, c);
+        }
+        builder.body(Body::from(body.to_string())).unwrap()
+    }
+
+    #[tokio::test]
+    async fn toggle_boost_form_returns_oob_html_broadcasts_sse_and_validates() {
+        let app = crate::test_app().await;
+
+        let setup_res = app
+            .post_json(
+                "/api/setup",
+                &json!({
+                    "account_name": "Boost Web",
+                    "admin_name": "Alice",
+                    "admin_handle": "alice",
+                    "admin_email": "alice@example.com",
+                    "password": "password123"
+                }),
+            )
+            .await;
+        let cookie = setup_res.session_cookie().unwrap();
+        let setup: Value = setup_res.json();
+        let room_id = setup["general_room_id"].as_str().unwrap();
+
+        let msg: Value = app
+            .post_json_with_cookie(
+                &format!("/api/rooms/{room_id}/messages"),
+                &cookie,
+                &json!({ "body": "Boost me" }),
+            )
+            .await
+            .json();
+        let msg_id = msg["id"].as_str().unwrap();
+        let uri = format!("/web/messages/{msg_id}/boosts");
+
+        let anon = app
+            .request(boost_post(&uri, None, "emoji=%F0%9F%94%A5"))
+            .await;
+        assert_eq!(anon.status, StatusCode::UNAUTHORIZED);
+
+        let empty = app
+            .request(boost_post(&uri, Some(&cookie), "emoji=+++"))
+            .await;
+        assert_eq!(empty.status, StatusCode::UNPROCESSABLE_ENTITY);
+
+        let missing = app
+            .request(boost_post(
+                "/web/messages/msg_missing/boosts",
+                Some(&cookie),
+                "emoji=%F0%9F%94%A5",
+            ))
+            .await;
+        assert_eq!(missing.status, StatusCode::NOT_FOUND);
+
+        let mut rx = app.ctx.realtime.subscribe(&format!("room:{room_id}"));
+
+        let on = app
+            .request(boost_post(&uri, Some(&cookie), "emoji=%F0%9F%94%A5"))
+            .await;
+        assert_eq!(on.status, StatusCode::OK);
+        let on_html = on.text();
+        assert!(on_html.contains("hx-swap-oob=\"outerHTML\""));
+        assert!(on_html.contains("🔥 1"));
+
+        let evt = rx.try_recv().expect("expected SSE boost-updated event");
+        assert_eq!(evt.event, "boost-updated");
+        assert!(evt.data.contains("🔥 1"));
+
+        let off = app
+            .request(boost_post(&uri, Some(&cookie), "emoji=%F0%9F%94%A5"))
+            .await;
+        assert_eq!(off.status, StatusCode::OK);
+        assert!(!off.text().contains("🔥 1"));
+    }
+}

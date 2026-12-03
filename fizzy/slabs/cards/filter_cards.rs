@@ -189,3 +189,92 @@ async fn handle(
     let cards: Vec<CardSummary> = qb.build_query_as().fetch_all(ctx.db.pool()).await?;
     Ok(Json(Output { cards }))
 }
+
+#[cfg(test)]
+mod tests {
+    use axum::http::StatusCode;
+    use serde_json::{json, Value};
+
+    #[tokio::test]
+    async fn filters_by_state_tag_flags_and_fts5_and_rejects_bad_state() {
+        let app = crate::test_app().await;
+
+        assert_eq!(app.get("/api/cards").await.status, StatusCode::UNAUTHORIZED);
+
+        app.post_json(
+            "/api/auth/magic-link",
+            &json!({ "email": "filter@example.com" }),
+        )
+        .await;
+        let code = app.sent_emails().await[0]
+            .subject
+            .rsplit(": ")
+            .next()
+            .unwrap()
+            .to_string();
+        let auth_res = app
+            .post_json(
+                "/api/auth/magic-link/consume",
+                &json!({ "email": "filter@example.com", "code": code, "name": "Filter" }),
+            )
+            .await;
+        let cookie = auth_res.session_cookie().unwrap();
+        let board_id = auth_res.json::<Value>()["default_board_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        let bad_state = app.get_with_cookie("/api/cards?state=bogus", &cookie).await;
+        assert_eq!(bad_state.status, StatusCode::UNPROCESSABLE_ENTITY);
+
+        let c1: Value = app
+            .post_json_with_cookie(
+                &format!("/api/boards/{board_id}/cards"),
+                &cookie,
+                &json!({ "title": "Alpha quantum parser" }),
+            )
+            .await
+            .json();
+        let c1_id = c1["id"].as_str().unwrap();
+
+        let c2: Value = app
+            .post_json_with_cookie(
+                &format!("/api/boards/{board_id}/cards"),
+                &cookie,
+                &json!({ "title": "Beta closed task" }),
+            )
+            .await
+            .json();
+        let c2_id = c2["id"].as_str().unwrap();
+
+        app.post_json_with_cookie(
+            &format!("/api/cards/{c1_id}/tags"),
+            &cookie,
+            &json!({ "title": "priority" }),
+        )
+        .await;
+        app.post_empty_with_cookie(&format!("/api/cards/{c1_id}/goldness"), &cookie)
+            .await;
+        app.post_empty_with_cookie(&format!("/api/cards/{c2_id}/closure"), &cookie)
+            .await;
+
+        let open: Value = app
+            .get_with_cookie(
+                "/api/cards?state=open&tag=priority&golden=true&assignee_id=unassigned&q=quantum",
+                &cookie,
+            )
+            .await
+            .json();
+        let open_cards = open["cards"].as_array().unwrap();
+        assert_eq!(open_cards.len(), 1);
+        assert_eq!(open_cards[0]["id"], c1_id);
+
+        let closed: Value = app
+            .get_with_cookie("/api/cards?state=closed", &cookie)
+            .await
+            .json();
+        let closed_cards = closed["cards"].as_array().unwrap();
+        assert_eq!(closed_cards.len(), 1);
+        assert_eq!(closed_cards[0]["id"], c2_id);
+    }
+}

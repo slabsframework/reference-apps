@@ -112,3 +112,85 @@ async fn handle(
         }),
     ))
 }
+
+#[cfg(test)]
+mod tests {
+    use axum::http::StatusCode;
+    use serde_json::{json, Value};
+
+    #[tokio::test]
+    async fn normalizes_and_toggles_tag_with_validation_and_auth_guards() {
+        let app = crate::test_app().await;
+
+        assert_eq!(
+            app.post_json("/api/cards/crd_x/tags", &json!({ "title": "bug" }))
+                .await
+                .status,
+            StatusCode::UNAUTHORIZED
+        );
+
+        app.post_json(
+            "/api/auth/magic-link",
+            &json!({ "email": "tag@example.com" }),
+        )
+        .await;
+        let code = app.sent_emails().await[0]
+            .subject
+            .rsplit(": ")
+            .next()
+            .unwrap()
+            .to_string();
+        let auth_res = app
+            .post_json(
+                "/api/auth/magic-link/consume",
+                &json!({ "email": "tag@example.com", "code": code, "name": "Tag" }),
+            )
+            .await;
+        let cookie = auth_res.session_cookie().unwrap();
+        let board_id = auth_res.json::<Value>()["default_board_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        let card: Value = app
+            .post_json_with_cookie(
+                &format!("/api/boards/{board_id}/cards"),
+                &cookie,
+                &json!({ "title": "Tag me" }),
+            )
+            .await
+            .json();
+        let card_id = card["id"].as_str().unwrap();
+
+        let blank = app
+            .post_json_with_cookie(
+                &format!("/api/cards/{card_id}/tags"),
+                &cookie,
+                &json!({ "title": "###" }),
+            )
+            .await;
+        assert_eq!(blank.status, StatusCode::UNPROCESSABLE_ENTITY);
+
+        let added = app
+            .post_json_with_cookie(
+                &format!("/api/cards/{card_id}/tags"),
+                &cookie,
+                &json!({ "title": " #BugFix " }),
+            )
+            .await;
+        assert_eq!(added.status, StatusCode::OK);
+        let added_body: Value = added.json();
+        assert_eq!(added_body["tag"], "bugfix");
+        assert_eq!(added_body["tagged"], true);
+
+        let removed = app
+            .post_json_with_cookie(
+                &format!("/api/cards/{card_id}/tags"),
+                &cookie,
+                &json!({ "title": "bugfix" }),
+            )
+            .await;
+        assert_eq!(removed.status, StatusCode::OK);
+        assert_eq!(removed.json::<Value>()["tagged"], false);
+    }
+}

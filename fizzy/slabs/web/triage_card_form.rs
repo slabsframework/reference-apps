@@ -159,3 +159,104 @@ async fn handle(
 
     Ok(oob)
 }
+
+#[cfg(test)]
+mod tests {
+    use axum::http::StatusCode;
+    use serde_json::{json, Value};
+
+    #[tokio::test]
+    async fn triages_card_via_htmx_form_and_validates_column_ownership() {
+        let app = crate::test_app().await;
+
+        assert_eq!(
+            app.post_form_with_cookie("/web/cards/crd_x/triage", "", "column_id=col_x")
+                .await
+                .status,
+            StatusCode::UNAUTHORIZED
+        );
+
+        app.post_json(
+            "/api/auth/magic-link",
+            &json!({ "email": "wtriage@example.com" }),
+        )
+        .await;
+        let code = app.sent_emails().await[0]
+            .subject
+            .rsplit(": ")
+            .next()
+            .unwrap()
+            .to_string();
+        let auth_res = app
+            .post_json(
+                "/api/auth/magic-link/consume",
+                &json!({ "email": "wtriage@example.com", "code": code, "name": "Triage" }),
+            )
+            .await;
+        let cookie = auth_res.session_cookie().unwrap();
+        let board_id = auth_res.json::<Value>()["default_board_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        let boards: Value = app.get_with_cookie("/api/boards", &cookie).await.json();
+        let col_id = boards["boards"][0]["columns"][0]["id"].as_str().unwrap();
+
+        assert_eq!(
+            app.post_form_with_cookie(
+                "/web/cards/crd_missing/triage",
+                &cookie,
+                &format!("column_id={col_id}"),
+            )
+            .await
+            .status,
+            StatusCode::NOT_FOUND
+        );
+
+        let card: Value = app
+            .post_json_with_cookie(
+                &format!("/api/boards/{board_id}/cards"),
+                &cookie,
+                &json!({ "title": "Move via HTMX" }),
+            )
+            .await
+            .json();
+        let card_id = card["id"].as_str().unwrap();
+
+        assert_eq!(
+            app.post_form_with_cookie(
+                &format!("/web/cards/{card_id}/triage"),
+                &cookie,
+                "column_id=col_foreign",
+            )
+            .await
+            .status,
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
+
+        let mut rx = app.ctx.realtime.subscribe(&format!("board:{board_id}"));
+        let res = app
+            .post_form_with_cookie(
+                &format!("/web/cards/{card_id}/triage"),
+                &cookie,
+                &format!("column_id={col_id}"),
+            )
+            .await;
+        assert_eq!(res.status, StatusCode::OK);
+        let html = res.text();
+        assert!(html.contains("hx-swap-oob=\"delete\""));
+        assert!(html.contains(&format!(
+            r##"hx-swap-oob="afterbegin:#col-{col_id}-cards""##
+        )));
+        assert!(html.contains("Move via HTMX"));
+        assert_eq!(rx.try_recv().unwrap().event, "board-oob");
+
+        let (stored_col,): (Option<String>,) =
+            sqlx::query_as("SELECT column_id FROM cards WHERE id = ?")
+                .bind(card_id)
+                .fetch_one(app.ctx.db.pool())
+                .await
+                .unwrap();
+        assert_eq!(stored_col.as_deref(), Some(col_id));
+    }
+}

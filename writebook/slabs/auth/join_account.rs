@@ -126,3 +126,68 @@ async fn handle(
         }),
     ))
 }
+
+#[cfg(test)]
+mod tests {
+    use axum::http::StatusCode;
+    use serde_json::{json, Value};
+
+    #[tokio::test]
+    async fn joins_account_with_valid_code_and_rejects_invalid_or_duplicate() {
+        let app = crate::test_app().await;
+
+        let setup: Value = app
+            .post_json(
+                "/api/first_run",
+                &json!({
+                    "account_name": "Join Press",
+                    "admin_name": "Ada",
+                    "admin_email": "ada@example.com",
+                    "password": "super-secret-password"
+                }),
+            )
+            .await
+            .json();
+        let join_code = setup["join_code"].as_str().unwrap();
+
+        let bad_code = app
+            .post_json(
+                "/api/join/wrong-code",
+                &json!({
+                    "name": "Bob",
+                    "email": "bob@example.com",
+                    "password": "member-secret-password"
+                }),
+            )
+            .await;
+        assert_eq!(bad_code.status, StatusCode::NOT_FOUND);
+
+        let joined = app
+            .post_json(
+                &format!("/api/join/{join_code}"),
+                &json!({
+                    "name": "Bob",
+                    "email": "BOB@example.com",
+                    "password": "member-secret-password"
+                }),
+            )
+            .await;
+        assert_eq!(joined.status, StatusCode::CREATED);
+        assert!(joined.session_cookie().is_some());
+        let body: Value = joined.json();
+        assert_eq!(body["email"], "bob@example.com");
+        assert_eq!(body["role"], "member");
+
+        let dup = app
+            .post_json(
+                &format!("/api/join/{join_code}"),
+                &json!({
+                    "name": "Bob Two",
+                    "email": "bob@example.com",
+                    "password": "another-secret-password"
+                }),
+            )
+            .await;
+        assert_eq!(dup.status, StatusCode::CONFLICT);
+    }
+}

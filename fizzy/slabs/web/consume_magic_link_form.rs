@@ -268,3 +268,81 @@ async fn handle(
 
     Ok((jar.add(cookie), htmx::redirect("/")).into_response())
 }
+
+#[cfg(test)]
+mod tests {
+    use axum::{
+        body::Body,
+        http::{header, Method, Request, StatusCode},
+    };
+
+    async fn post_form(
+        app: &slabs::test::TestApp,
+        uri: &str,
+        body: &str,
+    ) -> slabs::test::TestResponse {
+        let req = Request::builder()
+            .method(Method::POST)
+            .uri(uri)
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .header("hx-request", "true")
+            .body(Body::from(body.to_string()))
+            .unwrap();
+        app.request(req).await
+    }
+
+    #[tokio::test]
+    async fn consumes_magic_link_via_form_and_enforces_validation_and_join_code() {
+        let app = crate::test_app().await;
+
+        let bad_input = post_form(&app, "/web/magic-link/consume", "email=bad&code=").await;
+        assert_eq!(bad_input.status, StatusCode::BAD_REQUEST);
+
+        let wrong_code = post_form(
+            &app,
+            "/web/magic-link/consume",
+            "email=web@example.com&code=ZZZZZZ",
+        )
+        .await;
+        assert_eq!(wrong_code.status, StatusCode::UNAUTHORIZED);
+
+        post_form(&app, "/web/magic-link", "email=web@example.com").await;
+        let code = app.sent_emails().await[0]
+            .subject
+            .rsplit(": ")
+            .next()
+            .unwrap()
+            .to_string();
+
+        let ok = post_form(
+            &app,
+            "/web/magic-link/consume",
+            &format!("email=web%40example.com&code={code}&name=Web+Admin&account_name=Acme"),
+        )
+        .await;
+        assert_eq!(ok.status, StatusCode::OK);
+        assert!(ok.session_cookie().is_some());
+        assert_eq!(ok.headers.get("hx-redirect").unwrap(), "/");
+
+        // Second user without join_code is blocked with 403
+        post_form(&app, "/web/magic-link", "email=stranger@example.com").await;
+        let stranger_code = app
+            .sent_emails()
+            .await
+            .into_iter()
+            .find(|e| e.to_addr == "stranger@example.com")
+            .unwrap()
+            .subject
+            .rsplit(": ")
+            .next()
+            .unwrap()
+            .to_string();
+        let blocked = post_form(
+            &app,
+            "/web/magic-link/consume",
+            &format!("email=stranger%40example.com&code={stranger_code}"),
+        )
+        .await;
+        assert_eq!(blocked.status, StatusCode::FORBIDDEN);
+    }
+}

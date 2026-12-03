@@ -92,3 +92,97 @@ async fn handle(
 
     Ok(Json(Output { books }))
 }
+
+#[cfg(test)]
+mod tests {
+    use axum::http::StatusCode;
+    use serde_json::{json, Value};
+
+    #[tokio::test]
+    async fn lists_books_filtered_by_guest_member_and_admin_visibility() {
+        let app = crate::test_app().await;
+
+        let setup = app
+            .post_json(
+                "/api/first_run",
+                &json!({
+                    "account_name": "List Press",
+                    "admin_name": "Ada",
+                    "admin_email": "ada@example.com",
+                    "password": "super-secret-password"
+                }),
+            )
+            .await;
+        let admin_cookie = setup.session_cookie().unwrap();
+        let setup_body: Value = setup.json();
+        let join_code = setup_body["join_code"].as_str().unwrap();
+
+        let member = app
+            .post_json(
+                &format!("/api/join/{join_code}"),
+                &json!({
+                    "name": "Reader",
+                    "email": "reader@example.com",
+                    "password": "member-secret-password"
+                }),
+            )
+            .await;
+        let member_cookie = member.session_cookie().unwrap();
+        let member_body: Value = member.json();
+        let member_id = member_body["user_id"].as_str().unwrap();
+
+        app.post_json_with_cookie(
+            "/api/books",
+            &admin_cookie,
+            &json!({ "title": "Public", "published": true, "everyone_access": false }),
+        )
+        .await;
+        app.post_json_with_cookie(
+            "/api/books",
+            &admin_cookie,
+            &json!({ "title": "Team", "published": false, "everyone_access": true }),
+        )
+        .await;
+        let priv_book: Value = app
+            .post_json_with_cookie(
+                "/api/books",
+                &admin_cookie,
+                &json!({ "title": "Secret", "published": false, "everyone_access": false }),
+            )
+            .await
+            .json();
+        let priv_id = priv_book["id"].as_str().unwrap();
+
+        let guest_res = app.get("/api/books").await;
+        assert_eq!(guest_res.status, StatusCode::OK);
+        assert_eq!(
+            guest_res.json::<Value>()["books"].as_array().unwrap().len(),
+            1
+        );
+
+        let member_res = app.get_with_cookie("/api/books", &member_cookie).await;
+        assert_eq!(
+            member_res.json::<Value>()["books"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+
+        let admin_res = app.get_with_cookie("/api/books", &admin_cookie).await;
+        assert_eq!(
+            admin_res.json::<Value>()["books"].as_array().unwrap().len(),
+            3
+        );
+
+        // Granting explicit access exposes the private book to the member
+        app.post_json_with_cookie(
+            &format!("/api/books/{priv_id}/accesses"),
+            &admin_cookie,
+            &json!({ "user_id": member_id, "level": "reader" }),
+        )
+        .await;
+        let after = app.get_with_cookie("/api/books", &member_cookie).await;
+        assert_eq!(after.json::<Value>()["books"].as_array().unwrap().len(), 3);
+    }
+}

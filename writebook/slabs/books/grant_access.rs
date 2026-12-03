@@ -110,3 +110,108 @@ async fn handle(
         level,
     }))
 }
+
+#[cfg(test)]
+mod tests {
+    use axum::http::StatusCode;
+    use serde_json::{json, Value};
+
+    #[tokio::test]
+    async fn grants_and_updates_access_with_editor_guard() {
+        let app = crate::test_app().await;
+
+        let setup = app
+            .post_json(
+                "/api/first_run",
+                &json!({
+                    "account_name": "Access Press",
+                    "admin_name": "Ada",
+                    "admin_email": "ada@example.com",
+                    "password": "super-secret-password"
+                }),
+            )
+            .await;
+        let admin_cookie = setup.session_cookie().unwrap();
+        let setup_body: Value = setup.json();
+        let join_code = setup_body["join_code"].as_str().unwrap();
+
+        let member = app
+            .post_json(
+                &format!("/api/join/{join_code}"),
+                &json!({
+                    "name": "Bob",
+                    "email": "bob@example.com",
+                    "password": "member-secret-password"
+                }),
+            )
+            .await;
+        let member_cookie = member.session_cookie().unwrap();
+        let member_body: Value = member.json();
+        let member_id = member_body["user_id"].as_str().unwrap();
+
+        let book: Value = app
+            .post_json_with_cookie(
+                "/api/books",
+                &admin_cookie,
+                &json!({ "title": "Private Book", "published": false, "everyone_access": false }),
+            )
+            .await
+            .json();
+        let book_id = book["id"].as_str().unwrap();
+        let url = format!("/api/books/{book_id}/accesses");
+
+        assert_eq!(
+            app.post_json(&url, &json!({ "user_id": member_id }))
+                .await
+                .status,
+            StatusCode::UNAUTHORIZED
+        );
+        // Non-editor on private book gets uniform 404
+        assert_eq!(
+            app.post_json_with_cookie(&url, &member_cookie, &json!({ "user_id": member_id }))
+                .await
+                .status,
+            StatusCode::NOT_FOUND
+        );
+        // Invalid level -> 422
+        assert_eq!(
+            app.post_json_with_cookie(
+                &url,
+                &admin_cookie,
+                &json!({ "user_id": member_id, "level": "owner" })
+            )
+            .await
+            .status,
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
+
+        let reader = app
+            .post_json_with_cookie(
+                &url,
+                &admin_cookie,
+                &json!({ "user_id": member_id, "level": "reader" }),
+            )
+            .await;
+        assert_eq!(reader.status, StatusCode::OK);
+        assert_eq!(reader.json::<Value>()["level"], "reader");
+
+        // Reader still cannot manage access -> 403
+        assert_eq!(
+            app.post_json_with_cookie(&url, &member_cookie, &json!({ "user_id": member_id }))
+                .await
+                .status,
+            StatusCode::FORBIDDEN
+        );
+
+        // Upsert upgrades reader -> editor
+        let editor = app
+            .post_json_with_cookie(
+                &url,
+                &admin_cookie,
+                &json!({ "user_id": member_id, "level": "editor" }),
+            )
+            .await;
+        assert_eq!(editor.status, StatusCode::OK);
+        assert_eq!(editor.json::<Value>()["level"], "editor");
+    }
+}

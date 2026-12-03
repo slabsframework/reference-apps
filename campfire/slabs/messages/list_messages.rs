@@ -163,3 +163,115 @@ async fn handle(
         has_more: cursor_page.has_more,
     }))
 }
+
+#[cfg(test)]
+mod tests {
+    use axum::http::StatusCode;
+    use serde_json::{json, Value};
+
+    #[tokio::test]
+    async fn list_messages_paginates_with_boosts_and_enforces_room_access() {
+        let app = crate::test_app().await;
+
+        let setup_res = app
+            .post_json(
+                "/api/setup",
+                &json!({
+                    "account_name": "List HQ",
+                    "admin_name": "Alice",
+                    "admin_handle": "alice",
+                    "admin_email": "alice@example.com",
+                    "password": "password123"
+                }),
+            )
+            .await;
+        let admin_cookie = setup_res.session_cookie().unwrap();
+        let setup: Value = setup_res.json();
+        let general_id = setup["general_room_id"].as_str().unwrap();
+        let join_code = setup["join_code"].as_str().unwrap();
+
+        let anon = app.get(&format!("/api/rooms/{general_id}/messages")).await;
+        assert_eq!(anon.status, StatusCode::UNAUTHORIZED);
+
+        let closed_room: Value = app
+            .post_json_with_cookie(
+                "/api/rooms",
+                &admin_cookie,
+                &json!({ "name": "Private", "kind": "closed" }),
+            )
+            .await
+            .json();
+        let closed_id = closed_room["id"].as_str().unwrap();
+
+        let bob_res = app
+            .post_json(
+                "/api/auth/sign-up",
+                &json!({
+                    "join_code": join_code,
+                    "name": "Bob",
+                    "handle": "bob",
+                    "email": "bob@example.com",
+                    "password": "password123"
+                }),
+            )
+            .await;
+        let bob_cookie = bob_res.session_cookie().unwrap();
+
+        let denied = app
+            .get_with_cookie(&format!("/api/rooms/{closed_id}/messages"), &bob_cookie)
+            .await;
+        assert_eq!(denied.status, StatusCode::FORBIDDEN);
+
+        for body in ["first", "second", "third"] {
+            let posted = app
+                .post_json_with_cookie(
+                    &format!("/api/rooms/{general_id}/messages"),
+                    &admin_cookie,
+                    &json!({ "body": body }),
+                )
+                .await;
+            assert_eq!(posted.status, StatusCode::CREATED);
+            if body == "second" {
+                let msg: Value = posted.json();
+                let msg_id = msg["id"].as_str().unwrap();
+                let boost = app
+                    .post_json_with_cookie(
+                        &format!("/api/messages/{msg_id}/boosts"),
+                        &admin_cookie,
+                        &json!({ "emoji": "🔥" }),
+                    )
+                    .await;
+                assert_eq!(boost.status, StatusCode::OK);
+            }
+        }
+
+        let page1_res = app
+            .get_with_cookie(
+                &format!("/api/rooms/{general_id}/messages?limit=2"),
+                &bob_cookie,
+            )
+            .await;
+        assert_eq!(page1_res.status, StatusCode::OK);
+        let page1: Value = page1_res.json();
+        assert_eq!(page1["has_more"], true);
+        let msgs1 = page1["messages"].as_array().unwrap();
+        assert_eq!(msgs1.len(), 2);
+        assert_eq!(msgs1[0]["body"], "second");
+        assert_eq!(msgs1[0]["boosts"][0]["emoji"], "🔥");
+        assert_eq!(msgs1[0]["boosts"][0]["count"], 1);
+        assert_eq!(msgs1[1]["body"], "third");
+
+        let cursor = page1["next_cursor"].as_str().unwrap();
+        let page2_res = app
+            .get_with_cookie(
+                &format!("/api/rooms/{general_id}/messages?limit=2&cursor={cursor}"),
+                &bob_cookie,
+            )
+            .await;
+        assert_eq!(page2_res.status, StatusCode::OK);
+        let page2: Value = page2_res.json();
+        assert_eq!(page2["has_more"], false);
+        assert_eq!(page2["messages"].as_array().unwrap().len(), 1);
+        assert_eq!(page2["messages"][0]["body"], "first");
+    }
+}

@@ -146,3 +146,132 @@ async fn handle(
         comments,
     }))
 }
+
+#[cfg(test)]
+mod tests {
+    use axum::http::StatusCode;
+    use serde_json::{json, Value};
+
+    #[tokio::test]
+    async fn shows_card_with_relations_and_enforces_board_access() {
+        let app = crate::test_app().await;
+
+        assert_eq!(
+            app.get("/api/cards/crd_x").await.status,
+            StatusCode::UNAUTHORIZED
+        );
+
+        app.post_json(
+            "/api/auth/magic-link",
+            &json!({ "email": "owner@example.com" }),
+        )
+        .await;
+        let owner_code = app.sent_emails().await[0]
+            .subject
+            .rsplit(": ")
+            .next()
+            .unwrap()
+            .to_string();
+        let owner_res = app
+            .post_json(
+                "/api/auth/magic-link/consume",
+                &json!({ "email": "owner@example.com", "code": owner_code, "name": "Owner" }),
+            )
+            .await;
+        let owner_cookie = owner_res.session_cookie().unwrap();
+        let owner: Value = owner_res.json();
+        let user_id = owner["user_id"].as_str().unwrap();
+        let join_code = owner["join_code"].as_str().unwrap().to_string();
+
+        let priv_board: Value = app
+            .post_json_with_cookie(
+                "/api/boards",
+                &owner_cookie,
+                &json!({ "name": "Private", "all_access": false }),
+            )
+            .await
+            .json();
+        let priv_board_id = priv_board["id"].as_str().unwrap();
+
+        let card: Value = app
+            .post_json_with_cookie(
+                &format!("/api/boards/{priv_board_id}/cards"),
+                &owner_cookie,
+                &json!({ "title": "Full Detail", "description": "Body text" }),
+            )
+            .await
+            .json();
+        let card_id = card["id"].as_str().unwrap();
+
+        app.post_json_with_cookie(
+            &format!("/api/cards/{card_id}/tags"),
+            &owner_cookie,
+            &json!({ "title": "backend" }),
+        )
+        .await;
+        app.post_json_with_cookie(
+            &format!("/api/cards/{card_id}/assignments"),
+            &owner_cookie,
+            &json!({ "assignee_id": user_id }),
+        )
+        .await;
+        app.post_json_with_cookie(
+            &format!("/api/cards/{card_id}/steps"),
+            &owner_cookie,
+            &json!({ "content": "Verify response" }),
+        )
+        .await;
+        app.post_json_with_cookie(
+            &format!("/api/cards/{card_id}/comments"),
+            &owner_cookie,
+            &json!({ "body": "First note" }),
+        )
+        .await;
+
+        let shown = app
+            .get_with_cookie(&format!("/api/cards/{card_id}"), &owner_cookie)
+            .await;
+        assert_eq!(shown.status, StatusCode::OK);
+        let body: Value = shown.json();
+        assert_eq!(body["title"], "Full Detail");
+        assert_eq!(body["tags"], json!(["backend"]));
+        assert_eq!(body["assignees"].as_array().unwrap().len(), 1);
+        assert_eq!(body["steps"].as_array().unwrap().len(), 1);
+        assert_eq!(body["comments"].as_array().unwrap().len(), 1);
+
+        // Non-member cannot read private board card
+        app.post_json(
+            "/api/auth/magic-link",
+            &json!({ "email": "guest@example.com" }),
+        )
+        .await;
+        let guest_code = app
+            .sent_emails()
+            .await
+            .into_iter()
+            .find(|e| e.to_addr == "guest@example.com")
+            .unwrap()
+            .subject
+            .rsplit(": ")
+            .next()
+            .unwrap()
+            .to_string();
+        let guest_cookie = app
+            .post_json(
+                "/api/auth/magic-link/consume",
+                &json!({
+                    "email": "guest@example.com",
+                    "code": guest_code,
+                    "join_code": join_code
+                }),
+            )
+            .await
+            .session_cookie()
+            .unwrap();
+
+        let denied = app
+            .get_with_cookie(&format!("/api/cards/{card_id}"), &guest_cookie)
+            .await;
+        assert_eq!(denied.status, StatusCode::NOT_FOUND);
+    }
+}

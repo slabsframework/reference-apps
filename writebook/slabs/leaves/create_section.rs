@@ -200,3 +200,72 @@ async fn handle(
         }),
     ))
 }
+
+#[cfg(test)]
+mod tests {
+    use axum::http::StatusCode;
+    use serde_json::{json, Value};
+
+    #[tokio::test]
+    async fn creates_section_with_theme_and_rejects_invalid_theme_or_unauth() {
+        let app = crate::test_app().await;
+
+        let setup = app
+            .post_json(
+                "/api/first_run",
+                &json!({
+                    "account_name": "Section Press",
+                    "admin_name": "Ada",
+                    "admin_email": "ada@example.com",
+                    "password": "super-secret-password"
+                }),
+            )
+            .await;
+        let cookie = setup.session_cookie().unwrap();
+
+        let book: Value = app
+            .post_json_with_cookie(
+                "/api/books",
+                &cookie,
+                &json!({ "title": "Guide", "published": true }),
+            )
+            .await
+            .json();
+        let book_id = book["id"].as_str().unwrap();
+        let url = format!("/api/books/{book_id}/sections");
+
+        assert_eq!(
+            app.post_json(&url, &json!({ "title": "Part I" }))
+                .await
+                .status,
+            StatusCode::UNAUTHORIZED
+        );
+        assert_eq!(
+            app.post_json_with_cookie(
+                &url,
+                &cookie,
+                &json!({ "title": "Part I", "section_theme": "chartreuse" })
+            )
+            .await
+            .status,
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
+
+        let res = app
+            .post_json_with_cookie(
+                &url,
+                &cookie,
+                &json!({
+                    "title": "Part I: Foundations",
+                    "body": "Overview",
+                    "section_theme": "VIOLET"
+                }),
+            )
+            .await;
+        assert_eq!(res.status, StatusCode::CREATED);
+        let body: Value = res.json();
+        assert_eq!(body["kind"], "section");
+        assert_eq!(body["slug"], "part-i-foundations");
+        assert_eq!(body["section_theme"], "violet");
+    }
+}

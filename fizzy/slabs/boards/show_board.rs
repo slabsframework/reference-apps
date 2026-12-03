@@ -259,3 +259,58 @@ async fn handle(
             .into_response(),
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use axum::http::{header, StatusCode};
+    use serde_json::{json, Value};
+
+    #[tokio::test]
+    async fn renders_board_html_redirects_guests_and_blocks_inaccessible_boards() {
+        let app = crate::test_app().await;
+
+        app.post_json(
+            "/api/auth/magic-link",
+            &json!({ "email": "show@example.com" }),
+        )
+        .await;
+        let code = app.sent_emails().await[0]
+            .subject
+            .rsplit(": ")
+            .next()
+            .unwrap()
+            .to_string();
+        let auth_res = app
+            .post_json(
+                "/api/auth/magic-link/consume",
+                &json!({ "email": "show@example.com", "code": code, "name": "Show" }),
+            )
+            .await;
+        let cookie = auth_res.session_cookie().unwrap();
+        let user: Value = auth_res.json();
+        let board_id = user["default_board_id"].as_str().unwrap();
+
+        let guest = app.get(&format!("/boards/{board_id}")).await;
+        assert_eq!(guest.status, StatusCode::SEE_OTHER);
+        assert_eq!(guest.headers.get(header::LOCATION).unwrap(), "/");
+
+        let denied = app.get_with_cookie("/boards/brd_missing", &cookie).await;
+        assert_eq!(denied.status, StatusCode::FORBIDDEN);
+
+        app.post_json_with_cookie(
+            &format!("/api/boards/{board_id}/cards"),
+            &cookie,
+            &json!({ "title": "Ship board SSR" }),
+        )
+        .await;
+
+        let page = app
+            .get_with_cookie(&format!("/boards/{board_id}"), &cookie)
+            .await;
+        assert_eq!(page.status, StatusCode::OK);
+        let html = page.text();
+        assert!(html.contains("Product · Fizzy"));
+        assert!(html.contains("Ship board SSR"));
+        assert!(html.contains("Up Next"));
+    }
+}

@@ -146,3 +146,82 @@ async fn handle(
         }
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use axum::http::StatusCode;
+    use serde_json::{json, Value};
+
+    #[tokio::test]
+    async fn renders_card_dialog_html_and_enforces_auth_and_missing_guards() {
+        let app = crate::test_app().await;
+
+        assert_eq!(
+            app.get("/web/cards/crd_x").await.status,
+            StatusCode::UNAUTHORIZED
+        );
+
+        app.post_json(
+            "/api/auth/magic-link",
+            &json!({ "email": "dialog@example.com" }),
+        )
+        .await;
+        let code = app.sent_emails().await[0]
+            .subject
+            .rsplit(": ")
+            .next()
+            .unwrap()
+            .to_string();
+        let auth_res = app
+            .post_json(
+                "/api/auth/magic-link/consume",
+                &json!({ "email": "dialog@example.com", "code": code, "name": "Dialog" }),
+            )
+            .await;
+        let cookie = auth_res.session_cookie().unwrap();
+        let board_id = auth_res.json::<Value>()["default_board_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        assert_eq!(
+            app.get_with_cookie("/web/cards/crd_missing", &cookie)
+                .await
+                .status,
+            StatusCode::NOT_FOUND
+        );
+
+        let card: Value = app
+            .post_json_with_cookie(
+                &format!("/api/boards/{board_id}/cards"),
+                &cookie,
+                &json!({ "title": "Modal Card", "description": "Inspect steps and notes" }),
+            )
+            .await
+            .json();
+        let card_id = card["id"].as_str().unwrap();
+
+        app.post_json_with_cookie(
+            &format!("/api/cards/{card_id}/steps"),
+            &cookie,
+            &json!({ "content": "Check modal rendering" }),
+        )
+        .await;
+        app.post_json_with_cookie(
+            &format!("/api/cards/{card_id}/comments"),
+            &cookie,
+            &json!({ "body": "Visible dialog comment" }),
+        )
+        .await;
+
+        let res = app
+            .get_with_cookie(&format!("/web/cards/{card_id}"), &cookie)
+            .await;
+        assert_eq!(res.status, StatusCode::OK);
+        let html = res.text();
+        assert!(html.contains("Modal Card"));
+        assert!(html.contains("Inspect steps and notes"));
+        assert!(html.contains("Check modal rendering"));
+        assert!(html.contains("Visible dialog comment"));
+    }
+}

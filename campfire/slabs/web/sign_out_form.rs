@@ -15,3 +15,62 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<Respons
     let removal = ctx.auth.destroy_session(&jar).await?;
     Ok((jar.add(removal), htmx::redirect("/")).into_response())
 }
+
+#[cfg(test)]
+mod tests {
+    use axum::{
+        body::Body,
+        http::{header, Method, Request, StatusCode},
+    };
+    use serde_json::json;
+
+    #[tokio::test]
+    async fn sign_out_form_revokes_session_redirects_and_blocks_cross_site_csrf() {
+        let app = crate::test_app().await;
+
+        let setup_res = app
+            .post_json(
+                "/api/setup",
+                &json!({
+                    "account_name": "SignOut Web",
+                    "admin_name": "Alice",
+                    "admin_handle": "alice",
+                    "admin_email": "alice@example.com",
+                    "password": "password123"
+                }),
+            )
+            .await;
+        let cookie = setup_res.session_cookie().unwrap();
+
+        // Cross-site POST with cookie is rejected by CSRF middleware
+        let csrf_req = Request::builder()
+            .method(Method::POST)
+            .uri("/web/sign-out")
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .header("sec-fetch-site", "cross-site")
+            .header(header::COOKIE, &cookie)
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(app.request(csrf_req).await.status, StatusCode::FORBIDDEN);
+
+        // Same-origin sign-out revokes the session and sets HX-Redirect: /
+        let ok_req = Request::builder()
+            .method(Method::POST)
+            .uri("/web/sign-out")
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .header("hx-request", "true")
+            .header("sec-fetch-site", "same-origin")
+            .header(header::COOKIE, &cookie)
+            .body(Body::empty())
+            .unwrap();
+        let res = app.request(ok_req).await;
+        assert_eq!(res.status, StatusCode::OK);
+        assert_eq!(
+            res.headers.get("hx-redirect").and_then(|v| v.to_str().ok()),
+            Some("/")
+        );
+
+        let after = app.get_with_cookie("/api/auth/me", &cookie).await;
+        assert_eq!(after.status, StatusCode::UNAUTHORIZED);
+    }
+}

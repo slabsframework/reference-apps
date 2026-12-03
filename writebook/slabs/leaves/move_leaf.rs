@@ -158,3 +158,102 @@ async fn handle(
         position_score: new_score,
     }))
 }
+
+#[cfg(test)]
+mod tests {
+    use axum::http::StatusCode;
+    use serde_json::{json, Value};
+
+    #[tokio::test]
+    async fn reorders_leaves_fractionally_and_checks_permissions() {
+        let app = crate::test_app().await;
+
+        let setup = app
+            .post_json(
+                "/api/first_run",
+                &json!({
+                    "account_name": "Move Press",
+                    "admin_name": "Ada",
+                    "admin_email": "ada@example.com",
+                    "password": "super-secret-password"
+                }),
+            )
+            .await;
+        let cookie = setup.session_cookie().unwrap();
+
+        let book: Value = app
+            .post_json_with_cookie(
+                "/api/books",
+                &cookie,
+                &json!({ "title": "Ordered Book", "published": true }),
+            )
+            .await
+            .json();
+        let book_id = book["id"].as_str().unwrap();
+
+        let p1: Value = app
+            .post_json_with_cookie(
+                &format!("/api/books/{book_id}/pages"),
+                &cookie,
+                &json!({ "title": "One" }),
+            )
+            .await
+            .json();
+        let p2: Value = app
+            .post_json_with_cookie(
+                &format!("/api/books/{book_id}/pages"),
+                &cookie,
+                &json!({ "title": "Two" }),
+            )
+            .await
+            .json();
+        let p3: Value = app
+            .post_json_with_cookie(
+                &format!("/api/books/{book_id}/pages"),
+                &cookie,
+                &json!({ "title": "Three" }),
+            )
+            .await
+            .json();
+
+        let (id1, id2, id3) = (
+            p1["id"].as_str().unwrap(),
+            p2["id"].as_str().unwrap(),
+            p3["id"].as_str().unwrap(),
+        );
+        let url = format!("/api/books/{book_id}/leaves/moves");
+
+        assert_eq!(
+            app.post_json(&url, &json!({ "leaf_id": id3 })).await.status,
+            StatusCode::UNAUTHORIZED
+        );
+        assert_eq!(
+            app.post_json_with_cookie(&url, &cookie, &json!({ "leaf_id": "lef_missing" }))
+                .await
+                .status,
+            StatusCode::NOT_FOUND
+        );
+
+        // Move p3 between p1 and p2 -> order becomes [p1, p3, p2]
+        let moved = app
+            .post_json_with_cookie(
+                &url,
+                &cookie,
+                &json!({ "leaf_id": id3, "after_leaf_id": id1, "before_leaf_id": id2 }),
+            )
+            .await;
+        assert_eq!(moved.status, StatusCode::OK);
+        let score3 = moved.json::<Value>()["position_score"].as_f64().unwrap();
+        assert!(score3 > p1["position_score"].as_f64().unwrap());
+        assert!(score3 < p2["position_score"].as_f64().unwrap());
+
+        let shown: Value = app.get(&format!("/api/books/{book_id}")).await.json();
+        let ids: Vec<&str> = shown["leaves"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|l| l["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(ids, vec![id1, id3, id2]);
+    }
+}

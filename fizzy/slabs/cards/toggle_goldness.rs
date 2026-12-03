@@ -78,3 +78,73 @@ async fn handle(
 
     Ok((StatusCode::OK, Json(output)))
 }
+
+#[cfg(test)]
+mod tests {
+    use axum::http::StatusCode;
+    use serde_json::{json, Value};
+
+    #[tokio::test]
+    async fn toggles_goldness_on_and_off_with_auth_and_missing_guards() {
+        let app = crate::test_app().await;
+
+        assert_eq!(
+            app.post_json("/api/cards/crd_x/goldness", &json!({}))
+                .await
+                .status,
+            StatusCode::UNAUTHORIZED
+        );
+
+        app.post_json(
+            "/api/auth/magic-link",
+            &json!({ "email": "gold@example.com" }),
+        )
+        .await;
+        let code = app.sent_emails().await[0]
+            .subject
+            .rsplit(": ")
+            .next()
+            .unwrap()
+            .to_string();
+        let auth_res = app
+            .post_json(
+                "/api/auth/magic-link/consume",
+                &json!({ "email": "gold@example.com", "code": code, "name": "Gold" }),
+            )
+            .await;
+        let cookie = auth_res.session_cookie().unwrap();
+        let board_id = auth_res.json::<Value>()["default_board_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        assert_eq!(
+            app.post_empty_with_cookie("/api/cards/crd_missing/goldness", &cookie)
+                .await
+                .status,
+            StatusCode::NOT_FOUND
+        );
+
+        let card: Value = app
+            .post_json_with_cookie(
+                &format!("/api/boards/{board_id}/cards"),
+                &cookie,
+                &json!({ "title": "Golden ticket" }),
+            )
+            .await
+            .json();
+        let card_id = card["id"].as_str().unwrap();
+
+        let on = app
+            .post_empty_with_cookie(&format!("/api/cards/{card_id}/goldness"), &cookie)
+            .await;
+        assert_eq!(on.status, StatusCode::OK);
+        assert_eq!(on.json::<Value>()["golden"], true);
+
+        let off = app
+            .post_empty_with_cookie(&format!("/api/cards/{card_id}/goldness"), &cookie)
+            .await;
+        assert_eq!(off.status, StatusCode::OK);
+        assert_eq!(off.json::<Value>()["golden"], false);
+    }
+}

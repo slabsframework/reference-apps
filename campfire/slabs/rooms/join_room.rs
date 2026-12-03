@@ -76,3 +76,89 @@ async fn handle(
         }),
     ))
 }
+
+#[cfg(test)]
+mod tests {
+    use axum::http::StatusCode;
+    use serde_json::{json, Value};
+
+    #[tokio::test]
+    async fn join_room_allows_idempotent_open_join_and_blocks_closed_rooms() {
+        let app = crate::test_app().await;
+
+        let anon = app.post_json("/api/rooms/rm_any/join", &json!({})).await;
+        assert_eq!(anon.status, StatusCode::UNAUTHORIZED);
+
+        let setup_res = app
+            .post_json(
+                "/api/setup",
+                &json!({
+                    "account_name": "Join HQ",
+                    "admin_name": "Alice",
+                    "admin_handle": "alice",
+                    "admin_email": "alice@example.com",
+                    "password": "password123"
+                }),
+            )
+            .await;
+        let admin_cookie = setup_res.session_cookie().unwrap();
+        let setup: Value = setup_res.json();
+        let join_code = setup["join_code"].as_str().unwrap();
+
+        let bob_res = app
+            .post_json(
+                "/api/auth/sign-up",
+                &json!({
+                    "join_code": join_code,
+                    "name": "Bob",
+                    "handle": "bob",
+                    "email": "bob@example.com",
+                    "password": "password123"
+                }),
+            )
+            .await;
+        let bob_cookie = bob_res.session_cookie().unwrap();
+
+        let open_room: Value = app
+            .post_json_with_cookie(
+                "/api/rooms",
+                &admin_cookie,
+                &json!({ "name": "Watercooler", "kind": "open" }),
+            )
+            .await
+            .json();
+        let open_id = open_room["id"].as_str().unwrap();
+
+        let closed_room: Value = app
+            .post_json_with_cookie(
+                "/api/rooms",
+                &admin_cookie,
+                &json!({ "name": "Exec", "kind": "closed" }),
+            )
+            .await
+            .json();
+        let closed_id = closed_room["id"].as_str().unwrap();
+
+        let missing = app
+            .post_empty_with_cookie("/api/rooms/rm_missing/join", &bob_cookie)
+            .await;
+        assert_eq!(missing.status, StatusCode::NOT_FOUND);
+
+        let forbidden = app
+            .post_empty_with_cookie(&format!("/api/rooms/{closed_id}/join"), &bob_cookie)
+            .await;
+        assert_eq!(forbidden.status, StatusCode::FORBIDDEN);
+
+        let join1 = app
+            .post_empty_with_cookie(&format!("/api/rooms/{open_id}/join"), &bob_cookie)
+            .await;
+        assert_eq!(join1.status, StatusCode::OK);
+        let j1: Value = join1.json();
+        assert_eq!(j1["joined"], true);
+
+        let join2 = app
+            .post_empty_with_cookie(&format!("/api/rooms/{open_id}/join"), &bob_cookie)
+            .await;
+        assert_eq!(join2.status, StatusCode::OK);
+    }
+}

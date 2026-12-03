@@ -152,3 +152,61 @@ async fn handle(
         }),
     ))
 }
+
+#[cfg(test)]
+mod tests {
+    use axum::http::StatusCode;
+    use serde_json::{json, Value};
+
+    #[tokio::test]
+    async fn creates_book_with_slug_and_validates_auth_and_theme() {
+        let app = crate::test_app().await;
+
+        let unauth = app
+            .post_json("/api/books", &json!({ "title": "Unauthorized Book" }))
+            .await;
+        assert_eq!(unauth.status, StatusCode::UNAUTHORIZED);
+
+        let setup = app
+            .post_json(
+                "/api/first_run",
+                &json!({
+                    "account_name": "Books Press",
+                    "admin_name": "Ada",
+                    "admin_email": "ada@example.com",
+                    "password": "super-secret-password"
+                }),
+            )
+            .await;
+        let cookie = setup.session_cookie().unwrap();
+
+        let bad_theme = app
+            .post_json_with_cookie(
+                "/api/books",
+                &cookie,
+                &json!({ "title": "Bad Theme", "theme": "neon-pink" }),
+            )
+            .await;
+        assert_eq!(bad_theme.status, StatusCode::UNPROCESSABLE_ENTITY);
+
+        let res = app
+            .post_json_with_cookie(
+                "/api/books",
+                &cookie,
+                &json!({
+                    "title": "Shape Up!",
+                    "subtitle": "Shipping work that matters",
+                    "author": "Ryan",
+                    "theme": "GREEN",
+                    "published": true
+                }),
+            )
+            .await;
+        assert_eq!(res.status, StatusCode::CREATED);
+        let body: Value = res.json();
+        assert!(body["id"].as_str().unwrap().starts_with("bok_"));
+        assert_eq!(body["slug"], "shape-up");
+        assert_eq!(body["theme"], "green");
+        assert_eq!(body["published"], true);
+    }
+}

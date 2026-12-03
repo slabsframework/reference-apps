@@ -91,3 +91,69 @@ async fn handle(
 
     Ok((StatusCode::CREATED, Json(board)))
 }
+
+#[cfg(test)]
+mod tests {
+    use axum::http::StatusCode;
+    use serde_json::{json, Value};
+
+    #[tokio::test]
+    async fn creates_board_with_creator_access_and_validates_input() {
+        let app = crate::test_app().await;
+
+        let unauth = app
+            .post_json("/api/boards", &json!({ "name": "Ops" }))
+            .await;
+        assert_eq!(unauth.status, StatusCode::UNAUTHORIZED);
+
+        app.post_json(
+            "/api/auth/magic-link",
+            &json!({ "email": "board@example.com" }),
+        )
+        .await;
+        let code = app.sent_emails().await[0]
+            .subject
+            .rsplit(": ")
+            .next()
+            .unwrap()
+            .to_string();
+        let auth_res = app
+            .post_json(
+                "/api/auth/magic-link/consume",
+                &json!({ "email": "board@example.com", "code": code, "name": "Creator" }),
+            )
+            .await;
+        let cookie = auth_res.session_cookie().unwrap();
+        let user: Value = auth_res.json();
+        let user_id = user["user_id"].as_str().unwrap();
+
+        let blank = app
+            .post_json_with_cookie("/api/boards", &cookie, &json!({ "name": "   " }))
+            .await;
+        assert_eq!(blank.status, StatusCode::UNPROCESSABLE_ENTITY);
+
+        let created = app
+            .post_json_with_cookie(
+                "/api/boards",
+                &cookie,
+                &json!({ "name": "Security", "all_access": false, "auto_postpone_days": 14 }),
+            )
+            .await;
+        assert_eq!(created.status, StatusCode::CREATED);
+        let body: Value = created.json();
+        let board_id = body["id"].as_str().unwrap();
+        assert_eq!(body["name"], "Security");
+        assert_eq!(body["all_access"], false);
+        assert_eq!(body["auto_postpone_days"], 14);
+
+        let (access_count,): (i64,) = sqlx::query_as(
+            "SELECT COUNT(*) FROM accesses WHERE board_id = ? AND user_id = ? AND involvement = 'watching'",
+        )
+        .bind(board_id)
+        .bind(user_id)
+        .fetch_one(app.ctx.db.pool())
+        .await
+        .unwrap();
+        assert_eq!(access_count, 1);
+    }
+}

@@ -62,3 +62,77 @@ async fn handle(
         }),
     ))
 }
+
+#[cfg(test)]
+mod tests {
+    use axum::http::StatusCode;
+    use serde_json::{json, Value};
+
+    #[tokio::test]
+    async fn create_bot_requires_admin_validates_name_and_hashes_token() {
+        let app = crate::test_app().await;
+
+        let anon = app
+            .post_json("/api/bots", &json!({ "name": "DeployBot" }))
+            .await;
+        assert_eq!(anon.status, StatusCode::UNAUTHORIZED);
+
+        let setup_res = app
+            .post_json(
+                "/api/setup",
+                &json!({
+                    "account_name": "Bots HQ",
+                    "admin_name": "Alice",
+                    "admin_handle": "alice",
+                    "admin_email": "alice@example.com",
+                    "password": "password123"
+                }),
+            )
+            .await;
+        let admin_cookie = setup_res.session_cookie().unwrap();
+        let setup: Value = setup_res.json();
+        let join_code = setup["join_code"].as_str().unwrap();
+
+        let bob_res = app
+            .post_json(
+                "/api/auth/sign-up",
+                &json!({
+                    "join_code": join_code,
+                    "name": "Bob",
+                    "handle": "bob",
+                    "email": "bob@example.com",
+                    "password": "password123"
+                }),
+            )
+            .await;
+        let bob_cookie = bob_res.session_cookie().unwrap();
+
+        let forbidden = app
+            .post_json_with_cookie("/api/bots", &bob_cookie, &json!({ "name": "Sneaky" }))
+            .await;
+        assert_eq!(forbidden.status, StatusCode::FORBIDDEN);
+
+        let invalid = app
+            .post_json_with_cookie("/api/bots", &admin_cookie, &json!({ "name": "   " }))
+            .await;
+        assert_eq!(invalid.status, StatusCode::UNPROCESSABLE_ENTITY);
+
+        let created = app
+            .post_json_with_cookie("/api/bots", &admin_cookie, &json!({ "name": "DeployBot" }))
+            .await;
+        assert_eq!(created.status, StatusCode::CREATED);
+        let bot: Value = created.json();
+        let bot_id = bot["id"].as_str().unwrap();
+        let raw_token = bot["token"].as_str().unwrap();
+        assert!(bot_id.starts_with("bot_"));
+        assert_eq!(bot["name"], "DeployBot");
+        assert!(!raw_token.is_empty());
+
+        let (stored_hash,): (String,) = sqlx::query_as("SELECT token_hash FROM bots WHERE id = ?")
+            .bind(bot_id)
+            .fetch_one(app.ctx.db.pool())
+            .await
+            .unwrap();
+        assert_ne!(stored_hash, raw_token);
+    }
+}

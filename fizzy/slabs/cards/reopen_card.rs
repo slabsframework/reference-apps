@@ -96,3 +96,89 @@ async fn handle(
 
     Ok((StatusCode::OK, Json(output)))
 }
+
+#[cfg(test)]
+mod tests {
+    use axum::http::StatusCode;
+    use serde_json::{json, Value};
+
+    #[tokio::test]
+    async fn reopens_closed_card_and_handles_auth_and_missing_card() {
+        let app = crate::test_app().await;
+
+        let unauth = app
+            .request(
+                axum::http::Request::builder()
+                    .method(axum::http::Method::DELETE)
+                    .uri("/api/cards/crd_x/closure")
+                    .body(axum::body::Body::empty())
+                    .unwrap(),
+            )
+            .await;
+        assert_eq!(unauth.status, StatusCode::UNAUTHORIZED);
+
+        app.post_json(
+            "/api/auth/magic-link",
+            &json!({ "email": "reopen@example.com" }),
+        )
+        .await;
+        let code = app.sent_emails().await[0]
+            .subject
+            .rsplit(": ")
+            .next()
+            .unwrap()
+            .to_string();
+        let auth_res = app
+            .post_json(
+                "/api/auth/magic-link/consume",
+                &json!({ "email": "reopen@example.com", "code": code, "name": "Reopen" }),
+            )
+            .await;
+        let cookie = auth_res.session_cookie().unwrap();
+        let board_id = auth_res.json::<Value>()["default_board_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        assert_eq!(
+            app.delete_with_cookie("/api/cards/crd_missing/closure", &cookie)
+                .await
+                .status,
+            StatusCode::NOT_FOUND
+        );
+
+        let card: Value = app
+            .post_json_with_cookie(
+                &format!("/api/boards/{board_id}/cards"),
+                &cookie,
+                &json!({ "title": "Reopen me" }),
+            )
+            .await
+            .json();
+        let card_id = card["id"].as_str().unwrap();
+
+        app.post_empty_with_cookie(&format!("/api/cards/{card_id}/closure"), &cookie)
+            .await;
+
+        let reopened = app
+            .delete_with_cookie(&format!("/api/cards/{card_id}/closure"), &cookie)
+            .await;
+        assert_eq!(reopened.status, StatusCode::OK);
+        assert_eq!(reopened.json::<Value>()["closed"], false);
+
+        let detail: Value = app
+            .get_with_cookie(&format!("/api/cards/{card_id}"), &cookie)
+            .await
+            .json();
+        assert_eq!(detail["is_closed"], false);
+
+        let (evt_count,): (i64,) = sqlx::query_as(
+            "SELECT COUNT(*) FROM events WHERE card_id = ? AND action = 'card_reopened'",
+        )
+        .bind(card_id)
+        .fetch_one(app.ctx.db.pool())
+        .await
+        .unwrap();
+        assert_eq!(evt_count, 1);
+    }
+}

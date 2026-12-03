@@ -150,3 +150,85 @@ async fn handle(
         }),
     ))
 }
+
+#[cfg(test)]
+mod tests {
+    use axum::http::StatusCode;
+    use serde_json::{json, Value};
+
+    #[tokio::test]
+    async fn toggles_assignment_and_rejects_unauthorized_assignee_or_card() {
+        let app = crate::test_app().await;
+
+        assert_eq!(
+            app.post_json(
+                "/api/cards/crd_x/assignments",
+                &json!({ "assignee_id": "usr_x" }),
+            )
+            .await
+            .status,
+            StatusCode::UNAUTHORIZED
+        );
+
+        app.post_json(
+            "/api/auth/magic-link",
+            &json!({ "email": "asg@example.com" }),
+        )
+        .await;
+        let code = app.sent_emails().await[0]
+            .subject
+            .rsplit(": ")
+            .next()
+            .unwrap()
+            .to_string();
+        let auth_res = app
+            .post_json(
+                "/api/auth/magic-link/consume",
+                &json!({ "email": "asg@example.com", "code": code, "name": "Assignee" }),
+            )
+            .await;
+        let cookie = auth_res.session_cookie().unwrap();
+        let user: Value = auth_res.json();
+        let user_id = user["user_id"].as_str().unwrap();
+        let board_id = user["default_board_id"].as_str().unwrap();
+
+        let card: Value = app
+            .post_json_with_cookie(
+                &format!("/api/boards/{board_id}/cards"),
+                &cookie,
+                &json!({ "title": "Assign me" }),
+            )
+            .await
+            .json();
+        let card_id = card["id"].as_str().unwrap();
+
+        let invalid = app
+            .post_json_with_cookie(
+                &format!("/api/cards/{card_id}/assignments"),
+                &cookie,
+                &json!({ "assignee_id": "usr_ghost" }),
+            )
+            .await;
+        assert_eq!(invalid.status, StatusCode::UNPROCESSABLE_ENTITY);
+
+        let assign = app
+            .post_json_with_cookie(
+                &format!("/api/cards/{card_id}/assignments"),
+                &cookie,
+                &json!({ "assignee_id": user_id }),
+            )
+            .await;
+        assert_eq!(assign.status, StatusCode::OK);
+        assert_eq!(assign.json::<Value>()["assigned"], true);
+
+        let unassign = app
+            .post_json_with_cookie(
+                &format!("/api/cards/{card_id}/assignments"),
+                &cookie,
+                &json!({ "assignee_id": user_id }),
+            )
+            .await;
+        assert_eq!(unassign.status, StatusCode::OK);
+        assert_eq!(unassign.json::<Value>()["assigned"], false);
+    }
+}

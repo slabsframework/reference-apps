@@ -63,3 +63,69 @@ async fn handle(
     );
     Ok((jar, htmx::redirect(&format!("/rooms/{room_id}"))).into_response())
 }
+
+#[cfg(test)]
+mod tests {
+    use axum::{
+        body::Body,
+        http::{header, Method, Request, StatusCode},
+    };
+    use serde_json::json;
+
+    fn form_post(cookie: Option<&str>, body: &str) -> Request<Body> {
+        let mut builder = Request::builder()
+            .method(Method::POST)
+            .uri("/web/rooms")
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .header("hx-request", "true")
+            .header("sec-fetch-site", "same-origin");
+        if let Some(c) = cookie {
+            builder = builder.header(header::COOKIE, c);
+        }
+        builder.body(Body::from(body.to_string())).unwrap()
+    }
+
+    #[tokio::test]
+    async fn create_room_form_validates_creates_room_and_sets_hx_redirect() {
+        let app = crate::test_app().await;
+
+        let anon = app.request(form_post(None, "name=Engineering")).await;
+        assert_eq!(anon.status, StatusCode::UNAUTHORIZED);
+
+        let setup_res = app
+            .post_json(
+                "/api/setup",
+                &json!({
+                    "account_name": "Web Rooms",
+                    "admin_name": "Alice",
+                    "admin_handle": "alice",
+                    "admin_email": "alice@example.com",
+                    "password": "password123"
+                }),
+            )
+            .await;
+        let cookie = setup_res.session_cookie().unwrap();
+
+        let blank = app.request(form_post(Some(&cookie), "name=+++")).await;
+        assert_eq!(blank.status, StatusCode::UNPROCESSABLE_ENTITY);
+
+        let ok = app
+            .request(form_post(Some(&cookie), "name=Engineering"))
+            .await;
+        assert_eq!(ok.status, StatusCode::OK);
+        let redirect = ok
+            .headers
+            .get("hx-redirect")
+            .and_then(|v| v.to_str().ok())
+            .unwrap();
+        assert!(redirect.starts_with("/rooms/rm_"));
+        assert!(ok.headers.get(header::SET_COOKIE).is_some());
+
+        let (count,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM rooms WHERE name = ?")
+            .bind("Engineering")
+            .fetch_one(app.ctx.db.pool())
+            .await
+            .unwrap();
+        assert_eq!(count, 1);
+    }
+}

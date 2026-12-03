@@ -128,3 +128,98 @@ async fn handle(
         edit_count,
     }))
 }
+
+#[cfg(test)]
+mod tests {
+    use axum::http::StatusCode;
+    use serde_json::{json, Value};
+
+    #[tokio::test]
+    async fn renders_markdown_with_neighbors_and_hides_private_leaves() {
+        let app = crate::test_app().await;
+
+        let setup = app
+            .post_json(
+                "/api/first_run",
+                &json!({
+                    "account_name": "Leaf Press",
+                    "admin_name": "Ada",
+                    "admin_email": "ada@example.com",
+                    "password": "super-secret-password"
+                }),
+            )
+            .await;
+        let cookie = setup.session_cookie().unwrap();
+
+        let pub_book: Value = app
+            .post_json_with_cookie(
+                "/api/books",
+                &cookie,
+                &json!({ "title": "Reader Book", "published": true }),
+            )
+            .await
+            .json();
+        let pub_id = pub_book["id"].as_str().unwrap();
+
+        let p1: Value = app
+            .post_json_with_cookie(
+                &format!("/api/books/{pub_id}/pages"),
+                &cookie,
+                &json!({ "title": "First", "body": "Intro" }),
+            )
+            .await
+            .json();
+        let p2: Value = app
+            .post_json_with_cookie(
+                &format!("/api/books/{pub_id}/pages"),
+                &cookie,
+                &json!({ "title": "Second", "body": "Read **carefully**" }),
+            )
+            .await
+            .json();
+
+        let res = app
+            .get(&format!(
+                "/api/books/{pub_id}/leaves/{}",
+                p2["id"].as_str().unwrap()
+            ))
+            .await;
+        assert_eq!(res.status, StatusCode::OK);
+        let body: Value = res.json();
+        assert_eq!(body["prev_leaf_id"], p1["id"]);
+        assert!(body["next_leaf_id"].is_null());
+        assert_eq!(body["edit_count"], 1);
+        assert!(body["rendered_html"]
+            .as_str()
+            .unwrap()
+            .contains("<strong>carefully</strong>"));
+
+        // Private book leaf is 404 to unauthenticated guest
+        let priv_book: Value = app
+            .post_json_with_cookie(
+                "/api/books",
+                &cookie,
+                &json!({ "title": "Secret", "published": false, "everyone_access": false }),
+            )
+            .await
+            .json();
+        let priv_id = priv_book["id"].as_str().unwrap();
+        let priv_page: Value = app
+            .post_json_with_cookie(
+                &format!("/api/books/{priv_id}/pages"),
+                &cookie,
+                &json!({ "title": "Hidden" }),
+            )
+            .await
+            .json();
+        assert_eq!(
+            app.get(&format!(
+                "/api/books/{priv_id}/leaves/{}",
+                priv_page["id"].as_str().unwrap()
+            ))
+            .await
+            .status,
+            StatusCode::NOT_FOUND
+        );
+    }
+}

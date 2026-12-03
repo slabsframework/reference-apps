@@ -130,3 +130,90 @@ async fn handle(
         status: "trashed".to_string(),
     }))
 }
+
+#[cfg(test)]
+mod tests {
+    use axum::{
+        body::Body,
+        http::{Method, Request, StatusCode},
+    };
+    use serde_json::{json, Value};
+
+    #[tokio::test]
+    async fn trashes_leaf_removes_from_view_and_enforces_editor_guard() {
+        let app = crate::test_app().await;
+
+        let setup = app
+            .post_json(
+                "/api/first_run",
+                &json!({
+                    "account_name": "Trash Press",
+                    "admin_name": "Ada",
+                    "admin_email": "ada@example.com",
+                    "password": "super-secret-password"
+                }),
+            )
+            .await;
+        let admin_cookie = setup.session_cookie().unwrap();
+        let setup_body: Value = setup.json();
+        let join_code = setup_body["join_code"].as_str().unwrap();
+
+        let member_cookie = app
+            .post_json(
+                &format!("/api/join/{join_code}"),
+                &json!({
+                    "name": "Reader",
+                    "email": "reader@example.com",
+                    "password": "member-secret-password"
+                }),
+            )
+            .await
+            .session_cookie()
+            .unwrap();
+
+        let book: Value = app
+            .post_json_with_cookie(
+                "/api/books",
+                &admin_cookie,
+                &json!({ "title": "Book", "published": true }),
+            )
+            .await
+            .json();
+        let book_id = book["id"].as_str().unwrap();
+
+        let page: Value = app
+            .post_json_with_cookie(
+                &format!("/api/books/{book_id}/pages"),
+                &admin_cookie,
+                &json!({ "title": "Temp Page", "body": "ephemeral" }),
+            )
+            .await
+            .json();
+        let leaf_id = page["id"].as_str().unwrap();
+        let url = format!("/api/books/{book_id}/leaves/{leaf_id}");
+
+        let unauth_req = Request::builder()
+            .method(Method::DELETE)
+            .uri(&url)
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(
+            app.request(unauth_req).await.status,
+            StatusCode::UNAUTHORIZED
+        );
+        assert_eq!(
+            app.delete_with_cookie(&url, &member_cookie).await.status,
+            StatusCode::FORBIDDEN
+        );
+
+        let trashed = app.delete_with_cookie(&url, &admin_cookie).await;
+        assert_eq!(trashed.status, StatusCode::OK);
+        assert_eq!(trashed.json::<Value>()["status"], "trashed");
+
+        assert_eq!(app.get(&url).await.status, StatusCode::NOT_FOUND);
+        assert_eq!(
+            app.delete_with_cookie(&url, &admin_cookie).await.status,
+            StatusCode::NOT_FOUND
+        );
+    }
+}

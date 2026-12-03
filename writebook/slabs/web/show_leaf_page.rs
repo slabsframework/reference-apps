@@ -208,3 +208,93 @@ async fn handle(
     )
     .into_response())
 }
+
+#[cfg(test)]
+mod tests {
+    use axum::http::StatusCode;
+    use serde_json::{json, Value};
+
+    #[tokio::test]
+    async fn renders_leaf_html_with_nav_and_guards_private_book() {
+        let app = crate::test_app().await;
+
+        let setup = app
+            .post_json(
+                "/api/first_run",
+                &json!({
+                    "account_name": "Reader Press",
+                    "admin_name": "Ada",
+                    "admin_email": "ada@example.com",
+                    "password": "super-secret-password"
+                }),
+            )
+            .await;
+        let cookie = setup.session_cookie().unwrap();
+
+        let pub_book: Value = app
+            .post_json_with_cookie(
+                "/api/books",
+                &cookie,
+                &json!({ "title": "Handbook", "published": true }),
+            )
+            .await
+            .json();
+        let pub_id = pub_book["id"].as_str().unwrap();
+        let pub_slug = pub_book["slug"].as_str().unwrap();
+
+        let p1: Value = app
+            .post_json_with_cookie(
+                &format!("/api/books/{pub_id}/pages"),
+                &cookie,
+                &json!({ "title": "Intro", "body": "Start **here**" }),
+            )
+            .await
+            .json();
+        app.post_json_with_cookie(
+            &format!("/api/books/{pub_id}/pages"),
+            &cookie,
+            &json!({ "title": "Next Steps", "body": "Continue" }),
+        )
+        .await;
+
+        let res = app
+            .get(&format!(
+                "/b/{pub_id}/{pub_slug}/{}/{}",
+                p1["id"].as_str().unwrap(),
+                p1["slug"].as_str().unwrap()
+            ))
+            .await;
+        assert_eq!(res.status, StatusCode::OK);
+        let html = res.text();
+        assert!(html.contains("<strong>here</strong>"));
+        assert!(html.contains("Next Steps"));
+        assert!(html.contains("1 edit"));
+
+        let priv_book: Value = app
+            .post_json_with_cookie(
+                "/api/books",
+                &cookie,
+                &json!({ "title": "Private", "published": false, "everyone_access": false }),
+            )
+            .await
+            .json();
+        let priv_id = priv_book["id"].as_str().unwrap();
+        let priv_page: Value = app
+            .post_json_with_cookie(
+                &format!("/api/books/{priv_id}/pages"),
+                &cookie,
+                &json!({ "title": "Secret" }),
+            )
+            .await
+            .json();
+        assert_eq!(
+            app.get(&format!(
+                "/b/{priv_id}/private/{}/secret",
+                priv_page["id"].as_str().unwrap()
+            ))
+            .await
+            .status,
+            StatusCode::NOT_FOUND
+        );
+    }
+}

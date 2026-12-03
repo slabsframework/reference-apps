@@ -134,3 +134,83 @@ async fn handle(
 
     Ok(oob)
 }
+
+#[cfg(test)]
+mod tests {
+    use axum::http::StatusCode;
+    use serde_json::{json, Value};
+
+    #[tokio::test]
+    async fn creates_card_via_htmx_form_escapes_html_and_enforces_guards() {
+        let app = crate::test_app().await;
+
+        assert_eq!(
+            app.post_form_with_cookie("/web/boards/brd_x/cards", "", "title=Hi")
+                .await
+                .status,
+            StatusCode::UNAUTHORIZED
+        );
+
+        app.post_json(
+            "/api/auth/magic-link",
+            &json!({ "email": "wcreate@example.com" }),
+        )
+        .await;
+        let code = app.sent_emails().await[0]
+            .subject
+            .rsplit(": ")
+            .next()
+            .unwrap()
+            .to_string();
+        let auth_res = app
+            .post_json(
+                "/api/auth/magic-link/consume",
+                &json!({ "email": "wcreate@example.com", "code": code, "name": "Creator" }),
+            )
+            .await;
+        let cookie = auth_res.session_cookie().unwrap();
+        let board_id = auth_res.json::<Value>()["default_board_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        assert_eq!(
+            app.post_form_with_cookie("/web/boards/brd_missing/cards", &cookie, "title=Nope")
+                .await
+                .status,
+            StatusCode::FORBIDDEN
+        );
+
+        let empty = app
+            .post_form_with_cookie(
+                &format!("/web/boards/{board_id}/cards"),
+                &cookie,
+                "title=+++",
+            )
+            .await;
+        assert_eq!(empty.status, StatusCode::OK);
+        assert!(empty.text().is_empty());
+
+        let too_long = format!("title={}", "a".repeat(201));
+        assert_eq!(
+            app.post_form_with_cookie(&format!("/web/boards/{board_id}/cards"), &cookie, &too_long)
+                .await
+                .status,
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
+
+        let mut rx = app.ctx.realtime.subscribe(&format!("board:{board_id}"));
+        let res = app
+            .post_form_with_cookie(
+                &format!("/web/boards/{board_id}/cards"),
+                &cookie,
+                "title=Ship+%3Cb%3EHTMX%3C%2Fb%3E",
+            )
+            .await;
+        assert_eq!(res.status, StatusCode::OK);
+        let html = res.text();
+        assert!(html.contains(r##"hx-swap-oob="afterbegin:#col-triage-cards""##));
+        assert!(html.contains("Ship &lt;b&gt;HTMX&lt;/b&gt;"));
+        assert_eq!(rx.try_recv().unwrap().event, "board-oob");
+    }
+}

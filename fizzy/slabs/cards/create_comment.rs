@@ -136,3 +136,93 @@ async fn handle(
 
     Ok((StatusCode::CREATED, Json(comment)))
 }
+
+#[cfg(test)]
+mod tests {
+    use axum::http::StatusCode;
+    use serde_json::{json, Value};
+
+    #[tokio::test]
+    async fn creates_comment_records_event_and_validates_input() {
+        let app = crate::test_app().await;
+
+        assert_eq!(
+            app.post_json("/api/cards/crd_x/comments", &json!({ "body": "hi" }))
+                .await
+                .status,
+            StatusCode::UNAUTHORIZED
+        );
+
+        app.post_json(
+            "/api/auth/magic-link",
+            &json!({ "email": "cmt@example.com" }),
+        )
+        .await;
+        let code = app.sent_emails().await[0]
+            .subject
+            .rsplit(": ")
+            .next()
+            .unwrap()
+            .to_string();
+        let auth_res = app
+            .post_json(
+                "/api/auth/magic-link/consume",
+                &json!({ "email": "cmt@example.com", "code": code, "name": "Commenter" }),
+            )
+            .await;
+        let cookie = auth_res.session_cookie().unwrap();
+        let board_id = auth_res.json::<Value>()["default_board_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        let card: Value = app
+            .post_json_with_cookie(
+                &format!("/api/boards/{board_id}/cards"),
+                &cookie,
+                &json!({ "title": "Discuss" }),
+            )
+            .await
+            .json();
+        let card_id = card["id"].as_str().unwrap();
+
+        let empty = app
+            .post_json_with_cookie(
+                &format!("/api/cards/{card_id}/comments"),
+                &cookie,
+                &json!({ "body": "   " }),
+            )
+            .await;
+        assert_eq!(empty.status, StatusCode::UNPROCESSABLE_ENTITY);
+
+        let missing = app
+            .post_json_with_cookie(
+                "/api/cards/crd_missing/comments",
+                &cookie,
+                &json!({ "body": "Hello" }),
+            )
+            .await;
+        assert_eq!(missing.status, StatusCode::NOT_FOUND);
+
+        let created = app
+            .post_json_with_cookie(
+                &format!("/api/cards/{card_id}/comments"),
+                &cookie,
+                &json!({ "body": "Looks great!" }),
+            )
+            .await;
+        assert_eq!(created.status, StatusCode::CREATED);
+        let body: Value = created.json();
+        assert_eq!(body["body"], "Looks great!");
+        assert_eq!(body["card_id"], card_id);
+
+        let (evt_count,): (i64,) = sqlx::query_as(
+            "SELECT COUNT(*) FROM events WHERE card_id = ? AND action = 'comment_created'",
+        )
+        .bind(card_id)
+        .fetch_one(app.ctx.db.pool())
+        .await
+        .unwrap();
+        assert_eq!(evt_count, 1);
+    }
+}

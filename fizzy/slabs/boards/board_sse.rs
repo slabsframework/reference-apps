@@ -37,3 +37,69 @@ async fn handle(
 
     Ok(ctx.realtime.sse_stream(&format!("board:{board_id}")))
 }
+
+#[cfg(test)]
+mod tests {
+    use axum::http::StatusCode;
+    use serde_json::{json, Value};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    #[tokio::test]
+    async fn streams_sse_for_board_member_and_rejects_unauthenticated() {
+        let app = crate::test_app().await;
+
+        app.post_json(
+            "/api/auth/magic-link",
+            &json!({ "email": "sse@example.com" }),
+        )
+        .await;
+        let code = app.sent_emails().await[0]
+            .subject
+            .rsplit(": ")
+            .next()
+            .unwrap()
+            .to_string();
+        let auth_res = app
+            .post_json(
+                "/api/auth/magic-link/consume",
+                &json!({ "email": "sse@example.com", "code": code, "name": "Sse" }),
+            )
+            .await;
+        let cookie = auth_res.session_cookie().unwrap();
+        let user: Value = auth_res.json();
+        let board_id = user["default_board_id"].as_str().unwrap().to_string();
+
+        let unauth = app.get(&format!("/boards/{board_id}/events")).await;
+        assert_eq!(unauth.status, StatusCode::UNAUTHORIZED);
+
+        let missing = app
+            .get_with_cookie("/boards/brd_nonexistent/events", &cookie)
+            .await;
+        assert_eq!(missing.status, StatusCode::FORBIDDEN);
+
+        // Bind an ephemeral loopback server so we can read SSE headers without collecting an infinite body
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let router = app.router.clone();
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, router).await;
+        });
+
+        let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+        let req = format!(
+            "GET /boards/{board_id}/events HTTP/1.1\r\nHost: {addr}\r\nCookie: {cookie}\r\n\r\n"
+        );
+        stream.write_all(req.as_bytes()).await.unwrap();
+
+        let mut buf = [0u8; 1024];
+        let n = stream.read(&mut buf).await.unwrap();
+        let head = String::from_utf8_lossy(&buf[..n]).to_ascii_lowercase();
+        assert!(head.starts_with("http/1.1 200 ok\r\n"), "got: {head}");
+        assert!(
+            head.contains("content-type: text/event-stream"),
+            "got: {head}"
+        );
+
+        server.abort();
+    }
+}

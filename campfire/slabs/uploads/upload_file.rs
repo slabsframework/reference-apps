@@ -103,3 +103,105 @@ async fn handle(
         "missing multipart field `file`",
     ))
 }
+
+#[cfg(test)]
+mod tests {
+    use axum::{
+        body::Body,
+        http::{header, Method, Request, StatusCode},
+    };
+    use serde_json::{json, Value};
+
+    fn multipart_request(
+        cookie: Option<&str>,
+        field_name: &str,
+        filename: &str,
+        bytes: &[u8],
+    ) -> Request<Body> {
+        let boundary = "----UploadTestBoundary";
+        let mut payload = Vec::new();
+        payload.extend_from_slice(
+            format!(
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"{field_name}\"; filename=\"{filename}\"\r\nContent-Type: text/plain\r\n\r\n"
+            )
+            .as_bytes(),
+        );
+        payload.extend_from_slice(bytes);
+        payload.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+
+        let mut builder = Request::builder()
+            .method(Method::POST)
+            .uri("/api/uploads")
+            .header(
+                header::CONTENT_TYPE,
+                format!("multipart/form-data; boundary={boundary}"),
+            )
+            .header("sec-fetch-site", "same-origin");
+        if let Some(c) = cookie {
+            builder = builder.header(header::COOKIE, c);
+        }
+        builder.body(Body::from(payload)).unwrap()
+    }
+
+    #[tokio::test]
+    async fn upload_file_requires_auth_validates_payload_and_returns_working_signed_url() {
+        let app = crate::test_app().await;
+
+        let anon = app
+            .request(multipart_request(None, "file", "a.txt", b"hi"))
+            .await;
+        assert_eq!(anon.status, StatusCode::UNAUTHORIZED);
+
+        let setup_res = app
+            .post_json(
+                "/api/setup",
+                &json!({
+                    "account_name": "Uploads HQ",
+                    "admin_name": "Alice",
+                    "admin_handle": "alice",
+                    "admin_email": "alice@example.com",
+                    "password": "password123"
+                }),
+            )
+            .await;
+        let cookie = setup_res.session_cookie().unwrap();
+
+        let empty = app
+            .request(multipart_request(Some(&cookie), "file", "empty.txt", b""))
+            .await;
+        assert_eq!(empty.status, StatusCode::UNPROCESSABLE_ENTITY);
+
+        let wrong_field = app
+            .request(multipart_request(Some(&cookie), "other", "a.txt", b"hi"))
+            .await;
+        assert_eq!(wrong_field.status, StatusCode::UNPROCESSABLE_ENTITY);
+
+        let ok = app
+            .request(multipart_request(
+                Some(&cookie),
+                "file",
+                "hello.txt",
+                b"campfire bytes",
+            ))
+            .await;
+        assert_eq!(ok.status, StatusCode::CREATED);
+        let body: Value = ok.json();
+        let blob_id = body["id"].as_str().unwrap();
+        assert_eq!(body["filename"], "hello.txt");
+        assert_eq!(body["byte_size"], 14);
+        let signed_url = body["signed_url"].as_str().unwrap();
+        assert!(signed_url.starts_with("/uploads/"));
+
+        let (owner_count,): (i64,) =
+            sqlx::query_as("SELECT COUNT(*) FROM upload_owners WHERE blob_id = ?")
+                .bind(blob_id)
+                .fetch_one(app.ctx.db.pool())
+                .await
+                .unwrap();
+        assert_eq!(owner_count, 1);
+
+        let dl = app.get(signed_url).await;
+        assert_eq!(dl.status, StatusCode::OK);
+        assert_eq!(dl.text(), "campfire bytes");
+    }
+}

@@ -140,3 +140,85 @@ async fn handle(
     )
         .into_response())
 }
+
+#[cfg(test)]
+mod tests {
+    use axum::http::{header, StatusCode};
+    use serde_json::{json, Value};
+
+    #[tokio::test]
+    async fn exports_markdown_and_hides_private_books_from_guests() {
+        let app = crate::test_app().await;
+
+        let setup = app
+            .post_json(
+                "/api/first_run",
+                &json!({
+                    "account_name": "Export Press",
+                    "admin_name": "Ada",
+                    "admin_email": "ada@example.com",
+                    "password": "super-secret-password"
+                }),
+            )
+            .await;
+        let cookie = setup.session_cookie().unwrap();
+
+        let pub_book: Value = app
+            .post_json_with_cookie(
+                "/api/books",
+                &cookie,
+                &json!({
+                    "title": "Handbook",
+                    "subtitle": "Ops Guide",
+                    "author": "Ada",
+                    "published": true
+                }),
+            )
+            .await
+            .json();
+        let pub_id = pub_book["id"].as_str().unwrap();
+
+        app.post_json_with_cookie(
+            &format!("/api/books/{pub_id}/sections"),
+            &cookie,
+            &json!({ "title": "Part One" }),
+        )
+        .await;
+        app.post_json_with_cookie(
+            &format!("/api/books/{pub_id}/pages"),
+            &cookie,
+            &json!({ "title": "Chapter 1", "body": "Hello **world**." }),
+        )
+        .await;
+
+        let exported = app.get(&format!("/api/books/{pub_id}/markdown")).await;
+        assert_eq!(exported.status, StatusCode::OK);
+        assert_eq!(
+            exported
+                .headers
+                .get(header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok()),
+            Some("text/markdown; charset=utf-8")
+        );
+        let md = exported.text();
+        assert!(md.contains("# Handbook"));
+        assert!(md.contains("---\n\n# Part One"));
+        assert!(md.contains("## Chapter 1\n\nHello **world**."));
+
+        let priv_book: Value = app
+            .post_json_with_cookie(
+                "/api/books",
+                &cookie,
+                &json!({ "title": "Secret", "published": false, "everyone_access": false }),
+            )
+            .await
+            .json();
+        let priv_id = priv_book["id"].as_str().unwrap();
+        assert_eq!(
+            app.get(&format!("/api/books/{priv_id}/markdown"))
+                .await
+                .status,
+            StatusCode::NOT_FOUND
+        );
+    }
+}

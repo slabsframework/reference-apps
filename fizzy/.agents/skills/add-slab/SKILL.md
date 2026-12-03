@@ -7,9 +7,9 @@ description: End-to-end procedure for creating a new self-contained HTTP Transac
 
 Follow every step in order. Do not create `models/`, `controllers/`, `repositories/`, `services/`, or a central `routes.rs`, and do not edit `src/lib.rs` to wire up routes, jobs, or schedules. See `PRINCIPLES.md` for the design rules behind this layout.
 
-## 1. Inspect the schema
+## 1. Inspect the schema and version-matched docs
 
-Read domain-only `schema.sql` in the application directory before writing any SQL. Confirm exact table names, column types, foreign keys, and indexes. (Framework `slabs_*` system tables are managed automatically.)
+Read domain-only `schema.sql` in the application directory before writing any SQL. Confirm exact table names, column types, foreign keys, and indexes. (Framework `slabs_*` system tables are managed automatically.) If you need exact framework signatures for your `Cargo.lock` version, run `slabs docs read <topic>` (or `slabs docs list`).
 
 ## 2. Create the slab file
 
@@ -44,7 +44,7 @@ Structure the file from top to bottom:
 
 ## 4. Add a co-located test
 
-Add `#[cfg(test)] mod tests` at the bottom of the same slab file using `crate::test_app().await` with at least one `#[test]` or `#[tokio::test]`. Assert status codes, database state or JSON/HTML output, and at least one unauthorized or invalid-input case. `slabs check --slab` and `slabs check --changed` fail on zero tests when a targeted slab has no co-located test.
+Add `#[cfg(test)] mod tests` at the bottom of the same slab file using `crate::test_app().await` with at least one `#[test]` or `#[tokio::test]`. Use `app.acting_as(user_id, role).await` or `app.acting_as_bearer(...)` plus chainable assertions (`assert_ok()`, `assert_created()`, `assert_unauthorized()`, `assert_contains(...)`, `assert_redirect(...)`) to verify status codes, database state or JSON/HTML output, and at least one unauthorized or invalid-input case. `slabs check --slab` and `slabs check --changed` fail on zero tests when a targeted slab has no co-located test.
 
 ## 5. Verify before finishing
 

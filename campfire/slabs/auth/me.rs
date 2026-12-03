@@ -59,12 +59,12 @@ mod tests {
                 }),
             )
             .await;
-        assert_eq!(setup_res.status, StatusCode::CREATED);
+        setup_res.assert_created();
         let cookie = setup_res.session_cookie().unwrap();
         let setup: Value = setup_res.json();
 
         let me_res = app.get_with_cookie("/api/auth/me", &cookie).await;
-        assert_eq!(me_res.status, StatusCode::OK);
+        me_res.assert_ok();
         let me: Value = me_res.json();
         assert_eq!(me["id"], setup["admin_user_id"]);
         assert_eq!(me["account_id"], setup["account_id"]);

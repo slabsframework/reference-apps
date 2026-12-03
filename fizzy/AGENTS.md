@@ -13,6 +13,10 @@ Fizzy is a standalone Slabs application (Kanban tracker with passwordless magic 
 7. Render HTML with `maud!` and `html::document(...)`. Render untrusted Markdown with `html::render_markdown(&text)`. Keep compiled `assets/styles/app.css` gitignored.
 8. Add co-located `#[cfg(test)] mod tests` at the bottom of every slab using `crate::test_app().await`.
 
+## Offline version-matched docs
+
+Run `slabs docs list` or `slabs docs read <topic>` (or `slabs docs path`) to read the exact Markdown guides bundled in the `slabs-framework` version pinned by `Cargo.lock`.
+
 ## Skills
 
 Five procedural Slabs skills live in `.agents/skills/` (with `.claude/skills` symlinked to `../.agents/skills`): `add-slab`, `add-migration`, `review-slab`, `deploy-app`, and `fix-incident`.

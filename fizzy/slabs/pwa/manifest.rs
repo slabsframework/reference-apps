@@ -44,13 +44,12 @@ async fn handle(State(ctx): State<AppCtx>) -> impl IntoResponse {
 
 #[cfg(test)]
 mod tests {
-    use axum::http::StatusCode;
-
     #[tokio::test]
     async fn serves_pwa_manifest() {
         let app = crate::test_app().await;
-        let res = app.get("/manifest.webmanifest").await;
-        assert_eq!(res.status, StatusCode::OK);
-        assert!(res.text().contains("\"display\":\"standalone\""));
+        app.get("/manifest.webmanifest")
+            .await
+            .assert_ok()
+            .assert_contains("\"display\":\"standalone\"");
     }
 }

@@ -21,6 +21,7 @@ Confirm all required production environment variables are set in your target sec
 
 - `SLABS_ENV=production` (enables fail-closed boot checks)
 - `SLABS_SECRET_KEY` (at least 32 random bytes, for example `openssl rand -hex 32`; Slabs refuses to boot in `staging` or `production` with a short or default key)
+- `SLABS_PREVIOUS_SECRET_KEYS` (optional comma-separated previous signing keys accepted during verification for zero-downtime key rotation; each key must be at least 32 bytes in `staging` or `production`)
 - `SLABS_COOKIE_SECURE=true` (requires HTTPS for session and flash cookies)
 - `SLABS_TRUST_PROXY=true` (only when running behind a trusted reverse proxy such as `kamal-proxy`, Fly Proxy, Railway, Render, or Caddy)
 - `SLABS_METRICS_TOKEN` (protects `/_slabs/metrics` and `/_slabs/incidents` for post-deploy verification and incident triage)

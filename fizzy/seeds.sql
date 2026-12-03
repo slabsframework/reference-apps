@@ -1,6 +1,6 @@
 -- Idempotent development seed data for Fizzy, applied via `slabs db seed`.
-INSERT OR IGNORE INTO accounts (id, name, cards_count, auto_postpone_days)
-VALUES ('acc_seed_fizzy', 'Fizzy Demo', 0, 30);
+INSERT OR IGNORE INTO accounts (id, name, cards_count, auto_postpone_days, join_code)
+VALUES ('acc_seed_fizzy', 'Fizzy Demo', 0, 30, 'join_fizzy_demo');
 
 INSERT OR IGNORE INTO users (id, account_id, handle, name, email, role)
 VALUES ('usr_seed_admin', 'acc_seed_fizzy', 'admin', 'Demo Admin', 'admin@fizzy.local', 'admin');

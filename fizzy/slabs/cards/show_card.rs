@@ -82,11 +82,12 @@ async fn handle(
                 (g.id IS NOT NULL) AS is_golden
          FROM cards c
          JOIN boards b ON b.id = c.board_id
-         LEFT JOIN accesses a ON a.board_id = b.id AND a.user_id = ?
+         JOIN users u ON u.id = ?
+         LEFT JOIN accesses a ON a.board_id = b.id AND a.user_id = u.id
          LEFT JOIN closures cl ON cl.card_id = c.id
          LEFT JOIN card_not_nows nn ON nn.card_id = c.id
          LEFT JOIN card_goldnesses g ON g.card_id = c.id
-         WHERE c.id = ? AND (b.all_access = 1 OR a.id IS NOT NULL)",
+         WHERE c.id = ? AND b.account_id = u.account_id AND (b.all_access = 1 OR a.id IS NOT NULL)",
     )
     .bind(&principal.user_id)
     .bind(&card_id)

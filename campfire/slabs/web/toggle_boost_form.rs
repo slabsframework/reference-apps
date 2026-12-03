@@ -4,6 +4,7 @@ use axum::{
 };
 use axum_extra::extract::CookieJar;
 use serde::Deserialize;
+use serde_json::json;
 use slabs::prelude::*;
 
 pub fn slab() -> SlabDef {
@@ -32,8 +33,10 @@ async fn handle(
     let mut tx = ctx.db.begin().await?;
     let room: Option<(String,)> = sqlx::query_as(
         "SELECT m.room_id FROM messages m
-         JOIN memberships mem ON mem.room_id = m.room_id AND mem.user_id = ?
-         WHERE m.id = ?",
+         JOIN rooms r ON r.id = m.room_id
+         JOIN users u ON u.id = ?
+         JOIN memberships mem ON mem.room_id = m.room_id AND mem.user_id = u.id
+         WHERE m.id = ? AND r.account_id = u.account_id",
     )
     .bind(&session.user_id)
     .bind(&message_id)
@@ -80,9 +83,11 @@ async fn handle(
             hx-swap-oob="outerHTML"
             class="flex flex-wrap gap-1.5 pt-1" {
             @for (e, count) in &boosts {
+                @let hx_vals = serde_json::to_string(&json!({ "emoji": e }))
+                    .unwrap_or_else(|_| "{}".to_string());
                 button class="badge-outline cursor-pointer hover:bg-accent"
                        hx-post=(format!("/web/messages/{message_id}/boosts"))
-                       hx-vals=(format!(r#"{{"emoji":"{e}"}}"#))
+                       hx-vals=(hx_vals)
                        hx-swap="none" {
                     (e) " " (count)
                 }

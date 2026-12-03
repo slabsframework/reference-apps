@@ -40,20 +40,25 @@ async fn handle(
         return Err(SlabError::not_found("book not found"));
     };
 
-    let can_read = if principal.role == "admin" || published || everyone_access {
-        true
+    let (can_read, can_edit) = if principal.role == "admin" {
+        (true, true)
     } else {
-        let access: Option<(String,)> =
+        let level: Option<(String,)> =
             sqlx::query_as("SELECT level FROM accesses WHERE book_id = ? AND user_id = ?")
                 .bind(&book_id)
                 .bind(&principal.user_id)
                 .fetch_optional(ctx.db.reader())
                 .await?;
-        access.is_some()
+        let read = published || everyone_access || level.is_some();
+        let edit = level.as_ref().is_some_and(|(l,)| l == "editor");
+        (read, edit)
     };
 
     if !can_read {
-        return Err(SlabError::forbidden("you do not have access to this book"));
+        return Err(SlabError::not_found("book not found"));
+    }
+    if !can_edit {
+        return Err(SlabError::forbidden("editor permission required"));
     }
 
     let entries = ctx.audit.list_for_target("book", &book_id, 50).await?;
@@ -111,5 +116,109 @@ mod tests {
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0]["action"], "book.published");
         assert_eq!(entries[0]["target_id"], book_id);
+    }
+
+    #[tokio::test]
+    async fn restricts_audit_log_to_admins_and_book_editors() {
+        let app = crate::test_app().await;
+
+        let setup = app
+            .post_json(
+                "/api/first_run",
+                &json!({
+                    "account_name": "Audit Guard Press",
+                    "admin_name": "Admin",
+                    "admin_email": "admin@example.com",
+                    "password": "super-secret-password"
+                }),
+            )
+            .await;
+        let admin_cookie = setup.session_cookie().unwrap();
+        let setup_body: Value = setup.json();
+        let join_code = setup_body["join_code"].as_str().unwrap();
+
+        let member = app
+            .post_json(
+                &format!("/api/join/{join_code}"),
+                &json!({
+                    "name": "Reader",
+                    "email": "reader@example.com",
+                    "password": "member-secret-password"
+                }),
+            )
+            .await;
+        let member_cookie = member.session_cookie().unwrap();
+        let member_body: Value = member.json();
+        let member_id = member_body["user_id"].as_str().unwrap();
+
+        let pub_book: Value = app
+            .post_json_with_cookie(
+                "/api/books",
+                &admin_cookie,
+                &json!({ "title": "Published Book", "published": true }),
+            )
+            .await
+            .json();
+        let pub_id = pub_book["id"].as_str().unwrap();
+
+        let priv_book: Value = app
+            .post_json_with_cookie(
+                "/api/books",
+                &admin_cookie,
+                &json!({ "title": "Private Book", "published": false, "everyone_access": false }),
+            )
+            .await
+            .json();
+        let priv_id = priv_book["id"].as_str().unwrap();
+
+        // Unauthenticated -> 401
+        assert_eq!(
+            app.get(&format!("/api/books/{pub_id}/audit")).await.status,
+            StatusCode::UNAUTHORIZED
+        );
+
+        // Non-editor on published book -> 403
+        assert_eq!(
+            app.get_with_cookie(&format!("/api/books/{pub_id}/audit"), &member_cookie)
+                .await
+                .status,
+            StatusCode::FORBIDDEN
+        );
+
+        // Ungranted member on private book -> uniform 404 (no oracle)
+        assert_eq!(
+            app.get_with_cookie(&format!("/api/books/{priv_id}/audit"), &member_cookie)
+                .await
+                .status,
+            StatusCode::NOT_FOUND
+        );
+
+        // Reader on private book -> 403
+        app.post_json_with_cookie(
+            &format!("/api/books/{priv_id}/accesses"),
+            &admin_cookie,
+            &json!({ "user_id": member_id, "level": "reader" }),
+        )
+        .await;
+        assert_eq!(
+            app.get_with_cookie(&format!("/api/books/{priv_id}/audit"), &member_cookie)
+                .await
+                .status,
+            StatusCode::FORBIDDEN
+        );
+
+        // Editor on private book -> 200
+        app.post_json_with_cookie(
+            &format!("/api/books/{priv_id}/accesses"),
+            &admin_cookie,
+            &json!({ "user_id": member_id, "level": "editor" }),
+        )
+        .await;
+        assert_eq!(
+            app.get_with_cookie(&format!("/api/books/{priv_id}/audit"), &member_cookie)
+                .await
+                .status,
+            StatusCode::OK
+        );
     }
 }

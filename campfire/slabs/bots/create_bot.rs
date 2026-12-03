@@ -28,9 +28,9 @@ async fn handle(
 ) -> SlabResult<(StatusCode, Json<Output>)> {
     let admin = ctx.auth.require_admin(&jar).await?;
     let name = input.name.trim();
-    if name.is_empty() {
-        return Err(SlabError::validation("name", "bot name cannot be empty"));
-    }
+    let mut v = Validate::new();
+    v.required("name", name).max_len("name", name, 80);
+    v.finish()?;
 
     let (account_id,): (String,) = sqlx::query_as("SELECT account_id FROM users WHERE id = ?")
         .bind(&admin.user_id)

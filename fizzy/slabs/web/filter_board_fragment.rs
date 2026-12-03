@@ -1,6 +1,7 @@
 use axum::extract::{Path, Query, State};
 use axum_extra::extract::CookieJar;
 use serde::Deserialize;
+use serde_json::json;
 use slabs::prelude::*;
 
 pub fn slab() -> SlabDef {
@@ -9,6 +10,17 @@ pub fn slab() -> SlabDef {
         .summary(
             "HTMX live Kanban filter (state, tag, FTS5 q) returning server-rendered columns HTML",
         )
+}
+
+fn safe_column_accent_class(color: &str) -> &'static str {
+    match color.trim().to_ascii_lowercase().as_str() {
+        "#3b82f6" | "#7aa2f7" => "col-accent-blue",
+        "#f59e0b" | "#e0af68" => "col-accent-amber",
+        "#8b5cf6" | "#bb9af7" => "col-accent-violet",
+        "#10b981" | "#9ece6a" => "col-accent-emerald",
+        "#ef4444" | "#f7768e" => "col-accent-rose",
+        _ => "col-accent-slate",
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -50,6 +62,22 @@ async fn handle(
 ) -> SlabResult<Markup> {
     let session = ctx.auth.require_session(&jar).await?;
 
+    // Verify board access BEFORE querying columns or cards
+    let allowed: Option<(i64,)> = sqlx::query_as(
+        "SELECT 1 FROM boards b
+         JOIN users u ON u.id = ?
+         LEFT JOIN accesses a ON a.board_id = b.id AND a.user_id = u.id
+         WHERE b.id = ? AND b.account_id = u.account_id AND (b.all_access = 1 OR a.id IS NOT NULL)",
+    )
+    .bind(&session.user_id)
+    .bind(&board_id)
+    .fetch_optional(ctx.db.pool())
+    .await?;
+
+    if allowed.is_none() {
+        return Err(SlabError::forbidden("board not found or no access"));
+    }
+
     let columns: Vec<ColRow> = sqlx::query_as(
         "SELECT id, name, color FROM columns WHERE board_id = ? ORDER BY position ASC, created_at ASC",
     )
@@ -65,17 +93,20 @@ async fn handle(
                 (SELECT COUNT(*) FROM comments cm WHERE cm.card_id = c.id AND cm.is_system = 0) AS comments_count
          FROM cards c
          JOIN boards b ON b.id = c.board_id
-         LEFT JOIN accesses a ON a.board_id = b.id AND a.user_id = ",
+         JOIN users u ON u.id = ",
     );
     qb.push_bind(&session.user_id);
     qb.push(
-        " LEFT JOIN closures cl ON cl.card_id = c.id
+        " LEFT JOIN accesses a ON a.board_id = b.id AND a.user_id = u.id
+          LEFT JOIN closures cl ON cl.card_id = c.id
           LEFT JOIN card_not_nows nn ON nn.card_id = c.id
           LEFT JOIN card_goldnesses g ON g.card_id = c.id
           WHERE c.board_id = ",
     );
     qb.push_bind(&board_id);
-    qb.push(" AND c.status = 'published' AND (b.all_access = 1 OR a.id IS NOT NULL)");
+    qb.push(
+        " AND b.account_id = u.account_id AND c.status = 'published' AND (b.all_access = 1 OR a.id IS NOT NULL)",
+    );
 
     match params.state.as_str() {
         "closed" => qb.push(" AND cl.id IS NOT NULL"),
@@ -129,7 +160,7 @@ async fn handle(
                     @for col in &columns {
                         button class="badge-outline cursor-pointer hover:bg-accent"
                                hx-post=(format!("/web/cards/{}/triage", c.id))
-                               hx-vals=(format!(r#"{{"column_id":"{}"}}"#, col.id))
+                               hx-vals=(json!({ "column_id": col.id }).to_string())
                                hx-swap="none" {
                             "→ " (col.name)
                         }
@@ -152,7 +183,7 @@ async fn handle(
             }
         }
         @for col in &columns {
-            section class="card w-80 shrink-0 p-3 space-y-3" style=(format!("border-top:3px solid {};", col.color)) {
+            section class=(format!("card w-80 shrink-0 p-3 space-y-3 {}", safe_column_accent_class(&col.color))) {
                 h2 class="text-sm font-semibold" { (col.name) }
                 div id=(format!("col-{}-cards", col.id)) class="flex flex-col gap-2" {
                     @for c in cards.iter().filter(|c| c.column_id.as_deref() == Some(col.id.as_str())) {
@@ -187,7 +218,7 @@ mod tests {
         let auth_res = app
             .post_json(
                 "/api/auth/magic-link/consume",
-                &json!({ "code": code, "name": "Alice" }),
+                &json!({ "email": "alice@example.com", "code": code, "name": "Alice" }),
             )
             .await;
         let cookie = auth_res.session_cookie().unwrap();
@@ -205,15 +236,19 @@ mod tests {
         ] {
             let res = app.get(path).await;
             assert_eq!(res.status, StatusCode::OK, "expected 200 on {path}");
+            if path == "/_slabs/vendor/basecoat.min.css" {
+                assert!(res
+                    .text()
+                    .contains("@view-transition { navigation: auto; }"));
+            }
         }
 
-        // Board page includes View Transitions, Idiomorph morphing, native <dialog> & popover
+        // Board page includes Idiomorph morphing, native <dialog> & popover, and no inline onclick
         let page = app
             .get_with_cookie(&format!("/boards/{board_id}"), &cookie)
             .await;
         assert_eq!(page.status, StatusCode::OK);
         let page_html = page.text();
-        assert!(page_html.contains("@view-transition { navigation: auto; }"));
         assert!(page_html.contains("idiomorph-ext.min.js"));
         assert!(page_html.contains("hx-swap=\"morph:innerHTML\""));
         assert!(page_html.contains("<dialog id=\"card-dialog\""));
@@ -222,6 +257,7 @@ mod tests {
         assert!(page_html.contains("x-data="));
         assert!(page_html.contains("basecoat.min.css"));
         assert!(page_html.contains("app.css"));
+        assert!(!page_html.contains("onclick="));
 
         // Create card via HTMX form -> returns & broadcasts standard hx-swap-oob HTML
         let mut rx = app.ctx.realtime.subscribe(&format!("board:{board_id}"));
@@ -246,5 +282,89 @@ mod tests {
             .await;
         assert_eq!(filtered.status, StatusCode::OK);
         assert!(filtered.text().contains("Tailwind &lt;script&gt;"));
+    }
+
+    #[tokio::test]
+    async fn blocks_idor_on_private_board_columns() {
+        let app = crate::test_app().await;
+
+        app.post_json(
+            "/api/auth/magic-link",
+            &json!({ "email": "admin@example.com" }),
+        )
+        .await;
+        let admin_code = app.sent_emails().await[0]
+            .subject
+            .rsplit(": ")
+            .next()
+            .unwrap()
+            .to_string();
+        let admin_res = app
+            .post_json(
+                "/api/auth/magic-link/consume",
+                &json!({ "email": "admin@example.com", "code": admin_code, "name": "Admin" }),
+            )
+            .await;
+        let admin_cookie = admin_res.session_cookie().unwrap();
+        let admin_body: Value = admin_res.json();
+        let join_code = admin_body["join_code"].as_str().unwrap().to_string();
+
+        // Create private board with a confidential column
+        let priv_board: Value = app
+            .post_json_with_cookie(
+                "/api/boards",
+                &admin_cookie,
+                &json!({ "name": "M&A Confidential", "all_access": false }),
+            )
+            .await
+            .json();
+        let priv_board_id = priv_board["id"].as_str().unwrap();
+
+        let col_res = app
+            .post_json_with_cookie(
+                &format!("/api/boards/{priv_board_id}/columns"),
+                &admin_cookie,
+                &json!({ "name": "Secret Term Sheets", "color": "#8b5cf6" }),
+            )
+            .await;
+        assert_eq!(col_res.status, StatusCode::CREATED);
+
+        // Unauthorized member joins the workspace
+        app.post_json(
+            "/api/auth/magic-link",
+            &json!({ "email": "bob@example.com" }),
+        )
+        .await;
+        let bob_code = app
+            .sent_emails()
+            .await
+            .into_iter()
+            .find(|e| e.to_addr == "bob@example.com")
+            .unwrap()
+            .subject
+            .rsplit(": ")
+            .next()
+            .unwrap()
+            .to_string();
+        let bob_res = app
+            .post_json(
+                "/api/auth/magic-link/consume",
+                &json!({
+                    "email": "bob@example.com",
+                    "code": bob_code,
+                    "name": "Bob",
+                    "join_code": join_code
+                }),
+            )
+            .await;
+        assert_eq!(bob_res.status, StatusCode::OK);
+        let bob_cookie = bob_res.session_cookie().unwrap();
+
+        // Bob MUST receive 403 and MUST NOT see the private column name
+        let leak_attempt = app
+            .get_with_cookie(&format!("/web/boards/{priv_board_id}/cards"), &bob_cookie)
+            .await;
+        assert_eq!(leak_attempt.status, StatusCode::FORBIDDEN);
+        assert!(!leak_attempt.text().contains("Secret Term Sheets"));
     }
 }

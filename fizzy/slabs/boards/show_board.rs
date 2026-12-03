@@ -3,12 +3,24 @@ use axum::{
     response::{IntoResponse, Redirect, Response},
 };
 use axum_extra::extract::CookieJar;
+use serde_json::json;
 use slabs::prelude::*;
 
 pub fn slab() -> SlabDef {
     SlabDef::get("/boards/{board_id}", handle)
         .name("boards.show_board")
         .summary("Hypermedia SSR Kanban board using Tailwind v4 + Basecoat shadcn + HTMX SSE + Alpine.js")
+}
+
+fn safe_column_accent_class(color: &str) -> &'static str {
+    match color.trim().to_ascii_lowercase().as_str() {
+        "#3b82f6" | "#7aa2f7" => "col-accent-blue",
+        "#f59e0b" | "#e0af68" => "col-accent-amber",
+        "#8b5cf6" | "#bb9af7" => "col-accent-violet",
+        "#10b981" | "#9ece6a" => "col-accent-emerald",
+        "#ef4444" | "#f7768e" => "col-accent-rose",
+        _ => "col-accent-slate",
+    }
 }
 
 #[derive(sqlx::FromRow)]
@@ -53,8 +65,9 @@ async fn handle(
 
     let boards: Vec<BoardLink> = sqlx::query_as(
         "SELECT b.id, b.name FROM boards b
-         LEFT JOIN accesses a ON a.board_id = b.id AND a.user_id = ?
-         WHERE b.all_access = 1 OR a.id IS NOT NULL
+         JOIN users u ON u.id = ?
+         LEFT JOIN accesses a ON a.board_id = b.id AND a.user_id = u.id
+         WHERE b.account_id = u.account_id AND (b.all_access = 1 OR a.id IS NOT NULL)
          ORDER BY b.created_at ASC",
     )
     .bind(&session.user_id)
@@ -108,7 +121,7 @@ async fn handle(
                            hx-get=(format!("/web/cards/{}", c.id))
                            hx-target="#card-dialog-body"
                            hx-swap="morph:innerHTML"
-                           onclick="document.getElementById('card-dialog').showModal()" {
+                           data-open-dialog="card-dialog" {
                         (c.title)
                     }
                     @if c.is_golden { " ⭐" }
@@ -120,7 +133,7 @@ async fn handle(
                     @for col in &columns {
                         button class="badge-outline cursor-pointer hover:bg-accent"
                                hx-post=(format!("/web/cards/{}/triage", c.id))
-                               hx-vals=(format!(r#"{{"column_id":"{}"}}"#, col.id))
+                               hx-vals=(json!({ "column_id": col.id }).to_string())
                                hx-swap="none" {
                             "→ " (col.name)
                         }
@@ -163,8 +176,10 @@ async fn handle(
                     button class="badge-outline cursor-pointer hover:bg-accent"
                            type="button"
                            popovertarget="fizzy-shortcuts-popover" { "? Keys" }
-                    a class="badge-outline hover:bg-accent" href="/_slabs/manifest" target="_blank" { "Manifest" }
-                    a class="badge-outline hover:bg-accent" href="/_slabs/mail" target="_blank" { "Dev Mail" }
+                    @if ctx.config.env.is_dev_or_test() {
+                        a class="badge-outline hover:bg-accent" href="/_slabs/manifest" target="_blank" { "Manifest" }
+                        a class="badge-outline hover:bg-accent" href="/_slabs/mail" target="_blank" { "Dev Mail" }
+                    }
                     button class="btn-sm-ghost"
                            type="button"
                            "@click"="document.documentElement.classList.toggle('dark')" { "◐" }
@@ -225,7 +240,7 @@ async fn handle(
                     }
                 }
                 @for col in &columns {
-                    section class="card w-80 shrink-0 p-3 space-y-3" style=(format!("border-top:3px solid {};", col.color)) {
+                    section class=(format!("card w-80 shrink-0 p-3 space-y-3 {}", safe_column_accent_class(&col.color))) {
                         h2 class="text-sm font-semibold" { (col.name) }
                         div id=(format!("col-{}-cards", col.id)) class="flex flex-col gap-2" {
                             @for c in cards.iter().filter(|c| c.column_id.as_deref() == Some(col.id.as_str())) {
@@ -235,6 +250,8 @@ async fn handle(
                     }
                 }
             }
+
+            (html::bug_report_widget(ctx.config.bug_reporter_enabled, file!(), None))
         }
     };
 

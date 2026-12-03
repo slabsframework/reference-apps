@@ -41,8 +41,9 @@ async fn handle(
         "SELECT c.account_id, c.board_id, c.number, c.title
          FROM cards c
          JOIN boards b ON b.id = c.board_id
-         LEFT JOIN accesses a ON a.board_id = b.id AND a.user_id = ?
-         WHERE c.id = ? AND (b.all_access = 1 OR a.id IS NOT NULL)",
+         JOIN users u ON u.id = ?
+         LEFT JOIN accesses a ON a.board_id = b.id AND a.user_id = u.id
+         WHERE c.id = ? AND b.account_id = u.account_id AND (b.all_access = 1 OR a.id IS NOT NULL)",
     )
     .bind(&principal.user_id)
     .bind(&card_id)
@@ -68,6 +69,29 @@ async fn handle(
             .await?;
         (false, "card_unassigned")
     } else {
+        let valid_assignee: Option<(i64,)> = sqlx::query_as(
+            "SELECT 1
+             FROM users assignee
+             JOIN boards b ON b.id = ?
+             LEFT JOIN accesses a ON a.board_id = b.id AND a.user_id = assignee.id
+             WHERE assignee.id = ?
+               AND assignee.account_id = ?
+               AND b.account_id = assignee.account_id
+               AND (b.all_access = 1 OR a.id IS NOT NULL)",
+        )
+        .bind(&board_id)
+        .bind(&input.assignee_id)
+        .bind(&account_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+
+        if valid_assignee.is_none() {
+            return Err(SlabError::validation(
+                "assignee_id",
+                "assignee does not have access to this board",
+            ));
+        }
+
         sqlx::query(
             "INSERT INTO assignments (id, account_id, card_id, assignee_id, assigner_id, created_at)
              VALUES (?, ?, ?, ?, ?, ?)",

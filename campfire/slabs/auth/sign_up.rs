@@ -30,17 +30,29 @@ pub struct Output {
 
 async fn handle(
     State(ctx): State<AppCtx>,
+    ClientIp(ip): ClientIp,
     jar: CookieJar,
     Json(input): Json<Input>,
 ) -> SlabResult<(StatusCode, CookieJar, Json<Output>)> {
+    let join_code = input.join_code.trim();
     let name = input.name.trim();
     let handle = input.handle.trim().trim_start_matches('@').to_lowercase();
     let email = input.email.trim().to_lowercase();
 
+    ctx.rate_limit.check_pair(
+        &format!("sign_up:ip:{ip}"),
+        10,
+        &format!("sign_up:email:{email}"),
+        5,
+        60,
+    )?;
+
     let mut v = Validate::new();
-    v.required("join_code", &input.join_code)
+    v.required("join_code", join_code)
         .required("name", name)
+        .max_len("name", name, 80)
         .required("handle", &handle)
+        .max_len("handle", &handle, 40)
         .check(
             "handle",
             handle.is_empty()
@@ -53,12 +65,22 @@ async fn handle(
         .min_len("password", &input.password, 8);
     v.finish()?;
 
-    let password_hash = ctx.auth.hash_password(&input.password)?;
+    // Pre-validate join code before expensive Argon2id hashing to prevent pre-auth CPU DoS.
+    let precheck_account: Option<(String,)> =
+        sqlx::query_as("SELECT id FROM accounts WHERE join_code = ?")
+            .bind(join_code)
+            .fetch_optional(ctx.db.reader())
+            .await?;
+    if precheck_account.is_none() {
+        return Err(SlabError::forbidden("invalid join code"));
+    }
+
+    let password_hash = ctx.auth.hash_password(&input.password).await?;
     let mut tx = ctx.db.begin().await?;
 
     let account: Option<(String, String)> =
         sqlx::query_as("SELECT id, name FROM accounts WHERE join_code = ?")
-            .bind(input.join_code.trim())
+            .bind(join_code)
             .fetch_optional(&mut *tx)
             .await?;
 
@@ -112,7 +134,7 @@ async fn handle(
 
     let (_session, cookie) = ctx
         .auth
-        .create_session_in_tx(&mut tx, &user_id, "member", 30)
+        .rotate_session_in_tx(&mut tx, &jar, &user_id, "member", 30)
         .await?;
 
     // Transactional outbox: welcome email job commits atomically with user creation

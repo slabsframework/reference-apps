@@ -6,7 +6,9 @@ use slabs::prelude::*;
 pub fn slab() -> SlabDef {
     SlabDef::post("/api/session", handle)
         .name("auth.sign_in")
-        .summary("Rate-limited Argon2id sign-in issuing an HttpOnly DB-backed session cookie")
+        .summary(
+            "Rate-limited constant-time Argon2id sign-in rotating into an HttpOnly DB-backed session cookie",
+        )
 }
 
 #[derive(Debug, Deserialize)]
@@ -34,11 +36,18 @@ struct UserRow {
 
 async fn handle(
     State(ctx): State<AppCtx>,
+    ClientIp(ip): ClientIp,
     jar: CookieJar,
     Json(input): Json<Input>,
 ) -> SlabResult<(StatusCode, CookieJar, Json<Output>)> {
     let email = input.email.trim().to_lowercase();
-    ctx.rate_limit.check(&format!("sign_in:{email}"), 5, 60)?;
+    ctx.rate_limit.check_pair(
+        &format!("sign_in:ip:{ip}"),
+        20,
+        &format!("sign_in:email:{email}"),
+        5,
+        60,
+    )?;
 
     let user: Option<UserRow> = sqlx::query_as(
         "SELECT id, name, email, password_hash, role
@@ -49,18 +58,28 @@ async fn handle(
     .fetch_optional(ctx.db.reader())
     .await?;
 
+    let valid = ctx
+        .auth
+        .verify_password_constant_time(
+            &input.password,
+            user.as_ref().map(|u| u.password_hash.as_str()),
+        )
+        .await?;
+
+    if !valid {
+        return Err(SlabError::unauthorized("invalid email or password"));
+    }
+
     let Some(user) = user else {
         return Err(SlabError::unauthorized("invalid email or password"));
     };
 
-    if !ctx
+    let mut tx = ctx.db.begin().await?;
+    let (_session, cookie) = ctx
         .auth
-        .verify_password(&input.password, &user.password_hash)
-    {
-        return Err(SlabError::unauthorized("invalid email or password"));
-    }
-
-    let (_session, cookie) = ctx.auth.create_session(&user.id, &user.role, 30).await?;
+        .rotate_session_in_tx(&mut tx, &jar, &user.id, &user.role, 30)
+        .await?;
+    tx.commit().await?;
 
     Ok((
         StatusCode::OK,

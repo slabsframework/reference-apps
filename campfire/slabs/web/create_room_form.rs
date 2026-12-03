@@ -25,9 +25,9 @@ async fn handle(
 ) -> SlabResult<Response> {
     let session = ctx.auth.require_session(&jar).await?;
     let name = input.name.trim();
-    if name.is_empty() {
-        return Err(SlabError::validation("name", "room name cannot be empty"));
-    }
+    let mut v = Validate::new();
+    v.required("name", name).max_len("name", name, 80);
+    v.finish()?;
 
     let mut tx = ctx.db.begin().await?;
     let (account_id,): (String,) = sqlx::query_as("SELECT account_id FROM users WHERE id = ?")

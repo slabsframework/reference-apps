@@ -7,6 +7,8 @@ use serde::Deserialize;
 use serde_json::json;
 use slabs::prelude::*;
 
+const MAX_MESSAGE_BODY_CHARS: usize = 10_000;
+
 pub fn slab() -> SlabDef {
     SlabDef::post("/web/rooms/{room_id}/messages", handle)
         .name("web.post_message_form")
@@ -29,11 +31,17 @@ async fn handle(
     if body.is_empty() {
         return Ok(maud! {});
     }
+    let mut v = Validate::new();
+    v.max_len("body", body, MAX_MESSAGE_BODY_CHARS);
+    v.finish()?;
 
     let mut tx = ctx.db.begin().await?;
     let member: Option<(String,)> = sqlx::query_as(
-        "SELECT u.name FROM memberships m JOIN users u ON u.id = m.user_id
-         WHERE m.room_id = ? AND m.user_id = ?",
+        "SELECT u.name
+         FROM memberships m
+         JOIN users u ON u.id = m.user_id
+         JOIN rooms r ON r.id = m.room_id
+         WHERE m.room_id = ? AND m.user_id = ? AND r.account_id = u.account_id",
     )
     .bind(&room_id)
     .bind(&session.user_id)

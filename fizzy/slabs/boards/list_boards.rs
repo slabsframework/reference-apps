@@ -41,8 +41,9 @@ async fn handle(
     let rows: Vec<(String, String, bool)> = sqlx::query_as(
         "SELECT b.id, b.name, b.all_access
          FROM boards b
-         LEFT JOIN accesses a ON a.board_id = b.id AND a.user_id = ?
-         WHERE b.all_access = 1 OR a.id IS NOT NULL
+         JOIN users u ON u.id = ?
+         LEFT JOIN accesses a ON a.board_id = b.id AND a.user_id = u.id
+         WHERE b.account_id = u.account_id AND (b.all_access = 1 OR a.id IS NOT NULL)
          ORDER BY b.created_at ASC",
     )
     .bind(&principal.user_id)
@@ -50,10 +51,15 @@ async fn handle(
     .await?;
 
     let all_cols: Vec<ColumnItem> = sqlx::query_as(
-        "SELECT id, board_id, name, color, position
-         FROM columns
-         ORDER BY position ASC, created_at ASC",
+        "SELECT c.id, c.board_id, c.name, c.color, c.position
+         FROM columns c
+         JOIN boards b ON b.id = c.board_id
+         JOIN users u ON u.id = ?
+         LEFT JOIN accesses a ON a.board_id = b.id AND a.user_id = u.id
+         WHERE b.account_id = u.account_id AND (b.all_access = 1 OR a.id IS NOT NULL)
+         ORDER BY c.position ASC, c.created_at ASC",
     )
+    .bind(&principal.user_id)
     .fetch_all(ctx.db.pool())
     .await?;
 

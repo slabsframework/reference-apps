@@ -29,10 +29,16 @@ async fn handle(
 
     let mut tx = ctx.db.begin().await?;
 
-    let room: Option<(String,)> = sqlx::query_as("SELECT kind FROM rooms WHERE id = ?")
-        .bind(&room_id)
-        .fetch_optional(&mut *tx)
-        .await?;
+    let room: Option<(String,)> = sqlx::query_as(
+        "SELECT r.kind
+         FROM rooms r
+         JOIN users u ON u.id = ?
+         WHERE r.id = ? AND r.account_id = u.account_id",
+    )
+    .bind(&session.user_id)
+    .bind(&room_id)
+    .fetch_optional(&mut *tx)
+    .await?;
 
     let Some((kind,)) = room else {
         return Err(SlabError::not_found("room not found"));

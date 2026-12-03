@@ -1,16 +1,18 @@
 use axum::{
     extract::{Path, State},
-    http::StatusCode,
+    http::{header, HeaderMap, StatusCode},
     Json,
 };
 use serde::{Deserialize, Serialize};
 use slabs::prelude::*;
 
+const MAX_BOT_MESSAGE_BODY_CHARS: usize = 10_000;
+
 pub fn slab() -> SlabDef {
-    SlabDef::post("/api/bots/{token}/rooms/{room_id}/messages", handle)
+    SlabDef::post("/api/bots/rooms/{room_id}/messages", handle)
         .name("bots.post_bot_message")
         .summary(
-            "Authenticate a bot by secret token and post a message into a room with live broadcast",
+            "Authenticate a bot via Authorization: Bearer <token> and post a message into an open room with live broadcast",
         )
 }
 
@@ -29,20 +31,49 @@ pub struct Output {
     pub created_at: String,
 }
 
+fn extract_bearer_token(headers: &HeaderMap) -> Option<&str> {
+    let raw = headers.get(header::AUTHORIZATION)?.to_str().ok()?.trim();
+    let (scheme, token) = raw.split_once(' ')?;
+    if !scheme.eq_ignore_ascii_case("bearer") {
+        return None;
+    }
+    let token = token.trim();
+    if token.is_empty() {
+        None
+    } else {
+        Some(token)
+    }
+}
+
 async fn handle(
     State(ctx): State<AppCtx>,
-    Path((token, room_id)): Path<(String, String)>,
+    ClientIp(ip): ClientIp,
+    headers: HeaderMap,
+    Path(room_id): Path<String>,
     Json(input): Json<Input>,
 ) -> SlabResult<(StatusCode, Json<Output>)> {
-    let body = input.body.trim();
-    if body.is_empty() {
-        return Err(SlabError::validation(
-            "body",
-            "message body cannot be empty",
+    let Some(token) = extract_bearer_token(&headers) else {
+        ctx.rate_limit.check(&format!("bot_msg:ip:{ip}"), 60, 60)?;
+        return Err(SlabError::unauthorized(
+            "missing Authorization: Bearer <token> header",
         ));
-    }
+    };
 
-    let token_hash = ctx.auth.hash_token(&token);
+    let token_hash = ctx.auth.hash_token(token);
+    ctx.rate_limit.check_pair(
+        &format!("bot_msg:ip:{ip}"),
+        60,
+        &format!("bot_msg:token:{token_hash}"),
+        60,
+        60,
+    )?;
+
+    let body = input.body.trim();
+    let mut v = Validate::new();
+    v.required("body", body)
+        .max_len("body", body, MAX_BOT_MESSAGE_BODY_CHARS);
+    v.finish()?;
+
     let mut tx = ctx.db.begin().await?;
 
     let bot: Option<(String, String, String)> =
@@ -55,15 +86,18 @@ async fn handle(
         return Err(SlabError::unauthorized("invalid bot token"));
     };
 
+    ctx.rate_limit
+        .check(&format!("bot_msg:bot:{bot_id}"), 60, 60)?;
+
     let room_exists: Option<(i64,)> =
-        sqlx::query_as("SELECT 1 FROM rooms WHERE id = ? AND account_id = ?")
+        sqlx::query_as("SELECT 1 FROM rooms WHERE id = ? AND account_id = ? AND kind = 'open'")
             .bind(&room_id)
             .bind(&account_id)
             .fetch_optional(&mut *tx)
             .await?;
 
     if room_exists.is_none() {
-        return Err(SlabError::not_found("room not found"));
+        return Err(SlabError::not_found("room not found or not open to bots"));
     }
 
     let message_id = id::new("msg");
@@ -102,7 +136,7 @@ mod tests {
     use serde_json::{json, Value};
 
     #[tokio::test]
-    async fn bot_can_post_to_room_and_broadcast_realtime() {
+    async fn bot_posts_with_bearer_token_to_open_room_and_cannot_post_to_closed_room() {
         let app = crate::test_app().await;
 
         let setup_res = app
@@ -129,13 +163,34 @@ mod tests {
         let token = bot["token"].as_str().unwrap();
 
         let post_res = app
-            .post_json(
-                &format!("/api/bots/{token}/rooms/{room_id}/messages"),
+            .post_json_with_bearer(
+                &format!("/api/bots/rooms/{room_id}/messages"),
+                token,
                 &json!({ "body": "Production deploy v42 succeeded" }),
             )
             .await;
         assert_eq!(post_res.status, StatusCode::CREATED);
         let msg: Value = post_res.json();
         assert_eq!(msg["author_name"], "DeployBot");
+
+        // Bots cannot post into closed rooms
+        let closed: Value = app
+            .post_json_with_cookie(
+                "/api/rooms",
+                &cookie,
+                &json!({ "name": "Private", "kind": "closed" }),
+            )
+            .await
+            .json();
+        let closed_id = closed["id"].as_str().unwrap();
+
+        let closed_res = app
+            .post_json_with_bearer(
+                &format!("/api/bots/rooms/{closed_id}/messages"),
+                token,
+                &json!({ "body": "Should fail" }),
+            )
+            .await;
+        assert_eq!(closed_res.status, StatusCode::NOT_FOUND);
     }
 }

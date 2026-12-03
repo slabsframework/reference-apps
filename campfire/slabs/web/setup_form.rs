@@ -24,9 +24,13 @@ pub struct Input {
 
 async fn handle(
     State(ctx): State<AppCtx>,
+    ClientIp(ip): ClientIp,
     jar: CookieJar,
     Form(input): Form<Input>,
 ) -> SlabResult<Response> {
+    ctx.rate_limit
+        .check_pair(&format!("setup:ip:{ip}"), 10, "setup:global", 20, 60)?;
+
     let account_name = input.account_name.trim();
     let admin_name = input.admin_name.trim();
     let admin_handle = input
@@ -36,11 +40,42 @@ async fn handle(
         .to_lowercase();
     let admin_email = input.admin_email.trim().to_lowercase();
 
-    if account_name.is_empty() || admin_name.is_empty() || input.password.len() < 8 {
-        return Ok(maud! { "Please fill all fields (password min 8 characters)." }.into_response());
+    let mut v = Validate::new();
+    v.required("account_name", account_name)
+        .max_len("account_name", account_name, 80)
+        .required("admin_name", admin_name)
+        .max_len("admin_name", admin_name, 80)
+        .required("admin_handle", &admin_handle)
+        .max_len("admin_handle", &admin_handle, 40)
+        .check(
+            "admin_handle",
+            admin_handle.is_empty()
+                || admin_handle
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '_'),
+            "must be alphanumeric or underscore",
+        )
+        .email("admin_email", &admin_email)
+        .min_len("password", &input.password, 8);
+    if !v.is_empty() {
+        let msg = v
+            .errors()
+            .iter()
+            .map(|(field, errs)| format!("{field}: {}", errs.join(", ")))
+            .collect::<Vec<_>>()
+            .join(" · ");
+        return Ok(maud! { (msg) }.into_response());
     }
 
-    let password_hash = ctx.auth.hash_password(&input.password)?;
+    // Pre-check account existence before expensive Argon2id hashing to prevent pre-auth CPU DoS.
+    let (precheck_existing,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM accounts")
+        .fetch_one(ctx.db.reader())
+        .await?;
+    if precheck_existing > 0 {
+        return Ok(htmx::redirect("/"));
+    }
+
+    let password_hash = ctx.auth.hash_password(&input.password).await?;
     let mut tx = ctx.db.begin().await?;
 
     let (existing,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM accounts")
@@ -95,7 +130,7 @@ async fn handle(
 
     let (_session, cookie) = ctx
         .auth
-        .create_session_in_tx(&mut tx, &admin_id, "admin", 30)
+        .rotate_session_in_tx(&mut tx, &jar, &admin_id, "admin", 30)
         .await?;
     tx.commit().await?;
 

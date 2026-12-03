@@ -68,7 +68,7 @@ async fn handle(
     };
 
     if !can_read {
-        return Err(SlabError::forbidden("you do not have access to this book"));
+        return Err(SlabError::not_found("book not found"));
     }
 
     let leaves: Vec<LeafRow> = sqlx::query_as(

@@ -43,8 +43,10 @@ async fn handle(
     let room_id: Option<(String,)> = sqlx::query_as(
         "SELECT m.room_id
          FROM messages m
-         JOIN memberships mem ON mem.room_id = m.room_id AND mem.user_id = ?
-         WHERE m.id = ?",
+         JOIN rooms r ON r.id = m.room_id
+         JOIN users u ON u.id = ?
+         JOIN memberships mem ON mem.room_id = m.room_id AND mem.user_id = u.id
+         WHERE m.id = ? AND r.account_id = u.account_id",
     )
     .bind(&session.user_id)
     .bind(&message_id)

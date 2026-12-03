@@ -22,9 +22,9 @@ async fn full_campfire_batteries_end_to_end() {
     assert_eq!(pwa_json["display"], "standalone");
     assert_eq!(pwa_json["name"], "Campfire");
 
-    let sw = app.get("/service-worker.js").await;
+    let sw = app.get("/sw.js").await;
     assert_eq!(sw.status, StatusCode::OK);
-    assert!(sw.text().contains("campfire-v1"));
+    assert!(sw.text().contains("campfire-v2"));
 
     let openapi: Value = app.get("/_slabs/openapi.json").await.json();
     assert_eq!(openapi["openapi"], "3.1.0");

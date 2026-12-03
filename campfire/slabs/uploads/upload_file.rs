@@ -12,7 +12,7 @@ pub fn slab() -> SlabDef {
     SlabDef::post("/api/uploads", handle)
         .name("uploads.upload_file")
         .summary(
-            "Upload a file attachment via multipart form into slabs-storage with SHA-256 checksum and expiring signed URL",
+            "Upload a scoped file attachment via multipart form into slabs-storage with ownership tracking and expiring signed URL",
         )
 }
 
@@ -25,10 +25,23 @@ pub struct Output {
 
 async fn handle(
     State(ctx): State<AppCtx>,
+    ClientIp(ip): ClientIp,
     jar: CookieJar,
     mut multipart: Multipart,
 ) -> SlabResult<(StatusCode, Json<Output>)> {
-    let _session = ctx.auth.require_session(&jar).await?;
+    let session = ctx.auth.require_session(&jar).await?;
+    ctx.rate_limit.check_pair(
+        &format!("upload:ip:{ip}"),
+        20,
+        &format!("upload:user:{}", session.user_id),
+        20,
+        60,
+    )?;
+
+    let (account_id,): (String,) = sqlx::query_as("SELECT account_id FROM users WHERE id = ?")
+        .bind(&session.user_id)
+        .fetch_one(ctx.db.pool())
+        .await?;
 
     while let Some(field) = multipart
         .next_field()
@@ -55,8 +68,27 @@ async fn handle(
 
             let blob = ctx
                 .storage
-                .put(&filename, content_type.as_deref(), bytes)
+                .put_scoped(
+                    "campfire_upload",
+                    &filename,
+                    content_type.as_deref(),
+                    &bytes,
+                )
                 .await?;
+
+            if let Err(err) = sqlx::query(
+                "INSERT INTO upload_owners (blob_id, user_id, account_id) VALUES (?, ?, ?)",
+            )
+            .bind(&blob.id)
+            .bind(&session.user_id)
+            .bind(&account_id)
+            .execute(ctx.db.pool())
+            .await
+            {
+                let _ = ctx.storage.delete(&blob.id).await;
+                return Err(err.into());
+            }
+
             let token =
                 ctx.auth
                     .sign_token("blob_download", &blob.id, Duration::from_secs(3600))?;

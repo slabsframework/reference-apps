@@ -54,12 +54,13 @@ async fn handle(
                 e.action, e.particulars_json, e.created_at
          FROM events e
          JOIN boards b ON b.id = e.board_id
-         LEFT JOIN accesses a ON a.board_id = b.id AND a.user_id = ",
+         JOIN users cu ON cu.id = ",
     );
     qb.push_bind(&principal.user_id);
     qb.push(
-        " LEFT JOIN users u ON u.id = e.creator_id
-          WHERE (b.all_access = 1 OR a.id IS NOT NULL)",
+        " LEFT JOIN accesses a ON a.board_id = b.id AND a.user_id = cu.id
+          LEFT JOIN users u ON u.id = e.creator_id
+          WHERE b.account_id = cu.account_id AND (b.all_access = 1 OR a.id IS NOT NULL)",
     );
 
     if let Some(board_id) = &params.board_id {

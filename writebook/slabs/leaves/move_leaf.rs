@@ -39,27 +39,35 @@ async fn handle(
 
     let mut tx = ctx.db.begin().await?;
 
-    let book_exists: Option<(String,)> = sqlx::query_as("SELECT id FROM books WHERE id = ?")
-        .bind(&book_id)
-        .fetch_optional(&mut *tx)
-        .await?;
-    if book_exists.is_none() {
+    let book: Option<(bool, bool)> = sqlx::query_as(
+        "SELECT (published != 0) AS published, (everyone_access != 0) AS everyone_access
+         FROM books
+         WHERE id = ?",
+    )
+    .bind(&book_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((published, everyone_access)) = book else {
         return Err(SlabError::not_found("book not found"));
-    }
-
-    let can_edit = if principal.role == "admin" {
-        true
-    } else {
-        let level: Option<(String,)> = sqlx::query_as(
-            "SELECT level FROM accesses WHERE book_id = ? AND user_id = ? AND level = 'editor'",
-        )
-        .bind(&book_id)
-        .bind(&principal.user_id)
-        .fetch_optional(&mut *tx)
-        .await?;
-        level.is_some()
     };
 
+    let (can_read, can_edit) = if principal.role == "admin" {
+        (true, true)
+    } else {
+        let level: Option<(String,)> =
+            sqlx::query_as("SELECT level FROM accesses WHERE book_id = ? AND user_id = ?")
+                .bind(&book_id)
+                .bind(&principal.user_id)
+                .fetch_optional(&mut *tx)
+                .await?;
+        let read = published || everyone_access || level.is_some();
+        let edit = level.as_ref().is_some_and(|(l,)| l == "editor");
+        (read, edit)
+    };
+
+    if !can_read {
+        return Err(SlabError::not_found("book not found"));
+    }
     if !can_edit {
         return Err(SlabError::forbidden("editor permission required"));
     }
@@ -104,7 +112,7 @@ async fn handle(
                 .iter()
                 .position(|(id, _)| id == after_id)
                 .ok_or_else(|| SlabError::not_found("after_leaf_id not found"))?;
-            let prev = Some(others[idx].1);
+            let prev = others.get(idx).map(|(_, s)| *s);
             let next = others.get(idx + 1).map(|(_, s)| *s);
             (prev, next)
         }
@@ -113,8 +121,11 @@ async fn handle(
                 .iter()
                 .position(|(id, _)| id == before_id)
                 .ok_or_else(|| SlabError::not_found("before_leaf_id not found"))?;
-            let prev = idx.checked_sub(1).map(|i| others[i].1);
-            let next = Some(others[idx].1);
+            let prev = idx
+                .checked_sub(1)
+                .and_then(|i| others.get(i))
+                .map(|(_, s)| *s);
+            let next = others.get(idx).map(|(_, s)| *s);
             (prev, next)
         }
         (None, None) => {

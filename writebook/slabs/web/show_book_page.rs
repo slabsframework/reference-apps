@@ -81,7 +81,7 @@ async fn handle(
     };
 
     if !can_read {
-        return Err(SlabError::forbidden("you do not have access to this book"));
+        return Err(SlabError::not_found("book not found"));
     }
 
     let leaves: Vec<LeafRow> = sqlx::query_as(
@@ -98,7 +98,7 @@ async fn handle(
     let scripts = ctx.assets.behavior_urls();
 
     let body = maud! {
-        div class="min-h-screen flex flex-col bg-background text-foreground" {
+        div class="min-h-screen flex flex-col bg-background text-foreground" x-data {
             header class="border-b border-border bg-card/80 backdrop-blur" {
                 div class="mx-auto max-w-4xl flex flex-wrap items-center justify-between gap-3 px-6 py-3.5" {
                     a href="/" class="text-sm font-medium text-muted-foreground hover:text-foreground" {
@@ -112,7 +112,7 @@ async fn handle(
                         @if can_edit {
                             button class="btn"
                                    type="button"
-                                   onclick="document.getElementById('new-page-dialog').showModal()" {
+                                   "@click"="document.getElementById('new-page-dialog').showModal()" {
                                 "+ New Page"
                             }
                         }
@@ -188,8 +188,11 @@ async fn handle(
                 dialog id="new-page-dialog" class="card m-auto w-full max-w-xl p-6 space-y-4 backdrop:bg-black/60" {
                     header class="flex items-center justify-between" {
                         h2 class="text-lg font-semibold" { "Add Markdown Page" }
-                        button type="button" class="btn-sm-ghost" onclick="document.getElementById('new-page-dialog').close()" { "✕" }
+                        form method="dialog" {
+                            button type="submit" class="btn-sm-ghost" aria-label="Close" { "✕" }
+                        }
                     }
+                    form id="close-new-page-dialog" method="dialog" {}
                     form class="form space-y-3"
                          hx-post=(format!("/b/{}/pages", book.id))
                          hx-target="#book-toc"
@@ -204,12 +207,14 @@ async fn handle(
                             textarea class="textarea w-full min-h-40 font-mono text-sm" name="body" placeholder="Write your chapter in GitHub-flavored Markdown..." {}
                         }
                         div class="flex justify-end gap-2 pt-2" {
-                            button type="button" class="btn-outline" onclick="document.getElementById('new-page-dialog').close()" { "Cancel" }
+                            button type="submit" form="close-new-page-dialog" class="btn-outline" { "Cancel" }
                             button type="submit" class="btn" { "Add Page" }
                         }
                     }
                 }
             }
+
+            (html::bug_report_widget(ctx.config.bug_reporter_enabled, file!(), None))
         }
     };
 

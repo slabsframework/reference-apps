@@ -13,13 +13,36 @@ pub struct Input {
     pub email: String,
 }
 
-async fn handle(State(ctx): State<AppCtx>, Form(input): Form<Input>) -> SlabResult<Markup> {
+async fn handle(
+    State(ctx): State<AppCtx>,
+    ClientIp(ip): ClientIp,
+    Form(input): Form<Input>,
+) -> SlabResult<Markup> {
     let email = input.email.trim().to_lowercase();
-    if !email.contains('@') {
+    if email.is_empty() || email.len() > 254 || !email.contains('@') {
         return Ok(maud! { span class="text-destructive" { "Please enter a valid email." } });
     }
 
-    let issued = ctx.auth.issue_magic_link(&email, "sign_in", 15).await?;
+    ctx.rate_limit.check_pair(
+        &format!("magic_req:ip:{ip}"),
+        20,
+        &format!("magic_req:email:{email}"),
+        5,
+        60,
+    )?;
+
+    let existing: Option<(String,)> = sqlx::query_as("SELECT id FROM users WHERE email = ?")
+        .bind(&email)
+        .fetch_optional(ctx.db.pool())
+        .await?;
+
+    let purpose = if existing.is_some() {
+        "sign_in"
+    } else {
+        "sign_up"
+    };
+
+    let issued = ctx.auth.issue_magic_link(&email, purpose, 15).await?;
     ctx.mail
         .send(Email {
             from: ctx.mail.default_from().to_string(),
@@ -31,7 +54,11 @@ async fn handle(State(ctx): State<AppCtx>, Form(input): Form<Input>) -> SlabResu
         .await?;
 
     Ok(maud! {
-        "Code sent to " strong { (issued.email) } "! Check "
-        a class="underline" href="/_slabs/mail" target="_blank" { "/_slabs/mail" } "."
+        "If that email is valid, a sign-in code has been sent."
+        @if ctx.config.env.is_dev_or_test() {
+            " Check "
+            a class="underline" href="/_slabs/mail" target="_blank" { "/_slabs/mail" }
+            "."
+        }
     })
 }

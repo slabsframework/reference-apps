@@ -1,16 +1,42 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
-  <!-- Slab 1 (left, deep Tokyo violet-indigo) -->
-  <polygon points="14,32 36,24 44,28 22,36" fill="#6d56b0" stroke="#6d56b0" stroke-width="0.6" stroke-linejoin="round"/>
-  <polygon points="14,32 22,36 22,114 14,108" fill="#3a2f66" stroke="#3a2f66" stroke-width="0.6" stroke-linejoin="round"/>
-  <polygon points="22,36 44,28 44,106 22,114" fill="#4f3e8c" stroke="#4f3e8c" stroke-width="0.6" stroke-linejoin="round"/>
-
-  <!-- Slab 2 (center, deep Tokyo sapphire blue) -->
-  <polygon points="50,20 72,12 80,16 58,24" fill="#4d72c4" stroke="#4d72c4" stroke-width="0.6" stroke-linejoin="round"/>
-  <polygon points="50,20 58,24 58,114 50,108" fill="#21386e" stroke="#21386e" stroke-width="0.6" stroke-linejoin="round"/>
-  <polygon points="58,24 80,16 80,106 58,114" fill="#2f4f96" stroke="#2f4f96" stroke-width="0.6" stroke-linejoin="round"/>
-
-  <!-- Slab 3 (right, deep Tokyo slate-teal) -->
-  <polygon points="86,38 108,30 116,34 94,42" fill="#2889a3" stroke="#2889a3" stroke-width="0.6" stroke-linejoin="round"/>
-  <polygon points="86,38 94,42 94,114 86,108" fill="#104457" stroke="#104457" stroke-width="0.6" stroke-linejoin="round"/>
-  <polygon points="94,42 116,34 116,106 94,114" fill="#18647d" stroke="#18647d" stroke-width="0.6" stroke-linejoin="round"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-4 0 436 112" fill="none">
+  <defs>
+    <!-- Razor-sharp vertical slab slices carved cleanly through every letter -->
+    <mask id="slabs-cuts">
+      <rect x="-4" y="0" width="436" height="112" fill="white"/>
+      <!-- S -->
+      <rect x="33" y="0" width="5" height="112" fill="black"/>
+      <rect x="57" y="0" width="5" height="112" fill="black"/>
+      <!-- L -->
+      <rect x="112" y="0" width="5" height="112" fill="black"/>
+      <rect x="137" y="0" width="5" height="112" fill="black"/>
+      <!-- A -->
+      <rect x="195" y="0" width="5" height="112" fill="black"/>
+      <rect x="220" y="0" width="5" height="112" fill="black"/>
+      <!-- B -->
+      <rect x="281" y="0" width="5" height="112" fill="black"/>
+      <rect x="306" y="0" width="5" height="112" fill="black"/>
+      <!-- S -->
+      <rect x="366" y="0" width="5" height="112" fill="black"/>
+      <rect x="390" y="0" width="5" height="112" fill="black"/>
+    </mask>
+    <!-- Heavy Swiss condensed industrial letterforms -->
+    <g id="slabs-glyphs">
+      <!-- S -->
+      <path d="M22,12 L73,12 C80,12 84,16 84,23 L84,41 L64,41 L64,28 L31,28 L31,45 L72,54 C80,56 84,61 84,69 L84,89 C84,96 80,100 73,100 L22,100 C15,100 11,96 11,89 L11,68 L31,68 L31,84 L64,84 L64,68 L23,59 C15,57 11,52 11,44 L11,23 C11,16 15,12 22,12 Z"/>
+      <!-- L -->
+      <path d="M98,12 L119,12 L119,82 L159,82 L159,100 L98,100 Z"/>
+      <!-- A -->
+      <path d="M196,12 L224,12 L248,100 L226,100 L222,82 L198,82 L194,100 L172,100 Z M202,65 L218,65 L210,30 Z"/>
+      <!-- B -->
+      <path d="M262,12 L318,12 C327,12 333,18 333,27 L333,43 C333,49 329,53 323,55 C330,57 334,62 334,69 L334,85 C334,94 328,100 319,100 L262,100 Z M284,28 L284,48 L311,48 L311,28 Z M284,64 L284,84 L312,84 L312,64 Z"/>
+      <!-- S -->
+      <path d="M355,12 L406,12 C413,12 417,16 417,23 L417,41 L397,41 L397,28 L364,28 L364,45 L405,54 C413,56 417,61 417,69 L417,89 C417,96 413,100 406,100 L355,100 C348,100 344,96 344,89 L344,68 L364,68 L364,84 L397,84 L397,68 L356,59 C348,57 344,52 344,44 L344,23 C344,16 348,12 355,12 Z"/>
+    </g>
+  </defs>
+  <!-- Monochrome Rust Orange (#D34516) with darker tonal depth planes (#A6330E / #8C2A0B) -->
+  <g mask="url(#slabs-cuts)">
+    <use href="#slabs-glyphs" x="-5" y="4" fill="#8C2A0B"/>
+    <use href="#slabs-glyphs" x="-2.5" y="2" fill="#A6330E"/>
+    <use href="#slabs-glyphs" x="0" y="0" fill="#D34516"/>
+  </g>
 </svg>

@@ -15,12 +15,11 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<Respons
     let styles = ctx.assets.stylesheet_urls();
     let scripts = ctx.assets.behavior_urls();
 
-    let account: Option<(String, String, String)> =
-        sqlx::query_as("SELECT id, name, join_code FROM accounts LIMIT 1")
-            .fetch_optional(ctx.db.pool())
-            .await?;
+    let account: Option<(String, String)> = sqlx::query_as("SELECT id, name FROM accounts LIMIT 1")
+        .fetch_optional(ctx.db.pool())
+        .await?;
 
-    let Some((_account_id, account_name, join_code)) = account else {
+    let Some((_account_id, account_name)) = account else {
         let (jar, flash) = htmx::take_flash(&ctx.auth, jar);
         let body = maud! {
             main class="mx-auto max-w-md px-4 py-16 space-y-4" {
@@ -58,7 +57,8 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<Respons
         let first_room: Option<(String,)> = sqlx::query_as(
             "SELECT r.id FROM rooms r
              JOIN memberships m ON m.room_id = r.id
-             WHERE m.user_id = ?
+             JOIN users u ON u.id = m.user_id
+             WHERE m.user_id = ? AND r.account_id = u.account_id
              ORDER BY r.created_at ASC
              LIMIT 1",
         )
@@ -93,7 +93,7 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<Respons
                      hx-post="/web/sign-up"
                      hx-target="#auth-error"
                      hx-swap="innerHTML" {
-                    input class="input w-full" name="join_code" value=(join_code) placeholder="Join code" required;
+                    input class="input w-full" name="join_code" placeholder="Ask your workspace admin for a join code" required;
                     input class="input w-full" name="name" placeholder="Name" required;
                     input class="input w-full" name="handle" placeholder="Handle" required;
                     input class="input w-full" name="email" type="email" placeholder="Email" required;
@@ -119,6 +119,7 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<Respons
 #[cfg(test)]
 mod tests {
     use axum::http::StatusCode;
+    use serde_json::{json, Value};
 
     #[tokio::test]
     async fn home_renders_setup_wizard_with_basecoat_htmx_alpine() {
@@ -130,5 +131,33 @@ mod tests {
         assert!(body.contains("/_slabs/vendor/basecoat.min.css"));
         assert!(body.contains("/_slabs/vendor/htmx.min.js"));
         assert!(body.contains("/_slabs/vendor/alpine.min.js"));
+    }
+
+    #[tokio::test]
+    async fn unauthenticated_home_never_leaks_workspace_join_code() {
+        let app = crate::test_app().await;
+        let setup: Value = app
+            .post_json(
+                "/api/setup",
+                &json!({
+                    "account_name": "Secret HQ",
+                    "admin_name": "Alice",
+                    "admin_handle": "alice",
+                    "admin_email": "alice@example.com",
+                    "password": "password123"
+                }),
+            )
+            .await
+            .json();
+        let join_code = setup["join_code"].as_str().expect("join_code");
+
+        let res = app.get("/").await;
+        assert_eq!(res.status, StatusCode::OK);
+        let body = res.text();
+        assert!(
+            !body.contains(join_code),
+            "unauthenticated GET / must never leak workspace join_code"
+        );
+        assert!(body.contains("Ask your workspace admin for a join code"));
     }
 }

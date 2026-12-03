@@ -26,7 +26,7 @@ async fn fizzy_full_workflow_magic_link_bearer_filters_webhooks_and_entropy() {
     let auth_res = app
         .post_json(
             "/api/auth/magic-link/consume",
-            &json!({ "code": code, "name": "David", "account_name": "37signals" }),
+            &json!({ "email": "dhh@37signals.com", "code": code, "name": "David", "account_name": "37signals" }),
         )
         .await;
     assert_eq!(auth_res.status, StatusCode::OK);
@@ -243,9 +243,11 @@ async fn fizzy_full_workflow_magic_link_bearer_filters_webhooks_and_entropy() {
     assert_eq!(pwa_json["name"], "Fizzy");
     assert_eq!(pwa_json["display"], "standalone");
 
-    let sw = app.get("/service-worker.js").await;
+    let sw = app.get("/sw.js").await;
     assert_eq!(sw.status, StatusCode::OK);
-    assert!(sw.text().contains("fizzy-v1"));
+    let sw_text = sw.text();
+    assert!(sw_text.contains("fizzy-v1"));
+    assert!(sw_text.contains("url.origin !== self.location.origin"));
 
     let openapi: Value = app.get("/_slabs/openapi.json").await.json();
     assert_eq!(openapi["openapi"], "3.1.0");
@@ -278,16 +280,20 @@ async fn fizzy_full_workflow_magic_link_bearer_filters_webhooks_and_entropy() {
     assert_eq!(audit_entries[0]["action"], "card.created");
     assert_eq!(audit_entries[0]["target_id"], card1_id);
 
-    // 14. Inbound webhook HMAC verification, timestamp window, and replay idempotency
-    let inbound_secret = app.ctx.config.secret_key.clone();
+    // 14. Inbound webhook timestamp-bound HMAC verification, timestamp window, and replay idempotency
+    let inbound_secret = std::env::var("SLABS_INBOUND_WEBHOOK_SECRET")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "whsec_fizzy_test_inbound_secret".to_string());
     let inbound_body = json!({
         "event_id": "evt_inbound_001",
         "event_type": "external.sync",
         "data": { "board_id": board_id }
     })
     .to_string();
-    let inbound_sig = Webhooks::sign_payload(&inbound_secret, &inbound_body);
-    let now_ts = Utc::now().timestamp().to_string();
+    let now_ts_unix = Utc::now().timestamp();
+    let now_ts = now_ts_unix.to_string();
+    let inbound_sig = Webhooks::sign_payload(&inbound_secret, &format!("{now_ts}.{inbound_body}"));
 
     let inbound_first = app
         .request(

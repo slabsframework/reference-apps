@@ -37,34 +37,51 @@ pub struct Output {
 
 async fn handle(
     State(ctx): State<AppCtx>,
+    ClientIp(ip): ClientIp,
     jar: CookieJar,
     headers: HeaderMap,
     Path(book_id): Path<String>,
     mut multipart: Multipart,
 ) -> SlabResult<(StatusCode, Json<Output>)> {
     let principal = ctx.auth.require_write_auth(&jar, &headers).await?;
+    ctx.rate_limit.check_pair(
+        &format!("upload_pic:ip:{ip}"),
+        20,
+        &format!("upload_pic:user:{}", principal.user_id),
+        20,
+        60,
+    )?;
 
-    let book_exists: Option<(String,)> = sqlx::query_as("SELECT id FROM books WHERE id = ?")
-        .bind(&book_id)
-        .fetch_optional(ctx.db.reader())
-        .await?;
-    if book_exists.is_none() {
+    let book: Option<(bool, bool)> = sqlx::query_as(
+        "SELECT (published != 0) AS published, (everyone_access != 0) AS everyone_access
+         FROM books
+         WHERE id = ?",
+    )
+    .bind(&book_id)
+    .fetch_optional(ctx.db.reader())
+    .await?;
+
+    let Some((published, everyone_access)) = book else {
         return Err(SlabError::not_found("book not found"));
-    }
-
-    let can_edit = if principal.role == "admin" {
-        true
-    } else {
-        let level: Option<(String,)> = sqlx::query_as(
-            "SELECT level FROM accesses WHERE book_id = ? AND user_id = ? AND level = 'editor'",
-        )
-        .bind(&book_id)
-        .bind(&principal.user_id)
-        .fetch_optional(ctx.db.reader())
-        .await?;
-        level.is_some()
     };
 
+    let (can_read, can_edit) = if principal.role == "admin" {
+        (true, true)
+    } else {
+        let level: Option<(String,)> =
+            sqlx::query_as("SELECT level FROM accesses WHERE book_id = ? AND user_id = ?")
+                .bind(&book_id)
+                .bind(&principal.user_id)
+                .fetch_optional(ctx.db.reader())
+                .await?;
+        let read = published || everyone_access || level.is_some();
+        let edit = level.as_ref().is_some_and(|(l,)| l == "editor");
+        (read, edit)
+    };
+
+    if !can_read {
+        return Err(SlabError::not_found("book not found"));
+    }
     if !can_edit {
         return Err(SlabError::forbidden("editor permission required"));
     }
@@ -112,6 +129,13 @@ async fn handle(
         }
     }
 
+    let mut v = Validate::new();
+    if let Some(ref t) = title_opt {
+        v.max_len("title", t, 200);
+    }
+    v.max_len("caption", &caption, 2_000);
+    v.finish()?;
+
     let Some((filename, content_type, bytes)) = file_data else {
         return Err(SlabError::validation(
             "file",
@@ -126,16 +150,54 @@ async fn handle(
         ));
     }
 
+    let declared_ct = content_type
+        .as_deref()
+        .map(|s| {
+            s.split(';')
+                .next()
+                .unwrap_or("")
+                .trim()
+                .to_ascii_lowercase()
+        })
+        .filter(|s| !s.is_empty());
+
+    if let Some(ref ct) = declared_ct {
+        if !matches!(
+            ct.as_str(),
+            "image/png" | "image/jpeg" | "image/webp" | "image/gif"
+        ) {
+            return Err(SlabError::validation(
+                "file",
+                "picture leaf must be a PNG, JPEG, WebP, or GIF image",
+            ));
+        }
+    }
+
     let meta = ctx
         .storage
-        .put(&filename, content_type.as_deref(), bytes)
+        .put_scoped(
+            "writebook_upload",
+            &filename,
+            declared_ct.as_deref(),
+            &bytes,
+        )
         .await?;
 
-    if !meta.content_type.starts_with("image/") {
+    let stored_ct = meta
+        .content_type
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    if !matches!(
+        stored_ct.as_str(),
+        "image/png" | "image/jpeg" | "image/webp" | "image/gif"
+    ) {
         let _ = ctx.storage.delete(&meta.id).await;
         return Err(SlabError::validation(
             "file",
-            "picture leaf must be an image/* upload",
+            "picture leaf must be a PNG, JPEG, WebP, or GIF image",
         ));
     }
 
@@ -144,6 +206,12 @@ async fn handle(
             .rsplit_once('.')
             .map_or_else(|| meta.filename.clone(), |(stem, _)| stem.to_string())
     });
+    let mut tv = Validate::new();
+    tv.required("title", &title).max_len("title", &title, 200);
+    if let Err(err) = tv.finish() {
+        let _ = ctx.storage.delete(&meta.id).await;
+        return Err(err);
+    }
     let slug = slug::slugify(&title);
     let leaf_id = id::new("lef");
     let fp = fingerprint(&[&title, &caption, &meta.id]);
@@ -244,4 +312,79 @@ async fn handle(
             updated_at: now,
         }),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::{
+        body::Body,
+        http::{header, Method, Request, StatusCode},
+    };
+    use serde_json::{json, Value};
+
+    #[tokio::test]
+    async fn rejects_svg_uploads_with_or_without_content_type() {
+        let app = crate::test_app().await;
+
+        let setup = app
+            .post_json(
+                "/api/first_run",
+                &json!({
+                    "account_name": "Picture Press",
+                    "admin_name": "Ada",
+                    "admin_email": "ada@example.com",
+                    "password": "super-secret-password"
+                }),
+            )
+            .await;
+        let cookie = setup.session_cookie().unwrap();
+
+        let book: Value = app
+            .post_json_with_cookie(
+                "/api/books",
+                &cookie,
+                &json!({ "title": "Art Book", "published": true }),
+            )
+            .await
+            .json();
+        let book_id = book["id"].as_str().unwrap();
+
+        let boundary = "----SvgRejectBoundary";
+        let svg_payload =
+            "<svg xmlns=\"http://www.w3.org/2000/svg\"><script>alert(1)</script></svg>";
+
+        // Explicit image/svg+xml content type rejected
+        let body_with_ct = format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"xss.svg\"\r\nContent-Type: image/svg+xml\r\n\r\n{svg_payload}\r\n--{boundary}--\r\n"
+        );
+        let req = Request::builder()
+            .method(Method::POST)
+            .uri(format!("/api/books/{book_id}/pictures"))
+            .header(
+                header::CONTENT_TYPE,
+                format!("multipart/form-data; boundary={boundary}"),
+            )
+            .header(header::COOKIE, &cookie)
+            .body(Body::from(body_with_ct))
+            .unwrap();
+        let res = app.request(req).await;
+        assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY);
+
+        // Missing content type on .svg filename (inferred via mime_guess) also rejected
+        let body_no_ct = format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"xss.svg\"\r\n\r\n{svg_payload}\r\n--{boundary}--\r\n"
+        );
+        let req2 = Request::builder()
+            .method(Method::POST)
+            .uri(format!("/api/books/{book_id}/pictures"))
+            .header(
+                header::CONTENT_TYPE,
+                format!("multipart/form-data; boundary={boundary}"),
+            )
+            .header(header::COOKIE, &cookie)
+            .body(Body::from(body_no_ct))
+            .unwrap();
+        let res2 = app.request(req2).await;
+        assert_eq!(res2.status, StatusCode::UNPROCESSABLE_ENTITY);
+    }
 }

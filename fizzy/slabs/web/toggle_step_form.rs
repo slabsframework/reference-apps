@@ -44,8 +44,9 @@ async fn handle(
         "SELECT s.completed FROM steps s
          JOIN cards c ON c.id = s.card_id
          JOIN boards b ON b.id = c.board_id
-         LEFT JOIN accesses a ON a.board_id = b.id AND a.user_id = ?
-         WHERE s.id = ? AND s.card_id = ? AND (b.all_access = 1 OR a.id IS NOT NULL)",
+         JOIN users u ON u.id = ?
+         LEFT JOIN accesses a ON a.board_id = b.id AND a.user_id = u.id
+         WHERE s.id = ? AND s.card_id = ? AND b.account_id = u.account_id AND (b.all_access = 1 OR a.id IS NOT NULL)",
     )
     .bind(&session.user_id)
     .bind(&step_id)
@@ -100,7 +101,9 @@ async fn handle(
                         @if card.is_golden { " ⭐" }
                     }
                 }
-                button type="button" class="btn-sm-ghost" onclick="document.getElementById('card-dialog').close()" { "✕" }
+                form method="dialog" {
+                    button type="submit" class="btn-sm-ghost" { "✕" }
+                }
             }
             @if !card.description.is_empty() {
                 p class="text-sm text-muted-foreground" { (card.description) }

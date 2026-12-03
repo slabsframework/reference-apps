@@ -40,9 +40,10 @@ async fn handle(
 ) -> SlabResult<(StatusCode, Json<Output>)> {
     let principal = ctx.auth.require_write_auth(&jar, &headers).await?;
     let desc = input.description.trim();
-    if desc.is_empty() {
-        return Err(SlabError::validation("description", "cannot be empty"));
-    }
+    let mut v = Validate::new();
+    v.required("description", desc)
+        .max_len("description", desc, 120);
+    v.finish()?;
     if !matches!(input.permission.as_str(), "read" | "write") {
         return Err(SlabError::validation("permission", "must be read or write"));
     }

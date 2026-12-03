@@ -20,8 +20,11 @@ async fn handle(
 
     let allowed: Option<(i64,)> = sqlx::query_as(
         "SELECT 1 FROM rooms r
-         LEFT JOIN memberships m ON m.room_id = r.id AND m.user_id = ?
-         WHERE r.id = ? AND (r.kind = 'open' OR m.id IS NOT NULL)",
+         JOIN users u ON u.id = ?
+         LEFT JOIN memberships m ON m.room_id = r.id AND m.user_id = u.id
+         WHERE r.id = ?
+           AND r.account_id = u.account_id
+           AND (r.kind = 'open' OR m.id IS NOT NULL)",
     )
     .bind(&session.user_id)
     .bind(&room_id)

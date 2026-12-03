@@ -34,9 +34,9 @@ async fn handle(
 ) -> SlabResult<(StatusCode, Json<Output>)> {
     let principal = ctx.auth.require_write_auth(&jar, &headers).await?;
     let title = input.title.trim().trim_start_matches('#').to_lowercase();
-    if title.is_empty() {
-        return Err(SlabError::validation("title", "tag title cannot be empty"));
-    }
+    let mut v = Validate::new();
+    v.required("title", &title).max_len("title", &title, 64);
+    v.finish()?;
 
     let mut tx = ctx.db.begin().await?;
 
@@ -44,8 +44,9 @@ async fn handle(
         "SELECT c.account_id
          FROM cards c
          JOIN boards b ON b.id = c.board_id
-         LEFT JOIN accesses a ON a.board_id = b.id AND a.user_id = ?
-         WHERE c.id = ? AND (b.all_access = 1 OR a.id IS NOT NULL)",
+         JOIN users u ON u.id = ?
+         LEFT JOIN accesses a ON a.board_id = b.id AND a.user_id = u.id
+         WHERE c.id = ? AND b.account_id = u.account_id AND (b.all_access = 1 OR a.id IS NOT NULL)",
     )
     .bind(&principal.user_id)
     .bind(&card_id)

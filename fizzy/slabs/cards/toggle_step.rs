@@ -43,8 +43,9 @@ async fn handle(
          FROM steps s
          JOIN cards c ON c.id = s.card_id
          JOIN boards b ON b.id = c.board_id
-         LEFT JOIN accesses a ON a.board_id = b.id AND a.user_id = ?
-         WHERE s.id = ? AND s.card_id = ? AND (b.all_access = 1 OR a.id IS NOT NULL)",
+         JOIN users u ON u.id = ?
+         LEFT JOIN accesses a ON a.board_id = b.id AND a.user_id = u.id
+         WHERE s.id = ? AND s.card_id = ? AND b.account_id = u.account_id AND (b.all_access = 1 OR a.id IS NOT NULL)",
     )
     .bind(&principal.user_id)
     .bind(&step_id)
@@ -61,12 +62,10 @@ async fn handle(
     }
     if let Some(text) = input.content {
         let trimmed = text.trim();
-        if trimmed.is_empty() {
-            return Err(SlabError::validation(
-                "content",
-                "step content cannot be empty",
-            ));
-        }
+        let mut v = Validate::new();
+        v.required("content", trimmed)
+            .max_len("content", trimmed, 500);
+        v.finish()?;
         step.content = trimmed.to_string();
     }
 

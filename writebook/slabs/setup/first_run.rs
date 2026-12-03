@@ -32,6 +32,7 @@ pub struct Output {
 
 async fn handle(
     State(ctx): State<AppCtx>,
+    ClientIp(ip): ClientIp,
     jar: CookieJar,
     Json(input): Json<Input>,
 ) -> SlabResult<(StatusCode, CookieJar, Json<Output>)> {
@@ -39,26 +40,34 @@ async fn handle(
     let admin_name = input.admin_name.trim();
     let admin_email = input.admin_email.trim().to_lowercase();
 
-    if account_name.is_empty() {
-        return Err(SlabError::validation("account_name", "cannot be empty"));
-    }
-    if admin_name.is_empty() {
-        return Err(SlabError::validation("admin_name", "cannot be empty"));
-    }
-    if !admin_email.contains('@') {
-        return Err(SlabError::validation(
-            "admin_email",
-            "must be a valid email",
-        ));
-    }
-    if input.password.len() < 8 {
-        return Err(SlabError::validation(
-            "password",
-            "must be at least 8 characters",
+    ctx.rate_limit.check_pair(
+        &format!("first_run:ip:{ip}"),
+        10,
+        &format!("first_run:email:{admin_email}"),
+        5,
+        60,
+    )?;
+
+    let mut v = Validate::new();
+    v.required("account_name", account_name)
+        .max_len("account_name", account_name, 160)
+        .required("admin_name", admin_name)
+        .max_len("admin_name", admin_name, 120)
+        .email("admin_email", &admin_email)
+        .min_len("password", &input.password, 8);
+    v.finish()?;
+
+    // Reject already-initialized installations BEFORE Argon2id hashing to prevent pre-auth CPU DoS.
+    let existing: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM accounts")
+        .fetch_one(ctx.db.reader())
+        .await?;
+    if existing.0 > 0 {
+        return Err(SlabError::conflict(
+            "writebook account has already been initialized",
         ));
     }
 
-    let password_hash = ctx.auth.hash_password(&input.password)?;
+    let password_hash = ctx.auth.hash_password(&input.password).await?;
     let now = Utc::now().to_rfc3339();
 
     let mut tx = ctx.db.begin().await?;
@@ -225,7 +234,7 @@ async fn handle(
 
     let (_session, cookie) = ctx
         .auth
-        .create_session_in_tx(&mut tx, &admin_id, "admin", 30)
+        .rotate_session_in_tx(&mut tx, &jar, &admin_id, "admin", 30)
         .await?;
 
     tx.commit().await?;

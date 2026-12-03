@@ -45,9 +45,10 @@ async fn handle(
         "SELECT c.id, c.number, c.title, c.description, (g.id IS NOT NULL) AS is_golden
          FROM cards c
          JOIN boards b ON b.id = c.board_id
-         LEFT JOIN accesses a ON a.board_id = b.id AND a.user_id = ?
+         JOIN users u ON u.id = ?
+         LEFT JOIN accesses a ON a.board_id = b.id AND a.user_id = u.id
          LEFT JOIN card_goldnesses g ON g.card_id = c.id
-         WHERE c.id = ? AND (b.all_access = 1 OR a.id IS NOT NULL)",
+         WHERE c.id = ? AND b.account_id = u.account_id AND (b.all_access = 1 OR a.id IS NOT NULL)",
     )
     .bind(&session.user_id)
     .bind(&card_id)
@@ -86,9 +87,9 @@ async fn handle(
                         @if card.is_golden { " ⭐" }
                     }
                 }
-                button type="button"
-                       class="btn-sm-ghost"
-                       onclick="document.getElementById('card-dialog').close()" { "✕" }
+                form method="dialog" {
+                    button type="submit" class="btn-sm-ghost" { "✕" }
+                }
             }
             @if !card.description.is_empty() {
                 p class="text-sm text-muted-foreground" { (card.description) }

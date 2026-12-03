@@ -36,20 +36,19 @@ async fn handle(
 ) -> SlabResult<(StatusCode, Json<Output>)> {
     let principal = ctx.auth.require_write_auth(&jar, &headers).await?;
     let content = input.content.trim();
-    if content.is_empty() {
-        return Err(SlabError::validation(
-            "content",
-            "step content cannot be empty",
-        ));
-    }
+    let mut v = Validate::new();
+    v.required("content", content)
+        .max_len("content", content, 500);
+    v.finish()?;
 
     let mut tx = ctx.db.begin().await?;
     let card: Option<(String,)> = sqlx::query_as(
         "SELECT c.account_id
          FROM cards c
          JOIN boards b ON b.id = c.board_id
-         LEFT JOIN accesses a ON a.board_id = b.id AND a.user_id = ?
-         WHERE c.id = ? AND (b.all_access = 1 OR a.id IS NOT NULL)",
+         JOIN users u ON u.id = ?
+         LEFT JOIN accesses a ON a.board_id = b.id AND a.user_id = u.id
+         WHERE c.id = ? AND b.account_id = u.account_id AND (b.all_access = 1 OR a.id IS NOT NULL)",
     )
     .bind(&principal.user_id)
     .bind(&card_id)

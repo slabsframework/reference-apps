@@ -1,5 +1,6 @@
 use axum::extract::{Path, State};
 use axum_extra::extract::CookieJar;
+use serde_json::json;
 use slabs::prelude::*;
 
 pub fn slab() -> SlabDef {
@@ -34,8 +35,9 @@ async fn handle(
                 (SELECT COUNT(*) FROM comments cm WHERE cm.card_id = c.id AND cm.is_system = 0) AS comments_count
          FROM cards c
          JOIN boards b ON b.id = c.board_id
-         LEFT JOIN accesses a ON a.board_id = b.id AND a.user_id = ?
-         WHERE c.id = ? AND (b.all_access = 1 OR a.id IS NOT NULL)",
+         JOIN users u ON u.id = ?
+         LEFT JOIN accesses a ON a.board_id = b.id AND a.user_id = u.id
+         WHERE c.id = ? AND b.account_id = u.account_id AND (b.all_access = 1 OR a.id IS NOT NULL)",
     )
     .bind(&session.user_id)
     .bind(&card_id)
@@ -100,7 +102,7 @@ async fn handle(
                 @for (cid, cname) in &columns {
                     button class="badge-outline cursor-pointer hover:bg-accent"
                            hx-post=(format!("/web/cards/{card_id}/triage"))
-                           hx-vals=(format!(r#"{{"column_id":"{cid}"}}"#))
+                           hx-vals=(json!({ "column_id": cid }).to_string())
                            hx-swap="none" {
                         "→ " (cname)
                     }

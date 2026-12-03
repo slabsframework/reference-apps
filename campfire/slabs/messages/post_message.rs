@@ -8,6 +8,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use slabs::prelude::*;
 
+const MAX_MESSAGE_BODY_CHARS: usize = 10_000;
+
 pub fn slab() -> SlabDef {
     SlabDef::post("/api/rooms/{room_id}/messages", handle)
         .name("messages.post_message")
@@ -39,31 +41,63 @@ async fn handle(
 ) -> SlabResult<(StatusCode, Json<Output>)> {
     let session = ctx.auth.require_session(&jar).await?;
     let body = input.body.trim();
-    if body.is_empty() && input.attachment_blob_id.is_none() {
-        return Err(SlabError::validation(
-            "body",
-            "message body or attachment is required",
-        ));
-    }
+    let attachment_blob_id = input
+        .attachment_blob_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    let mut v = Validate::new();
+    v.check(
+        "body",
+        !body.is_empty() || attachment_blob_id.is_some(),
+        "message body or attachment is required",
+    )
+    .max_len("body", body, MAX_MESSAGE_BODY_CHARS);
+    v.finish()?;
 
     let mut tx = ctx.db.begin().await?;
 
-    let member_and_name: Option<(String,)> = sqlx::query_as(
-        "SELECT u.name
+    let member_and_account: Option<(String, String)> = sqlx::query_as(
+        "SELECT u.name, u.account_id
          FROM memberships m
          JOIN users u ON u.id = m.user_id
-         WHERE m.room_id = ? AND m.user_id = ?",
+         JOIN rooms r ON r.id = m.room_id
+         WHERE m.room_id = ? AND m.user_id = ? AND r.account_id = u.account_id",
     )
     .bind(&room_id)
     .bind(&session.user_id)
     .fetch_optional(&mut *tx)
     .await?;
 
-    let Some((author_name,)) = member_and_name else {
+    let Some((author_name, account_id)) = member_and_account else {
         return Err(SlabError::forbidden(
             "you must join this room before posting",
         ));
     };
+
+    if let Some(blob_id) = attachment_blob_id {
+        let owns_blob: Option<(i64,)> = sqlx::query_as(
+            "SELECT 1
+             FROM upload_owners uo
+             JOIN slabs_blobs b ON b.id = uo.blob_id
+             WHERE uo.blob_id = ?
+               AND uo.user_id = ?
+               AND uo.account_id = ?
+               AND b.scope = 'campfire_upload'",
+        )
+        .bind(blob_id)
+        .bind(&session.user_id)
+        .bind(&account_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+
+        if owns_blob.is_none() {
+            return Err(SlabError::forbidden(
+                "attachment does not exist or is not owned by the caller",
+            ));
+        }
+    }
 
     let message_id = id::new("msg");
     sqlx::query(
@@ -75,7 +109,7 @@ async fn handle(
     .bind(&session.user_id)
     .bind(&author_name)
     .bind(body)
-    .bind(&input.attachment_blob_id)
+    .bind(attachment_blob_id)
     .execute(&mut *tx)
     .await?;
 

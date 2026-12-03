@@ -99,17 +99,20 @@ async fn handle(
             c.created_at
          FROM cards c
          JOIN boards b ON b.id = c.board_id
-         LEFT JOIN accesses a ON a.board_id = b.id AND a.user_id = ",
+         JOIN users u ON u.id = ",
     );
     qb.push_bind(&principal.user_id);
     qb.push(
-        " LEFT JOIN closures cl ON cl.card_id = c.id
+        " LEFT JOIN accesses a ON a.board_id = b.id AND a.user_id = u.id
+          LEFT JOIN closures cl ON cl.card_id = c.id
           LEFT JOIN card_not_nows nn ON nn.card_id = c.id
           LEFT JOIN card_goldnesses g ON g.card_id = c.id
           LEFT JOIN pins p ON p.card_id = c.id AND p.user_id = ",
     );
     qb.push_bind(&principal.user_id);
-    qb.push(" WHERE c.status = 'published' AND (b.all_access = 1 OR a.id IS NOT NULL)");
+    qb.push(
+        " WHERE c.status = 'published' AND b.account_id = u.account_id AND (b.all_access = 1 OR a.id IS NOT NULL)",
+    );
 
     match params.state.as_str() {
         "open" => qb.push(" AND cl.id IS NULL AND nn.id IS NULL"),

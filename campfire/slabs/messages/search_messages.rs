@@ -65,8 +65,11 @@ async fn handle(
         "SELECT m.id, m.room_id, m.author_name, m.body, m.created_at
          FROM messages_fts fts
          JOIN messages m ON m.id = fts.message_id
-         JOIN memberships mem ON mem.room_id = m.room_id AND mem.user_id = ?
-         WHERE messages_fts MATCH ?
+         JOIN rooms r ON r.id = m.room_id
+         JOIN users u ON u.id = ?
+         JOIN memberships mem ON mem.room_id = m.room_id AND mem.user_id = u.id
+         WHERE r.account_id = u.account_id
+           AND messages_fts MATCH ?
          ORDER BY bm25(messages_fts), m.created_at DESC
          LIMIT ?",
     )

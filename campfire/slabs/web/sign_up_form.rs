@@ -25,28 +25,81 @@ pub struct Input {
 
 async fn handle(
     State(ctx): State<AppCtx>,
+    ClientIp(ip): ClientIp,
     jar: CookieJar,
     Form(input): Form<Input>,
 ) -> SlabResult<Response> {
+    let join_code = input.join_code.trim();
     let name = input.name.trim();
     let handle = input.handle.trim().trim_start_matches('@').to_lowercase();
     let email = input.email.trim().to_lowercase();
-    if name.is_empty() || handle.is_empty() || !email.contains('@') || input.password.len() < 8 {
-        return Ok(maud! { "Invalid sign-up details (password min 8 chars)." }.into_response());
+
+    ctx.rate_limit.check_pair(
+        &format!("sign_up:ip:{ip}"),
+        10,
+        &format!("sign_up:email:{email}"),
+        5,
+        60,
+    )?;
+
+    let mut v = Validate::new();
+    v.required("join_code", join_code)
+        .required("name", name)
+        .max_len("name", name, 80)
+        .required("handle", &handle)
+        .max_len("handle", &handle, 40)
+        .check(
+            "handle",
+            handle.is_empty()
+                || handle
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '_'),
+            "must be alphanumeric or underscore",
+        )
+        .email("email", &email)
+        .min_len("password", &input.password, 8);
+    if !v.is_empty() {
+        let msg = v
+            .errors()
+            .iter()
+            .map(|(field, errs)| format!("{field}: {}", errs.join(", ")))
+            .collect::<Vec<_>>()
+            .join(" · ");
+        return Ok(maud! { (msg) }.into_response());
     }
 
-    let password_hash = ctx.auth.hash_password(&input.password)?;
+    // Pre-validate join code before expensive Argon2id hashing to prevent pre-auth CPU DoS.
+    let precheck_account: Option<(String,)> =
+        sqlx::query_as("SELECT id FROM accounts WHERE join_code = ?")
+            .bind(join_code)
+            .fetch_optional(ctx.db.reader())
+            .await?;
+    if precheck_account.is_none() {
+        return Ok(maud! { "Invalid workspace join code." }.into_response());
+    }
+
+    let password_hash = ctx.auth.hash_password(&input.password).await?;
     let mut tx = ctx.db.begin().await?;
 
     let account: Option<(String, String)> =
         sqlx::query_as("SELECT id, name FROM accounts WHERE join_code = ?")
-            .bind(input.join_code.trim())
+            .bind(join_code)
             .fetch_optional(&mut *tx)
             .await?;
 
     let Some((account_id, account_name)) = account else {
         return Ok(maud! { "Invalid workspace join code." }.into_response());
     };
+
+    let duplicate: Option<(String,)> =
+        sqlx::query_as("SELECT id FROM users WHERE email = ? OR handle = ? LIMIT 1")
+            .bind(&email)
+            .bind(&handle)
+            .fetch_optional(&mut *tx)
+            .await?;
+    if duplicate.is_some() {
+        return Ok(maud! { "Email or handle is already taken." }.into_response());
+    }
 
     let user_id = id::new("usr");
     sqlx::query(
@@ -81,7 +134,7 @@ async fn handle(
 
     let (_session, cookie) = ctx
         .auth
-        .create_session_in_tx(&mut tx, &user_id, "member", 30)
+        .rotate_session_in_tx(&mut tx, &jar, &user_id, "member", 30)
         .await?;
     ctx.jobs
         .enqueue_in_tx(

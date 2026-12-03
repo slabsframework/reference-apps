@@ -1,5 +1,6 @@
 use axum::{
     extract::State,
+    http::StatusCode,
     response::{IntoResponse, Response},
     Form,
 };
@@ -10,23 +11,90 @@ use slabs::prelude::*;
 pub fn slab() -> SlabDef {
     SlabDef::post("/web/magic-link/consume", handle)
         .name("web.consume_magic_link_form")
-        .summary("HTMX form action verifying magic link code and redirecting via HX-Redirect")
+        .summary("HTMX form action verifying magic link code, rotating session, and redirecting via HX-Redirect")
 }
 
 #[derive(Debug, Deserialize)]
 pub struct Input {
+    pub email: String,
     pub code: String,
     pub name: Option<String>,
     pub account_name: Option<String>,
+    pub join_code: Option<String>,
+}
+
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (&x, &y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
 }
 
 async fn handle(
     State(ctx): State<AppCtx>,
+    ClientIp(ip): ClientIp,
     jar: CookieJar,
     Form(input): Form<Input>,
 ) -> SlabResult<Response> {
-    let Ok(consumed) = ctx.auth.consume_magic_link(&input.code).await else {
-        return Ok(maud! { "Invalid or expired magic link code." }.into_response());
+    let email = input.email.trim().to_lowercase();
+    let code = input.code.trim();
+    if email.is_empty() || email.len() > 254 || !email.contains('@') || code.is_empty() {
+        return Ok((
+            StatusCode::BAD_REQUEST,
+            maud! { "Please provide your email address and 6-character code." },
+        )
+            .into_response());
+    }
+
+    if let Some(name) = input.name.as_deref() {
+        if name.trim().len() > 120 {
+            return Err(SlabError::validation(
+                "name",
+                "must be at most 120 characters",
+            ));
+        }
+    }
+    if let Some(acc_name) = input.account_name.as_deref() {
+        if acc_name.trim().len() > 120 {
+            return Err(SlabError::validation(
+                "account_name",
+                "must be at most 120 characters",
+            ));
+        }
+    }
+
+    ctx.rate_limit.check_pair(
+        &format!("magic_consume:ip:{ip}"),
+        20,
+        &format!("magic_consume:email:{email}"),
+        10,
+        300,
+    )?;
+
+    let user_exists: Option<(String,)> = sqlx::query_as("SELECT id FROM users WHERE email = ?")
+        .bind(&email)
+        .fetch_optional(ctx.db.pool())
+        .await?;
+    let expected_purpose = if user_exists.is_some() {
+        "sign_in"
+    } else {
+        "sign_up"
+    };
+
+    let Some(consumed) = ctx
+        .auth
+        .consume_magic_link(&email, expected_purpose, code)
+        .await?
+    else {
+        return Ok((
+            StatusCode::UNAUTHORIZED,
+            maud! { "Invalid or expired magic link code." },
+        )
+            .into_response());
     };
 
     let mut tx = ctx.db.begin().await?;
@@ -39,37 +107,75 @@ async fn handle(
     let (user_id, role) = if let Some((uid, role)) = existing {
         (uid, role)
     } else {
-        let existing_acc: Option<(String,)> = sqlx::query_as("SELECT id FROM accounts LIMIT 1")
-            .fetch_optional(&mut *tx)
-            .await?;
+        let existing_accounts: Vec<(String, String)> =
+            sqlx::query_as("SELECT id, join_code FROM accounts")
+                .fetch_all(&mut *tx)
+                .await?;
 
-        let (account_id, role, first_acc) = if let Some((aid,)) = existing_acc {
-            (aid, "member".to_string(), false)
-        } else {
+        let (account_id, role, first_acc) = if existing_accounts.is_empty() {
             let aid = id::new("acc");
+            let generated_join_code = id::new("join");
             let acc_name = input
                 .account_name
                 .as_deref()
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .unwrap_or("Fizzy Workspace");
-            sqlx::query("INSERT INTO accounts (id, name) VALUES (?, ?)")
+            sqlx::query("INSERT INTO accounts (id, name, join_code) VALUES (?, ?, ?)")
                 .bind(&aid)
                 .bind(acc_name)
+                .bind(&generated_join_code)
                 .execute(&mut *tx)
                 .await?;
             (aid, "admin".to_string(), true)
+        } else {
+            let provided = input.join_code.as_deref().map(str::trim).unwrap_or("");
+            if provided.is_empty() {
+                return Ok((
+                    StatusCode::FORBIDDEN,
+                    maud! { "A valid workspace join code is required to join this workspace." },
+                )
+                    .into_response());
+            }
+            let matched = existing_accounts.into_iter().find(|(_, stored)| {
+                !stored.is_empty() && constant_time_eq(stored.as_bytes(), provided.as_bytes())
+            });
+            let Some((aid, _)) = matched else {
+                return Ok((
+                    StatusCode::FORBIDDEN,
+                    maud! { "Invalid workspace join code." },
+                )
+                    .into_response());
+            };
+            (aid, "member".to_string(), false)
         };
 
-        let handle: String = consumed
+        let derived_handle: String = consumed
             .email
             .split('@')
             .next()
             .unwrap_or("user")
             .chars()
             .filter(|c| c.is_ascii_alphanumeric() || *c == '_')
+            .take(40)
             .collect::<String>()
             .to_lowercase();
+        let base_handle = if derived_handle.is_empty() {
+            id::new("u")
+        } else {
+            derived_handle
+        };
+        let handle_taken: Option<(i64,)> = sqlx::query_as("SELECT 1 FROM users WHERE handle = ?")
+            .bind(&base_handle)
+            .fetch_optional(&mut *tx)
+            .await?;
+        let handle = if handle_taken.is_some() {
+            let suffix = &id::new("u")[2..8];
+            format!("{base_handle}_{suffix}")
+        } else {
+            base_handle
+        };
+
         let display = input
             .name
             .as_deref()
@@ -131,6 +237,23 @@ async fn handle(
                 .execute(&mut *tx)
                 .await?;
             }
+        } else {
+            let open_boards: Vec<(String,)> =
+                sqlx::query_as("SELECT id FROM boards WHERE account_id = ? AND all_access = 1")
+                    .bind(&account_id)
+                    .fetch_all(&mut *tx)
+                    .await?;
+            for (board_id,) in open_boards {
+                sqlx::query(
+                    "INSERT OR IGNORE INTO accesses (id, account_id, board_id, user_id, involvement) VALUES (?, ?, ?, ?, 'watching')",
+                )
+                .bind(id::new("acs"))
+                .bind(&account_id)
+                .bind(&board_id)
+                .bind(&uid)
+                .execute(&mut *tx)
+                .await?;
+            }
         }
 
         (uid, role)
@@ -138,7 +261,7 @@ async fn handle(
 
     let (_session, cookie) = ctx
         .auth
-        .create_session_in_tx(&mut tx, &user_id, &role, 30)
+        .rotate_session_in_tx(&mut tx, &jar, &user_id, &role, 30)
         .await?;
     tx.commit().await?;
 

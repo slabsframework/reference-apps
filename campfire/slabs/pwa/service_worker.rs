@@ -5,12 +5,12 @@ use axum::{
 use slabs::prelude::*;
 
 pub fn slab() -> SlabDef {
-    SlabDef::get("/service-worker.js", handle)
+    SlabDef::get("/sw.js", handle)
         .name("pwa.service_worker")
         .summary("Serve the Campfire Progressive Web App service worker")
 }
 
-const SW_JS: &str = r#"const CACHE_NAME = "campfire-v1";
+const SW_JS: &str = r#"const CACHE_NAME = "campfire-v2";
 
 self.addEventListener("install", (event) => {
   self.skipWaiting();
@@ -29,8 +29,9 @@ self.addEventListener("fetch", (event) => {
   const req = event.request;
   if (req.method !== "GET") return;
   const url = new URL(req.url);
+  if (url.origin !== self.location.origin) return;
 
-  if (url.pathname.startsWith("/assets/") || url.pathname.startsWith("/_slabs/vendor/")) {
+  if (url.pathname.startsWith("/assets/")) {
     event.respondWith(
       caches.open(CACHE_NAME).then((cache) =>
         cache.match(req).then((cached) =>
@@ -40,6 +41,23 @@ self.addEventListener("fetch", (event) => {
             return res;
           })
         )
+      )
+    );
+    return;
+  }
+
+  if (url.pathname.startsWith("/_slabs/vendor/")) {
+    event.respondWith(
+      caches.open(CACHE_NAME).then((cache) =>
+        cache.match(req).then((cached) => {
+          const networkFetch = fetch(req)
+            .then((res) => {
+              if (res.ok) cache.put(req, res.clone());
+              return res;
+            })
+            .catch(() => cached);
+          return cached || networkFetch;
+        })
       )
     );
     return;
@@ -58,19 +76,42 @@ self.addEventListener("fetch", (event) => {
 });
 
 self.addEventListener("push", (event) => {
-  const data = event.data ? event.data.json() : { title: "Campfire", body: "New message" };
+  let data = { title: "Campfire", body: "New message", url: "/" };
+  if (event.data) {
+    try {
+      const parsed = event.data.json();
+      if (parsed && typeof parsed === "object") {
+        data = {
+          title: typeof parsed.title === "string" && parsed.title ? parsed.title : "Campfire",
+          body: typeof parsed.body === "string" ? parsed.body : "",
+          url: typeof parsed.url === "string" ? parsed.url : "/",
+        };
+      }
+    } catch (_) {
+      data.body = event.data.text() || "New message";
+    }
+  }
   event.waitUntil(
-    self.registration.showNotification(data.title || "Campfire", {
-      body: data.body || "",
-      data: { url: data.url || "/" },
+    self.registration.showNotification(data.title, {
+      body: data.body,
+      data: { url: data.url },
     })
   );
 });
 
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
-  const target = (event.notification.data && event.notification.data.url) || "/";
-  event.waitUntil(clients.openWindow(target));
+  const rawTarget = (event.notification.data && event.notification.data.url) || "/";
+  let safeTarget = "/";
+  try {
+    const parsed = new URL(rawTarget, self.location.origin);
+    if (parsed.origin === self.location.origin) {
+      safeTarget = parsed.pathname + parsed.search + parsed.hash;
+    }
+  } catch (_) {
+    safeTarget = "/";
+  }
+  event.waitUntil(clients.openWindow(safeTarget));
 });
 "#;
 
@@ -97,10 +138,13 @@ mod tests {
     use axum::http::StatusCode;
 
     #[tokio::test]
-    async fn serves_service_worker() {
+    async fn serves_hardened_service_worker_at_sw_js() {
         let app = crate::test_app().await;
-        let res = app.get("/service-worker.js").await;
+        let res = app.get("/sw.js").await;
         assert_eq!(res.status, StatusCode::OK);
-        assert!(res.text().contains("addEventListener"));
+        let body = res.text();
+        assert!(body.contains("url.origin !== self.location.origin"));
+        assert!(body.contains("parsed.origin === self.location.origin"));
+        assert!(body.contains("/_slabs/vendor/"));
     }
 }

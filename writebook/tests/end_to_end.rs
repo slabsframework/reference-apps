@@ -126,13 +126,13 @@ async fn writebook_full_lifecycle_auth_access_markdown_pictures_concurrency_reor
     assert_eq!(book["slug"], "shape-up-second-edition");
     assert_eq!(book["theme"], "violet");
 
-    // Guest and ungranted member are denied 403 on the private book
+    // Guest and ungranted member receive uniform 404 on the private book (no ID oracle)
     let guest_denied = app.get(&format!("/api/books/{book_id}")).await;
-    assert_eq!(guest_denied.status, StatusCode::FORBIDDEN);
+    assert_eq!(guest_denied.status, StatusCode::NOT_FOUND);
     let member_denied = app
         .get_with_cookie(&format!("/api/books/{book_id}"), &member_cookie)
         .await;
-    assert_eq!(member_denied.status, StatusCode::FORBIDDEN);
+    assert_eq!(member_denied.status, StatusCode::NOT_FOUND);
 
     // Grant reader access to member -> now member can read (200), still cannot edit (403)
     let grant_res = app
@@ -238,9 +238,9 @@ async fn writebook_full_lifecycle_auth_access_markdown_pictures_concurrency_reor
     let blob_id = pic["blob_id"].as_str().unwrap().to_string();
     assert_eq!(pic["image_url"], format!("/uploads/{blob_id}"));
 
-    // Picture blob is blocked for guests while private, served to authorized member
+    // Picture blob returns uniform 404 for guests while private, served safely to authorized member
     let guest_blob = app.get(&format!("/uploads/{blob_id}")).await;
-    assert_eq!(guest_blob.status, StatusCode::FORBIDDEN);
+    assert_eq!(guest_blob.status, StatusCode::NOT_FOUND);
     let member_blob = app
         .get_with_cookie(&format!("/uploads/{blob_id}"), &member_cookie)
         .await;
@@ -253,6 +253,24 @@ async fn writebook_full_lifecycle_auth_access_markdown_pictures_concurrency_reor
             .to_str()
             .unwrap(),
         "image/png"
+    );
+    assert_eq!(
+        member_blob
+            .headers
+            .get(header::X_CONTENT_TYPE_OPTIONS)
+            .unwrap()
+            .to_str()
+            .unwrap(),
+        "nosniff"
+    );
+    assert_eq!(
+        member_blob
+            .headers
+            .get(header::CONTENT_SECURITY_POLICY)
+            .unwrap()
+            .to_str()
+            .unwrap(),
+        "default-src 'none'; sandbox"
     );
     assert_eq!(
         member_blob.bytes.as_ref(),
@@ -286,10 +304,23 @@ async fn writebook_full_lifecycle_auth_access_markdown_pictures_concurrency_reor
     let updated_page1: Value = ok_update.json();
     assert_ne!(updated_page1["fingerprint"].as_str().unwrap(), page1_fp);
 
-    let edits_body: Value = app
+    // Revision history requires auth + editor/admin permission
+    let guest_edits = app
+        .get(&format!("/api/books/{book_id}/leaves/{page1_id}/edits"))
+        .await;
+    assert_eq!(guest_edits.status, StatusCode::UNAUTHORIZED);
+    let reader_edits = app
         .get_with_cookie(
             &format!("/api/books/{book_id}/leaves/{page1_id}/edits"),
             &member_cookie,
+        )
+        .await;
+    assert_eq!(reader_edits.status, StatusCode::FORBIDDEN);
+
+    let edits_body: Value = app
+        .get_with_cookie(
+            &format!("/api/books/{book_id}/leaves/{page1_id}/edits"),
+            &admin_cookie,
         )
         .await
         .json();
@@ -372,6 +403,12 @@ async fn writebook_full_lifecycle_auth_access_markdown_pictures_concurrency_reor
         .await
         .json();
     assert_eq!(after_trash_search["results"].as_array().unwrap().len(), 0);
+
+    // Trashed picture blob is no longer served
+    let trashed_blob = app
+        .get_with_cookie(&format!("/uploads/{blob_id}"), &member_cookie)
+        .await;
+    assert_eq!(trashed_blob.status, StatusCode::NOT_FOUND);
 
     // 10. Update book (publish + re-slugify) & full-book Markdown export
     let patch_book = app
@@ -461,7 +498,7 @@ async fn writebook_full_lifecycle_auth_access_markdown_pictures_concurrency_reor
     assert_eq!(pwa_json["name"], "Writebook");
     assert_eq!(pwa_json["display"], "standalone");
 
-    let sw = app.get("/service-worker.js").await;
+    let sw = app.get("/sw.js").await;
     assert_eq!(sw.status, StatusCode::OK);
     assert!(sw.text().contains("writebook-v1"));
 

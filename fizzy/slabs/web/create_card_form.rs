@@ -30,12 +30,19 @@ async fn handle(
     if title.is_empty() {
         return Ok(maud! {});
     }
+    if title.len() > 200 {
+        return Err(SlabError::validation(
+            "title",
+            "card title must be at most 200 characters",
+        ));
+    }
 
     let mut tx = ctx.db.begin().await?;
     let board: Option<(String,)> = sqlx::query_as(
         "SELECT b.account_id FROM boards b
-         LEFT JOIN accesses a ON a.board_id = b.id AND a.user_id = ?
-         WHERE b.id = ? AND (b.all_access = 1 OR a.id IS NOT NULL)",
+         JOIN users u ON u.id = ?
+         LEFT JOIN accesses a ON a.board_id = b.id AND a.user_id = u.id
+         WHERE b.id = ? AND b.account_id = u.account_id AND (b.all_access = 1 OR a.id IS NOT NULL)",
     )
     .bind(&session.user_id)
     .bind(&board_id)
@@ -106,7 +113,7 @@ async fn handle(
                 @for (col_id, col_name) in &columns {
                     button class="badge-outline cursor-pointer hover:bg-accent"
                            hx-post=(format!("/web/cards/{card_id}/triage"))
-                           hx-vals=(format!(r#"{{"column_id":"{col_id}"}}"#))
+                           hx-vals=(json!({ "column_id": col_id }).to_string())
                            hx-swap="none" {
                         "→ " (col_name)
                     }

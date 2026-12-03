@@ -22,8 +22,9 @@ async fn handle(
 
     let allowed: Option<(i64,)> = sqlx::query_as(
         "SELECT 1 FROM boards b
-         LEFT JOIN accesses a ON a.board_id = b.id AND a.user_id = ?
-         WHERE b.id = ? AND (b.all_access = 1 OR a.id IS NOT NULL)",
+         JOIN users u ON u.id = ?
+         LEFT JOIN accesses a ON a.board_id = b.id AND a.user_id = u.id
+         WHERE b.id = ? AND b.account_id = u.account_id AND (b.all_access = 1 OR a.id IS NOT NULL)",
     )
     .bind(&principal.user_id)
     .bind(&board_id)

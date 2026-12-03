@@ -41,8 +41,10 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<Json<Ou
             (SELECT COUNT(*) FROM messages msg WHERE msg.room_id = r.id) AS message_count,
             r.created_at
          FROM rooms r
-         LEFT JOIN memberships m ON m.room_id = r.id AND m.user_id = ?
-         WHERE r.kind = 'open' OR m.id IS NOT NULL
+         JOIN users u ON u.id = ?
+         LEFT JOIN memberships m ON m.room_id = r.id AND m.user_id = u.id
+         WHERE r.account_id = u.account_id
+           AND (r.kind = 'open' OR m.id IS NOT NULL)
          ORDER BY r.created_at ASC",
     )
     .bind(&session.user_id)

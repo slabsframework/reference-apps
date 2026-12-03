@@ -159,13 +159,15 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<Respons
                         @if session.is_some() {
                             button class="btn"
                                    type="button"
-                                   onclick="document.getElementById('new-book-dialog').showModal()" {
+                                   "@click"="document.getElementById('new-book-dialog').showModal()" {
                                 "+ New Book"
                             }
                         } @else {
                             span class="badge-outline text-xs" { "Guest view" }
                         }
-                        a class="badge-outline hover:bg-accent" href="/_slabs/manifest" target="_blank" { "Manifest" }
+                        @if ctx.config.env.is_dev_or_test() {
+                            a class="badge-outline hover:bg-accent" href="/_slabs/manifest" target="_blank" { "Manifest" }
+                        }
                         button class="btn-sm-ghost"
                                type="button"
                                "@click"="document.documentElement.classList.toggle('dark')" { "◐" }
@@ -236,8 +238,11 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<Respons
             dialog id="new-book-dialog" class="card m-auto w-full max-w-md p-6 space-y-4 backdrop:bg-black/60" {
                 header class="flex items-center justify-between" {
                     h2 class="text-lg font-semibold" { "New Book" }
-                    button type="button" class="btn-sm-ghost" onclick="document.getElementById('new-book-dialog').close()" { "✕" }
+                    form method="dialog" {
+                        button type="submit" class="btn-sm-ghost" aria-label="Close" { "✕" }
+                    }
                 }
+                form id="close-new-book-dialog" method="dialog" {}
                 form class="form space-y-3"
                      x-data="{ title: '', subtitle: '', author: '', theme: 'blue', published: false, everyone_access: true, error: '' }"
                      "@submit.prevent"="fetch('/api/books', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title, subtitle, author, theme, published, everyone_access }) }).then(async r => { if (r.ok) { const b = await r.json(); window.location.href = '/b/' + b.id + '/' + b.slug; } else { const j = await r.json(); error = j.message || 'Could not create book'; } })" {
@@ -277,7 +282,7 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<Respons
                     }
                     p class="text-sm text-destructive" x-show="error" x-text="error" {}
                     div class="flex justify-end gap-2 pt-2" {
-                        button type="button" class="btn-outline" onclick="document.getElementById('new-book-dialog').close()" { "Cancel" }
+                        button type="submit" form="close-new-book-dialog" class="btn-outline" { "Cancel" }
                         button type="submit" class="btn" { "Create Book" }
                     }
                 }

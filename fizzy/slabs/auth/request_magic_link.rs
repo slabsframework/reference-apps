@@ -16,16 +16,17 @@ pub struct Input {
 #[derive(Debug, Serialize)]
 pub struct Output {
     pub sent: bool,
-    pub email: String,
-    pub purpose: String,
-    pub expires_at: String,
 }
 
 async fn handle(
     State(ctx): State<AppCtx>,
+    ClientIp(ip): ClientIp,
     Json(input): Json<Input>,
 ) -> SlabResult<(StatusCode, Json<Output>)> {
     let email = input.email.trim().to_lowercase();
+    let mut v = Validate::new();
+    v.required("email", &email).max_len("email", &email, 254);
+    v.finish()?;
     if !email.contains('@') {
         return Err(SlabError::validation(
             "email",
@@ -33,8 +34,13 @@ async fn handle(
         ));
     }
 
-    ctx.rate_limit
-        .check(&format!("magic_link:{email}"), 5, 60)?;
+    ctx.rate_limit.check_pair(
+        &format!("magic_req:ip:{ip}"),
+        20,
+        &format!("magic_req:email:{email}"),
+        5,
+        60,
+    )?;
 
     let existing: Option<(String,)> = sqlx::query_as("SELECT id FROM users WHERE email = ?")
         .bind(&email)
@@ -62,13 +68,50 @@ async fn handle(
         })
         .await?;
 
-    Ok((
-        StatusCode::CREATED,
-        Json(Output {
-            sent: true,
-            email: issued.email,
-            purpose: issued.purpose,
-            expires_at: issued.expires_at,
-        }),
-    ))
+    Ok((StatusCode::CREATED, Json(Output { sent: true })))
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::http::StatusCode;
+    use serde_json::{json, Value};
+
+    #[tokio::test]
+    async fn uniform_response_does_not_leak_account_existence() {
+        let app = crate::test_app().await;
+
+        let new_res = app
+            .post_json(
+                "/api/auth/magic-link",
+                &json!({ "email": "new@example.com" }),
+            )
+            .await;
+        assert_eq!(new_res.status, StatusCode::CREATED);
+        let new_body: Value = new_res.json();
+        assert_eq!(new_body, json!({ "sent": true }));
+
+        let code = app.sent_emails().await[0]
+            .subject
+            .rsplit(": ")
+            .next()
+            .unwrap()
+            .to_string();
+        let consume = app
+            .post_json(
+                "/api/auth/magic-link/consume",
+                &json!({ "email": "new@example.com", "code": code, "name": "New User" }),
+            )
+            .await;
+        assert_eq!(consume.status, StatusCode::OK);
+
+        let existing_res = app
+            .post_json(
+                "/api/auth/magic-link",
+                &json!({ "email": "new@example.com" }),
+            )
+            .await;
+        assert_eq!(existing_res.status, StatusCode::CREATED);
+        let existing_body: Value = existing_res.json();
+        assert_eq!(existing_body, json!({ "sent": true }));
+    }
 }

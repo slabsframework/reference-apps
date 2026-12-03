@@ -31,8 +31,9 @@ async fn handle(
         "SELECT 1
          FROM cards c
          JOIN boards b ON b.id = c.board_id
-         LEFT JOIN accesses a ON a.board_id = b.id AND a.user_id = ?
-         WHERE c.id = ? AND (b.all_access = 1 OR a.id IS NOT NULL)",
+         JOIN users u ON u.id = ?
+         LEFT JOIN accesses a ON a.board_id = b.id AND a.user_id = u.id
+         WHERE c.id = ? AND b.account_id = u.account_id AND (b.all_access = 1 OR a.id IS NOT NULL)",
     )
     .bind(&principal.user_id)
     .bind(&card_id)
@@ -71,7 +72,7 @@ mod tests {
         let auth_res = app
             .post_json(
                 "/api/auth/magic-link/consume",
-                &json!({ "code": code, "name": "Audrey", "account_name": "Audit Co" }),
+                &json!({ "email": "aud@example.com", "code": code, "name": "Audrey", "account_name": "Audit Co" }),
             )
             .await;
         let cookie = auth_res.session_cookie().unwrap();

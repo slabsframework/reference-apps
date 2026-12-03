@@ -3,6 +3,7 @@ use axum::{
     response::{IntoResponse, Redirect, Response},
 };
 use axum_extra::extract::CookieJar;
+use serde_json::json;
 use slabs::prelude::*;
 use std::collections::HashMap;
 
@@ -45,7 +46,7 @@ async fn handle(
         return Ok(Redirect::to("/").into_response());
     };
 
-    let (account_name, join_code, user_handle, user_role): (String, String, String, String) =
+    let (account_name, raw_join_code, user_handle, user_role): (String, String, String, String) =
         sqlx::query_as(
             "SELECT a.name, a.join_code, u.handle, u.role
              FROM users u
@@ -56,11 +57,14 @@ async fn handle(
         .fetch_one(ctx.db.pool())
         .await?;
 
+    let admin_join_code = (session.role == "admin").then_some(raw_join_code);
+
     let rooms: Vec<RoomLink> = sqlx::query_as(
         "SELECT r.id, r.name, r.kind
          FROM rooms r
          JOIN memberships m ON m.room_id = r.id
-         WHERE m.user_id = ?
+         JOIN users u ON u.id = m.user_id
+         WHERE m.user_id = ? AND r.account_id = u.account_id
          ORDER BY r.created_at ASC",
     )
     .bind(&session.user_id)
@@ -84,17 +88,21 @@ async fn handle(
     .await?;
     messages.reverse();
 
-    let boost_rows: Vec<BoostRow> = sqlx::query_as(
-        "SELECT b.message_id, b.emoji, COUNT(*) AS count
-         FROM boosts b
-         JOIN messages m ON m.id = b.message_id
-         WHERE m.room_id = ?
-         GROUP BY b.message_id, b.emoji
-         ORDER BY b.emoji ASC",
-    )
-    .bind(&room_id)
-    .fetch_all(ctx.db.pool())
-    .await?;
+    let boost_rows: Vec<BoostRow> = if messages.is_empty() {
+        Vec::new()
+    } else {
+        let mut qb: QueryBuilder<'_, sqlx::Sqlite> = QueryBuilder::new(
+            "SELECT message_id, emoji, COUNT(*) AS count FROM boosts WHERE message_id IN (",
+        );
+        let mut separated = qb.separated(", ");
+        for msg in &messages {
+            separated.push_bind(&msg.id);
+        }
+        separated.push_unseparated(") GROUP BY message_id, emoji ORDER BY emoji ASC");
+        qb.build_query_as::<BoostRow>()
+            .fetch_all(ctx.db.pool())
+            .await?
+    };
 
     let mut boosts_by_msg: HashMap<String, Vec<(String, i64)>> = HashMap::new();
     for b in boost_rows {
@@ -117,22 +125,26 @@ async fn handle(
                         div class="text-xs text-muted-foreground" { "@" (user_handle) " · " (user_role) }
                     }
                     div class="flex items-center gap-1" {
-                        button class="btn-sm-ghost"
-                               type="button"
-                               popovertarget="campfire-info-popover"
-                               title="Workspace info" { "⋯" }
+                        @if admin_join_code.is_some() {
+                            button class="btn-sm-ghost"
+                                   type="button"
+                                   popovertarget="campfire-info-popover"
+                                   title="Workspace info" { "⋯" }
+                        }
                         button class="btn-sm-ghost"
                                type="button"
                                title="Toggle theme"
                                "@click"="document.documentElement.classList.toggle('dark')" { "◐" }
                     }
                 }
-                div id="campfire-info-popover"
-                    popover="auto"
-                    class="card m-auto max-w-sm p-4 space-y-2 shadow-lg" {
-                    h3 class="text-sm font-semibold" { "Workspace Invite" }
-                    p class="text-xs text-muted-foreground" { "Share this join code with teammates:" }
-                    code class="block rounded bg-muted px-2.5 py-1.5 font-mono text-xs" { (join_code) }
+                @if let Some(ref join_code) = admin_join_code {
+                    div id="campfire-info-popover"
+                        popover="auto"
+                        class="card m-auto max-w-sm p-4 space-y-2 shadow-lg" {
+                        h3 class="text-sm font-semibold" { "Workspace Invite" }
+                        p class="text-xs text-muted-foreground" { "Share this join code with teammates:" }
+                        code class="block rounded bg-muted px-2.5 py-1.5 font-mono text-xs" { (join_code) }
+                    }
                 }
                 nav class="flex flex-1 flex-col gap-1 overflow-y-auto" {
                     @for r in &rooms {
@@ -150,7 +162,9 @@ async fn handle(
                     input class="input flex-1 text-sm" name="name" placeholder="New room..." required;
                     button class="btn-sm" type="submit" { "+" }
                 }
-                div class="font-mono text-[11px] text-muted-foreground truncate" { "Join: " (join_code) }
+                @if let Some(ref join_code) = admin_join_code {
+                    div class="font-mono text-[11px] text-muted-foreground truncate" { "Join: " (join_code) }
+                }
                 button class="btn-sm-outline w-full" hx-post="/web/sign-out" hx-swap="none" { "Sign out" }
             }
             main class="flex h-screen flex-col"
@@ -187,9 +201,11 @@ async fn handle(
                             p class="text-sm leading-relaxed" { (m.body) }
                             div id=(format!("boosts-{}", m.id)) class="flex flex-wrap gap-1.5 pt-1" {
                                 @for (emoji, count) in msg_boosts {
+                                    @let hx_vals = serde_json::to_string(&json!({ "emoji": emoji }))
+                                        .unwrap_or_else(|_| "{}".to_string());
                                     button class="badge-outline cursor-pointer hover:bg-accent"
                                            hx-post=(format!("/web/messages/{}/boosts", m.id))
-                                           hx-vals=(format!(r#"{{"emoji":"{emoji}"}}"#))
+                                           hx-vals=(hx_vals)
                                            hx-swap="none" {
                                         (emoji) " " (count)
                                     }
@@ -214,6 +230,7 @@ async fn handle(
                     button class="btn" type="submit" { "Send" }
                 }
             }
+            (html::bug_report_widget(ctx.config.bug_reporter_enabled, file!(), None))
         }
     };
 
@@ -227,4 +244,96 @@ async fn handle(
         ),
     )
         .into_response())
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::http::StatusCode;
+    use serde_json::{json, Value};
+
+    #[tokio::test]
+    async fn room_shows_join_code_only_to_admins_and_escapes_boost_hx_vals() {
+        let app = crate::test_app().await;
+
+        let setup_res = app
+            .post_json(
+                "/api/setup",
+                &json!({
+                    "account_name": "Campfire HQ",
+                    "admin_name": "Alice",
+                    "admin_handle": "alice",
+                    "admin_email": "alice@example.com",
+                    "password": "password123"
+                }),
+            )
+            .await;
+        let admin_cookie = setup_res.session_cookie().unwrap();
+        let setup: Value = setup_res.json();
+        let room_id = setup["general_room_id"].as_str().unwrap();
+        let join_code = setup["join_code"].as_str().unwrap();
+
+        let member_res = app
+            .post_json(
+                "/api/auth/sign-up",
+                &json!({
+                    "join_code": join_code,
+                    "name": "Bob",
+                    "handle": "bob",
+                    "email": "bob@example.com",
+                    "password": "password123"
+                }),
+            )
+            .await;
+        assert_eq!(member_res.status, StatusCode::CREATED);
+        let member_cookie = member_res.session_cookie().unwrap();
+
+        // Admin sees join_code
+        let admin_page = app
+            .get_with_cookie(&format!("/rooms/{room_id}"), &admin_cookie)
+            .await;
+        assert_eq!(admin_page.status, StatusCode::OK);
+        assert!(admin_page.text().contains(join_code));
+
+        // Regular member does NOT see join_code
+        let member_page = app
+            .get_with_cookie(&format!("/rooms/{room_id}"), &member_cookie)
+            .await;
+        assert_eq!(member_page.status, StatusCode::OK);
+        assert!(
+            !member_page.text().contains(join_code),
+            "non-admin member must not see workspace join_code"
+        );
+
+        // Emoji containing quotes must be safely JSON-serialized inside hx-vals
+        let msg: Value = app
+            .post_json_with_cookie(
+                &format!("/api/rooms/{room_id}/messages"),
+                &admin_cookie,
+                &json!({ "body": "Testing boost serialization" }),
+            )
+            .await
+            .json();
+        let msg_id = msg["id"].as_str().unwrap();
+
+        let boost = app
+            .post_json_with_cookie(
+                &format!("/api/messages/{msg_id}/boosts"),
+                &admin_cookie,
+                &json!({ "emoji": r#"x","a":"b"# }),
+            )
+            .await;
+        assert_eq!(boost.status, StatusCode::OK);
+
+        let room_after = app
+            .get_with_cookie(&format!("/rooms/{room_id}"), &admin_cookie)
+            .await;
+        assert_eq!(room_after.status, StatusCode::OK);
+        let html = room_after.text();
+        assert!(
+            html.contains(
+                r#"hx-vals="{&quot;emoji&quot;:&quot;x\&quot;,\&quot;a\&quot;:\&quot;b&quot;}""#
+            ),
+            "expected properly JSON-escaped hx-vals in room HTML, got: {html}"
+        );
+    }
 }

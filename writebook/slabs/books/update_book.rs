@@ -63,19 +63,23 @@ async fn handle(
     .await?
     .ok_or_else(|| SlabError::not_found("book not found"))?;
 
-    let can_edit = if principal.role == "admin" {
-        true
+    let (can_read, can_edit) = if principal.role == "admin" {
+        (true, true)
     } else {
-        let level: Option<(String,)> = sqlx::query_as(
-            "SELECT level FROM accesses WHERE book_id = ? AND user_id = ? AND level = 'editor'",
-        )
-        .bind(&book_id)
-        .bind(&principal.user_id)
-        .fetch_optional(&mut *tx)
-        .await?;
-        level.is_some()
+        let level: Option<(String,)> =
+            sqlx::query_as("SELECT level FROM accesses WHERE book_id = ? AND user_id = ?")
+                .bind(&book_id)
+                .bind(&principal.user_id)
+                .fetch_optional(&mut *tx)
+                .await?;
+        let read = current.published || current.everyone_access || level.is_some();
+        let edit = level.as_ref().is_some_and(|(l,)| l == "editor");
+        (read, edit)
     };
 
+    if !can_read {
+        return Err(SlabError::not_found("book not found"));
+    }
     if !can_edit {
         return Err(SlabError::forbidden("editor permission required"));
     }
@@ -83,9 +87,10 @@ async fn handle(
     let title = match input.title {
         Some(t) => {
             let trimmed = t.trim().to_string();
-            if trimmed.is_empty() {
-                return Err(SlabError::validation("title", "cannot be empty"));
-            }
+            let mut v = Validate::new();
+            v.required("title", &trimmed)
+                .max_len("title", &trimmed, 160);
+            v.finish()?;
             trimmed
         }
         None => current.title,

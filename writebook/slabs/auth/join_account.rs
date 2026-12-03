@@ -11,7 +11,9 @@ use slabs::prelude::*;
 pub fn slab() -> SlabDef {
     SlabDef::post("/api/join/{join_code}", handle)
         .name("auth.join_account")
-        .summary("Join the Writebook account using a valid join code, creating a member user and session")
+        .summary(
+            "Join the Writebook account using a valid join code, creating a member user and rotating session",
+        )
 }
 
 #[derive(Debug, Deserialize)]
@@ -31,6 +33,7 @@ pub struct Output {
 
 async fn handle(
     State(ctx): State<AppCtx>,
+    ClientIp(ip): ClientIp,
     jar: CookieJar,
     Path(join_code): Path<String>,
     Json(input): Json<Input>,
@@ -39,22 +42,39 @@ async fn handle(
     let email = input.email.trim().to_lowercase();
     let code = join_code.trim();
 
-    ctx.rate_limit.check(&format!("join:{email}"), 10, 60)?;
+    ctx.rate_limit.check_pair(
+        &format!("join:ip:{ip}"),
+        10,
+        &format!("join:email:{email}"),
+        5,
+        60,
+    )?;
 
-    if name.is_empty() {
-        return Err(SlabError::validation("name", "cannot be empty"));
-    }
-    if !email.contains('@') {
-        return Err(SlabError::validation("email", "must be a valid email"));
-    }
-    if input.password.len() < 8 {
-        return Err(SlabError::validation(
-            "password",
-            "must be at least 8 characters",
-        ));
+    let mut v = Validate::new();
+    v.required("name", name)
+        .max_len("name", name, 120)
+        .email("email", &email)
+        .min_len("password", &input.password, 8);
+    v.finish()?;
+
+    // Validate join code and email uniqueness BEFORE running Argon2id to prevent pre-auth CPU DoS.
+    let account: Option<(String,)> = sqlx::query_as("SELECT id FROM accounts WHERE join_code = ?")
+        .bind(code)
+        .fetch_optional(ctx.db.reader())
+        .await?;
+    if account.is_none() {
+        return Err(SlabError::not_found("invalid join code"));
     }
 
-    let password_hash = ctx.auth.hash_password(&input.password)?;
+    let existing: Option<(String,)> = sqlx::query_as("SELECT id FROM users WHERE email = ?")
+        .bind(&email)
+        .fetch_optional(ctx.db.reader())
+        .await?;
+    if existing.is_some() {
+        return Err(SlabError::conflict("email is already registered"));
+    }
+
+    let password_hash = ctx.auth.hash_password(&input.password).await?;
     let now = Utc::now().to_rfc3339();
 
     let mut tx = ctx.db.begin().await?;
@@ -63,7 +83,6 @@ async fn handle(
         .bind(code)
         .fetch_optional(&mut *tx)
         .await?;
-
     if account.is_none() {
         return Err(SlabError::not_found("invalid join code"));
     }
@@ -91,7 +110,7 @@ async fn handle(
 
     let (_session, cookie) = ctx
         .auth
-        .create_session_in_tx(&mut tx, &user_id, "member", 30)
+        .rotate_session_in_tx(&mut tx, &jar, &user_id, "member", 30)
         .await?;
 
     tx.commit().await?;

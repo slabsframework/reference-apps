@@ -68,8 +68,11 @@ async fn handle(
 
     let allowed: Option<(i64,)> = sqlx::query_as(
         "SELECT 1 FROM rooms r
-         LEFT JOIN memberships m ON m.room_id = r.id AND m.user_id = ?
-         WHERE r.id = ? AND (r.kind = 'open' OR m.id IS NOT NULL)",
+         JOIN users u ON u.id = ?
+         LEFT JOIN memberships m ON m.room_id = r.id AND m.user_id = u.id
+         WHERE r.id = ?
+           AND r.account_id = u.account_id
+           AND (r.kind = 'open' OR m.id IS NOT NULL)",
     )
     .bind(&session.user_id)
     .bind(&room_id)
@@ -110,17 +113,21 @@ async fn handle(
     let mut cursor_page = CursorPage::from_rows(rows, limit, |r| r.id.clone());
     cursor_page.items.reverse();
 
-    let boost_rows: Vec<BoostRow> = sqlx::query_as(
-        "SELECT b.message_id, b.emoji, COUNT(*) AS count
-         FROM boosts b
-         JOIN messages m ON m.id = b.message_id
-         WHERE m.room_id = ?
-         GROUP BY b.message_id, b.emoji
-         ORDER BY b.emoji ASC",
-    )
-    .bind(&room_id)
-    .fetch_all(ctx.db.pool())
-    .await?;
+    let boost_rows: Vec<BoostRow> = if cursor_page.items.is_empty() {
+        Vec::new()
+    } else {
+        let mut qb: QueryBuilder<'_, sqlx::Sqlite> = QueryBuilder::new(
+            "SELECT message_id, emoji, COUNT(*) AS count FROM boosts WHERE message_id IN (",
+        );
+        let mut separated = qb.separated(", ");
+        for msg in &cursor_page.items {
+            separated.push_bind(&msg.id);
+        }
+        separated.push_unseparated(") GROUP BY message_id, emoji ORDER BY emoji ASC");
+        qb.build_query_as::<BoostRow>()
+            .fetch_all(ctx.db.pool())
+            .await?
+    };
 
     let mut boost_map: HashMap<String, Vec<BoostCount>> = HashMap::new();
     for br in boost_rows {

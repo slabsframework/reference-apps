@@ -1,5 +1,5 @@
 <p align="left">
-  <img src="assets/slabs-logo.svg" alt="Slabs logo" width="56" height="56" />
+  <img src="assets/slabs-logo.svg" alt="Slabs" height="44" />
 </p>
 
 # Slabs Examples

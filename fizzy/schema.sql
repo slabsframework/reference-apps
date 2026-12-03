@@ -15,7 +15,8 @@ CREATE TABLE accounts (
     name TEXT NOT NULL,
     cards_count INTEGER NOT NULL DEFAULT 0,
     auto_postpone_days INTEGER NOT NULL DEFAULT 30,
-    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    join_code TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE assignments (

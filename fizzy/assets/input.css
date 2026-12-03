@@ -1,2 +1,9 @@
 @import "tailwindcss";
 @source "../slabs";
+
+.col-accent-blue { border-top: 3px solid #3b82f6; }
+.col-accent-amber { border-top: 3px solid #f59e0b; }
+.col-accent-violet { border-top: 3px solid #8b5cf6; }
+.col-accent-emerald { border-top: 3px solid #10b981; }
+.col-accent-rose { border-top: 3px solid #ef4444; }
+.col-accent-slate { border-top: 3px solid #64748b; }

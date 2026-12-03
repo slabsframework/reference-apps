@@ -9,7 +9,7 @@ Follow this checklist before every production release and keep the rollback step
 
 ## 1. Pre-flight verification
 
-Run every local gate before building an image:
+Run `slabs docs read deployment` if you need the version-matched deployment and environment reference for your `Cargo.lock`. Run every local gate before building an image:
 
 ```bash
 slabs doctor
@@ -17,7 +17,7 @@ slabs check --no-docs
 slabs css
 ```
 
-Confirm all required production environment variables are set in your target secret store:
+Confirm all required production environment variables are set in your target secret store (and remove typos or stale `SLABS_*` variables: unknown `SLABS_*` env vars fail closed in `staging` and `production`):
 
 - `SLABS_ENV=production` (enables fail-closed boot checks)
 - `SLABS_SECRET_KEY` (at least 32 random bytes, for example `openssl rand -hex 32`; Slabs refuses to boot in `staging` or `production` with a short or default key)

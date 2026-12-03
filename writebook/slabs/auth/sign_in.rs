@@ -9,6 +9,7 @@ pub fn slab() -> SlabDef {
         .summary(
             "Rate-limited constant-time Argon2id sign-in rotating into an HttpOnly DB-backed session cookie",
         )
+        .public()
 }
 
 #[derive(Debug, Deserialize)]

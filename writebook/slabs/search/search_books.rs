@@ -11,6 +11,7 @@ pub fn slab() -> SlabDef {
     SlabDef::get("/api/search", handle)
         .name("search.search_books")
         .summary("Full-text search across books or a single book via SQLite FTS5, enforcing book visibility and access")
+        .public()
 }
 
 #[derive(Debug, Deserialize)]

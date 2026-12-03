@@ -14,6 +14,7 @@ pub fn slab() -> SlabDef {
         .summary(
             "Join the Writebook account using a valid join code, creating a member user and rotating session",
         )
+        .public()
 }
 
 #[derive(Debug, Deserialize)]

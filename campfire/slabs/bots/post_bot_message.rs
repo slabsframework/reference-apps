@@ -14,6 +14,7 @@ pub fn slab() -> SlabDef {
         .summary(
             "Authenticate a bot via Authorization: Bearer <token> and post a message into an open room with live broadcast",
         )
+        .public()
 }
 
 #[derive(Debug, Deserialize)]

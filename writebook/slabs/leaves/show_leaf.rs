@@ -11,6 +11,7 @@ pub fn slab() -> SlabDef {
     SlabDef::get("/api/books/{book_id}/leaves/{leaf_id}", handle)
         .name("leaves.show_leaf")
         .summary("Show a leaf with safe rendered Markdown HTML, prev/next leaf IDs, and edit count")
+        .public()
 }
 
 #[derive(sqlx::FromRow)]

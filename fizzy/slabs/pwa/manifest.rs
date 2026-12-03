@@ -10,6 +10,7 @@ pub fn slab() -> SlabDef {
     SlabDef::get("/manifest.webmanifest", handle)
         .name("pwa.manifest")
         .summary("Serve the Fizzy Progressive Web App manifest")
+        .public()
 }
 
 async fn handle(State(ctx): State<AppCtx>) -> impl IntoResponse {

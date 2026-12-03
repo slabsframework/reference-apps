@@ -9,7 +9,7 @@ Follow every step in order so `migrations/`, `schema.sql`, and any `.sqlx/` cach
 
 ## 1. Check existing migrations
 
-List `migrations/` and read `schema.sql` to see the current domain schema. Never modify an already-applied migration file; generate a new UTC-timestamped file with `slabs new migration <name>`.
+List `migrations/` and read `schema.sql` to see the current domain schema. For exact migration, FTS5, and WAL conventions matching your `Cargo.lock` version, run `slabs docs read sql-and-migrations`. Never modify an already-applied migration file; generate a new UTC-timestamped file with `slabs new migration <name>`.
 
 ## 2. Design for expand-and-contract rollbacks
 

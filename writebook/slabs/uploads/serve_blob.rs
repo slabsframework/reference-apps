@@ -12,6 +12,7 @@ pub fn slab() -> SlabDef {
         .summary(
             "Serve a scoped blob from slabs-storage with safe response headers and book visibility enforcement",
         )
+        .public()
 }
 
 #[derive(sqlx::FromRow)]

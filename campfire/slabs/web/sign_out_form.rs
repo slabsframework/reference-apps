@@ -9,6 +9,7 @@ pub fn slab() -> SlabDef {
     SlabDef::post("/web/sign-out", handle)
         .name("web.sign_out_form")
         .summary("HTMX sign-out action redirecting back to /")
+        .public()
 }
 
 async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<Response> {

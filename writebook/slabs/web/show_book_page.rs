@@ -9,6 +9,7 @@ pub fn slab() -> SlabDef {
     SlabDef::get("/b/{book_id}/{slug}", handle)
         .name("web.show_book_page")
         .summary("Book Table of Contents HTML page with sections, pages, pictures, Markdown export, and native <dialog> page creator")
+        .public()
 }
 
 #[derive(sqlx::FromRow)]

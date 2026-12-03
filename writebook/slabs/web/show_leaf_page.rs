@@ -9,6 +9,7 @@ pub fn slab() -> SlabDef {
     SlabDef::get("/b/{book_id}/{book_slug}/{leaf_id}/{leaf_slug}", handle)
         .name("web.show_leaf_page")
         .summary("Book reader page rendering safe Markdown HTML, prev/next navigation, and edit history count")
+        .public()
 }
 
 #[derive(sqlx::FromRow)]

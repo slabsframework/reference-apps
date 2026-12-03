@@ -12,6 +12,7 @@ pub fn slab() -> SlabDef {
     SlabDef::post("/web/magic-link/consume", handle)
         .name("web.consume_magic_link_form")
         .summary("HTMX form action verifying magic link code, rotating session, and redirecting via HX-Redirect")
+        .public()
 }
 
 #[derive(Debug, Deserialize)]

@@ -13,6 +13,7 @@ pub fn slab() -> SlabDef {
         .summary(
             "Hypermedia SSR room page using Tailwind v4 + Basecoat shadcn + HTMX SSE + Alpine.js",
         )
+        .public()
 }
 
 #[derive(sqlx::FromRow)]

@@ -7,6 +7,7 @@ pub fn slab() -> SlabDef {
     SlabDef::get("/api/books", handle)
         .name("books.list_books")
         .summary("List books visible to the caller (published for guests, everyone_access + accesses for members, all for admins)")
+        .public()
 }
 
 #[derive(Debug, Serialize, sqlx::FromRow)]

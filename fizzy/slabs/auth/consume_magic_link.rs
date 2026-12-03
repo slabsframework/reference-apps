@@ -7,6 +7,7 @@ pub fn slab() -> SlabDef {
     SlabDef::post("/api/auth/magic-link/consume", handle)
         .name("auth.consume_magic_link")
         .summary("Consume a 6-character magic link code bound to email & purpose, provisioning workspace/user and rotating session")
+        .public()
 }
 
 #[derive(Debug, Deserialize)]

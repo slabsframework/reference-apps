@@ -25,10 +25,10 @@ Use Axum 0.8 path syntax: `{id}` for parameters and `{*path}` for wildcards. Nev
 
 Structure the file from top to bottom:
 
-1. `pub fn slab() -> SlabDef` with `.name("<feature>.<action>")`, `.summary("...")`, and optional per-slab `.max_body_bytes(...)` to raise or lower the payload limit for upload or webhook endpoints without raising the app-wide cap.
+1. `pub fn slab() -> SlabDef` with `.name("<feature>.<action>")`, `.summary("...")`, `.public()` if the endpoint intentionally accepts unauthenticated requests (`slabs check` fails with `missing-auth-guard` if a slab neither calls an auth guard nor declares `.public()`), and optional per-slab `.max_body_bytes(...)` to raise or lower the payload limit for upload or webhook endpoints without raising the app-wide cap.
 2. Local `Input` and `Output` structs: duplicate small read queries and DTOs freely across slabs instead of creating shared `models/` or `services/` abstractions, but **never** duplicate security invariants or multi-step write state machines across sibling API and HTML slabs (handle content negotiation in one slab or extract feature-local `slabs/<feature>/_helpers.rs`).
 3. `async fn handle(...)`:
-   - Put authentication and rate-limit guards on line 1 (`ctx.auth.require_session(&jar).await?`, `require_admin`, `require_auth`, `require_write_auth`, and `ctx.rate_limit.check(&key, limit, window_secs)?` on auth or expensive routes).
+   - Put authentication and rate-limit guards on line 1 (`ctx.auth.require_session(&jar).await?`, `require_admin`, `require_auth`, `require_write_auth`, and `ctx.rate_limit.check(&key, limit, window_secs)?` on auth or expensive routes). If the route is intentionally public (including routes using `optional_session` or `optional_auth`), call `.public()` on `SlabDef`.
    - Verify resource ownership or tenant/role permissions against `session.user_id` before reading private data or mutating rows (`slabs check` flags unguarded parameterized domain queries with `possible-idor`; annotate intentional public or shared access with `// slabs:allow-unscoped: <reason>`).
    - Validate and trim inputs, returning `SlabError::validation(field, message)`, `SlabError::ValidationErrors`, or `SlabError::bad_request(message)`.
    - Never use `.unwrap()` or `.expect()` in request handler code; propagate errors with `?`. `slabs check` fails on `.unwrap()` and `.expect()` outside `#[cfg(test)]` in `slabs/` and `jobs/`.

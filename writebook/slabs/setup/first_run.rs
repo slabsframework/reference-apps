@@ -9,6 +9,7 @@ pub fn slab() -> SlabDef {
     SlabDef::post("/api/first_run", handle)
         .name("setup.first_run")
         .summary("First-run setup: create singleton account, admin user, session cookie, and optional demo book")
+        .public()
 }
 
 #[derive(Debug, Deserialize)]

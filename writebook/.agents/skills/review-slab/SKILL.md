@@ -5,7 +5,7 @@ description: Audit a Slabs application or pull request for common agent and Rust
 
 # Review a slab
 
-Inspect every added or modified file in `slabs/` and `jobs/` against this checklist and `PRINCIPLES.md`. Report concrete `file:line` references for every defect found.
+Inspect every added or modified file in `slabs/` and `jobs/` against this checklist and `PRINCIPLES.md`. Run `slabs docs read authentication` and `slabs docs read sqlite-wal` when checking version-matched security or indexing rules. Report concrete `file:line` references for every defect found.
 
 ## Architecture and discovery
 
@@ -27,7 +27,7 @@ Inspect every added or modified file in `slabs/` and `jobs/` against this checkl
 
 ## Security, payloads, and HTML
 
-- Protected endpoints call `ctx.auth.require_session`, `require_admin`, `require_auth`, or `require_write_auth` on line 1 of `handle`, and verify resource ownership or tenant scoping against `session.user_id`. Review every `possible-idor` warning from `[security]` and add `// slabs:allow-unscoped: <reason>` only for genuinely public or shared resources.
+- Every slab either calls `ctx.auth.require_session`, `require_admin`, `require_auth`, or `require_write_auth` on line 1 of `handle` or explicitly declares `.public()` on `SlabDef` (enforced as a hard `missing-auth-guard` error by `slabs check`). Protected slabs verify resource ownership or tenant scoping against `session.user_id`; review every `possible-idor` warning from `[security]` and add `// slabs:allow-unscoped: <reason>` only for genuinely public or shared resources.
 - Auth, magic-link, and expensive endpoints call `ctx.rate_limit.check(...)`.
 - Upload and webhook slabs set explicit `.max_body_bytes(...)` limits and stream large blobs via `ctx.storage.put_stream(...)` / `get_stream(...)` instead of buffering entire payloads in RAM.
 - State-changing HTML form endpoints rely on Slabs Fetch Metadata CSRF checks and do not disable origin protections.
@@ -41,6 +41,6 @@ Inspect every added or modified file in `slabs/` and `jobs/` against this checkl
 
 - No `.unwrap()` or `.expect(` calls appear outside `#[cfg(test)]` in `slabs/` or `jobs/`.
 - Every new or changed slab includes a co-located `#[cfg(test)] mod tests` block with at least one `#[test]` or `#[tokio::test]` using `crate::test_app().await` (enforced by fail-on-zero-tests in `slabs check --changed` / `--slab`).
-- Run `slabs manifest --diff HEAD` (or `--diff origin/main`) to review added, removed, and changed routes, tables, and jobs and confirm zero `[SECURITY]` auth guard downgrades.
+- Run `slabs manifest --diff origin/main --fail-on-auth-downgrade` (or `--diff HEAD --fail-on-auth-downgrade`) to review added, removed, and changed routes, tables, and jobs and fail automatically on any `[SECURITY]` auth guard downgrade or newly enabled `skip_csrf`.
 - Run `slabs fmt --check` (instead of `cargo fmt --check` alone, which skips `slabs/` and `jobs/`).
 - Run `slabs doctor` and `slabs check --no-docs --strict-explain` (add `--verbose` to expand all collapsed `[security]` warnings; runs `[security]` including `possible-idor`, `[sql]` schema + `?`/`.bind(...)` count + `[SCHEMA]` drift, SQLite `EXPLAIN QUERY PLAN` gate, Clippy `-D warnings`, and parallel tests).

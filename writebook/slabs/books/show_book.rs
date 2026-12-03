@@ -11,6 +11,7 @@ pub fn slab() -> SlabDef {
     SlabDef::get("/api/books/{book_id}", handle)
         .name("books.show_book")
         .summary("Show a book with its composite fingerprint and active ordered leaves")
+        .public()
 }
 
 #[derive(Debug, Serialize, sqlx::FromRow)]

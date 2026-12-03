@@ -11,6 +11,7 @@ pub fn slab() -> SlabDef {
     SlabDef::get("/api/books/{book_id}/markdown", handle)
         .name("books.export_markdown")
         .summary("Export an entire book and all its active leaves as text/markdown")
+        .public()
 }
 
 #[derive(sqlx::FromRow)]

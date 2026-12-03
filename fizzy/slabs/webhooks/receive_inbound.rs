@@ -18,6 +18,7 @@ pub fn slab() -> SlabDef {
             "Verify inbound timestamp-bound HMAC-SHA256 webhook signature, replay window, and transactional idempotency key",
         )
         .skip_csrf()
+        .public()
 }
 
 #[derive(Debug, Deserialize)]

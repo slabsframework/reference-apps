@@ -9,7 +9,7 @@ Follow every step in order to turn a production error or slow route into a verif
 
 ## 1. Pull active incidents and slowest routes
 
-Set `SLABS_URL` and `SLABS_METRICS_TOKEN` (or pass `--url` and `--token`), then pull both active incidents (`open` and `reopened`) and live per-route latency percentiles:
+Run `slabs docs read incidents-and-performance` if you need the version-matched incident endpoint and metrics schema for your `Cargo.lock`. Set `SLABS_URL` and `SLABS_METRICS_TOKEN` (or pass `--url` and `--token`), then pull both active incidents (`open` and `reopened`) and live per-route latency percentiles:
 
 ```bash
 slabs incidents list --json

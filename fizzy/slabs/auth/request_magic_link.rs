@@ -6,6 +6,7 @@ pub fn slab() -> SlabDef {
     SlabDef::post("/api/auth/magic-link", handle)
         .name("auth.request_magic_link")
         .summary("Issue a 6-character passwordless magic link code and send it via slabs-mail")
+        .public()
 }
 
 #[derive(Debug, Deserialize)]

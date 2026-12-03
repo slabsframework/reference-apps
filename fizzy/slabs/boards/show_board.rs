@@ -10,6 +10,7 @@ pub fn slab() -> SlabDef {
     SlabDef::get("/boards/{board_id}", handle)
         .name("boards.show_board")
         .summary("Hypermedia SSR Kanban board using Tailwind v4 + Basecoat shadcn + HTMX SSE + Alpine.js")
+        .public()
 }
 
 fn safe_column_accent_class(color: &str) -> &'static str {

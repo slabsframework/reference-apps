@@ -8,6 +8,7 @@ pub fn slab() -> SlabDef {
     SlabDef::post("/api/auth/sign-up", handle)
         .name("auth.sign_up")
         .summary("Register a member using workspace join code, auto-join open rooms, create session, enqueue welcome email")
+        .public()
 }
 
 #[derive(Debug, Deserialize)]

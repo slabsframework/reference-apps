@@ -7,6 +7,7 @@ pub fn slab() -> SlabDef {
     SlabDef::post("/api/setup", handle)
         .name("setup.complete_setup")
         .summary("First-run setup: create account, admin user, default General room, and session in one atomic transaction")
+        .public()
 }
 
 #[derive(Debug, Deserialize)]

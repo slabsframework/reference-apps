@@ -6,6 +6,7 @@ pub fn slab() -> SlabDef {
     SlabDef::post("/web/magic-link", handle)
         .name("web.request_magic_link_form")
         .summary("HTMX form action issuing a 6-character magic link code")
+        .public()
 }
 
 #[derive(Debug, Deserialize)]

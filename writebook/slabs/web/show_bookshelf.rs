@@ -9,6 +9,7 @@ pub fn slab() -> SlabDef {
     SlabDef::get("/", handle)
         .name("web.show_bookshelf")
         .summary("Bookshelf homepage with themed book covers, native <dialog> book creator, first-run prompt, and global search")
+        .public()
 }
 
 #[derive(sqlx::FromRow)]

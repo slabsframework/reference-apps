@@ -8,6 +8,7 @@ pub fn slab() -> SlabDef {
     SlabDef::get("/sw.js", handle)
         .name("pwa.service_worker")
         .summary("Serve the Fizzy Progressive Web App service worker")
+        .public()
 }
 
 const SW_JS: &str = r#"const CACHE_NAME = "fizzy-v1";

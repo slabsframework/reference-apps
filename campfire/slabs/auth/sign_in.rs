@@ -9,6 +9,7 @@ pub fn slab() -> SlabDef {
         .summary(
             "Authenticate user by email and password, rotating any prior session and issuing an HttpOnly DB-backed session cookie",
         )
+        .public()
 }
 
 #[derive(Debug, Deserialize)]

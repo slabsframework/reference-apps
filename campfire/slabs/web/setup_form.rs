@@ -11,6 +11,7 @@ pub fn slab() -> SlabDef {
     SlabDef::post("/web/setup", handle)
         .name("web.setup_form")
         .summary("HTMX form handler for first-run Campfire setup")
+        .public()
 }
 
 #[derive(Debug, Deserialize)]

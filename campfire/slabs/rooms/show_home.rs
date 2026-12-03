@@ -9,6 +9,7 @@ pub fn slab() -> SlabDef {
     SlabDef::get("/", handle)
         .name("rooms.show_home")
         .summary("Hypermedia entry page (Tailwind v4 + Basecoat shadcn + HTMX + Alpine)")
+        .public()
 }
 
 async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<Response> {

@@ -7,6 +7,7 @@ pub fn slab() -> SlabDef {
     SlabDef::delete("/api/session", handle)
         .name("auth.sign_out")
         .summary("Revoke current session and clear the session cookie")
+        .public()
 }
 
 async fn handle(

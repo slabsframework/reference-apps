@@ -12,6 +12,7 @@ pub fn slab() -> SlabDef {
     SlabDef::post("/web/sign-up", handle)
         .name("web.sign_up_form")
         .summary("HTMX form handler for joining a Campfire workspace with a join code")
+        .public()
 }
 
 #[derive(Debug, Deserialize)]

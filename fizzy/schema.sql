@@ -281,9 +281,15 @@ CREATE TABLE users (
     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
 
+CREATE INDEX idx_accesses_board_involvement ON accesses(board_id, involvement, user_id);
+
+CREATE INDEX idx_boards_account_access ON boards(account_id, all_access, created_at ASC);
+
 CREATE INDEX idx_cards_board_status ON cards(board_id, status, last_active_at DESC);
 
 CREATE INDEX idx_cards_column ON cards(column_id);
+
+CREATE INDEX idx_cards_status_active ON cards(status, last_active_at);
 
 CREATE INDEX idx_columns_board_pos ON columns(board_id, position);
 

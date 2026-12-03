@@ -1,0 +1,61 @@
+# Fly.io deployment configuration for Fizzy (SQLite + persistent volume).
+#
+# IMPORTANT: Fizzy authenticates users with passwordless magic links and disables
+# /_slabs/mail in production. Configure SLABS_RESEND_API_KEY (or SLABS_SMTP_URL)
+# and SLABS_MAIL_FROM before deploying so users can receive sign-in codes.
+#
+# Deploy from the repository root:
+#   fly apps create your-fizzy-app
+#   fly secrets set -a your-fizzy-app \
+#     SLABS_SECRET_KEY="$(openssl rand -hex 32)" \
+#     SLABS_RESEND_API_KEY="re_..." \
+#     SLABS_MAIL_FROM="fizzy@yourdomain.com"
+#   fly deploy --config fizzy/fly.toml --app your-fizzy-app
+#
+# Roll back to a previous release:
+#   fly releases rollback <version> -a your-fizzy-app
+
+app = "slabs-fizzy"
+primary_region = "iad"
+
+kill_signal = "SIGTERM"
+kill_timeout = "20s"
+
+[build]
+  dockerfile = "fizzy/Dockerfile"
+
+[deploy]
+  # Single-volume SQLite allows only one active writer at a time.
+  strategy = "immediate"
+
+[env]
+  SLABS_ENV = "production"
+  SLABS_COOKIE_SECURE = "true"
+  SLABS_TRUST_PROXY = "true"
+  PORT = "3000"
+  DATABASE_URL = "sqlite:///data/fizzy.db?mode=rwc"
+  SLABS_STORAGE_DIR = "/data/storage"
+  SLABS_LOG_FORMAT = "json"
+
+[mounts]
+  source = "fizzy_data"
+  destination = "/data"
+  initial_size = "1gb"
+
+[http_service]
+  internal_port = 3000
+  force_https = true
+  auto_stop_machines = "off"
+  auto_start_machines = true
+  min_machines_running = 1
+
+  [[http_service.checks]]
+    grace_period = "10s"
+    interval = "15s"
+    method = "GET"
+    timeout = "3s"
+    path = "/health/ready"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "512mb"

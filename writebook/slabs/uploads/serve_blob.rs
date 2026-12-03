@@ -35,10 +35,13 @@ async fn handle(
                 (b.everyone_access != 0) AS everyone_access
          FROM books b
          WHERE b.cover_blob_id = ?
-            OR EXISTS (
-                SELECT 1 FROM leaves l
-                WHERE l.book_id = b.id AND l.blob_id = ? AND l.status = 'active'
-            )
+         UNION ALL
+         SELECT b.id AS book_id,
+                (b.published != 0) AS published,
+                (b.everyone_access != 0) AS everyone_access
+         FROM leaves l
+         JOIN books b ON b.id = l.book_id
+         WHERE l.blob_id = ? AND l.status = 'active'
          LIMIT 1",
     )
     .bind(&blob_id)

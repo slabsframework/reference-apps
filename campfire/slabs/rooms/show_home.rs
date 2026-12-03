@@ -15,6 +15,7 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<Respons
     let styles = ctx.assets.stylesheet_urls();
     let scripts = ctx.assets.behavior_urls();
 
+    // slabs:allow-scan: accounts is a single-row singleton table
     let account: Option<(String, String)> = sqlx::query_as("SELECT id, name FROM accounts LIMIT 1")
         .fetch_optional(ctx.db.pool())
         .await?;

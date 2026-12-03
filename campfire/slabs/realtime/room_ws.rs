@@ -64,26 +64,36 @@ async fn serve_socket(socket: WebSocket, ctx: AppCtx, room_id: String, user_name
 
     let room_id_send = room_id.clone();
     let mut send_task = tokio::spawn(async move {
+        let mut ping_interval = tokio::time::interval(std::time::Duration::from_secs(25));
+        ping_interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        ping_interval.tick().await;
         loop {
-            match rx.recv().await {
-                Ok(msg) => {
-                    let envelope = json!({
-                        "event": msg.event,
-                        "data": serde_json::from_str::<serde_json::Value>(&msg.data)
-                            .unwrap_or(serde_json::Value::String(msg.data)),
-                    });
-                    if sender
-                        .send(Message::Text(envelope.to_string().into()))
-                        .await
-                        .is_err()
-                    {
+            tokio::select! {
+                _ = ping_interval.tick() => {
+                    if sender.send(Message::Ping(Vec::new().into())).await.is_err() {
                         break;
                     }
                 }
-                Err(tokio::sync::broadcast::error::RecvError::Lagged(skipped)) => {
-                    tracing::warn!(room_id = %room_id_send, skipped, "websocket subscriber lagged");
+                recv = rx.recv() => match recv {
+                    Ok(msg) => {
+                        let envelope = json!({
+                            "event": msg.event,
+                            "data": serde_json::from_str::<serde_json::Value>(&msg.data)
+                                .unwrap_or(serde_json::Value::String(msg.data)),
+                        });
+                        if sender
+                            .send(Message::Text(envelope.to_string().into()))
+                            .await
+                            .is_err()
+                        {
+                            break;
+                        }
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(skipped)) => {
+                        tracing::warn!(room_id = %room_id_send, skipped, "websocket subscriber lagged");
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
                 }
-                Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
             }
         }
     });

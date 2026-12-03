@@ -61,6 +61,7 @@ async fn handle(
 
     let limit = params.limit.clamp(1, 100);
 
+    // slabs:allow-scan: FTS5 virtual table MATCH reports SCAN VIRTUAL TABLE INDEX in EXPLAIN QUERY PLAN
     let results: Vec<SearchHit> = sqlx::query_as(
         "SELECT m.id, m.room_id, m.author_name, m.body, m.created_at
          FROM messages_fts fts

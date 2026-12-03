@@ -26,6 +26,23 @@ mise exec -- cargo run -p fizzy
 
 Open `http://127.0.0.1:3000` in your browser to request a magic link and start tracking boards and cards. Inspect outgoing magic link emails at `/_slabs/mail` during local development.
 
+## Deploying to production
+
+Fizzy signs users in with passwordless magic links and disables `/_slabs/mail` in production. Set `SLABS_RESEND_API_KEY` (or `SLABS_SMTP_URL`) and `SLABS_MAIL_FROM` alongside `SLABS_SECRET_KEY` before deploying. See [`.env.example`](.env.example) for all options.
+
+- **Fly.io** (from repo root):
+  ```bash
+  fly apps create my-fizzy
+  fly secrets set -a my-fizzy \
+    SLABS_SECRET_KEY="$(openssl rand -hex 32)" \
+    SLABS_RESEND_API_KEY="re_..." \
+    SLABS_MAIL_FROM="Fizzy <noreply@yourdomain.com>"
+  fly deploy --config fizzy/fly.toml --app my-fizzy
+  ```
+- **Railway:** Create a service from this repo with Root Directory `/`, set Config File to `fizzy/railway.toml`, attach a volume at `/data`, and set `SLABS_SECRET_KEY`, `SLABS_RESEND_API_KEY` (or `SLABS_SMTP_URL`), and `SLABS_MAIL_FROM`.
+- **Render:** Import the root [`render.yaml`](../render.yaml) Blueprint and supply `SLABS_RESEND_API_KEY` and `SLABS_MAIL_FROM`.
+- **Linux VPS:** Copy `fizzy/.env.example` to `fizzy/.env`, fill in secrets and `FIZZY_DOMAIN`, and run `docker compose -f deploy/vps/docker-compose.yml --profile fizzy up -d --build`.
+
 ## Testing
 
 Run every isolated slab test and the end-to-end suite in parallel:

@@ -182,7 +182,11 @@ CREATE TABLE users (
 
 CREATE INDEX idx_accesses_book_user ON accesses(book_id, user_id);
 
+CREATE INDEX idx_books_cover_blob ON books(cover_blob_id) WHERE cover_blob_id IS NOT NULL;
+
 CREATE INDEX idx_books_published ON books(published, updated_at DESC);
+
+CREATE INDEX idx_books_updated ON books(updated_at DESC, id DESC);
 
 CREATE INDEX idx_edits_leaf_created ON edits(leaf_id, created_at DESC);
 

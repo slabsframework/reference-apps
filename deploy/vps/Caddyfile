@@ -1,0 +1,39 @@
+# Caddy auto-HTTPS reverse proxy for Slabs example apps on a single Linux VPS.
+# Replace domains via environment variables in `docker-compose.yml` or edit directly.
+# If deploying only one app, delete the unused site blocks below.
+
+{$CAMPFIRE_DOMAIN:chat.example.com} {
+	encode zstd gzip
+
+	reverse_proxy campfire:3000 {
+		health_uri /health/ready
+		health_interval 10s
+		health_timeout 3s
+		# Flush SSE and WebSocket frames immediately without proxy buffering.
+		flush_interval -1
+		header_up X-Forwarded-Proto {scheme}
+	}
+}
+
+{$FIZZY_DOMAIN:issues.example.com} {
+	encode zstd gzip
+
+	reverse_proxy fizzy:3000 {
+		health_uri /health/ready
+		health_interval 10s
+		health_timeout 3s
+		flush_interval -1
+		header_up X-Forwarded-Proto {scheme}
+	}
+}
+
+{$WRITEBOOK_DOMAIN:books.example.com} {
+	encode zstd gzip
+
+	reverse_proxy writebook:3000 {
+		health_uri /health/ready
+		health_interval 10s
+		health_timeout 3s
+		header_up X-Forwarded-Proto {scheme}
+	}
+}

@@ -24,25 +24,27 @@ async fn run(ctx: AppCtx, raw: Value) -> SlabResult<()> {
 
     // Union of board watchers + card assignees (excluding the actor who triggered the event)
     let recipients: Vec<(String, String, String)> = sqlx::query_as(
-        "SELECT DISTINCT u.id, u.name, u.email
-         FROM users u
-         WHERE u.id != ?
-           AND (
-             EXISTS (
-               SELECT 1 FROM accesses a
-               WHERE a.board_id = ? AND a.user_id = u.id AND a.involvement = 'watching'
-             )
-             OR EXISTS (
-               SELECT 1 FROM assignments asg
-               WHERE asg.card_id = ? AND asg.assignee_id = u.id
-             )
-           )",
+        "SELECT u.id, u.name, u.email
+         FROM accesses a
+         JOIN users u ON u.id = a.user_id
+         WHERE a.board_id = ? AND a.involvement = 'watching' AND u.id != ?
+         UNION
+         SELECT u.id, u.name, u.email
+         FROM assignments asg
+         JOIN users u ON u.id = asg.assignee_id
+         WHERE asg.card_id = ? AND u.id != ?",
     )
-    .bind(&payload.actor_id)
     .bind(&payload.board_id)
+    .bind(&payload.actor_id)
     .bind(&payload.card_id)
+    .bind(&payload.actor_id)
     .fetch_all(ctx.db.pool())
     .await?;
+
+    let from = std::env::var("SLABS_MAIL_FROM")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .unwrap_or_else(|| ctx.mail.default_from().to_string());
 
     for (user_id, _name, email) in recipients {
         let notif_id = id::new("ntf");
@@ -62,7 +64,7 @@ async fn run(ctx: AppCtx, raw: Value) -> SlabResult<()> {
 
         ctx.mail
             .send(Email {
-                from: ctx.mail.default_from().to_string(),
+                from: from.clone(),
                 to: email,
                 subject: format!("[Fizzy] {}", payload.summary),
                 text_body: format!("{}\n\nAction: {}", payload.summary, payload.action),

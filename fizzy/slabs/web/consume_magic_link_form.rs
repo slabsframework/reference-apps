@@ -108,6 +108,7 @@ async fn handle(
         (uid, role)
     } else {
         let existing_accounts: Vec<(String, String)> =
+            // slabs:allow-scan: accounts is a small singleton workspace table
             sqlx::query_as("SELECT id, join_code FROM accounts")
                 .fetch_all(&mut *tx)
                 .await?;

@@ -1,0 +1,22 @@
+# Railway configuration for Writebook (monorepo root build context).
+#
+# Setup in Railway:
+#   1. Create a new service from this repository with Root Directory left at `/`.
+#   2. Under Settings -> Config-as-code, set Railway Config File to `writebook/railway.toml`.
+#   3. Attach a Persistent Volume mounted at `/data`.
+#   4. Set required variable: SLABS_SECRET_KEY (64-char hex string).
+#      Optional: SLABS_METRICS_TOKEN, LITESTREAM_*.
+#   5. Do NOT set RAILWAY_RUN_UID=0: docker-entrypoint.sh fixes /data ownership
+#      at boot and immediately drops privileges to uid 10001 (`slabs`).
+
+[build]
+builder = "DOCKERFILE"
+dockerfilePath = "writebook/Dockerfile"
+watchPatterns = ["Cargo.toml", "Cargo.lock", "writebook/**"]
+
+[deploy]
+numReplicas = 1
+healthcheckPath = "/health/ready"
+healthcheckTimeout = 30
+restartPolicyType = "ON_FAILURE"
+restartPolicyMaxRetries = 5

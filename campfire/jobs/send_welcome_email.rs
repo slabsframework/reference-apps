@@ -28,9 +28,14 @@ async fn run(ctx: AppCtx, raw: Value) -> SlabResult<()> {
         return Ok(());
     };
 
+    let from = std::env::var("SLABS_MAIL_FROM")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .unwrap_or_else(|| ctx.mail.default_from().to_string());
+
     ctx.mail
         .send(Email {
-            from: ctx.mail.default_from().to_string(),
+            from,
             to: email,
             subject: format!("Welcome to {}!", payload.account_name),
             text_body: format!(

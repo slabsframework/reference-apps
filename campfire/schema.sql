@@ -227,7 +227,11 @@ CREATE INDEX idx_boosts_message ON boosts(message_id);
 
 CREATE INDEX idx_memberships_user ON memberships(user_id);
 
+CREATE INDEX idx_messages_attachment_blob ON messages(attachment_blob_id) WHERE attachment_blob_id IS NOT NULL;
+
 CREATE INDEX idx_messages_room_created ON messages(room_id, created_at DESC);
+
+CREATE INDEX idx_rooms_account_kind ON rooms(account_id, kind, created_at ASC);
 
 CREATE INDEX idx_slabs_access_tokens_user_id ON slabs_access_tokens(user_id);
 

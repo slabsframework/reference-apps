@@ -55,9 +55,14 @@ async fn handle(
 
     let issued = ctx.auth.issue_magic_link(&email, purpose, 15).await?;
 
+    let from = std::env::var("SLABS_MAIL_FROM")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .unwrap_or_else(|| ctx.mail.default_from().to_string());
+
     ctx.mail
         .send(Email {
-            from: ctx.mail.default_from().to_string(),
+            from,
             to: issued.email.clone(),
             subject: format!("Your Fizzy sign-in code: {}", issued.code),
             text_body: format!(

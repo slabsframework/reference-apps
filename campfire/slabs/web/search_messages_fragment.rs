@@ -32,6 +32,7 @@ async fn handle(
     let q = params.q.as_deref().unwrap_or("").trim();
 
     let rows: Vec<Row> = if let Some(fts) = slabs::db::fts5_query(q) {
+        // slabs:allow-scan: FTS5 virtual table MATCH reports SCAN VIRTUAL TABLE INDEX in EXPLAIN QUERY PLAN
         sqlx::query_as(
             "SELECT m.id, m.author_name, m.body, m.created_at
              FROM messages_fts fts

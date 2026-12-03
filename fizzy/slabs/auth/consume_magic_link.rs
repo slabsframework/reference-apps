@@ -112,6 +112,7 @@ async fn handle(
         } else {
             // Bootstrap the first Fizzy workspace or require a valid join_code for an existing workspace
             let existing_accounts: Vec<(String, String)> =
+                // slabs:allow-scan: accounts is a small singleton workspace table
                 sqlx::query_as("SELECT id, join_code FROM accounts")
                     .fetch_all(&mut *tx)
                     .await?;

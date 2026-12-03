@@ -2,7 +2,7 @@
 #
 # Setup in Railway:
 #   1. Create a new service from this repository with Root Directory left at `/`.
-#   2. Under Settings -> Config-as-code, set Railway Config File to `campfire/railway.toml`.
+#   2. Under Settings -> Config-as-code, set Root Directory to `campfire` and Config File to `railway.toml`.
 #   3. Attach a Persistent Volume mounted at `/data`.
 #   4. Set required variable: SLABS_SECRET_KEY (64-char hex string).
 #      Optional: SLABS_METRICS_TOKEN, SLABS_RESEND_API_KEY, SLABS_MAIL_FROM, LITESTREAM_*.
@@ -11,8 +11,8 @@
 
 [build]
 builder = "DOCKERFILE"
-dockerfilePath = "campfire/Dockerfile"
-watchPatterns = ["Cargo.toml", "Cargo.lock", "campfire/**"]
+dockerfilePath = "Dockerfile"
+watchPatterns = ["**"]
 
 [deploy]
 numReplicas = 1

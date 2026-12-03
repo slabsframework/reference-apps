@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
-# Build from the repository root:
-#   docker build -f fizzy/Dockerfile -t fizzy .
+# Build directly from this app directory:
+#   docker build -t fizzy .
 
 FROM lukemathwalker/cargo-chef:latest-rust-1-slim AS chef
 WORKDIR /app
@@ -12,17 +12,28 @@ RUN cargo chef prepare --recipe-path recipe.json
 FROM chef AS builder
 ARG TARGETARCH
 ARG LITESTREAM_VERSION=v0.3.13
+ARG TAILWIND_VERSION=v4.1.4
 RUN apt-get update && apt-get install -y --no-install-recommends \
       pkg-config libssl-dev curl ca-certificates tar gzip \
     && rm -rf /var/lib/apt/lists/* \
     && ARCH="${TARGETARCH:-amd64}" \
     && curl -fsSL "https://github.com/benbjohnson/litestream/releases/download/${LITESTREAM_VERSION}/litestream-${LITESTREAM_VERSION}-linux-${ARCH}.tar.gz" \
       | tar -xz -C /usr/local/bin litestream \
-    && chmod +x /usr/local/bin/litestream
+    && chmod +x /usr/local/bin/litestream \
+    && case "${ARCH}" in \
+         amd64) TW_ARCH="x64" ;; \
+         arm64) TW_ARCH="arm64" ;; \
+         *) TW_ARCH="${ARCH}" ;; \
+       esac \
+    && curl -fsSL "https://github.com/tailwindlabs/tailwindcss/releases/download/${TAILWIND_VERSION}/tailwindcss-linux-${TW_ARCH}" \
+      -o /usr/local/bin/tailwindcss \
+    && chmod +x /usr/local/bin/tailwindcss
 COPY --from=planner /app/recipe.json recipe.json
-RUN cargo chef cook --release --recipe-path recipe.json -p fizzy
+RUN cargo chef cook --release --recipe-path recipe.json
 COPY . .
-RUN cargo build --release --locked -p fizzy \
+RUN mkdir -p /app/assets/styles \
+    && /usr/local/bin/tailwindcss -i /app/assets/input.css -o /app/assets/styles/app.css --minify
+RUN cargo build --release --locked \
     && strip /app/target/release/fizzy
 
 FROM debian:bookworm-slim AS runtime
@@ -33,9 +44,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
     && useradd -r -u 10001 -g slabs -m slabs
 COPY --from=builder /app/target/release/fizzy /usr/local/bin/fizzy
 COPY --from=builder /usr/local/bin/litestream /usr/local/bin/litestream
-COPY --from=builder /app/fizzy/litestream.yml /etc/litestream.yml
-COPY --from=builder /app/fizzy/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
-COPY --from=builder --chown=root:root /app/fizzy/assets /app/assets
+COPY --from=builder /app/litestream.yml /etc/litestream.yml
+COPY --from=builder /app/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
+COPY --from=builder --chown=root:root /app/assets /app/assets
 RUN chmod +x /usr/local/bin/docker-entrypoint.sh \
     && chmod -R a-w /app/assets \
     && mkdir -p /data /data/storage \

@@ -94,7 +94,7 @@ async fn handle(
         .bind(&room_id)
         .bind(cursor)
         .bind(fetch_limit)
-        .fetch_all(ctx.db.pool())
+        .fetch_all(ctx.db.reader())
         .await?
     } else {
         sqlx::query_as(
@@ -106,7 +106,7 @@ async fn handle(
         )
         .bind(&room_id)
         .bind(fetch_limit)
-        .fetch_all(ctx.db.pool())
+        .fetch_all(ctx.db.reader())
         .await?
     };
 
@@ -125,7 +125,7 @@ async fn handle(
         }
         separated.push_unseparated(") GROUP BY message_id, emoji ORDER BY emoji ASC");
         qb.build_query_as::<BoostRow>()
-            .fetch_all(ctx.db.pool())
+            .fetch_all(ctx.db.reader())
             .await?
     };
 
@@ -223,6 +223,7 @@ mod tests {
         assert_eq!(denied.status, StatusCode::FORBIDDEN);
 
         for body in ["first", "second", "third"] {
+            tokio::time::sleep(std::time::Duration::from_millis(2)).await;
             let posted = app
                 .post_json_with_cookie(
                     &format!("/api/rooms/{general_id}/messages"),
@@ -273,5 +274,26 @@ mod tests {
         assert_eq!(page2["has_more"], false);
         assert_eq!(page2["messages"].as_array().unwrap().len(), 1);
         assert_eq!(page2["messages"][0]["body"], "first");
+    }
+
+    #[tokio::test]
+    async fn room_messages_query_uses_index() {
+        let app = crate::test_app().await;
+        let plan = app
+            .ctx
+            .db
+            .explain_query_plan(
+                "SELECT id, room_id, author_name, body, attachment_blob_id, created_at
+                 FROM messages
+                 WHERE room_id = ?
+                 ORDER BY id DESC
+                 LIMIT ?",
+            )
+            .await
+            .unwrap();
+        assert!(
+            plan.iter().any(|step| step.contains("USING INDEX")),
+            "expected indexed lookup for room messages, got: {plan:?}"
+        );
     }
 }

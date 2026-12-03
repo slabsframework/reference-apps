@@ -186,7 +186,7 @@ async fn handle(
     qb.push(" LIMIT ");
     qb.push_bind(limit);
 
-    let cards: Vec<CardSummary> = qb.build_query_as().fetch_all(ctx.db.pool()).await?;
+    let cards: Vec<CardSummary> = qb.build_query_as().fetch_all(ctx.db.reader()).await?;
     Ok(Json(Output { cards }))
 }
 
@@ -276,5 +276,22 @@ mod tests {
         let closed_cards = closed["cards"].as_array().unwrap();
         assert_eq!(closed_cards.len(), 1);
         assert_eq!(closed_cards[0]["id"], c2_id);
+    }
+
+    #[tokio::test]
+    async fn board_cards_query_uses_index() {
+        let app = crate::test_app().await;
+        let plan = app
+            .ctx
+            .db
+            .explain_query_plan(
+                "SELECT id, title FROM cards WHERE board_id = ? ORDER BY last_active_at DESC LIMIT ?",
+            )
+            .await
+            .unwrap();
+        assert!(
+            plan.iter().any(|step| step.contains("USING INDEX")),
+            "expected indexed lookup for board cards, got: {plan:?}"
+        );
     }
 }

@@ -3,7 +3,7 @@
 # Deploy from the repository root:
 #   fly apps create your-writebook-app
 #   fly secrets set -a your-writebook-app SLABS_SECRET_KEY="$(openssl rand -hex 32)"
-#   fly deploy --config writebook/fly.toml --app your-writebook-app
+#   fly deploy --app your-writebook-app
 #
 # Roll back to a previous release:
 #   fly releases rollback <version> -a your-writebook-app
@@ -15,7 +15,7 @@ kill_signal = "SIGTERM"
 kill_timeout = "20s"
 
 [build]
-  dockerfile = "writebook/Dockerfile"
+  dockerfile = "Dockerfile"
 
 [deploy]
   # Single-volume SQLite allows only one active writer at a time.

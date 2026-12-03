@@ -1,27 +1,33 @@
 [package]
 name = "fizzy"
-version.workspace = true
-edition.workspace = true
-rust-version.workspace = true
-license.workspace = true
-repository.workspace = true
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+license = "MIT"
+repository = "https://github.com/sogamoso/slabs-examples"
 description = "Full-stack Kanban issue tracker (inspired by basecamp/fizzy) built on Slabs Transaction Scripts"
 
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
 [dependencies]
-axum.workspace = true
-axum-extra.workspace = true
-chrono.workspace = true
-http.workspace = true
-maud.workspace = true
-serde.workspace = true
-serde_json.workspace = true
-slabs.workspace = true
-sqlx.workspace = true
-tokio.workspace = true
-tracing.workspace = true
+axum = { version = "0.8", features = ["multipart"] }
+axum-extra = { version = "0.10", features = ["cookie"] }
+chrono = { version = "0.4", features = ["serde"] }
+http = "1"
+maud = { version = "0.27", features = ["axum"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+slabs = { package = "slabs-framework", version = "0.7.2" }
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "tls-rustls", "sqlite", "migrate", "chrono", "json", "macros"] }
+tokio = { version = "1", features = ["full"] }
+tracing = "0.1"
 
 [build-dependencies]
-slabs-build.workspace = true
+slabs-build = "0.7.2"
 
 [lints.rust]
 unsafe_code = "forbid"

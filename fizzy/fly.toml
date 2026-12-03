@@ -10,7 +10,7 @@
 #     SLABS_SECRET_KEY="$(openssl rand -hex 32)" \
 #     SLABS_RESEND_API_KEY="re_..." \
 #     SLABS_MAIL_FROM="fizzy@yourdomain.com"
-#   fly deploy --config fizzy/fly.toml --app your-fizzy-app
+#   fly deploy --app your-fizzy-app
 #
 # Roll back to a previous release:
 #   fly releases rollback <version> -a your-fizzy-app
@@ -22,7 +22,7 @@ kill_signal = "SIGTERM"
 kill_timeout = "20s"
 
 [build]
-  dockerfile = "fizzy/Dockerfile"
+  dockerfile = "Dockerfile"
 
 [deploy]
   # Single-volume SQLite allows only one active writer at a time.

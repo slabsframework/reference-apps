@@ -1,0 +1,11 @@
+{$CAMPFIRE_DOMAIN:chat.example.com} {
+	encode zstd gzip
+
+	reverse_proxy campfire:3000 {
+		health_uri /health/ready
+		health_interval 10s
+		health_timeout 3s
+		flush_interval -1
+		header_up X-Forwarded-Proto {scheme}
+	}
+}

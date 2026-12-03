@@ -1,0 +1,32 @@
+# Render Blueprint for Writebook (standalone Slabs app).
+# Point Render at this directory (or copy this directory into its own repo).
+
+services:
+  - type: web
+    name: slabs-writebook
+    runtime: docker
+    plan: starter
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /health/ready
+    disk:
+      name: writebook-data
+      mountPath: /data
+      sizeGB: 1
+    envVars:
+      - key: SLABS_ENV
+        value: production
+      - key: SLABS_COOKIE_SECURE
+        value: "true"
+      - key: SLABS_TRUST_PROXY
+        value: "true"
+      - key: SLABS_LOG_FORMAT
+        value: json
+      - key: DATABASE_URL
+        value: sqlite:///data/writebook.db?mode=rwc
+      - key: SLABS_STORAGE_DIR
+        value: /data/storage
+      - key: SLABS_SECRET_KEY
+        generateValue: true
+      - key: SLABS_METRICS_TOKEN
+        generateValue: true

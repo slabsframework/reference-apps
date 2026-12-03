@@ -2,7 +2,7 @@
 #
 # Setup in Railway:
 #   1. Create a new service from this repository with Root Directory left at `/`.
-#   2. Under Settings -> Config-as-code, set Railway Config File to `fizzy/railway.toml`.
+#   2. Under Settings -> Config-as-code, set Root Directory to `fizzy` and Config File to `railway.toml`.
 #   3. Attach a Persistent Volume mounted at `/data`.
 #   4. Set required variables:
 #        - SLABS_SECRET_KEY (64-char hex string)
@@ -13,8 +13,8 @@
 
 [build]
 builder = "DOCKERFILE"
-dockerfilePath = "fizzy/Dockerfile"
-watchPatterns = ["Cargo.toml", "Cargo.lock", "fizzy/**"]
+dockerfilePath = "Dockerfile"
+watchPatterns = ["**"]
 
 [deploy]
 numReplicas = 1

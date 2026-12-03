@@ -189,4 +189,21 @@ mod tests {
             StatusCode::OK
         );
     }
+
+    #[tokio::test]
+    async fn book_leaves_query_uses_index() {
+        let app = crate::test_app().await;
+        let plan = app
+            .ctx
+            .db
+            .explain_query_plan(
+                "SELECT id, title, position_score FROM leaves WHERE book_id = ? AND status = 'active' ORDER BY position_score ASC",
+            )
+            .await
+            .unwrap();
+        assert!(
+            plan.iter().any(|step| step.contains("USING INDEX")),
+            "expected indexed lookup for book leaves, got: {plan:?}"
+        );
+    }
 }

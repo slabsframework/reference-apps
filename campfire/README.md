@@ -18,10 +18,11 @@ A full-stack group chat example that rebuilds [`basecamp/once-campfire`](https:/
 
 ## Running locally
 
-From the repository root:
+From inside `campfire/`:
 
 ```bash
-mise exec -- cargo run -p campfire
+slabs dev
+# or: mise exec -- cargo run
 ```
 
 Open `http://127.0.0.1:3000` in your browser to complete first-run setup and create rooms.
@@ -30,20 +31,21 @@ Open `http://127.0.0.1:3000` in your browser to complete first-run setup and cre
 
 See [`.env.example`](.env.example) for all required and optional production environment variables (including optional Litestream S3/R2 backups and `SLABS_METRICS_TOKEN` for `/_slabs/incidents`).
 
-- **Fly.io** (from repo root):
+- **Fly.io** (from inside `campfire/`):
   ```bash
   fly apps create my-campfire
   fly secrets set -a my-campfire SLABS_SECRET_KEY="$(openssl rand -hex 32)"
-  fly deploy --config campfire/fly.toml --app my-campfire
+  fly deploy --app my-campfire
   ```
-- **Railway:** Create a service from this repo with Root Directory `/`, set Config File to `campfire/railway.toml`, attach a volume at `/data`, and set `SLABS_SECRET_KEY`.
-- **Render:** Import the root [`render.yaml`](../render.yaml) Blueprint.
-- **Linux VPS:** Copy `campfire/.env.example` to `campfire/.env`, set `SLABS_SECRET_KEY` and `CAMPFIRE_DOMAIN`, and run `docker compose -f deploy/vps/docker-compose.yml --profile campfire up -d --build`.
+- **Railway:** Create a service with Root Directory `campfire`, set Config File to `railway.toml`, attach a volume at `/data`, and set `SLABS_SECRET_KEY`.
+- **Render:** Deploy from [`render.yaml`](render.yaml) inside this directory.
+- **Linux VPS:** Copy `.env.example` to `.env`, set `SLABS_SECRET_KEY` and `CAMPFIRE_DOMAIN`, and run `docker compose -f deploy/docker-compose.yml up -d --build`.
 
 ## Testing
 
 Run every isolated slab test and the end-to-end suite in parallel:
 
 ```bash
-mise exec -- cargo nextest run -p campfire
+slabs check --no-docs --strict-explain
+# or: mise exec -- cargo nextest run
 ```

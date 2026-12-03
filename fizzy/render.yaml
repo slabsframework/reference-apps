@@ -1,0 +1,36 @@
+# Render Blueprint for Fizzy (standalone Slabs app).
+# Point Render at this directory (or copy this directory into its own repo).
+
+services:
+  - type: web
+    name: slabs-fizzy
+    runtime: docker
+    plan: starter
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /health/ready
+    disk:
+      name: fizzy-data
+      mountPath: /data
+      sizeGB: 1
+    envVars:
+      - key: SLABS_ENV
+        value: production
+      - key: SLABS_COOKIE_SECURE
+        value: "true"
+      - key: SLABS_TRUST_PROXY
+        value: "true"
+      - key: SLABS_LOG_FORMAT
+        value: json
+      - key: DATABASE_URL
+        value: sqlite:///data/fizzy.db?mode=rwc
+      - key: SLABS_STORAGE_DIR
+        value: /data/storage
+      - key: SLABS_SECRET_KEY
+        generateValue: true
+      - key: SLABS_METRICS_TOKEN
+        generateValue: true
+      - key: SLABS_RESEND_API_KEY
+        sync: false
+      - key: SLABS_MAIL_FROM
+        sync: false

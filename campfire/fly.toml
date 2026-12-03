@@ -3,7 +3,7 @@
 # Deploy from the repository root:
 #   fly apps create your-campfire-app
 #   fly secrets set -a your-campfire-app SLABS_SECRET_KEY="$(openssl rand -hex 32)"
-#   fly deploy --config campfire/fly.toml --app your-campfire-app
+#   fly deploy --app your-campfire-app
 #
 # Optional secrets (metrics, incidents, email, Litestream S3/R2 backups):
 #   fly secrets set -a your-campfire-app \
@@ -25,7 +25,7 @@ kill_signal = "SIGTERM"
 kill_timeout = "20s"
 
 [build]
-  dockerfile = "campfire/Dockerfile"
+  dockerfile = "Dockerfile"
 
 [deploy]
   # Single-volume SQLite allows only one active writer at a time.

@@ -1,9 +1,7 @@
 /target
+.DS_Store
 *.db
 *.db-wal
 *.db-shm
 .env
-*.env.local
-!.env.example
-storage/
-/data
+**/assets/styles/app.css

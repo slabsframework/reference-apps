@@ -1,0 +1,40 @@
+# Single-VPS production stack for Writebook: Caddy (auto-HTTPS) + SQLite + Litestream.
+#
+# Run from inside this directory (`writebook/`):
+#   1. cp .env.example .env  (fill in SLABS_SECRET_KEY and SLABS_METRICS_TOKEN)
+#   2. export WRITEBOOK_DOMAIN=books.example.com
+#   3. docker compose -f deploy/docker-compose.yml up -d --build
+
+services:
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      WRITEBOOK_DOMAIN: ${WRITEBOOK_DOMAIN:-books.example.com}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+  writebook:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+      args:
+        SLABS_GIT_SHA: ${SLABS_GIT_SHA:-}
+    restart: unless-stopped
+    stop_signal: SIGTERM
+    stop_grace_period: 20s
+    env_file:
+      - ../.env
+    volumes:
+      - writebook_data:/data
+
+volumes:
+  caddy_data:
+  caddy_config:
+  writebook_data:

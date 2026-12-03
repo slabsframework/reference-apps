@@ -1,4 +1,10 @@
-# Slabs example apps
+<p align="left">
+  <a href="https://sogamoso.github.io/slabs-website/">
+    <img src="https://raw.githubusercontent.com/sogamoso/slabs/main/assets/slabs-logo.svg" alt="Slabs" height="48" />
+  </a>
+</p>
+
+# Reference Apps
 
 Three standalone full-stack Rust web applications built on [Slabs](https://github.com/sogamoso/slabs) (`v0.8.0`). Each app lives in its own self-contained directory with its own `Cargo.toml`, `Cargo.lock`, `Dockerfile`, deployment files, `AGENTS.md`, and bundled `.agents/skills/`. Copy any single directory to run or deploy it on its own.
 
@@ -26,7 +32,7 @@ slabs check --no-docs --strict-explain
 slabs dev
 ```
 
-Each directory also includes `Dockerfile`, `fly.toml`, `railway.toml`, `render.yaml`, `deploy/docker-compose.yml`, and `deploy/Caddyfile` ready to deploy from inside that folder. See [`CONTRIBUTING.md`](CONTRIBUTING.md) before opening a pull request.
+Each directory includes `Dockerfile`, `fly.toml`, `railway.toml`, `render.yaml`, `deploy/docker-compose.yml`, and `deploy/Caddyfile` ready to deploy from inside that folder. Read [`CONTRIBUTING.md`](CONTRIBUTING.md) before proposing a new reference app or opening a pull request.
 
 ## License
 

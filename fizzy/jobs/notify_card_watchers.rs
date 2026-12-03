@@ -41,11 +41,6 @@ async fn run(ctx: AppCtx, raw: Value) -> SlabResult<()> {
     .fetch_all(ctx.db.pool())
     .await?;
 
-    let from = std::env::var("SLABS_MAIL_FROM")
-        .ok()
-        .filter(|v| !v.trim().is_empty())
-        .unwrap_or_else(|| ctx.mail.default_from().to_string());
-
     for (user_id, _name, email) in recipients {
         let notif_id = id::new("ntf");
         sqlx::query(
@@ -64,7 +59,7 @@ async fn run(ctx: AppCtx, raw: Value) -> SlabResult<()> {
 
         ctx.mail
             .send(Email {
-                from: from.clone(),
+                from: ctx.mail.default_from().to_string(),
                 to: email,
                 subject: format!("[Fizzy] {}", payload.summary),
                 text_body: format!("{}\n\nAction: {}", payload.summary, payload.action),

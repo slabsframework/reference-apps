@@ -76,15 +76,15 @@ async fn handle(
         }
     }
 
-    let Some((meta, bytes)) = ctx
+    let Some((meta, body)) = ctx
         .storage
-        .get_scoped(&blob_id, Some("campfire_upload"))
+        .get_scoped_stream(&blob_id, Some("campfire_upload"))
         .await?
     else {
         return Err(SlabError::not_found("blob not found"));
     };
 
-    Ok(meta.into_safe_response(bytes, true))
+    Ok(meta.into_safe_stream_response(body, true))
 }
 
 #[cfg(test)]

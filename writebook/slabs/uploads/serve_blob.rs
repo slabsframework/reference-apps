@@ -84,13 +84,13 @@ async fn handle(
         }
     }
 
-    let (meta, bytes) = ctx
+    let (meta, body) = ctx
         .storage
-        .get_scoped(&blob_id, Some("writebook_upload"))
+        .get_scoped_stream(&blob_id, Some("writebook_upload"))
         .await?
         .ok_or_else(|| SlabError::not_found("upload not found"))?;
 
-    Ok(meta.into_safe_response(bytes, true))
+    Ok(meta.into_safe_stream_response(body, true))
 }
 
 #[cfg(test)]

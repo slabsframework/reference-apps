@@ -48,16 +48,6 @@ CREATE VIRTUAL TABLE leaf_search_index USING fts5(
     tokenize='porter'
 );
 
-CREATE TABLE 'leaf_search_index_config'(k PRIMARY KEY, v) WITHOUT ROWID;
-
-CREATE TABLE 'leaf_search_index_content'(id INTEGER PRIMARY KEY, c0, c1, c2, c3);
-
-CREATE TABLE 'leaf_search_index_data'(id INTEGER PRIMARY KEY, block BLOB);
-
-CREATE TABLE 'leaf_search_index_docsize'(id INTEGER PRIMARY KEY, sz BLOB);
-
-CREATE TABLE 'leaf_search_index_idx'(segid, term, pgno, PRIMARY KEY(segid, term)) WITHOUT ROWID;
-
 CREATE TABLE leaves (
     id TEXT PRIMARY KEY NOT NULL,
     book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
@@ -75,101 +65,6 @@ CREATE TABLE leaves (
     updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
 
-CREATE TABLE slabs_access_tokens (
-    id TEXT PRIMARY KEY NOT NULL,
-    user_id TEXT NOT NULL,
-    role TEXT NOT NULL DEFAULT 'member',
-    description TEXT NOT NULL DEFAULT '',
-    permission TEXT NOT NULL DEFAULT 'write',
-    token_hash TEXT NOT NULL UNIQUE,
-    last_used_at TEXT,
-    expires_at TEXT,
-    created_at TEXT NOT NULL
-);
-
-CREATE TABLE slabs_blobs (
-    id TEXT PRIMARY KEY NOT NULL,
-    filename TEXT NOT NULL,
-    content_type TEXT NOT NULL,
-    byte_size INTEGER NOT NULL,
-    checksum_sha256 TEXT NOT NULL,
-    storage_key TEXT NOT NULL UNIQUE,
-    created_at TEXT NOT NULL
-);
-
-CREATE TABLE slabs_cache (
-    cache_key TEXT PRIMARY KEY NOT NULL,
-    value_text TEXT NOT NULL,
-    expires_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
-);
-
-CREATE TABLE slabs_jobs (
-    id TEXT PRIMARY KEY NOT NULL,
-    job_name TEXT NOT NULL,
-    queue TEXT NOT NULL DEFAULT 'default',
-    payload_json TEXT NOT NULL,
-    status TEXT NOT NULL DEFAULT 'pending',
-    attempts INTEGER NOT NULL DEFAULT 0,
-    max_attempts INTEGER NOT NULL DEFAULT 5,
-    run_at TEXT NOT NULL,
-    last_error TEXT,
-    created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
-);
-
-CREATE TABLE slabs_magic_links (
-    id TEXT PRIMARY KEY NOT NULL,
-    email TEXT NOT NULL,
-    purpose TEXT NOT NULL DEFAULT 'sign_in',
-    code_hash TEXT NOT NULL UNIQUE,
-    expires_at TEXT NOT NULL,
-    created_at TEXT NOT NULL
-);
-
-CREATE TABLE slabs_mail_outbox (
-    id TEXT PRIMARY KEY NOT NULL,
-    from_addr TEXT NOT NULL,
-    to_addr TEXT NOT NULL,
-    subject TEXT NOT NULL,
-    text_body TEXT NOT NULL,
-    html_body TEXT,
-    sent_at TEXT NOT NULL
-);
-
-CREATE TABLE slabs_sessions (
-    id TEXT PRIMARY KEY NOT NULL,
-    user_id TEXT NOT NULL,
-    role TEXT NOT NULL DEFAULT 'member',
-    token_hash TEXT NOT NULL UNIQUE,
-    expires_at TEXT NOT NULL,
-    created_at TEXT NOT NULL
-);
-
-CREATE TABLE slabs_webhook_deliveries (
-    id TEXT PRIMARY KEY NOT NULL,
-    webhook_id TEXT NOT NULL REFERENCES slabs_webhooks(id) ON DELETE CASCADE,
-    action TEXT NOT NULL,
-    payload_json TEXT NOT NULL,
-    signature TEXT NOT NULL,
-    status TEXT NOT NULL DEFAULT 'pending',
-    response_status INTEGER,
-    last_error TEXT,
-    created_at TEXT NOT NULL,
-    delivered_at TEXT
-);
-
-CREATE TABLE slabs_webhooks (
-    id TEXT PRIMARY KEY NOT NULL,
-    scope_id TEXT NOT NULL,
-    name TEXT NOT NULL,
-    url TEXT NOT NULL,
-    signing_secret TEXT NOT NULL,
-    subscribed_actions_json TEXT NOT NULL,
-    active INTEGER NOT NULL DEFAULT 1,
-    created_at TEXT NOT NULL
-);
-
 CREATE TABLE users (
     id TEXT PRIMARY KEY NOT NULL,
     name TEXT NOT NULL,
@@ -182,11 +77,14 @@ CREATE TABLE users (
 
 CREATE INDEX idx_accesses_book_user ON accesses(book_id, user_id);
 
-CREATE INDEX idx_books_cover_blob ON books(cover_blob_id) WHERE cover_blob_id IS NOT NULL;
+CREATE INDEX idx_books_cover_blob
+    ON books(cover_blob_id)
+    WHERE cover_blob_id IS NOT NULL;
 
 CREATE INDEX idx_books_published ON books(published, updated_at DESC);
 
-CREATE INDEX idx_books_updated ON books(updated_at DESC, id DESC);
+CREATE INDEX idx_books_updated
+    ON books(updated_at DESC, id DESC);
 
 CREATE INDEX idx_edits_leaf_created ON edits(leaf_id, created_at DESC);
 
@@ -194,19 +92,5 @@ CREATE INDEX idx_leaves_blob_id ON leaves(blob_id);
 
 CREATE INDEX idx_leaves_book_status_pos ON leaves(book_id, status, position_score ASC, id ASC);
 
-CREATE INDEX idx_slabs_access_tokens_user_id ON slabs_access_tokens(user_id);
-
-CREATE INDEX idx_slabs_cache_expires_at ON slabs_cache(expires_at);
-
-CREATE INDEX idx_slabs_jobs_poll ON slabs_jobs(status, run_at, created_at);
-
-CREATE INDEX idx_slabs_magic_links_expires_at ON slabs_magic_links(expires_at);
-
-CREATE INDEX idx_slabs_sessions_expires_at ON slabs_sessions(expires_at);
-
-CREATE INDEX idx_slabs_sessions_user_id ON slabs_sessions(user_id);
-
-CREATE INDEX idx_slabs_webhook_deliveries_webhook ON slabs_webhook_deliveries(webhook_id, created_at DESC);
-
-CREATE INDEX idx_slabs_webhooks_scope ON slabs_webhooks(scope_id, active);
-
+-- Managed framework system tables (created automatically by slabs-db):
+-- slabs_access_tokens, slabs_audit_log, slabs_blobs, slabs_cache, slabs_idempotency_keys, slabs_incidents, slabs_jobs, slabs_magic_links, slabs_mail_outbox, slabs_sessions, slabs_webhook_deliveries, slabs_webhooks

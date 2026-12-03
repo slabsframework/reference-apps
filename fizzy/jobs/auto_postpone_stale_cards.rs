@@ -8,6 +8,14 @@ pub fn job() -> JobDef {
         .summary("Fizzy entropy sweep: move stale active cards into Not Now and record card_auto_postponed events")
 }
 
+pub fn schedule() -> ScheduleDef {
+    ScheduleDef::every(
+        std::time::Duration::from_secs(3600),
+        "auto_postpone_stale_cards",
+        json!({}),
+    )
+}
+
 #[derive(sqlx::FromRow)]
 struct StaleCard {
     id: String,

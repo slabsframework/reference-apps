@@ -55,14 +55,9 @@ async fn run(ctx: AppCtx, raw: Value) -> SlabResult<()> {
             continue;
         };
 
-        let from = std::env::var("SLABS_MAIL_FROM")
-            .ok()
-            .filter(|v| !v.trim().is_empty())
-            .unwrap_or_else(|| ctx.mail.default_from().to_string());
-
         ctx.mail
             .send(Email {
-                from,
+                from: ctx.mail.default_from().to_string(),
                 to: recipient_email,
                 subject: format!("{} mentioned you in #{}", payload.author_name, room_name),
                 text_body: format!(

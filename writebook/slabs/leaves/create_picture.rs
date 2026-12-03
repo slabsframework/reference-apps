@@ -14,6 +14,7 @@ pub fn slab() -> SlabDef {
     SlabDef::post("/api/books/{book_id}/pictures", handle)
         .name("leaves.create_picture")
         .summary("Upload an image via multipart form into slabs-storage and create a picture leaf")
+        .max_body_bytes(25 * 1024 * 1024)
 }
 
 #[derive(Debug, Serialize)]

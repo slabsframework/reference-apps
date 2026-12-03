@@ -14,6 +14,7 @@ pub fn slab() -> SlabDef {
         .summary(
             "Upload a scoped file attachment via multipart form into slabs-storage with ownership tracking and expiring signed URL",
         )
+        .max_body_bytes(25 * 1024 * 1024)
 }
 
 #[derive(Debug, Serialize)]

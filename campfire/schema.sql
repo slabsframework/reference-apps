@@ -52,16 +52,6 @@ CREATE VIRTUAL TABLE messages_fts USING fts5(
     body
 );
 
-CREATE TABLE 'messages_fts_config'(k PRIMARY KEY, v) WITHOUT ROWID;
-
-CREATE TABLE 'messages_fts_content'(id INTEGER PRIMARY KEY, c0, c1, c2, c3);
-
-CREATE TABLE 'messages_fts_data'(id INTEGER PRIMARY KEY, block BLOB);
-
-CREATE TABLE 'messages_fts_docsize'(id INTEGER PRIMARY KEY, sz BLOB);
-
-CREATE TABLE 'messages_fts_idx'(segid, term, pgno, PRIMARY KEY(segid, term)) WITHOUT ROWID;
-
 CREATE TABLE rooms (
     id TEXT PRIMARY KEY NOT NULL,
     account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
@@ -69,140 +59,6 @@ CREATE TABLE rooms (
     kind TEXT NOT NULL DEFAULT 'open', -- open | closed | direct
     creator_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
-);
-
-CREATE TABLE slabs_access_tokens (
-    id TEXT PRIMARY KEY NOT NULL,
-    user_id TEXT NOT NULL,
-    role TEXT NOT NULL DEFAULT 'member',
-    description TEXT NOT NULL DEFAULT '',
-    permission TEXT NOT NULL DEFAULT 'write',
-    token_hash TEXT NOT NULL UNIQUE,
-    last_used_at TEXT,
-    expires_at TEXT,
-    created_at TEXT NOT NULL
-);
-
-CREATE TABLE slabs_audit_log (
-    id TEXT PRIMARY KEY NOT NULL,
-    actor_id TEXT,
-    action TEXT NOT NULL,
-    target_type TEXT NOT NULL,
-    target_id TEXT NOT NULL,
-    metadata_json TEXT NOT NULL DEFAULT '{}',
-    created_at TEXT NOT NULL
-);
-
-CREATE TABLE slabs_blobs (
-    id TEXT PRIMARY KEY NOT NULL,
-    filename TEXT NOT NULL,
-    content_type TEXT NOT NULL,
-    byte_size INTEGER NOT NULL,
-    checksum_sha256 TEXT NOT NULL,
-    storage_key TEXT NOT NULL UNIQUE,
-    scope TEXT,
-    created_at TEXT NOT NULL
-);
-
-CREATE TABLE slabs_cache (
-    cache_key TEXT PRIMARY KEY NOT NULL,
-    value_text TEXT NOT NULL,
-    expires_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
-);
-
-CREATE TABLE slabs_idempotency_keys (
-    scope TEXT NOT NULL,
-    key TEXT NOT NULL,
-    response_json TEXT,
-    expires_at TEXT,
-    created_at TEXT NOT NULL,
-    PRIMARY KEY (scope, key)
-);
-
-CREATE TABLE slabs_incidents (
-    id TEXT PRIMARY KEY,
-    fingerprint TEXT NOT NULL UNIQUE,
-    kind TEXT NOT NULL,
-    source_file TEXT NOT NULL,
-    route_pattern TEXT,
-    status_code INTEGER,
-    error_message TEXT NOT NULL,
-    detail TEXT,
-    context_json TEXT NOT NULL,
-    git_sha TEXT,
-    occurrences INTEGER NOT NULL DEFAULT 1,
-    status TEXT NOT NULL DEFAULT 'open',
-    resolved_in_sha TEXT,
-    first_seen_at TEXT NOT NULL,
-    last_seen_at TEXT NOT NULL
-);
-
-CREATE TABLE slabs_jobs (
-    id TEXT PRIMARY KEY NOT NULL,
-    job_name TEXT NOT NULL,
-    queue TEXT NOT NULL DEFAULT 'default',
-    payload_json TEXT NOT NULL,
-    status TEXT NOT NULL DEFAULT 'pending',
-    attempts INTEGER NOT NULL DEFAULT 0,
-    max_attempts INTEGER NOT NULL DEFAULT 5,
-    run_at TEXT NOT NULL,
-    locked_until TEXT,
-    last_error TEXT,
-    created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
-);
-
-CREATE TABLE slabs_magic_links (
-    id TEXT PRIMARY KEY NOT NULL,
-    email TEXT NOT NULL,
-    purpose TEXT NOT NULL DEFAULT 'sign_in',
-    code_hash TEXT NOT NULL UNIQUE,
-    expires_at TEXT NOT NULL,
-    created_at TEXT NOT NULL
-);
-
-CREATE TABLE slabs_mail_outbox (
-    id TEXT PRIMARY KEY NOT NULL,
-    from_addr TEXT NOT NULL,
-    to_addr TEXT NOT NULL,
-    subject TEXT NOT NULL,
-    text_body TEXT NOT NULL,
-    html_body TEXT,
-    sent_at TEXT NOT NULL
-);
-
-CREATE TABLE slabs_sessions (
-    id TEXT PRIMARY KEY NOT NULL,
-    user_id TEXT NOT NULL,
-    role TEXT NOT NULL DEFAULT 'member',
-    token_hash TEXT NOT NULL UNIQUE,
-    expires_at TEXT NOT NULL,
-    created_at TEXT NOT NULL
-);
-
-CREATE TABLE slabs_webhook_deliveries (
-    id TEXT PRIMARY KEY NOT NULL,
-    webhook_id TEXT NOT NULL REFERENCES slabs_webhooks(id) ON DELETE CASCADE,
-    action TEXT NOT NULL,
-    payload_json TEXT NOT NULL,
-    signature TEXT NOT NULL,
-    status TEXT NOT NULL DEFAULT 'pending',
-    response_status INTEGER,
-    last_error TEXT,
-    created_at TEXT NOT NULL,
-    delivered_at TEXT
-);
-
-CREATE TABLE slabs_webhooks (
-    id TEXT PRIMARY KEY NOT NULL,
-    scope_id TEXT NOT NULL,
-    name TEXT NOT NULL,
-    url TEXT NOT NULL,
-    signing_secret TEXT NOT NULL,
-    subscribed_actions_json TEXT NOT NULL,
-    active INTEGER NOT NULL DEFAULT 1,
-    created_at TEXT NOT NULL
 );
 
 CREATE TABLE upload_owners (
@@ -227,36 +83,14 @@ CREATE INDEX idx_boosts_message ON boosts(message_id);
 
 CREATE INDEX idx_memberships_user ON memberships(user_id);
 
-CREATE INDEX idx_messages_attachment_blob ON messages(attachment_blob_id) WHERE attachment_blob_id IS NOT NULL;
+CREATE INDEX idx_messages_attachment_blob
+    ON messages(attachment_blob_id)
+    WHERE attachment_blob_id IS NOT NULL;
 
 CREATE INDEX idx_messages_room_created ON messages(room_id, created_at DESC);
 
-CREATE INDEX idx_rooms_account_kind ON rooms(account_id, kind, created_at ASC);
-
-CREATE INDEX idx_slabs_access_tokens_user_id ON slabs_access_tokens(user_id);
-
-CREATE INDEX idx_slabs_audit_log_target ON slabs_audit_log (target_type, target_id, created_at DESC);
-
-CREATE INDEX idx_slabs_cache_expires_at ON slabs_cache(expires_at);
-
-CREATE INDEX idx_slabs_idempotency_keys_expires_at ON slabs_idempotency_keys(expires_at);
-
-CREATE INDEX idx_slabs_incidents_status_seen
-    ON slabs_incidents (status, last_seen_at DESC);
-
-CREATE INDEX idx_slabs_jobs_locked_until ON slabs_jobs(status, locked_until);
-
-CREATE INDEX idx_slabs_jobs_poll ON slabs_jobs(status, run_at, created_at);
-
-CREATE INDEX idx_slabs_magic_links_expires_at ON slabs_magic_links(expires_at);
-
-CREATE INDEX idx_slabs_sessions_expires_at ON slabs_sessions(expires_at);
-
-CREATE INDEX idx_slabs_sessions_user_id ON slabs_sessions(user_id);
-
-CREATE INDEX idx_slabs_webhook_deliveries_webhook ON slabs_webhook_deliveries(webhook_id, created_at DESC);
-
-CREATE INDEX idx_slabs_webhooks_scope ON slabs_webhooks(scope_id, active);
+CREATE INDEX idx_rooms_account_kind
+    ON rooms(account_id, kind, created_at ASC);
 
 CREATE INDEX idx_upload_owners_account_user ON upload_owners(account_id, user_id);
 
@@ -275,3 +109,5 @@ CREATE TRIGGER trg_messages_fts_update AFTER UPDATE ON messages BEGIN
     VALUES (NEW.id, NEW.room_id, NEW.author_name, NEW.body);
 END;
 
+-- Managed framework system tables (created automatically by slabs-db):
+-- slabs_access_tokens, slabs_audit_log, slabs_blobs, slabs_cache, slabs_idempotency_keys, slabs_incidents, slabs_jobs, slabs_magic_links, slabs_mail_outbox, slabs_sessions, slabs_webhook_deliveries, slabs_webhooks

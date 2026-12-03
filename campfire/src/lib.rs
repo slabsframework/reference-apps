@@ -8,7 +8,8 @@ slabs::discover_slabs!();
 pub static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
 
 pub async fn boot(config: slabs::AppConfig) -> slabs::SlabResult<SlabsApp> {
-    SlabsApp::boot(config, &MIGRATOR, collect_slabs(), collect_jobs()).await
+    let app = SlabsApp::boot(config, &MIGRATOR, collect_slabs(), collect_jobs()).await?;
+    Ok(app.with_schedules(collect_schedules()))
 }
 
 /// Helper for co-located parallel slab tests.

@@ -20,8 +20,8 @@ debug = "line-tables-only"
 unsafe_code = "forbid"
 
 [workspace.dependencies]
-slabs = { package = "slabs-framework", version = "0.7.0" }
-slabs-build = "0.7.0"
+slabs = { package = "slabs-framework", version = "0.7.2" }
+slabs-build = "0.7.2"
 
 axum = { version = "0.8", features = ["ws", "multipart"] }
 axum-extra = { version = "0.10", features = ["cookie"] }

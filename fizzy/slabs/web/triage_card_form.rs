@@ -254,7 +254,7 @@ mod tests {
         let (stored_col,): (Option<String>,) =
             sqlx::query_as("SELECT column_id FROM cards WHERE id = ?")
                 .bind(card_id)
-                .fetch_one(app.ctx.db.pool())
+                .fetch_one(app.ctx.db.reader())
                 .await
                 .unwrap();
         assert_eq!(stored_col.as_deref(), Some(col_id));

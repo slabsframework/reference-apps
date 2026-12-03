@@ -12,7 +12,7 @@ A full-stack group chat example that rebuilds [`basecamp/once-campfire`](https:/
 
 ## Structure
 
-- **28 slabs** across `auth`, `bots`, `messages`, `realtime`, `rooms`, `setup`, `uploads`, and `web`.
+- **30 slabs** across `auth`, `bots`, `messages`, `pwa`, `realtime`, `rooms`, `setup`, `uploads`, and `web`.
 - **2 background jobs:** `jobs/notify_mentions.rs` and `jobs/send_welcome_email.rs`.
 - **Schema snapshot:** [`schema.sql`](schema.sql) and [`migrations/`](migrations/).
 

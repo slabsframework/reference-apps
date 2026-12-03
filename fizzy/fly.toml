@@ -4,7 +4,7 @@
 # /_slabs/mail in production. Configure SLABS_RESEND_API_KEY (or SLABS_SMTP_URL)
 # and SLABS_MAIL_FROM before deploying so users can receive sign-in codes.
 #
-# Deploy from the repository root:
+# Deploy from inside fizzy/:
 #   fly apps create your-fizzy-app
 #   fly secrets set -a your-fizzy-app \
 #     SLABS_SECRET_KEY="$(openssl rand -hex 32)" \

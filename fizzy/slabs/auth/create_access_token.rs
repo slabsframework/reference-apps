@@ -42,11 +42,9 @@ async fn handle(
     let desc = input.description.trim();
     let mut v = Validate::new();
     v.required("description", desc)
-        .max_len("description", desc, 120);
+        .max_len("description", desc, 120)
+        .one_of("permission", &input.permission, &["read", "write"]);
     v.finish()?;
-    if !matches!(input.permission.as_str(), "read" | "write") {
-        return Err(SlabError::validation("permission", "must be read or write"));
-    }
 
     let issued = ctx
         .auth

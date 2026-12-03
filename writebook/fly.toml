@@ -1,6 +1,6 @@
 # Fly.io deployment configuration for Writebook (SQLite + persistent volume).
 #
-# Deploy from the repository root:
+# Deploy from inside writebook/:
 #   fly apps create your-writebook-app
 #   fly secrets set -a your-writebook-app SLABS_SECRET_KEY="$(openssl rand -hex 32)"
 #   fly deploy --app your-writebook-app

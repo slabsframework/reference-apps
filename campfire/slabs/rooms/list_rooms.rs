@@ -48,7 +48,7 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<Json<Ou
          ORDER BY r.created_at ASC",
     )
     .bind(&session.user_id)
-    .fetch_all(ctx.db.pool())
+    .fetch_all(ctx.db.reader())
     .await?;
 
     let output = Output { rooms };

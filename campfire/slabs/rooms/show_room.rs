@@ -55,7 +55,7 @@ async fn handle(
              WHERE u.id = ?",
         )
         .bind(&session.user_id)
-        .fetch_one(ctx.db.pool())
+        .fetch_one(ctx.db.reader())
         .await?;
 
     let admin_join_code = (session.role == "admin").then_some(raw_join_code);
@@ -69,7 +69,7 @@ async fn handle(
          ORDER BY r.created_at ASC",
     )
     .bind(&session.user_id)
-    .fetch_all(ctx.db.pool())
+    .fetch_all(ctx.db.reader())
     .await?;
 
     let active_room = rooms
@@ -85,7 +85,7 @@ async fn handle(
          LIMIT 50",
     )
     .bind(&room_id)
-    .fetch_all(ctx.db.pool())
+    .fetch_all(ctx.db.reader())
     .await?;
     messages.reverse();
 
@@ -101,7 +101,7 @@ async fn handle(
         }
         separated.push_unseparated(") GROUP BY message_id, emoji ORDER BY emoji ASC");
         qb.build_query_as::<BoostRow>()
-            .fetch_all(ctx.db.pool())
+            .fetch_all(ctx.db.reader())
             .await?
     };
 

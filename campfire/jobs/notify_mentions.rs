@@ -29,7 +29,7 @@ async fn run(ctx: AppCtx, raw: Value) -> SlabResult<()> {
 
     let room_name: Option<(String,)> = sqlx::query_as("SELECT name FROM rooms WHERE id = ?")
         .bind(&payload.room_id)
-        .fetch_optional(ctx.db.pool())
+        .fetch_optional(ctx.db.reader())
         .await?;
     let room_name = room_name
         .map(|(n,)| n)
@@ -48,7 +48,7 @@ async fn run(ctx: AppCtx, raw: Value) -> SlabResult<()> {
         .bind(&handle)
         .bind(&payload.room_id)
         .bind(&payload.author_id)
-        .fetch_optional(ctx.db.pool())
+        .fetch_optional(ctx.db.reader())
         .await?;
 
         let Some((recipient_id, recipient_name, recipient_email)) = recipient else {

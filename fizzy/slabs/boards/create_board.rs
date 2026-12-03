@@ -151,7 +151,7 @@ mod tests {
         )
         .bind(board_id)
         .bind(user_id)
-        .fetch_one(app.ctx.db.pool())
+        .fetch_one(app.ctx.db.reader())
         .await
         .unwrap();
         assert_eq!(access_count, 1);

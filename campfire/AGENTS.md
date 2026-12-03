@@ -9,7 +9,7 @@ Campfire is a standalone Slabs application (group chat with SSE live rooms, WebS
 3. Duplicate small read queries and DTOs freely across slabs. Do not duplicate security invariants, rate limits, or multi-step write state machines across sibling API and HTML slabs; handle both formats in one slab or extract shared logic into `slabs/<feature>/_helpers.rs`.
 4. Read `schema.sql` before writing SQL. Create new migrations with `slabs new migration <name>` (UTC timestamp prefix) and refresh `schema.sql` with `slabs db migrate` or `slabs db dump-schema`.
 5. Run read queries on `ctx.db.reader()`. Open multi-step mutations or writes that enqueue jobs with `let mut tx = ctx.db.begin().await?;` (`BEGIN IMMEDIATE`) and commit at the end.
-6. Put auth, ownership, and rate-limit guards on line 1 of `handle`. Use Axum 0.8 `{id}` and `{*path}` route syntax.
+6. Put auth, ownership, and rate-limit guards on line 1 of `handle`, or mark intentionally unauthenticated routes with `.public()` on `SlabDef` (`slabs check` fails on any route missing both). Use Axum 0.8 `{id}` and `{*path}` route syntax.
 7. Render HTML with `maud!` and `html::document(...)`. Render untrusted Markdown with `html::render_markdown(&text)`. Keep compiled `assets/styles/app.css` gitignored.
 8. Add co-located `#[cfg(test)] mod tests` at the bottom of every slab using `crate::test_app().await`.
 

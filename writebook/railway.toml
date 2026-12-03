@@ -1,8 +1,9 @@
-# Railway configuration for Writebook (monorepo root build context).
+# Railway configuration for Writebook (standalone app directory build context).
 #
 # Setup in Railway:
-#   1. Create a new service from this repository with Root Directory left at `/`.
-#   2. Under Settings -> Config-as-code, set Root Directory to `writebook` and Config File to `railway.toml`.
+#   1. Create a new service from this repository and set Root Directory to `writebook`
+#      (or leave at `/` if deploying this directory as its own repository).
+#   2. Under Settings -> Config-as-code, set Config File to `railway.toml`.
 #   3. Attach a Persistent Volume mounted at `/data`.
 #   4. Set required variable: SLABS_SECRET_KEY (64-char hex string).
 #      Optional: SLABS_METRICS_TOKEN, LITESTREAM_*.

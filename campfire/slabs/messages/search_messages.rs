@@ -77,7 +77,7 @@ async fn handle(
     .bind(&session.user_id)
     .bind(&fts_query)
     .bind(limit)
-    .fetch_all(ctx.db.pool())
+    .fetch_all(ctx.db.reader())
     .await?;
 
     Ok(Json(Output {

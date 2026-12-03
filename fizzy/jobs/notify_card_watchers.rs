@@ -38,10 +38,15 @@ async fn run(ctx: AppCtx, raw: Value) -> SlabResult<()> {
     .bind(&payload.actor_id)
     .bind(&payload.card_id)
     .bind(&payload.actor_id)
-    .fetch_all(ctx.db.pool())
+    .fetch_all(ctx.db.reader())
     .await?;
 
-    for (user_id, _name, email) in recipients {
+    if recipients.is_empty() {
+        return Ok(());
+    }
+
+    let mut tx = ctx.db.begin().await?;
+    for (user_id, _name, _email) in &recipients {
         let notif_id = id::new("ntf");
         sqlx::query(
             "INSERT INTO notifications (id, account_id, user_id, card_id, creator_id, action, summary)
@@ -49,14 +54,17 @@ async fn run(ctx: AppCtx, raw: Value) -> SlabResult<()> {
         )
         .bind(&notif_id)
         .bind(&payload.account_id)
-        .bind(&user_id)
+        .bind(user_id)
         .bind(&payload.card_id)
         .bind(&payload.actor_id)
         .bind(&payload.action)
         .bind(&payload.summary)
-        .execute(ctx.db.pool())
+        .execute(&mut *tx)
         .await?;
+    }
+    tx.commit().await?;
 
+    for (_user_id, _name, email) in recipients {
         ctx.mail
             .send(Email {
                 from: ctx.mail.default_from().to_string(),

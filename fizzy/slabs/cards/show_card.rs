@@ -91,7 +91,7 @@ async fn handle(
     )
     .bind(&principal.user_id)
     .bind(&card_id)
-    .fetch_optional(ctx.db.pool())
+    .fetch_optional(ctx.db.reader())
     .await?;
 
     let Some(card) = card else {
@@ -102,21 +102,21 @@ async fn handle(
         "SELECT t.title FROM taggings tg JOIN tags t ON t.id = tg.tag_id WHERE tg.card_id = ? ORDER BY t.title ASC",
     )
     .bind(&card_id)
-    .fetch_all(ctx.db.pool())
+    .fetch_all(ctx.db.reader())
     .await?;
 
     let assignees: Vec<AssigneeItem> = sqlx::query_as(
         "SELECT u.id, u.handle, u.name FROM assignments asg JOIN users u ON u.id = asg.assignee_id WHERE asg.card_id = ? ORDER BY u.name ASC",
     )
     .bind(&card_id)
-    .fetch_all(ctx.db.pool())
+    .fetch_all(ctx.db.reader())
     .await?;
 
     let steps: Vec<StepItem> = sqlx::query_as(
         "SELECT id, content, completed, position FROM steps WHERE card_id = ? ORDER BY position ASC, created_at ASC",
     )
     .bind(&card_id)
-    .fetch_all(ctx.db.pool())
+    .fetch_all(ctx.db.reader())
     .await?;
 
     let comments: Vec<CommentItem> = sqlx::query_as(
@@ -127,7 +127,7 @@ async fn handle(
          ORDER BY cm.created_at ASC",
     )
     .bind(&card_id)
-    .fetch_all(ctx.db.pool())
+    .fetch_all(ctx.db.reader())
     .await?;
 
     Ok(Json(Output {

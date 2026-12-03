@@ -4,7 +4,6 @@ use axum::{
     Json,
 };
 use axum_extra::extract::CookieJar;
-use bytes::Bytes;
 use chrono::Utc;
 use serde::Serialize;
 use serde_json::json;
@@ -89,42 +88,110 @@ async fn handle(
 
     let mut title_opt: Option<String> = None;
     let mut caption = String::new();
-    let mut file_data: Option<(String, Option<String>, Bytes)> = None;
+    let mut uploaded_meta: Option<BlobMeta> = None;
 
-    while let Some(field) = multipart
-        .next_field()
-        .await
-        .map_err(|e| SlabError::bad_request(format!("multipart error: {e}")))?
-    {
+    while let Some(field) = match multipart.next_field().await {
+        Ok(f) => f,
+        Err(e) => {
+            if let Some(meta) = uploaded_meta {
+                let _ = ctx.storage.delete(&meta.id).await;
+            }
+            return Err(SlabError::bad_request(format!("multipart error: {e}")));
+        }
+    } {
         match field.name() {
             Some("title") => {
-                let text = field
-                    .text()
-                    .await
-                    .map_err(|e| SlabError::bad_request(format!("failed reading title: {e}")))?;
+                let text = match field.text().await {
+                    Ok(t) => t,
+                    Err(e) => {
+                        if let Some(meta) = uploaded_meta {
+                            let _ = ctx.storage.delete(&meta.id).await;
+                        }
+                        return Err(SlabError::bad_request(format!("failed reading title: {e}")));
+                    }
+                };
                 let trimmed = text.trim();
                 if !trimmed.is_empty() {
                     title_opt = Some(trimmed.to_string());
                 }
             }
             Some("caption") => {
-                caption = field
-                    .text()
-                    .await
-                    .map_err(|e| SlabError::bad_request(format!("failed reading caption: {e}")))?
-                    .trim()
-                    .to_string();
+                let text = match field.text().await {
+                    Ok(t) => t,
+                    Err(e) => {
+                        if let Some(meta) = uploaded_meta {
+                            let _ = ctx.storage.delete(&meta.id).await;
+                        }
+                        return Err(SlabError::bad_request(format!(
+                            "failed reading caption: {e}"
+                        )));
+                    }
+                };
+                caption = text.trim().to_string();
             }
             Some("file" | "image") => {
+                if let Some(prev) = uploaded_meta.take() {
+                    let _ = ctx.storage.delete(&prev.id).await;
+                }
                 let filename = field
                     .file_name()
                     .map(ToString::to_string)
                     .unwrap_or_else(|| "picture.png".to_string());
-                let content_type = field.content_type().map(ToString::to_string);
-                let bytes = field.bytes().await.map_err(|e| {
-                    SlabError::bad_request(format!("failed reading upload bytes: {e}"))
-                })?;
-                file_data = Some((filename, content_type, bytes));
+                let declared_ct = field
+                    .content_type()
+                    .map(|s| {
+                        s.split(';')
+                            .next()
+                            .unwrap_or("")
+                            .trim()
+                            .to_ascii_lowercase()
+                    })
+                    .filter(|s| !s.is_empty());
+
+                if let Some(ref ct) = declared_ct {
+                    if !matches!(
+                        ct.as_str(),
+                        "image/png" | "image/jpeg" | "image/webp" | "image/gif"
+                    ) {
+                        return Err(SlabError::validation(
+                            "file",
+                            "picture leaf must be a PNG, JPEG, WebP, or GIF image",
+                        ));
+                    }
+                }
+
+                let meta = ctx
+                    .storage
+                    .put_scoped_stream("writebook_upload", &filename, declared_ct.as_deref(), field)
+                    .await?;
+
+                if meta.byte_size == 0 {
+                    let _ = ctx.storage.delete(&meta.id).await;
+                    return Err(SlabError::validation(
+                        "file",
+                        "uploaded image cannot be empty",
+                    ));
+                }
+
+                let stored_ct = meta
+                    .content_type
+                    .split(';')
+                    .next()
+                    .unwrap_or("")
+                    .trim()
+                    .to_ascii_lowercase();
+                if !matches!(
+                    stored_ct.as_str(),
+                    "image/png" | "image/jpeg" | "image/webp" | "image/gif"
+                ) {
+                    let _ = ctx.storage.delete(&meta.id).await;
+                    return Err(SlabError::validation(
+                        "file",
+                        "picture leaf must be a PNG, JPEG, WebP, or GIF image",
+                    ));
+                }
+
+                uploaded_meta = Some(meta);
             }
             _ => {}
         }
@@ -135,72 +202,19 @@ async fn handle(
         v.max_len("title", t, 200);
     }
     v.max_len("caption", &caption, 2_000);
-    v.finish()?;
+    if let Err(err) = v.finish() {
+        if let Some(meta) = uploaded_meta {
+            let _ = ctx.storage.delete(&meta.id).await;
+        }
+        return Err(err);
+    }
 
-    let Some((filename, content_type, bytes)) = file_data else {
+    let Some(meta) = uploaded_meta else {
         return Err(SlabError::validation(
             "file",
             "missing multipart field `file` or `image`",
         ));
     };
-
-    if bytes.is_empty() {
-        return Err(SlabError::validation(
-            "file",
-            "uploaded image cannot be empty",
-        ));
-    }
-
-    let declared_ct = content_type
-        .as_deref()
-        .map(|s| {
-            s.split(';')
-                .next()
-                .unwrap_or("")
-                .trim()
-                .to_ascii_lowercase()
-        })
-        .filter(|s| !s.is_empty());
-
-    if let Some(ref ct) = declared_ct {
-        if !matches!(
-            ct.as_str(),
-            "image/png" | "image/jpeg" | "image/webp" | "image/gif"
-        ) {
-            return Err(SlabError::validation(
-                "file",
-                "picture leaf must be a PNG, JPEG, WebP, or GIF image",
-            ));
-        }
-    }
-
-    let meta = ctx
-        .storage
-        .put_scoped(
-            "writebook_upload",
-            &filename,
-            declared_ct.as_deref(),
-            &bytes,
-        )
-        .await?;
-
-    let stored_ct = meta
-        .content_type
-        .split(';')
-        .next()
-        .unwrap_or("")
-        .trim()
-        .to_ascii_lowercase();
-    if !matches!(
-        stored_ct.as_str(),
-        "image/png" | "image/jpeg" | "image/webp" | "image/gif"
-    ) {
-        let _ = ctx.storage.delete(&meta.id).await;
-        return Err(SlabError::validation(
-            "file",
-            "picture leaf must be a PNG, JPEG, WebP, or GIF image",
-        ));
-    }
 
     let title = title_opt.unwrap_or_else(|| {
         meta.filename

@@ -34,7 +34,7 @@ async fn handle(
 
     let existing: Option<(String,)> = sqlx::query_as("SELECT id FROM users WHERE email = ?")
         .bind(&email)
-        .fetch_optional(ctx.db.pool())
+        .fetch_optional(ctx.db.reader())
         .await?;
 
     let purpose = if existing.is_some() {

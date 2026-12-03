@@ -205,7 +205,7 @@ mod tests {
             Some("/")
         );
         let (accounts,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM accounts")
-            .fetch_one(app.ctx.db.pool())
+            .fetch_one(app.ctx.db.reader())
             .await
             .unwrap();
         assert_eq!(accounts, 1);

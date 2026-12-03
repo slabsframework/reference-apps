@@ -12,7 +12,7 @@ A full-stack book publishing example that rebuilds [`basecamp/writebook`](https:
 
 ## Structure
 
-- **25 slabs** across `auth`, `books`, `leaves`, `search`, `setup`, `uploads`, and `web`.
+- **28 slabs** across `auth`, `books`, `leaves`, `pwa`, `search`, `setup`, `uploads`, and `web`.
 - **1 background job:** `jobs/record_book_activity.rs`.
 - **Schema snapshot:** [`schema.sql`](schema.sql) and [`migrations/`](migrations/).
 

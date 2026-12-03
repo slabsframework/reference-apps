@@ -134,7 +134,7 @@ async fn handle(
     .bind(&principal.user_id)
     .bind(number)
     .bind(title)
-    .bind(input.description.trim())
+    .bind(description)
     .bind(&input.due_on)
     .bind(&now_str)
     .bind(&now_str)

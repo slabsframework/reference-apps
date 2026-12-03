@@ -78,7 +78,7 @@ async fn handle(
 
     let user_exists: Option<(String,)> = sqlx::query_as("SELECT id FROM users WHERE email = ?")
         .bind(&email)
-        .fetch_optional(ctx.db.pool())
+        .fetch_optional(ctx.db.reader())
         .await?;
     let expected_purpose = if user_exists.is_some() {
         "sign_in"

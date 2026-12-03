@@ -48,7 +48,7 @@ async fn handle(
         )
         .bind(&session.user_id)
         .bind(&blob_id)
-        .fetch_optional(ctx.db.pool())
+        .fetch_optional(ctx.db.reader())
         .await?;
 
         let authorized = if attached_access.is_some() {
@@ -66,7 +66,7 @@ async fn handle(
             .bind(&session.user_id)
             .bind(&blob_id)
             .bind(&session.role)
-            .fetch_optional(ctx.db.pool())
+            .fetch_optional(ctx.db.reader())
             .await?;
             owner_access.is_some()
         };

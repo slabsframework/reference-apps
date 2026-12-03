@@ -47,7 +47,7 @@ async fn handle(
          ORDER BY b.created_at ASC",
     )
     .bind(&principal.user_id)
-    .fetch_all(ctx.db.pool())
+    .fetch_all(ctx.db.reader())
     .await?;
 
     let all_cols: Vec<ColumnItem> = sqlx::query_as(
@@ -60,7 +60,7 @@ async fn handle(
          ORDER BY c.position ASC, c.created_at ASC",
     )
     .bind(&principal.user_id)
-    .fetch_all(ctx.db.pool())
+    .fetch_all(ctx.db.reader())
     .await?;
 
     let boards = rows

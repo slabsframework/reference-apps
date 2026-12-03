@@ -52,8 +52,7 @@ async fn handle(
     let email = input.email.trim().to_lowercase();
     let code = input.code.trim();
     let mut v = Validate::new();
-    v.required("email", &email)
-        .max_len("email", &email, 254)
+    v.email("email", &email)
         .required("code", code)
         .max_len("code", code, 32);
     if let Some(name) = input.name.as_deref() {
@@ -63,13 +62,6 @@ async fn handle(
         v.max_len("account_name", acc_name.trim(), 120);
     }
     v.finish()?;
-
-    if !email.contains('@') {
-        return Err(SlabError::validation(
-            "email",
-            "must be a valid email address",
-        ));
-    }
 
     ctx.rate_limit.check_pair(
         &format!("magic_consume:ip:{ip}"),
@@ -81,7 +73,7 @@ async fn handle(
 
     let user_exists: Option<(String,)> = sqlx::query_as("SELECT id FROM users WHERE email = ?")
         .bind(&email)
-        .fetch_optional(ctx.db.pool())
+        .fetch_optional(ctx.db.reader())
         .await?;
     let expected_purpose = if user_exists.is_some() {
         "sign_in"

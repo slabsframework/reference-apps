@@ -71,7 +71,7 @@ async fn handle(
     qb.push(" ORDER BY e.created_at DESC, e.id DESC LIMIT ");
     qb.push_bind(limit);
 
-    let events: Vec<EventItem> = qb.build_query_as().fetch_all(ctx.db.pool()).await?;
+    let events: Vec<EventItem> = qb.build_query_as().fetch_all(ctx.db.reader()).await?;
     Ok(Json(Output { events }))
 }
 

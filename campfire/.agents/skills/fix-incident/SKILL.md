@@ -5,7 +5,7 @@ description: Closed-loop procedure for triaging, reproducing, and fixing product
 
 # Fix an incident
 
-Follow every step in order to turn a production error or slow route into a verified pull request with a co-located regression test. Do not guess across the whole codebase; use the incident metadata to jump straight to the owning slab or job file. See `PRINCIPLES.md` for why each endpoint is a self-contained Transaction Script.
+Follow every step in order to turn a production error or slow route into a verified pull request with a co-located regression test. Do not guess across the whole codebase; use the incident metadata to jump straight to the owning slab or job file. Run `slabs docs read principles` for why each endpoint is a self-contained Transaction Script.
 
 ## 1. Pull active incidents and slowest routes
 

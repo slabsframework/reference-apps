@@ -56,7 +56,7 @@ async fn handle(
         "SELECT id, handle, name, email, password_hash, role FROM users WHERE email = ?",
     )
     .bind(&email)
-    .fetch_optional(ctx.db.pool())
+    .fetch_optional(ctx.db.reader())
     .await?;
 
     let valid = ctx

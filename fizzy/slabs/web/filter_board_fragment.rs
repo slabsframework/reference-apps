@@ -71,7 +71,7 @@ async fn handle(
     )
     .bind(&session.user_id)
     .bind(&board_id)
-    .fetch_optional(ctx.db.pool())
+    .fetch_optional(ctx.db.reader())
     .await?;
 
     if allowed.is_none() {
@@ -82,7 +82,7 @@ async fn handle(
         "SELECT id, name, color FROM columns WHERE board_id = ? ORDER BY position ASC, created_at ASC",
     )
     .bind(&board_id)
-    .fetch_all(ctx.db.pool())
+    .fetch_all(ctx.db.reader())
     .await?;
 
     let mut qb: QueryBuilder<'_, sqlx::Sqlite> = QueryBuilder::new(
@@ -138,7 +138,7 @@ async fn handle(
     }
 
     qb.push(" ORDER BY c.last_active_at DESC, c.id DESC LIMIT 100");
-    let cards: Vec<CardRow> = qb.build_query_as().fetch_all(ctx.db.pool()).await?;
+    let cards: Vec<CardRow> = qb.build_query_as().fetch_all(ctx.db.reader()).await?;
 
     let render_card = |c: &CardRow| -> Markup {
         maud! {

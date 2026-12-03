@@ -8,11 +8,11 @@ A full-stack Kanban issue tracker example that rebuilds [`basecamp/fizzy`](https
 - **Boards, columns, and live SSE updates:** Create boards and custom columns, filter cards by state, column, tag, assignee, or FTS5 search (`cards_fts`), and broadcast board changes over Server-Sent Events (`slabs/boards/board_sse.rs`).
 - **Card workflows:** Triage cards into columns, mark cards gold, pin cards, postpone to "Not Now", close or reopen cards, manage checklist steps, assign users, tag cards, and comment inside native `<dialog>` modals updated with HTMX and Idiomorph.
 - **Activity log and signed webhooks:** Record card events, queue watcher notifications (`jobs/notify_card_watchers.rs`), and dispatch HMAC-SHA256 signed outbound webhooks with delivery tracking.
-- **Scheduled entropy sweep:** Run `jobs/auto_postpone_stale_cards.rs` on an hourly schedule in `src/lib.rs` to automatically postpone inactive cards.
+- **Scheduled entropy sweep:** Run `jobs/auto_postpone_stale_cards.rs` on an hourly schedule via its auto-discovered `pub fn schedule() -> ScheduleDef` to postpone inactive cards automatically.
 
 ## Structure
 
-- **37 slabs** across `auth`, `boards`, `cards`, `events`, `web`, and `webhooks`.
+- **42 slabs** across `auth`, `boards`, `cards`, `events`, `pwa`, `support`, `web`, and `webhooks`.
 - **2 background jobs:** `jobs/auto_postpone_stale_cards.rs` and `jobs/notify_card_watchers.rs`.
 - **Schema snapshot:** [`schema.sql`](schema.sql) and [`migrations/`](migrations/).
 

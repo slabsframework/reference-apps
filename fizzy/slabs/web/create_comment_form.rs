@@ -111,14 +111,14 @@ async fn render_card_dialog(ctx: &AppCtx, card_id: &str) -> SlabResult<Markup> {
          WHERE c.id = ?",
     )
     .bind(card_id)
-    .fetch_one(ctx.db.pool())
+    .fetch_one(ctx.db.reader())
     .await?;
 
     let steps: Vec<StepRow> = sqlx::query_as(
         "SELECT id, content, completed FROM steps WHERE card_id = ? ORDER BY position ASC, created_at ASC",
     )
     .bind(card_id)
-    .fetch_all(ctx.db.pool())
+    .fetch_all(ctx.db.reader())
     .await?;
 
     let comments: Vec<CommentRow> = sqlx::query_as(
@@ -128,7 +128,7 @@ async fn render_card_dialog(ctx: &AppCtx, card_id: &str) -> SlabResult<Markup> {
          ORDER BY cm.created_at ASC",
     )
     .bind(card_id)
-    .fetch_all(ctx.db.pool())
+    .fetch_all(ctx.db.reader())
     .await?;
 
     Ok(maud! {

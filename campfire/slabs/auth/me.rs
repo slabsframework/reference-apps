@@ -29,7 +29,7 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<Json<Ou
          WHERE id = ?",
     )
     .bind(&session.user_id)
-    .fetch_one(ctx.db.pool())
+    .fetch_one(ctx.db.reader())
     .await?;
 
     Ok(Json(user))

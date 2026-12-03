@@ -41,7 +41,7 @@ async fn handle(
 
     let (account_id,): (String,) = sqlx::query_as("SELECT account_id FROM users WHERE id = ?")
         .bind(&session.user_id)
-        .fetch_one(ctx.db.pool())
+        .fetch_one(ctx.db.reader())
         .await?;
 
     while let Some(field) = multipart
@@ -55,27 +55,19 @@ async fn handle(
                 .map(ToString::to_string)
                 .unwrap_or_else(|| "upload.bin".to_string());
             let content_type = field.content_type().map(ToString::to_string);
-            let bytes = field
-                .bytes()
-                .await
-                .map_err(|e| SlabError::bad_request(format!("failed reading upload bytes: {e}")))?;
 
-            if bytes.is_empty() {
+            let blob = ctx
+                .storage
+                .put_scoped_stream("campfire_upload", &filename, content_type.as_deref(), field)
+                .await?;
+
+            if blob.byte_size == 0 {
+                let _ = ctx.storage.delete(&blob.id).await;
                 return Err(SlabError::validation(
                     "file",
                     "uploaded file cannot be empty",
                 ));
             }
-
-            let blob = ctx
-                .storage
-                .put_scoped(
-                    "campfire_upload",
-                    &filename,
-                    content_type.as_deref(),
-                    &bytes,
-                )
-                .await?;
 
             if let Err(err) = sqlx::query(
                 "INSERT INTO upload_owners (blob_id, user_id, account_id) VALUES (?, ?, ?)",
@@ -195,7 +187,7 @@ mod tests {
         let (owner_count,): (i64,) =
             sqlx::query_as("SELECT COUNT(*) FROM upload_owners WHERE blob_id = ?")
                 .bind(blob_id)
-                .fetch_one(app.ctx.db.pool())
+                .fetch_one(app.ctx.db.reader())
                 .await
                 .unwrap();
         assert_eq!(owner_count, 1);

@@ -176,7 +176,7 @@ mod tests {
             "SELECT COUNT(*) FROM events WHERE card_id = ? AND action = 'card_reopened'",
         )
         .bind(card_id)
-        .fetch_one(app.ctx.db.pool())
+        .fetch_one(app.ctx.db.reader())
         .await
         .unwrap();
         assert_eq!(evt_count, 1);

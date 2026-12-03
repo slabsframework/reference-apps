@@ -18,7 +18,7 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<Respons
 
     // slabs:allow-scan: accounts is a single-row singleton table
     let account: Option<(String, String)> = sqlx::query_as("SELECT id, name FROM accounts LIMIT 1")
-        .fetch_optional(ctx.db.pool())
+        .fetch_optional(ctx.db.reader())
         .await?;
 
     let Some((_account_id, account_name)) = account else {
@@ -65,7 +65,7 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<Respons
              LIMIT 1",
         )
         .bind(&session.user_id)
-        .fetch_optional(ctx.db.pool())
+        .fetch_optional(ctx.db.reader())
         .await?;
 
         if let Some((room_id,)) = first_room {

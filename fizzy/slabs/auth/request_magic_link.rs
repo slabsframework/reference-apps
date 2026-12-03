@@ -26,14 +26,8 @@ async fn handle(
 ) -> SlabResult<(StatusCode, Json<Output>)> {
     let email = input.email.trim().to_lowercase();
     let mut v = Validate::new();
-    v.required("email", &email).max_len("email", &email, 254);
+    v.email("email", &email);
     v.finish()?;
-    if !email.contains('@') {
-        return Err(SlabError::validation(
-            "email",
-            "must be a valid email address",
-        ));
-    }
 
     ctx.rate_limit.check_pair(
         &format!("magic_req:ip:{ip}"),
@@ -45,7 +39,7 @@ async fn handle(
 
     let existing: Option<(String,)> = sqlx::query_as("SELECT id FROM users WHERE email = ?")
         .bind(&email)
-        .fetch_optional(ctx.db.pool())
+        .fetch_optional(ctx.db.reader())
         .await?;
 
     let purpose = if existing.is_some() {

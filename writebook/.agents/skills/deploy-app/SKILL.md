@@ -5,7 +5,7 @@ description: Production deployment, zero-downtime single-writer SQLite rollout, 
 
 # Deploy a Slabs application
 
-Follow this checklist before every production release and keep the rollback steps ready before running the deploy command. See `PRINCIPLES.md` for why Slabs ships as a single static binary backed by SQLite and boring infrastructure.
+Follow this checklist before every production release and keep the rollback steps ready before running the deploy command. Run `slabs docs read principles` for why Slabs ships as a single static binary backed by SQLite and boring infrastructure.
 
 ## 1. Pre-flight verification
 

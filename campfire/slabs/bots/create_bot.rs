@@ -34,7 +34,7 @@ async fn handle(
 
     let (account_id,): (String,) = sqlx::query_as("SELECT account_id FROM users WHERE id = ?")
         .bind(&admin.user_id)
-        .fetch_one(ctx.db.pool())
+        .fetch_one(ctx.db.reader())
         .await?;
 
     let bot_id = id::new("bot");
@@ -130,7 +130,7 @@ mod tests {
 
         let (stored_hash,): (String,) = sqlx::query_as("SELECT token_hash FROM bots WHERE id = ?")
             .bind(bot_id)
-            .fetch_one(app.ctx.db.pool())
+            .fetch_one(app.ctx.db.reader())
             .await
             .unwrap();
         assert_ne!(stored_hash, raw_token);

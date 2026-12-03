@@ -47,7 +47,7 @@ async fn handle(
         )
         .bind(&session.user_id)
         .bind(&fts)
-        .fetch_all(ctx.db.pool())
+        .fetch_all(ctx.db.reader())
         .await?
     } else {
         let allowed: Option<(i64,)> = sqlx::query_as(
@@ -61,7 +61,7 @@ async fn handle(
         )
         .bind(&session.user_id)
         .bind(&params.room_id)
-        .fetch_optional(ctx.db.pool())
+        .fetch_optional(ctx.db.reader())
         .await?;
 
         if allowed.is_none() {
@@ -76,7 +76,7 @@ async fn handle(
              LIMIT 50",
         )
         .bind(&params.room_id)
-        .fetch_all(ctx.db.pool())
+        .fetch_all(ctx.db.reader())
         .await?;
         r.reverse();
         r

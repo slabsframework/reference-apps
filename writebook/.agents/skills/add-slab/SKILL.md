@@ -5,7 +5,7 @@ description: End-to-end procedure for creating a new self-contained HTTP Transac
 
 # Add a slab
 
-Follow every step in order. Do not create `models/`, `controllers/`, `repositories/`, `services/`, or a central `routes.rs`, and do not edit `src/lib.rs` to wire up routes, jobs, or schedules. See `PRINCIPLES.md` for the design rules behind this layout.
+Follow every step in order. Do not create `models/`, `controllers/`, `repositories/`, `services/`, or a central `routes.rs`, and do not edit `src/lib.rs` to wire up routes, jobs, or schedules. Run `slabs docs read principles` for the design rules behind this layout.
 
 ## 1. Inspect the schema and version-matched docs
 
@@ -37,7 +37,7 @@ Structure the file from top to bottom:
    - Use parameterized `sqlx::query` / `sqlx::query_as` only, matching every `?` placeholder 1:1 with `.bind(...)` (`[sql]` verifies schema, syntax, and `?`/`.bind(...)` counts automatically). Never build SQL strings with `format!(` or `+`. Escape FTS5 search terms with `slabs::db::fts5_query`.
    - Enqueue background jobs inside the transaction with `ctx.jobs.enqueue_in_tx(&mut tx, ...)` and queue webhooks with `ctx.webhooks.dispatch_in_tx(&mut tx, ...)`. Never rely on `ctx.mail.send(...)` being atomic with `tx`; enqueue a job instead.
    - For recurring background jobs in `jobs/<name>.rs`, export `pub fn schedule() -> ScheduleDef`; `slabs-build` auto-discovers it into `collect_schedules()` without editing `src/lib.rs`.
-   - For large uploads and downloads, use streaming blob APIs (`ctx.storage.put_stream(...)` / `put_stream_scoped(...)` and `ctx.storage.get_stream(...)`) paired with `.max_body_bytes(...)` instead of buffering entire files in memory.
+   - For large uploads and downloads, use streaming blob APIs (`ctx.storage.put_stream(...)` / `put_scoped_stream(...)` and `ctx.storage.get_stream(...)`) paired with `.max_body_bytes(...)` instead of buffering entire files in memory.
    - For shared form edits where stale saves could overwrite concurrent changes, use the opt-in **Optimistic Offline Lock** pattern: add `version INTEGER NOT NULL DEFAULT 1` to the table, run `UPDATE ... SET ..., version = version + 1 WHERE id = ? AND version = ?`, and return `SlabError::conflict("record was modified by another user")` (`409 Conflict`) when `res.rows_affected() == 0`. Skip this pattern for append-only rows, hot counters, or CRDT collaborative documents.
    - Commit with `tx.commit().await?;`.
    - For HTML responses, render with `maud!`, `html::document(title, &ctx.assets.stylesheet_urls(), &ctx.assets.behavior_urls(), body)`, and `html::render_markdown(&untrusted_md)` for user-authored Markdown. Avoid `PreEscaped(`; if a trusted static snippet requires it, document why on the same or preceding line with `// slabs:allow-raw-html: <reason>`.

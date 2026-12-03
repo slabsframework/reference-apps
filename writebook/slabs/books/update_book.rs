@@ -99,15 +99,15 @@ async fn handle(
     let theme = match input.theme {
         Some(t) => {
             let lower = t.trim().to_lowercase();
-            if !matches!(
-                lower.as_str(),
-                "black" | "blue" | "green" | "magenta" | "orange" | "violet" | "white"
-            ) {
-                return Err(SlabError::validation(
-                    "theme",
-                    "must be one of black, blue, green, magenta, orange, violet, white",
-                ));
-            }
+            let mut v = Validate::new();
+            v.one_of(
+                "theme",
+                &lower,
+                &[
+                    "black", "blue", "green", "magenta", "orange", "violet", "white",
+                ],
+            );
+            v.finish()?;
             lower
         }
         None => current.theme,

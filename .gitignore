@@ -3,5 +3,8 @@
 *.db
 *.db-wal
 *.db-shm
+storage/
 .env
+.env.*
+!.env.example
 **/assets/styles/app.css

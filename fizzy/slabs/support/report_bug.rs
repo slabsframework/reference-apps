@@ -17,11 +17,11 @@ const MAX_ATTACHMENTS: usize = 3;
 const MAX_ATTACHMENT_BYTES: usize = 10 * 1024 * 1024;
 const MAX_TOTAL_ATTACHMENT_BYTES: usize = 20 * 1024 * 1024;
 
-// Set `SLABS_MAX_BODY_BYTES=20971520` in your environment if you want to accept full 20 MiB uploads.
 pub fn slab() -> SlabDef {
     SlabDef::post("/support/report_bug", handle)
         .name("support.report_bug")
         .summary("Submit a user bug report with optional attachments")
+        .max_body_bytes(21 * 1024 * 1024)
 }
 
 #[derive(Debug, Serialize)]

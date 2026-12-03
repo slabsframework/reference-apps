@@ -38,7 +38,7 @@ async fn handle(
     let user: Option<(String, String, String)> =
         sqlx::query_as("SELECT id, password_hash, role FROM users WHERE email = ?")
             .bind(&email)
-            .fetch_optional(ctx.db.pool())
+            .fetch_optional(ctx.db.reader())
             .await?;
 
     let valid = ctx

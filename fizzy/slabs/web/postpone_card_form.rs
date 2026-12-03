@@ -127,7 +127,7 @@ mod tests {
         let (nn_count,): (i64,) =
             sqlx::query_as("SELECT COUNT(*) FROM card_not_nows WHERE card_id = ?")
                 .bind(card_id)
-                .fetch_one(app.ctx.db.pool())
+                .fetch_one(app.ctx.db.reader())
                 .await
                 .unwrap();
         assert_eq!(nn_count, 1);

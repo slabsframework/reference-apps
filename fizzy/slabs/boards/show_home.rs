@@ -23,7 +23,7 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<Respons
              LIMIT 1",
         )
         .bind(&session.user_id)
-        .fetch_optional(ctx.db.pool())
+        .fetch_optional(ctx.db.reader())
         .await?;
 
         if let Some((board_id,)) = first_board {

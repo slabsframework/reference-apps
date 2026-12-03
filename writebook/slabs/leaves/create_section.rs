@@ -48,29 +48,27 @@ async fn handle(
 ) -> SlabResult<(StatusCode, Json<Output>)> {
     let principal = ctx.auth.require_write_auth(&jar, &headers).await?;
 
+    let section_theme = input
+        .section_theme
+        .as_deref()
+        .map(|t| t.trim().to_lowercase())
+        .filter(|t| !t.is_empty());
+
     let title = input.title.trim();
     let mut v = Validate::new();
     v.required("title", title)
         .max_len("title", title, 200)
         .max_len("body", &input.body, 200_000);
+    if let Some(ref theme) = section_theme {
+        v.one_of(
+            "section_theme",
+            theme,
+            &[
+                "black", "blue", "green", "magenta", "orange", "violet", "white",
+            ],
+        );
+    }
     v.finish()?;
-
-    let section_theme = match input.section_theme {
-        Some(t) if !t.trim().is_empty() => {
-            let lower = t.trim().to_lowercase();
-            if !matches!(
-                lower.as_str(),
-                "black" | "blue" | "green" | "magenta" | "orange" | "violet" | "white"
-            ) {
-                return Err(SlabError::validation(
-                    "section_theme",
-                    "must be one of black, blue, green, magenta, orange, violet, white",
-                ));
-            }
-            Some(lower)
-        }
-        _ => None,
-    };
 
     let mut tx = ctx.db.begin().await?;
 

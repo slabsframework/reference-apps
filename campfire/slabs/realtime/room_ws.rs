@@ -39,7 +39,7 @@ async fn handle(
     )
     .bind(&room_id)
     .bind(&session.user_id)
-    .fetch_optional(ctx.db.pool())
+    .fetch_optional(ctx.db.reader())
     .await?;
 
     let Some((user_name,)) = user_name else {

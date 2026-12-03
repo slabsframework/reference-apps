@@ -5,13 +5,13 @@ description: Audit a Slabs application or pull request for common agent and Rust
 
 # Review a slab
 
-Inspect every added or modified file in `slabs/` and `jobs/` against this checklist and `PRINCIPLES.md`. Run `slabs docs read authentication` and `slabs docs read sqlite-wal` when checking version-matched security or indexing rules. Report concrete `file:line` references for every defect found.
+Inspect every added or modified file in `slabs/` and `jobs/` against this checklist. Run `slabs docs read principles` for the architectural rules, and `slabs docs read authentication` or `slabs docs read sqlite-wal` when checking version-matched security or indexing rules. Report concrete `file:line` references for every defect found.
 
 ## Architecture and discovery
 
 - No `models/`, `controllers/`, `repositories/`, `services/`, or central `routes.rs` directories were added.
 - `src/lib.rs` was not edited to register routes, jobs, or recurring schedules (`pub fn schedule() -> ScheduleDef` in `jobs/*.rs` is auto-discovered), and `test_app()` is gated behind `#[cfg(test)]`.
-- Helper files inside `slabs/` or `jobs/` start with `_` (so `slabs-build` skips them) rather than breaking discovery.
+- Helper files inside `slabs/<feature>/` or `jobs/` start with `_` (so `slabs-build` does not require `slab()` or `job()` and excludes them from route/job registration; feature-local `slabs/<feature>/_helpers.rs` is declared as `pub mod _helpers;` for sibling slabs).
 - **Duplication boundary:** duplicate small read queries and DTOs freely across slabs, but **never** duplicate security invariants or multi-step write state machines across sibling API and HTML slabs (handle content negotiation in one slab or extract feature-local `slabs/<feature>/_helpers.rs`).
 - Every route path uses Axum 0.8 `{param}` and `{*wildcard}` syntax, never `:param` or `*wildcard`.
 

@@ -5,7 +5,7 @@ description: Procedure for adding SQLite database schema migrations in a Slabs a
 
 # Add a database migration
 
-Follow every step in order so `migrations/`, `schema.sql`, and any `.sqlx/` cache stay consistent and rollbacks remain safe. See `PRINCIPLES.md` for why raw SQL and `schema.sql` are the source of truth.
+Follow every step in order so `migrations/`, `schema.sql`, and any `.sqlx/` cache stay consistent and rollbacks remain safe. Run `slabs docs read principles` for why raw SQL and `schema.sql` are the source of truth.
 
 ## 1. Check existing migrations
 

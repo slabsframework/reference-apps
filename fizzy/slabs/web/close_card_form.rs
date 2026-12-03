@@ -128,7 +128,7 @@ mod tests {
         let (closed_count,): (i64,) =
             sqlx::query_as("SELECT COUNT(*) FROM closures WHERE card_id = ?")
                 .bind(card_id)
-                .fetch_one(app.ctx.db.pool())
+                .fetch_one(app.ctx.db.reader())
                 .await
                 .unwrap();
         assert_eq!(closed_count, 1);

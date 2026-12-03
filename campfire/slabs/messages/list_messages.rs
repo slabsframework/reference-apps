@@ -76,7 +76,7 @@ async fn handle(
     )
     .bind(&session.user_id)
     .bind(&room_id)
-    .fetch_optional(ctx.db.pool())
+    .fetch_optional(ctx.db.reader())
     .await?;
 
     if allowed.is_none() {

@@ -4,7 +4,7 @@ use axum::{
     Form,
 };
 use axum_extra::extract::CookieJar;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use slabs::prelude::*;
 
 pub fn slab() -> SlabDef {
@@ -16,6 +16,16 @@ pub fn slab() -> SlabDef {
 #[derive(Debug, Deserialize)]
 pub struct Input {
     pub name: String,
+}
+
+#[derive(Debug, Serialize, sqlx::FromRow)]
+struct CreatedRoom {
+    id: String,
+    account_id: String,
+    name: String,
+    kind: String,
+    creator_id: String,
+    created_at: String,
 }
 
 async fn handle(
@@ -54,7 +64,20 @@ async fn handle(
     .bind(&session.user_id)
     .execute(&mut *tx)
     .await?;
+
+    let room: CreatedRoom = sqlx::query_as(
+        "SELECT id, account_id, name, kind, creator_id, created_at FROM rooms WHERE id = ?",
+    )
+    .bind(&room_id)
+    .fetch_one(&mut *tx)
+    .await?;
     tx.commit().await?;
+
+    ctx.cache
+        .delete(&format!("rooms:list:{}", session.user_id))
+        .await?;
+    ctx.realtime
+        .publish_json(&format!("account:{account_id}"), "room.created", &room);
 
     let jar = htmx::set_flash(
         &ctx.auth,
@@ -70,7 +93,7 @@ mod tests {
         body::Body,
         http::{header, Method, Request, StatusCode},
     };
-    use serde_json::json;
+    use serde_json::{json, Value};
 
     fn form_post(cookie: Option<&str>, body: &str) -> Request<Body> {
         let mut builder = Request::builder()
@@ -105,9 +128,16 @@ mod tests {
             )
             .await;
         let cookie = setup_res.session_cookie().unwrap();
+        let setup: Value = setup_res.json();
+        let account_id = setup["account_id"].as_str().unwrap();
 
         let blank = app.request(form_post(Some(&cookie), "name=+++")).await;
         assert_eq!(blank.status, StatusCode::UNPROCESSABLE_ENTITY);
+
+        // Warm the cached room list and subscribe to account events before creation
+        let before: Value = app.get_with_cookie("/api/rooms", &cookie).await.json();
+        assert_eq!(before["rooms"].as_array().unwrap().len(), 1);
+        let mut rx = app.ctx.realtime.subscribe(&format!("account:{account_id}"));
 
         let ok = app
             .request(form_post(Some(&cookie), "name=Engineering"))
@@ -121,9 +151,15 @@ mod tests {
         assert!(redirect.starts_with("/rooms/rm_"));
         assert!(ok.headers.get(header::SET_COOKIE).is_some());
 
+        let evt = rx.try_recv().expect("expected room.created event");
+        assert_eq!(evt.event, "room.created");
+
+        let after: Value = app.get_with_cookie("/api/rooms", &cookie).await.json();
+        assert_eq!(after["rooms"].as_array().unwrap().len(), 2);
+
         let (count,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM rooms WHERE name = ?")
             .bind("Engineering")
-            .fetch_one(app.ctx.db.pool())
+            .fetch_one(app.ctx.db.reader())
             .await
             .unwrap();
         assert_eq!(count, 1);

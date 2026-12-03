@@ -21,7 +21,7 @@ async fn run(ctx: AppCtx, raw: Value) -> SlabResult<()> {
     let user: Option<(String, String, String)> =
         sqlx::query_as("SELECT name, handle, email FROM users WHERE id = ?")
             .bind(&payload.user_id)
-            .fetch_optional(ctx.db.pool())
+            .fetch_optional(ctx.db.reader())
             .await?;
 
     let Some((name, handle, email)) = user else {

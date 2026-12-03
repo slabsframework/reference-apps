@@ -52,7 +52,7 @@ async fn handle(
     )
     .bind(&session.user_id)
     .bind(&card_id)
-    .fetch_optional(ctx.db.pool())
+    .fetch_optional(ctx.db.reader())
     .await?;
 
     let Some(card) = card else {
@@ -63,7 +63,7 @@ async fn handle(
         "SELECT id, content, completed FROM steps WHERE card_id = ? ORDER BY position ASC, created_at ASC",
     )
     .bind(&card_id)
-    .fetch_all(ctx.db.pool())
+    .fetch_all(ctx.db.reader())
     .await?;
 
     let comments: Vec<CommentRow> = sqlx::query_as(
@@ -74,7 +74,7 @@ async fn handle(
          ORDER BY cm.created_at ASC",
     )
     .bind(&card_id)
-    .fetch_all(ctx.db.pool())
+    .fetch_all(ctx.db.reader())
     .await?;
 
     Ok(maud! {

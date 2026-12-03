@@ -71,7 +71,7 @@ async fn handle(
     )
     .bind(&principal.user_id)
     .bind(&board_id)
-    .fetch_optional(ctx.db.pool())
+    .fetch_optional(ctx.db.reader())
     .await?;
 
     let Some((creator_id,)) = board else {
@@ -87,7 +87,7 @@ async fn handle(
     let (existing_count,): (i64,) =
         sqlx::query_as("SELECT COUNT(*) FROM slabs_webhooks WHERE scope_id = ?")
             .bind(&board_id)
-            .fetch_one(ctx.db.pool())
+            .fetch_one(ctx.db.reader())
             .await?;
 
     if existing_count >= MAX_WEBHOOKS_PER_BOARD {

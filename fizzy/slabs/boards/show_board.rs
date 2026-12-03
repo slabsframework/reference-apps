@@ -61,7 +61,7 @@ async fn handle(
     let (user_name, user_handle): (String, String) =
         sqlx::query_as("SELECT name, handle FROM users WHERE id = ?")
             .bind(&session.user_id)
-            .fetch_one(ctx.db.pool())
+            .fetch_one(ctx.db.reader())
             .await?;
 
     let boards: Vec<BoardLink> = sqlx::query_as(
@@ -72,7 +72,7 @@ async fn handle(
          ORDER BY b.created_at ASC",
     )
     .bind(&session.user_id)
-    .fetch_all(ctx.db.pool())
+    .fetch_all(ctx.db.reader())
     .await?;
 
     let active = boards
@@ -84,7 +84,7 @@ async fn handle(
         "SELECT id, name, color FROM columns WHERE board_id = ? ORDER BY position ASC, created_at ASC",
     )
     .bind(&board_id)
-    .fetch_all(ctx.db.pool())
+    .fetch_all(ctx.db.reader())
     .await?;
 
     let cards: Vec<CardRow> = sqlx::query_as(
@@ -101,7 +101,7 @@ async fn handle(
          ORDER BY c.last_active_at DESC, c.id DESC",
     )
     .bind(&board_id)
-    .fetch_all(ctx.db.pool())
+    .fetch_all(ctx.db.reader())
     .await?;
 
     let styles = ctx.assets.stylesheet_urls();

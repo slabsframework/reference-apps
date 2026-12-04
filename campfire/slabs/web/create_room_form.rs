@@ -89,30 +89,14 @@ async fn handle(
 
 #[cfg(test)]
 mod tests {
-    use axum::{
-        body::Body,
-        http::{header, Method, Request, StatusCode},
-    };
+    use axum::http::{header, StatusCode};
     use serde_json::{json, Value};
-
-    fn form_post(cookie: Option<&str>, body: &str) -> Request<Body> {
-        let mut builder = Request::builder()
-            .method(Method::POST)
-            .uri("/web/rooms")
-            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
-            .header("hx-request", "true")
-            .header("sec-fetch-site", "same-origin");
-        if let Some(c) = cookie {
-            builder = builder.header(header::COOKIE, c);
-        }
-        builder.body(Body::from(body.to_string())).unwrap()
-    }
 
     #[tokio::test]
     async fn create_room_form_validates_creates_room_and_sets_hx_redirect() {
         let app = crate::test_app().await;
 
-        let anon = app.request(form_post(None, "name=Engineering")).await;
+        let anon = app.post_form("/web/rooms", "name=Engineering").await;
         assert_eq!(anon.status, StatusCode::UNAUTHORIZED);
 
         let setup_res = app
@@ -131,7 +115,9 @@ mod tests {
         let setup: Value = setup_res.json();
         let account_id = setup["account_id"].as_str().unwrap();
 
-        let blank = app.request(form_post(Some(&cookie), "name=+++")).await;
+        let blank = app
+            .post_form_with_cookie("/web/rooms", &cookie, "name=+++")
+            .await;
         assert_eq!(blank.status, StatusCode::UNPROCESSABLE_ENTITY);
 
         // Warm the cached room list and subscribe to account events before creation
@@ -140,7 +126,7 @@ mod tests {
         let mut rx = app.ctx.realtime.subscribe(&format!("account:{account_id}"));
 
         let ok = app
-            .request(form_post(Some(&cookie), "name=Engineering"))
+            .post_form_with_cookie("/web/rooms", &cookie, "name=Engineering")
             .await;
         assert_eq!(ok.status, StatusCode::OK);
         let redirect = ok

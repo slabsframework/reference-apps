@@ -42,9 +42,6 @@ fn cover_classes(theme: &str) -> &'static str {
 }
 
 async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<Response> {
-    let styles = ctx.assets.stylesheet_urls();
-    let scripts = ctx.assets.behavior_urls();
-
     // slabs:allow-scan: accounts is a single-row singleton table
     let account: Option<AccountRow> = sqlx::query_as("SELECT name FROM accounts LIMIT 1")
         .fetch_optional(ctx.db.reader())
@@ -52,44 +49,43 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<Respons
 
     let Some(account) = account else {
         let body = maud! {
-            main class="mx-auto max-w-lg px-4 py-16" {
-                section class="card p-8 space-y-6" {
-                    header class="space-y-2" {
-                        p class="text-xs font-semibold uppercase tracking-widest text-muted-foreground" { "Writebook on Slabs" }
-                        h1 class="text-2xl font-bold tracking-tight" { "Set up your library" }
-                        p class="text-sm text-muted-foreground" {
-                            "Initialize your singleton Writebook account and first administrator via "
-                            code class="font-mono text-xs" { "POST /api/first_run" }
-                            " or submit the form below."
-                        }
+            section class="card p-8 space-y-6" {
+                header class="space-y-2" {
+                    p class="text-xs font-semibold uppercase tracking-widest text-muted-foreground" { "Writebook on Slabs" }
+                    h1 class="text-2xl font-bold tracking-tight" { "Set up your library" }
+                    p class="text-sm text-muted-foreground" {
+                        "Initialize your singleton Writebook account and first administrator via "
+                        code class="font-mono text-xs" { "POST /api/first_run" }
+                        " or submit the form below."
                     }
-                    form class="form space-y-4"
-                         x-data="{ account_name: '', admin_name: '', admin_email: '', password: '', error: '' }"
-                         "@submit.prevent"="fetch('/api/first_run', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ account_name, admin_name, admin_email, password, create_demo_book: true }) }).then(async r => { if (r.ok) { window.location.reload(); } else { const j = await r.json(); error = j.message || 'Setup failed'; } })" {
-                        div class="space-y-1.5" {
-                            label class="text-xs font-medium text-muted-foreground" { "Library name" }
-                            input class="input w-full" name="account_name" x-model="account_name" placeholder="37signals Press" required;
-                        }
-                        div class="space-y-1.5" {
-                            label class="text-xs font-medium text-muted-foreground" { "Admin name" }
-                            input class="input w-full" name="admin_name" x-model="admin_name" placeholder="Jason" required;
-                        }
-                        div class="space-y-1.5" {
-                            label class="text-xs font-medium text-muted-foreground" { "Admin email" }
-                            input class="input w-full" type="email" name="admin_email" x-model="admin_email" placeholder="admin@example.com" required;
-                        }
-                        div class="space-y-1.5" {
-                            label class="text-xs font-medium text-muted-foreground" { "Password (8+ chars)" }
-                            input class="input w-full" type="password" name="password" x-model="password" minlength="8" required;
-                        }
-                        p class="text-sm text-destructive" x-show="error" x-text="error" {}
-                        button class="btn w-full" type="submit" { "Create Library" }
+                }
+                form class="form space-y-4"
+                     x-data="{ account_name: '', admin_name: '', admin_email: '', password: '', error: '' }"
+                     "@submit.prevent"="fetch('/api/first_run', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ account_name, admin_name, admin_email, password, create_demo_book: true }) }).then(async r => { if (r.ok) { window.location.reload(); } else { const j = await r.json(); error = j.message || 'Setup failed'; } })" {
+                    div class="space-y-1.5" {
+                        label class="text-xs font-medium text-muted-foreground" { "Library name" }
+                        input class="input w-full" name="account_name" x-model="account_name" placeholder="37signals Press" required;
                     }
+                    div class="space-y-1.5" {
+                        label class="text-xs font-medium text-muted-foreground" { "Admin name" }
+                        input class="input w-full" name="admin_name" x-model="admin_name" placeholder="Jason" required;
+                    }
+                    div class="space-y-1.5" {
+                        label class="text-xs font-medium text-muted-foreground" { "Admin email" }
+                        input class="input w-full" type="email" name="admin_email" x-model="admin_email" placeholder="admin@example.com" required;
+                    }
+                    div class="space-y-1.5" {
+                        label class="text-xs font-medium text-muted-foreground" { "Password (8+ chars)" }
+                        input class="input w-full" type="password" name="password" x-model="password" minlength="8" required;
+                    }
+                    p class="text-sm text-destructive" x-show="error" x-text="error" {}
+                    button class="btn w-full" type="submit" { "Create Library" }
                 }
             }
         };
         return Ok(
-            html::document("First Run · Writebook", &styles, &scripts, body).into_response(),
+            crate::discovered_slabs::_layout::setup(&ctx, "First Run · Writebook", body)
+                .into_response(),
         );
     };
 
@@ -292,10 +288,11 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<Respons
         }
     };
 
-    Ok(html::document(
+    let description = format!("Published books and drafts in {}.", account.name);
+    Ok(crate::discovered_slabs::_layout::page(
+        &ctx,
         &format!("Bookshelf · {}", account.name),
-        &styles,
-        &scripts,
+        Some(&description),
         body,
     )
     .into_response())

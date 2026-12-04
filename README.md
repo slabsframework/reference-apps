@@ -6,7 +6,7 @@
 
 # Reference Apps
 
-Three standalone full-stack Rust web applications built on [Slabs](https://github.com/sogamoso/slabs) (`v0.9.0`). Each app lives in its own self-contained directory with its own `Cargo.toml`, `Cargo.lock`, `Dockerfile`, deployment files, `AGENTS.md`, and bundled `.agents/skills/`. Copy any single directory to run or deploy it on its own.
+Three standalone full-stack Rust web applications built on [Slabs](https://github.com/sogamoso/slabs) (`v0.10.0`). Each app lives in its own self-contained directory with its own `Cargo.toml`, `Cargo.lock`, `Dockerfile`, deployment files, `AGENTS.md`, and bundled `.agents/skills/`. Copy any single directory to run or deploy it on its own.
 
 - Homepage: [sogamoso.github.io/slabs-website](https://sogamoso.github.io/slabs-website/)
 - Documentation: [sogamoso.github.io/slabs-docs](https://sogamoso.github.io/slabs-docs/)

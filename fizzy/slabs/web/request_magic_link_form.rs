@@ -66,33 +66,20 @@ async fn handle(
 
 #[cfg(test)]
 mod tests {
-    use axum::{
-        body::Body,
-        http::{header, Method, Request, StatusCode},
-    };
+    use axum::http::StatusCode;
 
     #[tokio::test]
     async fn validates_email_and_sends_magic_link_email_via_form() {
         let app = crate::test_app().await;
 
-        let bad_req = Request::builder()
-            .method(Method::POST)
-            .uri("/web/magic-link")
-            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
-            .body(Body::from("email=not-an-email"))
-            .unwrap();
-        let bad_res = app.request(bad_req).await;
+        let bad_res = app.post_form("/web/magic-link", "email=not-an-email").await;
         assert_eq!(bad_res.status, StatusCode::OK);
         assert!(bad_res.text().contains("Please enter a valid email."));
         assert!(app.sent_emails().await.is_empty());
 
-        let good_req = Request::builder()
-            .method(Method::POST)
-            .uri("/web/magic-link")
-            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
-            .body(Body::from("email=magic%40example.com"))
-            .unwrap();
-        let good_res = app.request(good_req).await;
+        let good_res = app
+            .post_form("/web/magic-link", "email=magic%40example.com")
+            .await;
         assert_eq!(good_res.status, StatusCode::OK);
         assert!(good_res
             .text()

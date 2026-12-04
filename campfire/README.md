@@ -1,6 +1,6 @@
 # Campfire
 
-A full-stack group chat example that rebuilds [`basecamp/once-campfire`](https://github.com/basecamp/once-campfire) (Ruby on Rails) with [`sogamoso/slabs`](https://github.com/sogamoso/slabs). Every HTTP route lives in a self-contained slab under [`slabs/`](slabs/) with raw SQL, explicit SQLite transactions, and co-located tests.
+A full-stack group chat example that rebuilds [`basecamp/once-campfire`](https://github.com/basecamp/once-campfire) (Ruby on Rails) with [`sogamoso/slabs`](https://github.com/sogamoso/slabs) (`v0.10.0`). Every HTTP route lives in a self-contained slab under [`slabs/`](slabs/) with raw SQL, explicit SQLite transactions, and co-located tests.
 
 ## Key features
 
@@ -12,7 +12,7 @@ A full-stack group chat example that rebuilds [`basecamp/once-campfire`](https:/
 
 ## Structure
 
-- **30 slabs** across `auth`, `bots`, `messages`, `pwa`, `realtime`, `rooms`, `setup`, `uploads`, and `web`.
+- **30 slabs** across `auth`, `bots`, `messages`, `pwa`, `realtime`, `rooms`, `setup`, `uploads`, and `web`, plus shared `html::Page` shells in [`slabs/_layout.rs`](slabs/_layout.rs).
 - **2 background jobs:** `jobs/notify_mentions.rs` and `jobs/send_welcome_email.rs`.
 - **Schema snapshot:** [`schema.sql`](schema.sql) and [`migrations/`](migrations/).
 

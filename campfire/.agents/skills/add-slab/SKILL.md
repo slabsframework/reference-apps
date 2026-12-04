@@ -17,6 +17,8 @@ Place the file at `slabs/<feature>/<action>.rs` (for example `slabs/cards/create
 
 ```bash
 slabs new slab <feature> <action> --method <get|post|put|patch|delete> --path <route>
+# Add --html to scaffold a Maud + HTMX server-rendered slab instead of JSON
+slabs new slab <feature> <action> --method get --path /<feature> --html
 ```
 
 Use Axum 0.8 path syntax: `{id}` for parameters and `{*path}` for wildcards. Never use `:id` or `*path`. Keep `<feature>` and `<action>` lowercase snake_case Rust identifiers.
@@ -40,7 +42,7 @@ Structure the file from top to bottom:
    - For large uploads and downloads, use streaming blob APIs (`ctx.storage.put_stream(...)` / `put_scoped_stream(...)` and `ctx.storage.get_stream(...)`) paired with `.max_body_bytes(...)` instead of buffering entire files in memory.
    - For shared form edits where stale saves could overwrite concurrent changes, use the opt-in **Optimistic Offline Lock** pattern: add `version INTEGER NOT NULL DEFAULT 1` to the table, run `UPDATE ... SET ..., version = version + 1 WHERE id = ? AND version = ?`, and return `SlabError::conflict("record was modified by another user")` (`409 Conflict`) when `res.rows_affected() == 0`. Skip this pattern for append-only rows, hot counters, or CRDT collaborative documents.
    - Commit with `tx.commit().await?;`.
-   - For HTML responses, render with `maud!`, `html::document(title, &ctx.assets.stylesheet_urls(), &ctx.assets.behavior_urls(), body)`, and `html::render_markdown(&untrusted_md)` for user-authored Markdown. Avoid `PreEscaped(`; if a trusted static snippet requires it, document why on the same or preceding line with `// slabs:allow-raw-html: <reason>`.
+   - For HTML responses, render with `maud!`, `html::Page::new(title, body)` (or `html::document(...)`), optional app-level chrome in `slabs/_layout.rs` (`crate::discovered_slabs::_layout::...`), and `html::render_markdown(&untrusted_md)` for user-authored Markdown. Avoid `PreEscaped(`; if a trusted static snippet requires it, document why on the same or preceding line with `// slabs:allow-raw-html: <reason>`.
 
 ## 4. Add a co-located test
 

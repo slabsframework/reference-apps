@@ -165,6 +165,10 @@ mod tests {
     async fn htmx_create_page_form_returns_toc_row_fragment() {
         let app = crate::test_app().await;
 
+        app.post_form("/b/bk_missing/pages", "title=Unauthorized&body=Nope")
+            .await
+            .assert_unauthorized();
+
         let setup = app
             .post_json(
                 "/api/first_run",

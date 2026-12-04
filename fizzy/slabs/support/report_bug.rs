@@ -381,10 +381,10 @@ async fn handle(
 
     Ok((
         StatusCode::CREATED,
-        html::document(
-            "Bug report submitted",
-            &ctx.assets.stylesheet_urls(),
-            &ctx.assets.behavior_urls(),
+        crate::discovered_slabs::_layout::page(
+            &ctx,
+            "Bug report submitted · Fizzy",
+            Some("Your bug report has been logged for review."),
             confirmation,
         ),
     )

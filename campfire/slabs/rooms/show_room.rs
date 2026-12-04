@@ -113,8 +113,6 @@ async fn handle(
             .push((b.emoji, b.count));
     }
 
-    let styles = ctx.assets.stylesheet_urls();
-    let scripts = ctx.assets.behavior_urls();
     let (jar, flash) = htmx::take_flash(&ctx.auth, jar);
 
     let body = maud! {
@@ -234,12 +232,13 @@ async fn handle(
         }
     };
 
+    let description = format!("Live room #{} in {account_name}.", active_room.name);
     Ok((
         jar,
-        html::document(
+        crate::discovered_slabs::_layout::page(
+            &ctx,
             &format!("#{} · {}", active_room.name, account_name),
-            &styles,
-            &scripts,
+            Some(&description),
             body,
         ),
     )

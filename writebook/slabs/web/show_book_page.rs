@@ -95,9 +95,6 @@ async fn handle(
     .fetch_all(ctx.db.reader())
     .await?;
 
-    let styles = ctx.assets.stylesheet_urls();
-    let scripts = ctx.assets.behavior_urls();
-
     let body = maud! {
         div class="min-h-screen flex flex-col bg-background text-foreground" x-data {
             header class="border-b border-border bg-card/80 backdrop-blur" {
@@ -218,10 +215,15 @@ async fn handle(
         }
     };
 
-    Ok(html::document(
+    let description = if book.subtitle.is_empty() {
+        format!("Read {} on Writebook.", book.title)
+    } else {
+        book.subtitle.clone()
+    };
+    Ok(crate::discovered_slabs::_layout::page(
+        &ctx,
         &format!("{} · Writebook", book.title),
-        &styles,
-        &scripts,
+        Some(&description),
         body,
     )
     .into_response())

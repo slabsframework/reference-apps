@@ -104,9 +104,6 @@ async fn handle(
     .fetch_all(ctx.db.reader())
     .await?;
 
-    let styles = ctx.assets.stylesheet_urls();
-    let scripts = ctx.assets.behavior_urls();
-
     let render_card = |c: &CardRow| -> Markup {
         maud! {
             article id=(format!("card-{}", c.id))
@@ -255,10 +252,14 @@ async fn handle(
         }
     };
 
-    Ok(
-        html::document(&format!("{} · Fizzy", active.name), &styles, &scripts, body)
-            .into_response(),
+    let description = format!("Kanban board {} on Fizzy.", active.name);
+    Ok(crate::discovered_slabs::_layout::page(
+        &ctx,
+        &format!("{} · Fizzy", active.name),
+        Some(&description),
+        body,
     )
+    .into_response())
 }
 
 #[cfg(test)]

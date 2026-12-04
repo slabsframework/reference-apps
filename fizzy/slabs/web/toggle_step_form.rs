@@ -161,7 +161,7 @@ mod tests {
         let app = crate::test_app().await;
 
         assert_eq!(
-            app.post_form_with_cookie("/web/cards/crd_x/steps/stp_x/toggle", "", "")
+            app.post_form("/web/cards/crd_x/steps/stp_x/toggle", "")
                 .await
                 .status,
             StatusCode::UNAUTHORIZED

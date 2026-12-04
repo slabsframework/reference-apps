@@ -1,6 +1,6 @@
 # Fizzy
 
-A full-stack Kanban issue tracker example that rebuilds [`basecamp/fizzy`](https://github.com/basecamp/fizzy) (Ruby on Rails) with [`sogamoso/slabs`](https://github.com/sogamoso/slabs). Every HTTP route lives in a self-contained slab under [`slabs/`](slabs/) with raw SQL, explicit SQLite transactions, and co-located tests.
+A full-stack Kanban issue tracker example that rebuilds [`basecamp/fizzy`](https://github.com/basecamp/fizzy) (Ruby on Rails) with [`sogamoso/slabs`](https://github.com/sogamoso/slabs) (`v0.10.0`). Every HTTP route lives in a self-contained slab under [`slabs/`](slabs/) with raw SQL, explicit SQLite transactions, and co-located tests.
 
 ## Key features
 
@@ -12,7 +12,7 @@ A full-stack Kanban issue tracker example that rebuilds [`basecamp/fizzy`](https
 
 ## Structure
 
-- **42 slabs** across `auth`, `boards`, `cards`, `events`, `pwa`, `support`, `web`, and `webhooks`.
+- **42 slabs** across `auth`, `boards`, `cards`, `events`, `pwa`, `support`, `web`, and `webhooks`, plus shared `html::Page` shells in [`slabs/_layout.rs`](slabs/_layout.rs).
 - **2 background jobs:** `jobs/auto_postpone_stale_cards.rs` and `jobs/notify_card_watchers.rs`.
 - **Schema snapshot:** [`schema.sql`](schema.sql) and [`migrations/`](migrations/).
 

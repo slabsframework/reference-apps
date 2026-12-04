@@ -65,24 +65,8 @@ async fn handle(
 
 #[cfg(test)]
 mod tests {
-    use axum::{
-        body::Body,
-        http::{header, Method, Request, StatusCode},
-    };
+    use axum::http::StatusCode;
     use serde_json::json;
-
-    fn sign_in_post(cookie: Option<&str>, body: &str) -> Request<Body> {
-        let mut builder = Request::builder()
-            .method(Method::POST)
-            .uri("/web/sign-in")
-            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
-            .header("hx-request", "true")
-            .header("sec-fetch-site", "same-origin");
-        if let Some(c) = cookie {
-            builder = builder.header(header::COOKIE, c);
-        }
-        builder.body(Body::from(body.to_string())).unwrap()
-    }
 
     #[tokio::test]
     async fn sign_in_form_rejects_bad_password_and_rotates_session_on_success() {
@@ -103,20 +87,21 @@ mod tests {
         let old_cookie = setup_res.session_cookie().unwrap();
 
         let bad = app
-            .request(sign_in_post(
-                None,
+            .post_form(
+                "/web/sign-in",
                 "email=alice%40example.com&password=wrongpassword",
-            ))
+            )
             .await;
         assert_eq!(bad.status, StatusCode::OK);
         assert!(bad.text().contains("Invalid email or password."));
         assert!(bad.session_cookie().is_none());
 
         let ok = app
-            .request(sign_in_post(
-                Some(&old_cookie),
+            .post_form_with_cookie(
+                "/web/sign-in",
+                &old_cookie,
                 "email=alice%40example.com&password=password123",
-            ))
+            )
             .await;
         assert_eq!(ok.status, StatusCode::OK);
         assert_eq!(

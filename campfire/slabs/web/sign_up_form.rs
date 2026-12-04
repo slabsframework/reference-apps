@@ -151,22 +151,8 @@ async fn handle(
 
 #[cfg(test)]
 mod tests {
-    use axum::{
-        body::Body,
-        http::{header, Method, Request, StatusCode},
-    };
+    use axum::http::StatusCode;
     use serde_json::{json, Value};
-
-    fn sign_up_post(body: &str) -> Request<Body> {
-        Request::builder()
-            .method(Method::POST)
-            .uri("/web/sign-up")
-            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
-            .header("hx-request", "true")
-            .header("sec-fetch-site", "same-origin")
-            .body(Body::from(body.to_string()))
-            .unwrap()
-    }
 
     #[tokio::test]
     async fn sign_up_form_validates_join_code_enrolls_member_and_rejects_duplicates() {
@@ -188,18 +174,22 @@ mod tests {
         let join_code = setup["join_code"].as_str().unwrap();
 
         let bad_code = app
-            .request(sign_up_post(
+            .post_form(
+                "/web/sign-up",
                 "join_code=wrong&name=Bob&handle=bob&email=bob%40example.com&password=password123",
-            ))
+            )
             .await;
         assert_eq!(bad_code.status, StatusCode::OK);
         assert!(bad_code.text().contains("Invalid workspace join code."));
         assert!(bad_code.session_cookie().is_none());
 
         let ok = app
-            .request(sign_up_post(&format!(
-                "join_code={join_code}&name=Bob&handle=bob&email=bob%40example.com&password=password123"
-            )))
+            .post_form(
+                "/web/sign-up",
+                &format!(
+                    "join_code={join_code}&name=Bob&handle=bob&email=bob%40example.com&password=password123"
+                ),
+            )
             .await;
         assert_eq!(ok.status, StatusCode::OK);
         assert_eq!(
@@ -213,9 +203,12 @@ mod tests {
         assert_eq!(rooms["rooms"][0]["is_member"], true);
 
         let dup = app
-            .request(sign_up_post(&format!(
-                "join_code={join_code}&name=Bob2&handle=bob&email=bob%40example.com&password=password123"
-            )))
+            .post_form(
+                "/web/sign-up",
+                &format!(
+                    "join_code={join_code}&name=Bob2&handle=bob&email=bob%40example.com&password=password123"
+                ),
+            )
             .await;
         assert_eq!(dup.status, StatusCode::OK);
         assert!(dup.text().contains("Email or handle is already taken."));

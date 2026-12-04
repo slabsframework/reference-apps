@@ -1,3 +1,8 @@
+#![allow(
+    clippy::single_char_add_str,
+    reason = "slabs-build 0.13.0 generates push_str(\"/\") between adjacent route params"
+)]
+
 use slabs::SlabsApp;
 use sqlx::migrate::Migrator;
 

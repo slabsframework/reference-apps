@@ -256,7 +256,9 @@ mod tests {
         assert!(page_html.contains("hx-ext=\"sse\""));
         assert!(page_html.contains("x-data="));
         assert!(page_html.contains("basecoat.min.css"));
-        assert!(page_html.contains("app.css"));
+        for href in app.ctx.assets.stylesheet_urls() {
+            assert!(page_html.contains(&href));
+        }
         assert!(!page_html.contains("onclick="));
 
         // Create card via HTMX form -> returns & broadcasts standard hx-swap-oob HTML

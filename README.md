@@ -10,7 +10,7 @@ Three standalone full-stack Rust web applications built on [Slabs](https://githu
 
 - Homepage: [sogamoso.github.io/slabs-website](https://sogamoso.github.io/slabs-website/)
 - Documentation: [sogamoso.github.io/slabs-docs](https://sogamoso.github.io/slabs-docs/)
-- Framework repository: [sogamoso/slabs](https://github.com/sogamoso/slabs)
+- Framework source: [sogamoso/slabs](https://github.com/sogamoso/slabs)
 
 ## Applications
 

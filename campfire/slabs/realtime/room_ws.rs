@@ -1,13 +1,12 @@
 use axum::{
     extract::{
-        ws::{rejection::WebSocketUpgradeRejection, Message, WebSocket, WebSocketUpgrade},
+        ws::{rejection::WebSocketUpgradeRejection, WebSocketUpgrade},
         Path, State,
     },
     http::HeaderMap,
     response::{IntoResponse, Response},
 };
 use axum_extra::extract::CookieJar;
-use futures_util::{SinkExt, StreamExt};
 use serde_json::json;
 use slabs::prelude::*;
 
@@ -24,7 +23,7 @@ async fn handle(
     Path(room_id): Path<String>,
     ws: Result<WebSocketUpgrade, WebSocketUpgradeRejection>,
 ) -> SlabResult<Response> {
-    if !slabs::realtime::validate_ws_origin(&headers, &ctx.config.cors_origins) {
+    if !validate_ws_origin(&headers, &ctx.config.cors_origins) {
         return Err(SlabError::forbidden("cross-origin websocket rejected"));
     }
 
@@ -51,74 +50,18 @@ async fn handle(
         Err(rejection) => return Ok(rejection.into_response()),
     };
 
-    Ok(ws
-        .max_message_size(slabs::realtime::MAX_WS_MESSAGE_BYTES)
-        .max_frame_size(slabs::realtime::MAX_WS_FRAME_BYTES)
-        .on_upgrade(move |socket| serve_socket(socket, ctx, room_id, user_name)))
-}
-
-async fn serve_socket(socket: WebSocket, ctx: AppCtx, room_id: String, user_name: String) {
     let topic = format!("room:{room_id}");
-    let mut rx = ctx.realtime.subscribe(&topic);
-    let (mut sender, mut receiver) = socket.split();
-
-    let room_id_send = room_id.clone();
-    let mut send_task = tokio::spawn(async move {
-        let mut ping_interval = tokio::time::interval(std::time::Duration::from_secs(25));
-        ping_interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-        ping_interval.tick().await;
-        loop {
-            tokio::select! {
-                _ = ping_interval.tick() => {
-                    if sender.send(Message::Ping(Vec::new().into())).await.is_err() {
-                        break;
-                    }
-                }
-                recv = rx.recv() => match recv {
-                    Ok(msg) => {
-                        let envelope = json!({
-                            "event": msg.event,
-                            "data": serde_json::from_str::<serde_json::Value>(&msg.data)
-                                .unwrap_or(serde_json::Value::String(msg.data)),
-                        });
-                        if sender
-                            .send(Message::Text(envelope.to_string().into()))
-                            .await
-                            .is_err()
-                        {
-                            break;
-                        }
-                    }
-                    Err(tokio::sync::broadcast::error::RecvError::Lagged(skipped)) => {
-                        tracing::warn!(room_id = %room_id_send, skipped, "websocket subscriber lagged");
-                    }
-                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+    Ok(ctx
+        .realtime
+        .ws_stream(ws, topic)
+        .on_text(move |peer, text| {
+            let user_name = user_name.clone();
+            async move {
+                if text.trim() == "typing" {
+                    peer.publish_json("presence.typing", &json!({ "user_name": user_name }));
                 }
             }
-        }
-    });
-
-    let realtime = ctx.realtime.clone();
-    let mut recv_task = tokio::spawn(async move {
-        while let Some(Ok(Message::Text(text))) = receiver.next().await {
-            if text.trim() == "typing" {
-                realtime.publish_json(
-                    &topic,
-                    "presence.typing",
-                    &json!({ "user_name": user_name }),
-                );
-            }
-        }
-    });
-
-    tokio::select! {
-        _ = &mut send_task => {
-            recv_task.abort();
-        }
-        _ = &mut recv_task => {
-            send_task.abort();
-        }
-    }
+        }))
 }
 
 #[cfg(test)]

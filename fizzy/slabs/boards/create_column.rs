@@ -25,8 +25,9 @@ fn default_color() -> String {
 }
 
 fn is_valid_hex_color(value: &str) -> bool {
-    let bytes = value.as_bytes();
-    bytes.len() == 7 && bytes[0] == b'#' && bytes[1..].iter().all(u8::is_ascii_hexdigit)
+    value
+        .strip_prefix('#')
+        .is_some_and(|hex| hex.len() == 6 && hex.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
 #[derive(Debug, Serialize, sqlx::FromRow)]

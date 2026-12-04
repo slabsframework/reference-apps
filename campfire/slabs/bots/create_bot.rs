@@ -50,7 +50,7 @@ async fn handle(
     .bind(name)
     .bind(&token_hash)
     .bind(&admin.user_id)
-    .execute(ctx.db.pool())
+    .execute(ctx.db.writer())
     .await?;
 
     Ok((

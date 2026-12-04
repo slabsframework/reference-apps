@@ -75,7 +75,7 @@ async fn handle(
             .bind(&blob.id)
             .bind(&session.user_id)
             .bind(&account_id)
-            .execute(ctx.db.pool())
+            .execute(ctx.db.writer())
             .await
             {
                 let _ = ctx.storage.delete(&blob.id).await;

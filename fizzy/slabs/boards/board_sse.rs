@@ -81,6 +81,10 @@ mod tests {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let router = app.router.clone();
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "ephemeral loopback test server for live SSE stream verification"
+        )]
         let server = tokio::spawn(async move {
             let _ = axum::serve(listener, router).await;
         });

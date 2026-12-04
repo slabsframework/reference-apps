@@ -27,4 +27,5 @@ disallowed-methods = [
     { path = "sqlx::Pool::connect_with", reason = "Do not open raw SQLx pools in app code; they bypass Slabs WAL split pools and shutdown checkpoints. Use `ctx.db.reader()`, `ctx.db.writer()`, or `ctx.db.begin().await?`. Run: slabs docs read sqlite-wal" },
     { path = "sqlx::Pool::begin", reason = "Do not call `.begin()` directly on a raw SQLx pool; SQLite defaults to `BEGIN DEFERRED`, which deadlocks on write upgrades (`SQLITE_BUSY_SNAPSHOT`). Use `ctx.db.begin().await?` for `BEGIN IMMEDIATE`. Run: slabs docs read sqlite-wal" },
     { path = "slabs_db::Db::pool", reason = "Avoid ambiguous `ctx.db.pool()`. Use `ctx.db.reader()` for concurrent SELECTs, `ctx.db.writer()` for single-statement writes, or `ctx.db.begin().await?` for multi-step `BEGIN IMMEDIATE` transactions. Run: slabs docs read sqlite-wal" },
+    { path = "core::result::Result::unwrap_or_default", reason = "Do not silently swallow errors with `.unwrap_or_default()`. Propagate failures with `?` returning `SlabResult` or handle the `Err` explicitly. Run: slabs docs read principles" },
 ]

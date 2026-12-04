@@ -5,7 +5,6 @@ use axum::{
 };
 use axum_extra::extract::CookieJar;
 use slabs::prelude::*;
-use std::fmt::Write as _;
 
 pub fn slab() -> SlabDef {
     SlabDef::get("/api/books/{book_id}/markdown", handle)
@@ -83,40 +82,40 @@ async fn handle(
     .await?;
 
     let mut out = String::new();
-    let _ = writeln!(out, "# {}", book.title);
+    out.push_str(&format!("# {}\n", book.title));
     if !book.subtitle.is_empty() {
-        let _ = writeln!(out, "\n_{}_", book.subtitle);
+        out.push_str(&format!("\n_{}_\n", book.subtitle));
     }
     if !book.author.is_empty() {
-        let _ = writeln!(out, "\nBy {}", book.author);
+        out.push_str(&format!("\nBy {}\n", book.author));
     }
 
     for leaf in &leaves {
         match leaf.kind.as_str() {
             "section" => {
-                let _ = writeln!(out, "\n---\n\n# {}", leaf.title);
+                out.push_str(&format!("\n---\n\n# {}\n", leaf.title));
                 if !leaf.body.trim().is_empty() {
-                    let _ = writeln!(out, "\n{}", leaf.body.trim());
+                    out.push_str(&format!("\n{}\n", leaf.body.trim()));
                 }
             }
             "picture" => {
-                let _ = writeln!(out, "\n## {}", leaf.title);
+                out.push_str(&format!("\n## {}\n", leaf.title));
                 if let Some(blob_id) = &leaf.blob_id {
                     let alt = if leaf.caption.is_empty() {
                         &leaf.title
                     } else {
                         &leaf.caption
                     };
-                    let _ = writeln!(out, "\n![{alt}](/uploads/{blob_id})");
+                    out.push_str(&format!("\n![{alt}](/uploads/{blob_id})\n"));
                 }
                 if !leaf.caption.is_empty() {
-                    let _ = writeln!(out, "\n_{}_", leaf.caption);
+                    out.push_str(&format!("\n_{}_\n", leaf.caption));
                 }
             }
             _ => {
-                let _ = writeln!(out, "\n## {}", leaf.title);
+                out.push_str(&format!("\n## {}\n", leaf.title));
                 if !leaf.body.trim().is_empty() {
-                    let _ = writeln!(out, "\n{}", leaf.body.trim());
+                    out.push_str(&format!("\n{}\n", leaf.body.trim()));
                 }
             }
         }

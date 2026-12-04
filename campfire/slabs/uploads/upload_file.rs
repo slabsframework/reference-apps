@@ -62,7 +62,13 @@ async fn handle(
                 .await?;
 
             if blob.byte_size == 0 {
-                let _ = ctx.storage.delete(&blob.id).await;
+                if let Err(cleanup_err) = ctx.storage.delete(&blob.id).await {
+                    tracing::warn!(
+                        blob_id = %blob.id,
+                        error = %cleanup_err,
+                        "failed to clean up empty upload"
+                    );
+                }
                 return Err(SlabError::validation(
                     "file",
                     "uploaded file cannot be empty",
@@ -78,7 +84,13 @@ async fn handle(
             .execute(ctx.db.writer())
             .await
             {
-                let _ = ctx.storage.delete(&blob.id).await;
+                if let Err(cleanup_err) = ctx.storage.delete(&blob.id).await {
+                    tracing::warn!(
+                        blob_id = %blob.id,
+                        error = %cleanup_err,
+                        "failed to clean up orphaned upload after DB error"
+                    );
+                }
                 return Err(err.into());
             }
 

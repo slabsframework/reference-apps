@@ -35,6 +35,12 @@ pub struct Output {
     pub updated_at: String,
 }
 
+async fn cleanup_blob(ctx: &AppCtx, blob_id: &str) {
+    if let Err(err) = ctx.storage.delete(blob_id).await {
+        tracing::warn!(blob_id, error = %err, "failed to clean up orphaned picture blob");
+    }
+}
+
 async fn handle(
     State(ctx): State<AppCtx>,
     ClientIp(ip): ClientIp,
@@ -94,7 +100,7 @@ async fn handle(
         Ok(f) => f,
         Err(e) => {
             if let Some(meta) = uploaded_meta {
-                let _ = ctx.storage.delete(&meta.id).await;
+                cleanup_blob(&ctx, &meta.id).await;
             }
             return Err(SlabError::bad_request(format!("multipart error: {e}")));
         }
@@ -105,7 +111,7 @@ async fn handle(
                     Ok(t) => t,
                     Err(e) => {
                         if let Some(meta) = uploaded_meta {
-                            let _ = ctx.storage.delete(&meta.id).await;
+                            cleanup_blob(&ctx, &meta.id).await;
                         }
                         return Err(SlabError::bad_request(format!("failed reading title: {e}")));
                     }
@@ -120,7 +126,7 @@ async fn handle(
                     Ok(t) => t,
                     Err(e) => {
                         if let Some(meta) = uploaded_meta {
-                            let _ = ctx.storage.delete(&meta.id).await;
+                            cleanup_blob(&ctx, &meta.id).await;
                         }
                         return Err(SlabError::bad_request(format!(
                             "failed reading caption: {e}"
@@ -131,7 +137,7 @@ async fn handle(
             }
             Some("file" | "image") => {
                 if let Some(prev) = uploaded_meta.take() {
-                    let _ = ctx.storage.delete(&prev.id).await;
+                    cleanup_blob(&ctx, &prev.id).await;
                 }
                 let filename = field
                     .file_name()
@@ -166,7 +172,7 @@ async fn handle(
                     .await?;
 
                 if meta.byte_size == 0 {
-                    let _ = ctx.storage.delete(&meta.id).await;
+                    cleanup_blob(&ctx, &meta.id).await;
                     return Err(SlabError::validation(
                         "file",
                         "uploaded image cannot be empty",
@@ -184,7 +190,7 @@ async fn handle(
                     stored_ct.as_str(),
                     "image/png" | "image/jpeg" | "image/webp" | "image/gif"
                 ) {
-                    let _ = ctx.storage.delete(&meta.id).await;
+                    cleanup_blob(&ctx, &meta.id).await;
                     return Err(SlabError::validation(
                         "file",
                         "picture leaf must be a PNG, JPEG, WebP, or GIF image",
@@ -204,7 +210,7 @@ async fn handle(
     v.max_len("caption", &caption, 2_000);
     if let Err(err) = v.finish() {
         if let Some(meta) = uploaded_meta {
-            let _ = ctx.storage.delete(&meta.id).await;
+            cleanup_blob(&ctx, &meta.id).await;
         }
         return Err(err);
     }
@@ -224,7 +230,7 @@ async fn handle(
     let mut tv = Validate::new();
     tv.required("title", &title).max_len("title", &title, 200);
     if let Err(err) = tv.finish() {
-        let _ = ctx.storage.delete(&meta.id).await;
+        cleanup_blob(&ctx, &meta.id).await;
         return Err(err);
     }
     let slug = slug::slugify(&title);

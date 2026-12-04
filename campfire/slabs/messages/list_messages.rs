@@ -222,8 +222,7 @@ mod tests {
             .await;
         assert_eq!(denied.status, StatusCode::FORBIDDEN);
 
-        for body in ["first", "second", "third"] {
-            tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+        for (idx, body) in ["first", "second", "third"].into_iter().enumerate() {
             let posted = app
                 .post_json_with_cookie(
                     &format!("/api/rooms/{general_id}/messages"),
@@ -232,12 +231,19 @@ mod tests {
                 )
                 .await;
             assert_eq!(posted.status, StatusCode::CREATED);
+            let msg: Value = posted.json();
+            let generated_id = msg["id"].as_str().unwrap();
+            let deterministic_id = format!("msg_0000000000000000000000000{}", idx + 1);
+            sqlx::query("UPDATE messages SET id = ? WHERE id = ?")
+                .bind(&deterministic_id)
+                .bind(generated_id)
+                .execute(app.ctx.db.writer())
+                .await
+                .unwrap();
             if body == "second" {
-                let msg: Value = posted.json();
-                let msg_id = msg["id"].as_str().unwrap();
                 let boost = app
                     .post_json_with_cookie(
-                        &format!("/api/messages/{msg_id}/boosts"),
+                        &format!("/api/messages/{deterministic_id}/boosts"),
                         &admin_cookie,
                         &json!({ "emoji": "🔥" }),
                     )

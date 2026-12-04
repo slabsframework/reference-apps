@@ -107,7 +107,9 @@ mod tests {
             reason = "ephemeral loopback test server for live SSE stream verification"
         )]
         let server = tokio::spawn(async move {
-            let _ = axum::serve(listener, router).await;
+            if let Err(err) = axum::serve(listener, router).await {
+                tracing::debug!(error = %err, "ephemeral SSE test server stopped");
+            }
         });
 
         let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();

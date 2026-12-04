@@ -5,13 +5,23 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
   check:
-    name: Format, Clippy & Tests
+    name: Format, Clippy & Tests (${{ matrix.app }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [campfire, fizzy, writebook]
+    defaults:
+      run:
+        working-directory: ${{ matrix.app }}
     steps:
       - uses: actions/checkout@v4
 
@@ -20,19 +30,18 @@ jobs:
           components: rustfmt, clippy
 
       - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ${{ matrix.app }} -> target
 
       - uses: taiki-e/install-action@nextest
 
-      - name: Check workspace formatting
-        run: cargo fmt --all -- --check
-
-      - name: Check slabs and jobs formatting
+      - name: Check formatting
         run: |
-          find campfire/slabs campfire/jobs fizzy/slabs fizzy/jobs writebook/slabs writebook/jobs -name '*.rs' -print0 \
-            | xargs -0 rustfmt --edition 2021 --check
+          cargo fmt -- --check
+          find slabs jobs -name '*.rs' -print0 | xargs -0 -r rustfmt --edition 2021 --check
 
       - name: Clippy
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: cargo clippy --all-targets -- -D warnings
 
       - name: Test suite (cargo-nextest)
-        run: cargo nextest run --workspace
+        run: cargo nextest run

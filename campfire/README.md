@@ -49,3 +49,7 @@ Run every isolated slab test and the end-to-end suite in parallel:
 slabs check --no-docs --strict-explain
 # or: mise exec -- cargo nextest run
 ```
+
+## License
+
+MIT License. See [`LICENSE`](LICENSE). This is an independent, unofficial Rust reference implementation inspired by `basecamp/once-campfire` and is not affiliated with or endorsed by 37signals, LLC.

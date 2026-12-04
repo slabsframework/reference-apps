@@ -3,7 +3,7 @@ name = "fizzy"
 version = "0.1.0"
 edition = "2021"
 rust-version = "1.85"
-license = "MIT"
+license-file = "LICENSE.md"
 repository = "https://github.com/sogamoso/slabs-reference-apps"
 description = "Full-stack Kanban issue tracker (inspired by basecamp/fizzy) built on Slabs Transaction Scripts"
 

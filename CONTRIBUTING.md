@@ -6,7 +6,7 @@ Each application in this repository is a standalone Slabs project inside its own
 
 Open an issue to propose a new reference application before writing code. A strong candidate meets these criteria:
 
-1. **Permissive open-source license.** The original application must be open source under a license that allows creating and publishing a clean-room clone (such as MIT, Apache-2.0, BSD, or similar). Do not clone proprietary software or applications whose license restricts re-implementation.
+1. **Open-source license parity.** The original application must be published under an open-source or source-available license that permits building and publishing a reference implementation, and each app directory must include its own `LICENSE` or `LICENSE.md` file honoring those terms alongside an unofficial attribution notice. Do not clone proprietary software.
 2. **Covers new parts of Slabs.** The app must exercise capabilities or architecture patterns of the Slabs framework that existing reference applications do not already cover (for example, S3 object storage with image resizing, inbound signed webhooks, multi-step transactional outbox workflows, or public Markdown content negotiation). Avoid adding a second app that duplicates the same subset of features as `campfire/`, `fizzy/`, or `writebook/`.
 3. **Recognizable real-world reference.** Prefer well-known production web applications that other frameworks hold up as reference apps, such as the Ruby on Rails reference applications listed at [rubyonrails.org/docs/reference-apps](https://rubyonrails.org/docs/reference-apps) (Campfire, Fizzy, Writebook). Real applications expose edge cases that toy CRUD demos miss.
 

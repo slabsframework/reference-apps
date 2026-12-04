@@ -34,6 +34,13 @@ slabs dev
 
 Each directory includes `Dockerfile`, `fly.toml`, `railway.toml`, `render.yaml`, `deploy/docker-compose.yml`, and `deploy/Caddyfile` ready to deploy from inside that folder. Read [`CONTRIBUTING.md`](CONTRIBUTING.md) before proposing a new reference app or opening a pull request.
 
-## License
+## License and attribution
 
-MIT. See [`LICENSE`](LICENSE).
+Each standalone application carries its own license file matching the license of the original 37signals application that inspired it:
+
+- Repository root documentation and configuration: MIT License ([`LICENSE`](LICENSE)).
+- [`campfire/`](campfire/): MIT License ([`campfire/LICENSE`](campfire/LICENSE)).
+- [`writebook/`](writebook/): MIT License ([`writebook/LICENSE`](writebook/LICENSE)).
+- [`fizzy/`](fizzy/): O'Saasy License Agreement ([`fizzy/LICENSE.md`](fizzy/LICENSE.md)).
+
+`campfire`, `fizzy`, and `writebook` are independent, unofficial Rust reference implementations built on Slabs. They are not affiliated with, sponsored by, or endorsed by 37signals, LLC.

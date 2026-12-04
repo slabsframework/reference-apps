@@ -52,3 +52,7 @@ Run every isolated slab test and the end-to-end suite in parallel:
 slabs check --no-docs --strict-explain
 # or: mise exec -- cargo nextest run
 ```
+
+## License
+
+O'Saasy License Agreement. See [`LICENSE.md`](LICENSE.md). This is an independent, unofficial Rust reference implementation inspired by `basecamp/fizzy` and is not affiliated with or endorsed by 37signals, LLC.

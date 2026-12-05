@@ -174,19 +174,15 @@ fn render_page(
         }
 
         details class="card bc-disclosure" open[page.items.is_empty() && query.enabled.is_none()] {
-            summary class="cursor-pointer flex flex-wrap items-center justify-between gap-4" {
-                div class="flex items-center gap-3.5 min-w-0 flex-1" {
-                    span class="bc-disclosure-icon" aria-hidden="true" {
-                        (icon_plus("h-4 w-4 bc-disclosure-open"))
-                        (icon_minus("h-4 w-4 bc-disclosure-close"))
-                    }
-                    div class="space-y-0.5 min-w-0" {
-                        p class="text-base font-semibold leading-snug tracking-[-0.015em] text-foreground" { "Add monitor" }
-                        p class="text-xs font-normal text-muted-foreground" { "Add an HTTP endpoint to check on a schedule." }
-                    }
+            summary class="cursor-pointer flex items-center gap-3.5" {
+                span class="bc-disclosure-icon" aria-hidden="true" {
+                    (icon_plus("h-4 w-4 bc-disclosure-open"))
+                    (icon_minus("h-4 w-4 bc-disclosure-close"))
                 }
-                span class="btn-outline btn-sm bc-disclosure-open shrink-0" { "Open form" }
-                span class="btn-outline btn-sm bc-disclosure-close shrink-0" { "Close form" }
+                div class="space-y-0.5 min-w-0" {
+                    p class="text-base font-semibold leading-snug tracking-[-0.015em] text-foreground" { "Add monitor" }
+                    p class="text-xs font-normal text-muted-foreground" { "Add an HTTP endpoint to check on a schedule." }
+                }
             }
             section class="space-y-4" {
                 div id="monitor-form-errors" role="status" aria-live="polite" {}
@@ -440,7 +436,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn disclosure_card_renders_toggle_icons_and_outline_button() {
+    async fn disclosure_card_renders_toggle_icons_without_form_button() {
         let app = crate::test_app().await;
         let cookie = app.acting_as("usr_1", "member").await;
 
@@ -449,9 +445,10 @@ mod tests {
             .assert_contains("bc-disclosure-icon")
             .assert_contains("h-4 w-4 bc-disclosure-open")
             .assert_contains("h-4 w-4 bc-disclosure-close")
-            .assert_contains("btn-outline btn-sm bc-disclosure-open")
-            .assert_contains("btn-outline btn-sm bc-disclosure-close")
             .assert_contains(">Add monitor</p>");
-        assert!(!resp.text().contains("+ Add monitor"));
+        let html = resp.text();
+        assert!(!html.contains("+ Add monitor"));
+        assert!(!html.contains("Open form"));
+        assert!(!html.contains("Close form"));
     }
 }

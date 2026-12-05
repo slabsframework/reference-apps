@@ -156,20 +156,10 @@ fn render_page(
     });
 
     let body = maud! {
-        div class="flex flex-wrap items-center justify-between gap-4" {
-            div {
-                h1 class="text-2xl font-semibold tracking-[-0.025em]" { "Monitors" }
-                p class="text-sm text-muted-foreground mt-1" {
-                    "HTTP endpoints and heartbeat URLs checked by Beacon."
-                }
-            }
-            div class="flex flex-wrap items-center gap-1.5 text-sm" {
-                a href=(crate::routes::monitors::list_monitors())
-                    class=(if query.enabled.is_none() { "bc-nav-link bc-nav-link-active" } else { "bc-nav-link" }) { "All" }
-                a href=(format!("{}?enabled=1", crate::routes::monitors::list_monitors()))
-                    class=(if query.enabled == Some(1) { "bc-nav-link bc-nav-link-active" } else { "bc-nav-link" }) { "Enabled" }
-                a href=(format!("{}?enabled=0", crate::routes::monitors::list_monitors()))
-                    class=(if query.enabled == Some(0) { "bc-nav-link bc-nav-link-active" } else { "bc-nav-link" }) { "Paused" }
+        div {
+            h1 class="text-2xl font-semibold tracking-[-0.025em]" { "Monitors" }
+            p class="text-sm text-muted-foreground mt-1" {
+                "HTTP endpoints and heartbeat URLs checked by Beacon."
             }
         }
 
@@ -228,6 +218,32 @@ fn render_page(
         }
 
         section class="space-y-3" {
+            div class="flex flex-wrap items-center justify-between gap-3" {
+                nav class="bc-filter-group" aria-label="Filter monitors" {
+                    a
+                        href=(crate::routes::monitors::list_monitors())
+                        class=(if query.enabled.is_none() { "bc-filter-tab bc-filter-tab-active" } else { "bc-filter-tab" })
+                        aria-current=[if query.enabled.is_none() { Some("page") } else { None }]
+                    {
+                        "All"
+                    }
+                    a
+                        href=(format!("{}?enabled=1", crate::routes::monitors::list_monitors()))
+                        class=(if query.enabled == Some(1) { "bc-filter-tab bc-filter-tab-active" } else { "bc-filter-tab" })
+                        aria-current=[if query.enabled == Some(1) { Some("page") } else { None }]
+                    {
+                        "Enabled"
+                    }
+                    a
+                        href=(format!("{}?enabled=0", crate::routes::monitors::list_monitors()))
+                        class=(if query.enabled == Some(0) { "bc-filter-tab bc-filter-tab-active" } else { "bc-filter-tab" })
+                        aria-current=[if query.enabled == Some(0) { Some("page") } else { None }]
+                    {
+                        "Paused"
+                    }
+                }
+            }
+
             @if page.items.is_empty() {
                 div class="bc-panel px-6 py-10 text-center space-y-1.5 text-sm text-muted-foreground" {
                     @if query.enabled == Some(0) {
@@ -450,5 +466,51 @@ mod tests {
         assert!(!html.contains("+ Add monitor"));
         assert!(!html.contains("Open form"));
         assert!(!html.contains("Close form"));
+    }
+
+    #[tokio::test]
+    async fn filter_group_renders_above_list_with_consistent_tabs_and_active_state() {
+        let app = crate::test_app().await;
+        seed_monitor(&app, "Core API", "core-api", 1.0, 1).await;
+        seed_monitor(&app, "Paused API", "paused-api", 2.0, 0).await;
+        let cookie = app.acting_as("usr_1", "member").await;
+
+        let all_html = app
+            .get_with_cookie("/monitors", &cookie)
+            .await
+            .assert_ok()
+            .text();
+        let disclosure_pos = all_html.find("bc-disclosure").unwrap();
+        let filter_pos = all_html.find("aria-label=\"Filter monitors\"").unwrap();
+        let list_pos = all_html.find("data-monitor-list").unwrap();
+        assert!(disclosure_pos < filter_pos && filter_pos < list_pos);
+        assert!(all_html.contains("nav class=\"bc-filter-group\" aria-label=\"Filter monitors\""));
+        assert!(all_html.contains("href=\"/monitors\" class=\"bc-filter-tab bc-filter-tab-active\" aria-current=\"page\">All</a>"));
+        assert!(
+            all_html.contains("href=\"/monitors?enabled=1\" class=\"bc-filter-tab\">Enabled</a>")
+        );
+        assert!(
+            all_html.contains("href=\"/monitors?enabled=0\" class=\"bc-filter-tab\">Paused</a>")
+        );
+
+        let enabled_html = app
+            .get_with_cookie("/monitors?enabled=1", &cookie)
+            .await
+            .assert_ok()
+            .text();
+        assert!(enabled_html.contains("href=\"/monitors\" class=\"bc-filter-tab\">All</a>"));
+        assert!(enabled_html.contains("href=\"/monitors?enabled=1\" class=\"bc-filter-tab bc-filter-tab-active\" aria-current=\"page\">Enabled</a>"));
+        assert!(enabled_html
+            .contains("href=\"/monitors?enabled=0\" class=\"bc-filter-tab\">Paused</a>"));
+
+        let paused_html = app
+            .get_with_cookie("/monitors?enabled=0", &cookie)
+            .await
+            .assert_ok()
+            .text();
+        assert!(paused_html.contains("href=\"/monitors\" class=\"bc-filter-tab\">All</a>"));
+        assert!(paused_html
+            .contains("href=\"/monitors?enabled=1\" class=\"bc-filter-tab\">Enabled</a>"));
+        assert!(paused_html.contains("href=\"/monitors?enabled=0\" class=\"bc-filter-tab bc-filter-tab-active\" aria-current=\"page\">Paused</a>"));
     }
 }

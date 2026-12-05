@@ -362,7 +362,7 @@ pub fn shell_themed(
         Theme::System => ("system", "light", "Switch theme to light"),
     };
 
-    html::Page::new(
+    let rendered = html::Page::new(
         page_title,
         maud! {
             a href="#main-content" class="skip-link" { "Skip to content" }
@@ -485,7 +485,20 @@ pub fn shell_themed(
     .description(brand.tagline.clone())
     .stylesheets(&ctx.assets.stylesheet_urls())
     .scripts(&ctx.assets.behavior_urls())
-    .render()
+    .render();
+
+    let favicon_links = maud! {
+        link rel="icon" href=(crate::routes::pwa::favicon()) sizes="32x32";
+        link rel="icon" type="image/svg+xml" href=(ctx.assets.url("icon.svg"));
+        link rel="apple-touch-icon" sizes="180x180" href=(ctx.assets.url("apple-touch-icon.png"));
+    };
+    let head_injected = rendered.into_string().replacen(
+        "</head>",
+        &format!("{}</head>", favicon_links.into_string()),
+        1,
+    );
+    // slabs:allow-raw-html: injects compile-time maud! favicon link tags into html::Page <head>
+    slabs::html::PreEscaped(head_injected)
 }
 
 /// Render a floating, dismissible, auto-hiding toast for one-shot [`Flash`] messages.

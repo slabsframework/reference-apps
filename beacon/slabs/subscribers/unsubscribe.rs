@@ -106,7 +106,7 @@ mod tests {
         assert!(still_there.is_some());
 
         // Valid signed URL deletes subscriber
-        app.get(&signed).await.assert_redirect("/status");
+        app.get(&signed).await.assert_redirect("/dashboard");
 
         let removed: Option<(String,)> = sqlx::query_as("SELECT id FROM subscribers WHERE id = ?")
             .bind(&sub_id)

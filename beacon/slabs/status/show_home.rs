@@ -99,8 +99,8 @@ mod tests {
             .assert_contains("Monitor HTTP endpoints every 60 seconds.")
             .assert_contains("How Beacon runs")
             .assert_contains("https://github.com/sogamoso/slabs-reference-apps/tree/main/beacon")
-            .assert_contains("href=\"/status\"")
-            .assert_contains("href=\"/status#subscribe\"")
+            .assert_contains("href=\"/dashboard\"")
+            .assert_contains("href=\"/dashboard#subscribe\"")
             .assert_contains("Create an account")
             .assert_contains("Sign in");
 
@@ -117,7 +117,7 @@ mod tests {
             .assert_ok()
             .assert_contains("Monitor HTTP endpoints every 60 seconds.")
             .assert_contains("How Beacon runs")
-            .assert_contains("View live status");
+            .assert_contains("Open dashboard");
         let authed_html = authed_res.text();
         assert!(!authed_html.contains(">Sign in<"));
         assert!(!authed_html.contains("Create an account"));

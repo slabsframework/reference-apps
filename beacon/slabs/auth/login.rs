@@ -160,7 +160,7 @@ mod tests {
         let ok = app
             .post_plain_form("/login", "email=ops@example.com&password=super-secret-pass")
             .await;
-        ok.assert_redirect("/status");
+        ok.assert_redirect("/dashboard");
         assert!(ok.session_cookie().is_some());
 
         // HTMX login must return 200 OK with HX-Redirect and no Location header so XHR does not
@@ -168,7 +168,7 @@ mod tests {
         let htmx_ok = app
             .post_form("/login", "email=ops@example.com&password=super-secret-pass")
             .await;
-        htmx_ok.assert_ok().assert_header("hx-redirect", "/status");
+        htmx_ok.assert_ok().assert_header("hx-redirect", "/dashboard");
         assert!(htmx_ok.headers.get(axum::http::header::LOCATION).is_none());
         assert!(htmx_ok.session_cookie().is_some());
     }

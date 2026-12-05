@@ -347,9 +347,9 @@ pub fn shell_themed(
                         nav aria-label="Primary" class="flex flex-wrap items-center gap-1 text-sm" {
                             a
                                 href=(crate::routes::status::show_status())
-                                class=(nav_pill(title == "Status"))
-                                aria-current=[if title == "Status" { Some("page") } else { None }]
-                            { "Status" }
+                                class=(nav_pill(title == "Dashboard"))
+                                aria-current=[if title == "Dashboard" { Some("page") } else { None }]
+                            { "Dashboard" }
                             a
                                 href=(crate::routes::incidents::list_incidents())
                                 class=(nav_pill(title == "Incidents"))
@@ -722,7 +722,7 @@ pub fn render_marketing_hero(
                         }
                     } @else {
                         a href=(crate::routes::status::show_status()) class="btn btn-lg" {
-                            "View live status"
+                            "Open dashboard"
                             (icon_arrow_right("h-4 w-4"))
                         }
                     }

@@ -12,7 +12,7 @@ use crate::discovered_slabs::status::_helpers::{
 };
 
 pub fn slab() -> SlabDef {
-    SlabDef::get("/status", handle)
+    SlabDef::get("/dashboard", handle)
         .name("status.show_status")
         .summary("Render the public status page or JSON status snapshot")
         .public()
@@ -124,7 +124,7 @@ fn render_status_page(
         brand,
         session,
         theme,
-        "Status",
+        "Dashboard",
         flash,
         maud! {
             (data_script)
@@ -333,7 +333,7 @@ mod tests {
         let app = crate::test_app().await;
         let _mon_id = seed_monitor(&app, "up").await;
 
-        let html_res = app.get("/status").await;
+        let html_res = app.get("/dashboard").await;
         html_res
             .assert_ok()
             .assert_contains("data-theme=\"system\"")
@@ -359,7 +359,7 @@ mod tests {
 
         // Logged-in operators see the clean status dashboard with expandable compact rows and no marketing pitch, live probe stream widget, or subscribe form
         let authed_cookie = app.acting_as("usr_op", "member").await;
-        let authed_res = app.get_with_cookie("/status", &authed_cookie).await;
+        let authed_res = app.get_with_cookie("/dashboard", &authed_cookie).await;
         authed_res
             .assert_ok()
             .assert_contains("All systems operational")
@@ -378,7 +378,7 @@ mod tests {
 
         let json_req = Request::builder()
             .method(Method::GET)
-            .uri("/status")
+            .uri("/dashboard")
             .header(header::ACCEPT, "application/json")
             .body(Body::empty())
             .unwrap();
@@ -397,7 +397,7 @@ mod tests {
 
         let req = Request::builder()
             .method(Method::GET)
-            .uri("/status")
+            .uri("/dashboard")
             .header(header::ACCEPT, "application/json")
             .body(Body::empty())
             .unwrap();

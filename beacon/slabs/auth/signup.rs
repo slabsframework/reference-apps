@@ -140,7 +140,7 @@ mod tests {
                 "name=Alice+Admin&email=alice@example.com&password=strong-password-1",
             )
             .await;
-        first.assert_redirect("/status");
+        first.assert_redirect("/dashboard");
         assert!(first.session_cookie().is_some());
 
         let (first_role,): (String,) =
@@ -163,7 +163,7 @@ mod tests {
                 "name=Bob+Member&email=bob@example.com&password=strong-password-2",
             )
             .await;
-        second.assert_redirect("/status");
+        second.assert_redirect("/dashboard");
         assert!(second.session_cookie().is_some());
 
         let (second_role,): (String,) =

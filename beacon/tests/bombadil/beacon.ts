@@ -70,7 +70,7 @@ type ClickTarget = {
   point: { x: number; y: number };
 };
 
-const PUBLIC_ROUTES = new Set(["/", "/status", "/incidents", "/login"]);
+const PUBLIC_ROUTES = new Set(["/", "/dashboard", "/incidents", "/login"]);
 
 const pageSnapshot = extract((state) => {
   const doc = state.document;
@@ -83,7 +83,7 @@ const pageSnapshot = extract((state) => {
 
   const nav = doc.querySelector('header nav[aria-label="Primary"]');
   const navRect = nav ? nav.getBoundingClientRect() : null;
-  const hasStatusLink = Boolean(nav?.querySelector('a[href="/status"]'));
+  const hasStatusLink = Boolean(nav?.querySelector('a[href="/dashboard"]'));
   const hasIncidentsLink = Boolean(nav?.querySelector('a[href="/incidents"]'));
   const hasLoginLink = Boolean(nav?.querySelector('a[href="/login"]'));
 
@@ -199,7 +199,7 @@ function pointInExcludedRect({ x, y }: Point<Range>): boolean {
 const keyControls = extract((state): ClickTarget[] => {
   const selectors = [
     'header a[href="/"]',
-    'header nav[aria-label="Primary"] a[href="/status"]',
+    'header nav[aria-label="Primary"] a[href="/dashboard"]',
     'header nav[aria-label="Primary"] a[href="/incidents"]',
     'header nav[aria-label="Primary"] a[href="/login"]',
     "#theme-toggle",
@@ -294,8 +294,8 @@ export const noRawJsonLeaked = always(() => {
   return !LEAKED_JSON_PATTERNS.some((pat) => s.visibleText.includes(pat));
 });
 
-// 3. Public pages (`/`, `/status`, `/incidents`, `/login`) always preserve primary
-// navigation, `#main-content`, and `#probe-terminal` on `/status`.
+// 3. Public pages (`/`, `/dashboard`, `/incidents`, `/login`) always preserve primary
+// navigation, `#main-content`, and `#probe-terminal` on `/dashboard`.
 export const publicPagesPreserveCoreShell = always(() => {
   const s = pageSnapshot.current;
   if (!PUBLIC_ROUTES.has(s.pathname)) {
@@ -320,7 +320,7 @@ export const publicPagesPreserveCoreShell = always(() => {
     return !s.hasProbeTerminal;
   }
 
-  if (s.pathname === "/status") {
+  if (s.pathname === "/dashboard") {
     return (
       s.hasProbeTerminal &&
       s.probeTerminalVisible &&

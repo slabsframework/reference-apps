@@ -121,7 +121,7 @@ mod tests {
 
         let body = format!("email=magic@example.com&code={}", issued.code);
         let ok = app.post_form("/auth/magic-link/verify", &body).await;
-        ok.assert_redirect("/status");
+        ok.assert_redirect("/dashboard");
         assert!(ok.session_cookie().is_some());
 
         let replay = app.post_form("/auth/magic-link/verify", &body).await;

@@ -269,8 +269,11 @@ mod tests {
         let app = crate::test_app().await;
         let mon_id = seed_monitor(&app, "toggle-api", 1).await;
 
-        // Warm status page cache and confirm monitor is visible on `/`
-        app.get("/").await.assert_ok().assert_contains("Core API");
+        // Warm status dashboard cache and confirm monitor is visible on `/dashboard`
+        app.get("/dashboard")
+            .await
+            .assert_ok()
+            .assert_contains("Core API");
 
         // Pause via Bearer write token -> JSON response
         let write_token = app.acting_as_bearer("usr_1", "member", "write").await;
@@ -286,8 +289,8 @@ mod tests {
         assert_eq!(body.id, mon_id);
         assert!(!body.enabled);
 
-        // Cache was invalidated so paused monitor is no longer on public status page
-        let status_after_pause = app.get("/").await;
+        // Cache was invalidated so paused monitor is no longer on public status dashboard
+        let status_after_pause = app.get("/dashboard").await;
         status_after_pause.assert_ok();
         assert!(!status_after_pause.text().contains("Core API"));
 
@@ -297,7 +300,10 @@ mod tests {
             .await
             .assert_redirect("/monitors");
 
-        // Visible again on public status page
-        app.get("/").await.assert_ok().assert_contains("Core API");
+        // Visible again on public status dashboard
+        app.get("/dashboard")
+            .await
+            .assert_ok()
+            .assert_contains("Core API");
     }
 }

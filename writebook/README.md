@@ -1,6 +1,6 @@
 # Writebook
 
-A full-stack book publishing example that rebuilds [`basecamp/writebook`](https://github.com/basecamp/writebook) (Ruby on Rails) with [`sogamoso/slabs`](https://github.com/sogamoso/slabs) (`v0.15.1`). Every HTTP route lives in a self-contained slab under [`slabs/`](slabs/) with raw SQL, explicit SQLite transactions, and co-located tests.
+A full-stack book publishing example that rebuilds [`basecamp/writebook`](https://github.com/basecamp/writebook) (Ruby on Rails) with [`sogamoso/slabs`](https://github.com/sogamoso/slabs) (`v0.15.2`). Every HTTP route lives in a self-contained slab under [`slabs/`](slabs/) with raw SQL, explicit SQLite transactions, and co-located tests.
 
 - **Live read-only demo:** [slabs-writebook.fly.dev](https://slabs-writebook.fly.dev/) *(uses a locked example account with `DEMO_MODE=true`; clone this folder to run a writable instance)*
 

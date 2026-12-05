@@ -142,6 +142,30 @@ mod tests {
             .await
             .unwrap();
         assert!((stored - 1.5).abs() < f64::EPSILON);
+
+        // Move m2 to the very top (before m1)
+        let top_resp = app
+            .patch_json_with_cookie(
+                &format!("/monitors/{m2}/position"),
+                &cookie,
+                &serde_json::json!({ "before_id": null, "after_id": m1 }),
+            )
+            .await;
+        top_resp.assert_ok();
+        let top_body: ReorderResponse = top_resp.json();
+        assert!(top_body.position < 1.0);
+
+        // Move m1 to the very bottom (after m3)
+        let bottom_resp = app
+            .patch_json_with_cookie(
+                &format!("/monitors/{m1}/position"),
+                &cookie,
+                &serde_json::json!({ "before_id": m3, "after_id": null }),
+            )
+            .await;
+        bottom_resp.assert_ok();
+        let bottom_body: ReorderResponse = bottom_resp.json();
+        assert!(bottom_body.position > 1.5);
     }
 
     #[tokio::test]

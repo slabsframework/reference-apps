@@ -12,15 +12,14 @@ use crate::discovered_slabs::_layout::{
 pub fn slab() -> SlabDef {
     SlabDef::get("/incidents", handle)
         .name("incidents.list")
-        .summary(
-            "List status incidents sorted by last update with FTS5 search and cursor pagination",
-        )
+        .summary("List status incidents sorted by last update with ongoing filter, FTS5 search, and cursor pagination")
         .public()
 }
 
 #[derive(Debug, Deserialize)]
 struct IncidentListQuery {
     q: Option<String>,
+    status: Option<String>,
     cursor: Option<String>,
     limit: Option<u32>,
 }
@@ -41,6 +40,12 @@ struct IncidentRow {
     created_by: String,
     created_at: String,
     updated_at: String,
+}
+
+fn is_ongoing_filter(status: Option<&str>) -> bool {
+    status
+        .map(str::trim)
+        .is_some_and(|s| s.eq_ignore_ascii_case("ongoing"))
 }
 
 fn encode_cursor(inc: &IncidentRow) -> String {
@@ -70,9 +75,16 @@ fn encode_query_component(raw: &str) -> String {
     out
 }
 
-fn build_incidents_href(search_query: Option<&str>, cursor: Option<&str>) -> String {
+fn build_incidents_href(
+    ongoing_only: bool,
+    search_query: Option<&str>,
+    cursor: Option<&str>,
+) -> String {
     let base = crate::routes::incidents::list_incidents();
     let mut params = Vec::new();
+    if ongoing_only {
+        params.push("status=ongoing".to_string());
+    }
     if let Some(q) = search_query.map(str::trim).filter(|s| !s.is_empty()) {
         params.push(format!("q={}", encode_query_component(q)));
     }
@@ -100,11 +112,41 @@ async fn handle(
     let fetch_limit = pagination.fetch_limit(20, 100);
     let limit_usize = usize::try_from(page_limit).unwrap_or(20);
     let cursor = parse_cursor(pagination.cursor.as_deref());
+    let ongoing_only = is_ongoing_filter(query.status.as_deref());
 
     let fts_match = query.q.as_deref().and_then(slabs::db::fts5_query);
 
-    let rows: Vec<IncidentRow> = match (fts_match.as_deref(), cursor) {
-        (Some(fts_q), cursor_pair) => {
+    let (ongoing_count,): (i64,) =
+        sqlx::query_as("SELECT COUNT(*) FROM status_incidents WHERE status != 'resolved'")
+            .fetch_one(ctx.db.reader())
+            .await?;
+
+    let rows: Vec<IncidentRow> = match (fts_match.as_deref(), ongoing_only, cursor) {
+        (Some(fts_q), true, cursor_pair) => {
+            let cursor_updated = cursor_pair.as_ref().map(|(u, _)| u.as_str());
+            let cursor_id = cursor_pair.as_ref().map(|(_, id)| id.as_str());
+            // slabs:allow-scan: FTS5 virtual table index lookup
+            sqlx::query_as(
+                "SELECT i.id, i.monitor_id, i.title, i.slug, i.severity, i.status, i.body_md, \
+                        i.version, i.acknowledged_by, i.acknowledged_at, i.resolved_at, \
+                        i.created_by, i.created_at, i.updated_at \
+                 FROM status_incidents i \
+                 INNER JOIN status_incidents_fts ON status_incidents_fts.incident_id = i.id \
+                 WHERE status_incidents_fts MATCH ? \
+                   AND i.status != 'resolved' \
+                   AND (? IS NULL OR (i.updated_at, i.id) < (?, ?)) \
+                 ORDER BY i.updated_at DESC, i.id DESC \
+                 LIMIT ?",
+            )
+            .bind(fts_q)
+            .bind(cursor_updated)
+            .bind(cursor_updated)
+            .bind(cursor_id)
+            .bind(fetch_limit)
+            .fetch_all(ctx.db.reader())
+            .await?
+        }
+        (Some(fts_q), false, cursor_pair) => {
             let cursor_updated = cursor_pair.as_ref().map(|(u, _)| u.as_str());
             let cursor_id = cursor_pair.as_ref().map(|(_, id)| id.as_str());
             // slabs:allow-scan: FTS5 virtual table index lookup
@@ -127,7 +169,38 @@ async fn handle(
             .fetch_all(ctx.db.reader())
             .await?
         }
-        (None, Some((cursor_updated, cursor_id))) => {
+        (None, true, Some((cursor_updated, cursor_id))) => {
+            sqlx::query_as(
+                "SELECT id, monitor_id, title, slug, severity, status, body_md, \
+                        version, acknowledged_by, acknowledged_at, resolved_at, \
+                        created_by, created_at, updated_at \
+                 FROM status_incidents \
+                 WHERE status != 'resolved' \
+                   AND (updated_at, id) < (?, ?) \
+                 ORDER BY updated_at DESC, id DESC \
+                 LIMIT ?",
+            )
+            .bind(&cursor_updated)
+            .bind(&cursor_id)
+            .bind(fetch_limit)
+            .fetch_all(ctx.db.reader())
+            .await?
+        }
+        (None, true, None) => {
+            sqlx::query_as(
+                "SELECT id, monitor_id, title, slug, severity, status, body_md, \
+                        version, acknowledged_by, acknowledged_at, resolved_at, \
+                        created_by, created_at, updated_at \
+                 FROM status_incidents \
+                 WHERE status != 'resolved' \
+                 ORDER BY updated_at DESC, id DESC \
+                 LIMIT ?",
+            )
+            .bind(fetch_limit)
+            .fetch_all(ctx.db.reader())
+            .await?
+        }
+        (None, false, Some((cursor_updated, cursor_id))) => {
             sqlx::query_as(
                 "SELECT id, monitor_id, title, slug, severity, status, body_md, \
                         version, acknowledged_by, acknowledged_at, resolved_at, \
@@ -143,7 +216,7 @@ async fn handle(
             .fetch_all(ctx.db.reader())
             .await?
         }
-        (None, None) => {
+        (None, false, None) => {
             sqlx::query_as(
                 "SELECT id, monitor_id, title, slug, severity, status, body_md, \
                         version, acknowledged_by, acknowledged_at, resolved_at, \
@@ -164,22 +237,26 @@ async fn handle(
     let theme = resolve_theme(&ctx, &jar);
     let brand = load_brand(&ctx).await;
 
+    let view = IncidentListView {
+        query: &query,
+        ongoing_only,
+        ongoing_count,
+        page: &page,
+    };
+
     let response = HtmlOrJson::negotiate(
         &headers,
-        || {
-            render_page(
-                &ctx,
-                &brand,
-                session.as_ref(),
-                theme,
-                flash.as_ref(),
-                &query,
-                &page,
-            )
-        },
+        || render_page(&ctx, &brand, session.as_ref(), theme, flash.as_ref(), &view),
         || page.clone(),
     );
     Ok((jar, response))
+}
+
+struct IncidentListView<'a> {
+    query: &'a IncidentListQuery,
+    ongoing_only: bool,
+    ongoing_count: i64,
+    page: &'a CursorPage<IncidentRow>,
 }
 
 fn render_page(
@@ -188,14 +265,18 @@ fn render_page(
     session: Option<&Session>,
     theme: Theme,
     flash: Option<&Flash>,
-    query: &IncidentListQuery,
-    page: &CursorPage<IncidentRow>,
+    view: &IncidentListView<'_>,
 ) -> Markup {
-    let search_val = query.q.as_deref().unwrap_or("");
+    let ongoing_only = view.ongoing_only;
+    let ongoing_count = view.ongoing_count;
+    let page = view.page;
+    let search_val = view.query.q.as_deref().unwrap_or("");
+    let all_href = build_incidents_href(false, Some(search_val), None);
+    let ongoing_href = build_incidents_href(true, Some(search_val), None);
     let next_href = page
         .next_cursor
         .as_deref()
-        .map(|cur| build_incidents_href(Some(search_val), Some(cur)));
+        .map(|cur| build_incidents_href(ongoing_only, Some(search_val), Some(cur)));
 
     let body = maud! {
         div class="flex flex-wrap items-center justify-between gap-4" {
@@ -206,11 +287,14 @@ fn render_page(
                 }
             }
             form method="get" action=(crate::routes::incidents::list_incidents()) class="flex flex-wrap items-center gap-2 w-full sm:w-auto" role="search" {
+                @if ongoing_only {
+                    input type="hidden" name="status" value="ongoing";
+                }
                 label for="incident-search" class="sr-only" { "Search incidents" }
                 input id="incident-search" type="search" name="q" value=(search_val) placeholder="Search incidents…" class="input flex-1 min-w-0 sm:w-64 sm:flex-none";
                 button type="submit" class="btn-outline btn-sm" { "Search" }
                 @if !search_val.trim().is_empty() {
-                    a href=(crate::routes::incidents::list_incidents()) class="badge-outline hover:bg-accent" { "Clear" }
+                    a href=(build_incidents_href(ongoing_only, None, None)) class="badge-outline hover:bg-accent" { "Clear" }
                 }
             }
         }
@@ -256,29 +340,69 @@ fn render_page(
         }
 
         section class="space-y-3" {
+            div class="flex flex-wrap items-center justify-between gap-3" {
+                nav class="bc-filter-group" aria-label="Filter incidents" {
+                    a
+                        href=(all_href)
+                        class=(if ongoing_only { "bc-filter-tab" } else { "bc-filter-tab bc-filter-tab-active" })
+                        aria-current=[if ongoing_only { None } else { Some("page") }]
+                    {
+                        "All"
+                    }
+                    a
+                        href=(ongoing_href)
+                        class=(if ongoing_only { "bc-filter-tab bc-filter-tab-active" } else { "bc-filter-tab" })
+                        aria-current=[if ongoing_only { Some("page") } else { None }]
+                    {
+                        @if ongoing_count > 0 {
+                            span class="beacon-dot beacon-dot-down" aria-hidden="true" {}
+                        }
+                        span { "Ongoing" }
+                        @if ongoing_count > 0 {
+                            span class="bc-filter-count" { (ongoing_count) }
+                        }
+                    }
+                }
+            }
+
             @if page.items.is_empty() {
-                div class="bc-panel px-6 py-10 text-center space-y-1.5 text-sm text-muted-foreground" {
-                    @if search_val.trim().is_empty() {
+                div class="bc-panel px-6 py-10 text-center space-y-2 text-sm text-muted-foreground" {
+                    @if !search_val.trim().is_empty() {
+                        @if ongoing_only {
+                            p { "No ongoing incidents matched \"" (search_val.trim()) "\"." }
+                            div class="flex flex-wrap items-center justify-center gap-2 pt-1" {
+                                a href=(build_incidents_href(true, None, None)) class="btn-outline btn-sm" { "Clear search" }
+                                a href=(build_incidents_href(false, Some(search_val), None)) class="btn-outline btn-sm" { "Show all incidents" }
+                            }
+                        } @else {
+                            p { "No incidents matched \"" (search_val.trim()) "\"." }
+                            a href=(build_incidents_href(false, None, None)) class="btn-outline btn-sm mt-2" { "Clear search" }
+                        }
+                    } @else if ongoing_only {
+                        p class="font-semibold text-foreground" { "No ongoing incidents" }
+                        p { "No incidents are open right now." }
+                        div class="pt-1" {
+                            a href=(build_incidents_href(false, None, None)) class="btn-outline btn-sm" { "Show all incidents" }
+                        }
+                    } @else {
                         p class="font-semibold text-foreground" { "No incidents recorded" }
                         p { "No incidents have been posted." }
-                    } @else {
-                        p { "No incidents matched \"" (search_val.trim()) "\"." }
-                        a href=(crate::routes::incidents::list_incidents()) class="btn-outline btn-sm mt-2" { "Clear search" }
                     }
                 }
             } @else {
                 div class="bc-panel bc-service-list" {
                     @for inc in &page.items {
+                        @let is_ongoing = inc.status != "resolved";
                         @let show_updated = inc.updated_at != inc.created_at
                             && inc.acknowledged_at.as_deref() != Some(inc.updated_at.as_str())
                             && inc.resolved_at.as_deref() != Some(inc.updated_at.as_str());
-                        article class="bc-service-row flex flex-wrap items-start justify-between gap-4" {
+                        article class="bc-service-row flex flex-wrap items-start justify-between gap-4" data-incident-status=(inc.status) {
                             div class="space-y-1.5 min-w-0 flex-1" {
                                 div class="flex flex-wrap items-center gap-2" {
                                     a href=(crate::routes::incidents::show_incident(&inc.id)) class="font-semibold text-foreground hover:underline break-words" {
                                         (inc.title)
                                     }
-                                    @if inc.status != "resolved" {
+                                    @if is_ongoing {
                                         (status_badge(&inc.status))
                                     }
                                     (severity_badge(&inc.severity))
@@ -516,6 +640,128 @@ mod tests {
         let pos_third = html.find("Newest created, never updated").unwrap();
         assert!(pos_first < pos_second && pos_second < pos_third);
         assert!(html.contains("bc-event-dot-updated"));
+    }
+
+    #[tokio::test]
+    async fn ongoing_filter_shows_only_open_incidents_and_styles_ongoing_rows() {
+        let app = crate::test_app().await;
+        let rows = [
+            (
+                "inc_res",
+                "Resolved API outage",
+                "resolved",
+                "API recovered completely.",
+                "2026-12-05T14:00:00Z",
+                Some("2026-12-05T14:00:00Z"),
+            ),
+            (
+                "inc_inv",
+                "Ongoing API latency",
+                "investigating",
+                "API latency spike under investigation.",
+                "2026-12-05T13:00:00Z",
+                None,
+            ),
+            (
+                "inc_mon",
+                "Ongoing database failover",
+                "monitoring",
+                "Monitoring replica recovery.",
+                "2026-12-05T15:00:00Z",
+                None,
+            ),
+        ];
+
+        for (id, title, status, body_md, updated_at, resolved_at) in rows {
+            let slug_val = slug::slugify(title);
+            let fp = fingerprint(&["incident", "global", &slug_val]);
+            sqlx::query(
+                "INSERT INTO status_incidents (id, title, slug, severity, status, body_md, \
+                 fingerprint, version, created_by, resolved_at, created_at, updated_at) \
+                 VALUES (?, ?, ?, 'major', ?, ?, ?, 1, 'usr_1', ?, '2026-12-05T10:00:00Z', ?)",
+            )
+            .bind(id)
+            .bind(title)
+            .bind(&slug_val)
+            .bind(status)
+            .bind(body_md)
+            .bind(&fp)
+            .bind(resolved_at)
+            .bind(updated_at)
+            .execute(app.ctx.db.writer())
+            .await
+            .unwrap();
+        }
+
+        let ongoing_json_req = Request::builder()
+            .method(Method::GET)
+            .uri("/incidents?status=ongoing")
+            .header(header::ACCEPT, "application/json")
+            .body(Body::empty())
+            .unwrap();
+        let ongoing_page: CursorPage<IncidentRow> =
+            app.request(ongoing_json_req).await.assert_ok().json();
+        assert_eq!(ongoing_page.items.len(), 2);
+        assert_eq!(ongoing_page.items[0].id, "inc_mon");
+        assert_eq!(ongoing_page.items[1].id, "inc_inv");
+
+        let ongoing_search_req = Request::builder()
+            .method(Method::GET)
+            .uri("/incidents?status=ongoing&q=API")
+            .header(header::ACCEPT, "application/json")
+            .body(Body::empty())
+            .unwrap();
+        let ongoing_search: CursorPage<IncidentRow> =
+            app.request(ongoing_search_req).await.assert_ok().json();
+        assert_eq!(ongoing_search.items.len(), 1);
+        assert_eq!(ongoing_search.items[0].id, "inc_inv");
+
+        let ongoing_html = app
+            .get("/incidents?status=ongoing")
+            .await
+            .assert_ok()
+            .text();
+        assert!(ongoing_html.contains("Ongoing database failover"));
+        assert!(ongoing_html.contains("Ongoing API latency"));
+        assert!(!ongoing_html.contains("Resolved API outage"));
+        assert!(ongoing_html.contains("name=\"status\" value=\"ongoing\""));
+        assert!(ongoing_html.contains("bc-filter-count\">2<"));
+
+        // All view includes both ongoing and resolved incidents.
+        let all_html = app.get("/incidents").await.assert_ok().text();
+        assert!(all_html.contains("Ongoing database failover"));
+        assert!(all_html.contains("Resolved API outage"));
+        assert!(all_html.contains("data-incident-status=\"resolved\""));
+    }
+
+    #[tokio::test]
+    async fn ongoing_filter_empty_state_offers_link_to_all_incidents() {
+        let app = crate::test_app().await;
+        let now = app.ctx.clock.now_rfc3339();
+        let fp = fingerprint(&["incident", "global", "only-resolved"]);
+        sqlx::query(
+            "INSERT INTO status_incidents (id, title, slug, severity, status, body_md, \
+             fingerprint, version, created_by, resolved_at, created_at, updated_at) \
+             VALUES ('inc_only_res', 'Old resolved outage', 'old-resolved-outage', 'minor', 'resolved', \
+             'Recovered.', ?, 2, 'usr_1', ?, ?, ?)",
+        )
+        .bind(&fp)
+        .bind(&now)
+        .bind(&now)
+        .bind(&now)
+        .execute(app.ctx.db.writer())
+        .await
+        .unwrap();
+
+        let html = app
+            .get("/incidents?status=ongoing")
+            .await
+            .assert_ok()
+            .text();
+        assert!(html.contains("No ongoing incidents"));
+        assert!(html.contains("No incidents are open right now."));
+        assert!(html.contains("Show all incidents"));
+        assert!(!html.contains("Old resolved outage"));
     }
 
     #[tokio::test]

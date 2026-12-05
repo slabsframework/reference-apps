@@ -1861,6 +1861,68 @@ details.bc-disclosure[open] .bc-disclosure-close {
   font-size: 0.8rem;
 }
 
+/* Incident filter controls */
+.bc-filter-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.25rem;
+  border-radius: 0.6rem;
+  border: 1px solid var(--bc-hairline);
+  background-color: var(--bc-surface);
+  box-shadow: var(--bc-shadow-sm);
+}
+
+.bc-filter-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  height: 1.85rem;
+  padding: 0 0.7rem;
+  border-radius: 0.42rem;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: var(--muted-foreground);
+  text-decoration: none;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+.bc-filter-tab:hover {
+  background-color: color-mix(in oklab, var(--bc-surface-subtle) 65%, transparent);
+  color: var(--foreground);
+}
+.bc-filter-tab-active {
+  background-color: var(--bc-surface-subtle);
+  color: var(--foreground);
+  font-weight: 600;
+}
+
+.bc-filter-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.2rem;
+  height: 1.1rem;
+  padding: 0 0.35rem;
+  border-radius: 9999px;
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 0.68rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  background-color: rgba(244, 63, 94, 0.14);
+  color: #be123c;
+}
+
+@media (prefers-color-scheme: dark) {
+  html[data-theme="system"] .bc-filter-count {
+    background-color: rgba(244, 63, 94, 0.2);
+    color: #fda4af;
+  }
+}
+html.dark .bc-filter-count {
+  background-color: rgba(244, 63, 94, 0.2);
+  color: #fda4af;
+}
+
 /* Incident list per-event stacked rows */
 .bc-incident-events {
   display: flex;

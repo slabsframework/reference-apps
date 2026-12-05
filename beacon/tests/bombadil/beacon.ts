@@ -249,6 +249,7 @@ const keyControls = extract((state): ClickTarget[] => {
     "#probe-terminal [data-terminal-clear]",
     "#incident-search",
     'form[role="search"] button[type="submit"]',
+    'nav[aria-label="Filter incidents"] a',
   ];
   const targets: ClickTarget[] = [];
   const winW = state.window.innerWidth;

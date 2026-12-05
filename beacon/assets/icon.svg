@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 112 112" fill="none">
+  <defs>
+    <mask id="slabs-mark-cuts">
+      <rect x="0" y="0" width="112" height="112" fill="white"/>
+      <rect x="40" y="0" width="6" height="112" fill="black"/>
+      <rect x="66" y="0" width="6" height="112" fill="black"/>
+    </mask>
+    <path id="slabs-mark-s" d="M26,10 L86,10 C94,10 98,14 98,22 L98,42 L76,42 L76,27 L37,27 L37,46 L84,56 C93,58 98,64 98,73 L98,90 C98,98 94,102 86,102 L26,102 C18,102 14,98 14,90 L14,69 L36,69 L36,85 L76,85 L76,68 L29,58 C20,56 14,50 14,41 L14,22 C14,14 18,10 26,10 Z"/>
+  </defs>
+  <g mask="url(#slabs-mark-cuts)">
+    <use href="#slabs-mark-s" x="-5" y="4" fill="#8C2A0B"/>
+    <use href="#slabs-mark-s" x="-2.5" y="2" fill="#A6330E"/>
+    <use href="#slabs-mark-s" x="0" y="0" fill="#D34516"/>
+  </g>
+</svg>

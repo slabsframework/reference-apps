@@ -6,7 +6,7 @@
 
 # Reference Apps
 
-Three standalone full-stack Rust web applications built on [Slabs](https://github.com/sogamoso/slabs) (`v0.10.0`). Each app lives in its own self-contained directory with its own `Cargo.toml`, `Cargo.lock`, `Dockerfile`, deployment files, `AGENTS.md`, and bundled `.agents/skills/`. Copy any single directory to run or deploy it on its own.
+Four standalone full-stack Rust web applications built on [Slabs](https://github.com/sogamoso/slabs) (`v0.14.1`). Each app lives in its own self-contained directory with its own `Cargo.toml`, `Cargo.lock`, `Dockerfile`, deployment files, `AGENTS.md`, and bundled `.agents/skills/`. Copy any single directory to run or deploy it on its own.
 
 - Homepage: [sogamoso.github.io/slabs-website](https://sogamoso.github.io/slabs-website/)
 - Documentation: [sogamoso.github.io/slabs-docs](https://sogamoso.github.io/slabs-docs/)
@@ -19,6 +19,7 @@ Three standalone full-stack Rust web applications built on [Slabs](https://githu
 | [`campfire/`](campfire/) | Group chat (inspired by `basecamp/once-campfire`) | SSE live rooms, WebSockets with 25-second ping keepalive, online presence, FTS5 message search, emoji boosts, streaming file uploads, cache, and webhook bots. |
 | [`fizzy/`](fizzy/) | Kanban tracker (inspired by `basecamp/fizzy`) | Passwordless magic links, Bearer API tokens, multi-filter board views, native `<dialog>` card modals with Idiomorph, signed webhooks, audit log, user bug reports (`ctx.incidents`), and an auto-discovered entropy schedule. |
 | [`writebook/`](writebook/) | Book publishing (inspired by `basecamp/writebook`) | Safe Markdown pages (`html::render_markdown`), section dividers, streaming picture uploads, SHA-256 fingerprint conflict detection, O(1) fractional ordering, revision history, and FTS5 `porter` search. |
+| [`beacon/`](beacon/) | Uptime monitor & status page (Slabs original) | Automatic system light/dark theming (`Theme::System`), SSRF-safe `ctx.http_client()` probes, AES-256-GCM encrypted monitor credentials & heartbeat secrets, timestamped HMAC incoming webhooks with idempotency, signed URLs & cookies, optimistic offline locking (`409`), managed WebSocket war rooms with presence, `email_layout` alerts, resized PNG logos, and scheduled 60s check + 30-day pruning jobs. |
 
 ## Run any app
 
@@ -42,5 +43,6 @@ Each standalone application carries its own license file matching the license of
 - [`campfire/`](campfire/): MIT License ([`campfire/LICENSE`](campfire/LICENSE)).
 - [`writebook/`](writebook/): MIT License ([`writebook/LICENSE`](writebook/LICENSE)).
 - [`fizzy/`](fizzy/): O'Saasy License Agreement ([`fizzy/LICENSE.md`](fizzy/LICENSE.md)).
+- [`beacon/`](beacon/): MIT License ([`beacon/LICENSE`](beacon/LICENSE)).
 
 `campfire`, `fizzy`, and `writebook` are independent, unofficial Rust reference implementations built on Slabs. They are not affiliated with, sponsored by, or endorsed by 37signals, LLC.

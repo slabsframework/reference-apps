@@ -1,0 +1,350 @@
+use axum::extract::{Path, State};
+use axum_extra::extract::CookieJar;
+use serde::Serialize;
+use slabs::prelude::*;
+
+use crate::discovered_slabs::_layout::{load_brand, shell, status_badge};
+
+pub fn slab() -> SlabDef {
+    SlabDef::get("/monitors/{monitor_id}", handle)
+        .name("monitors.show")
+        .summary("Show monitor configuration, latency sparkline data, and check history")
+}
+
+#[derive(Debug, sqlx::FromRow)]
+struct MonitorDetail {
+    id: String,
+    name: String,
+    slug: String,
+    url: String,
+    method: String,
+    expected_status: i64,
+    interval_secs: i64,
+    has_auth_header: i64,
+    status: String,
+    last_status_code: Option<i64>,
+    last_latency_ms: Option<i64>,
+    last_checked_at: Option<String>,
+    consecutive_failures: i64,
+    enabled: i64,
+}
+
+#[derive(Debug, sqlx::FromRow)]
+struct CheckResultRow {
+    id: String,
+    status: String,
+    status_code: Option<i64>,
+    latency_ms: i64,
+    error_message: Option<String>,
+    checked_at: String,
+}
+
+#[derive(Debug, Serialize)]
+struct LatencyPoint {
+    checked_at: String,
+    latency_ms: i64,
+    status: String,
+    status_code: Option<i64>,
+}
+
+async fn handle(
+    State(ctx): State<AppCtx>,
+    jar: CookieJar,
+    Path(monitor_id): Path<String>,
+    SlabQuery(pagination): SlabQuery<Pagination>,
+) -> SlabResult<(CookieJar, Markup)> {
+    let session = ctx.auth.require_session(&jar).await?;
+
+    // slabs:allow-unscoped: shared team resource
+    let monitor: MonitorDetail = sqlx::query_as(
+        "SELECT id, name, slug, url, method, expected_status, interval_secs, \
+                (auth_header_enc IS NOT NULL) AS has_auth_header, \
+                status, last_status_code, last_latency_ms, last_checked_at, \
+                consecutive_failures, enabled \
+         FROM monitors \
+         WHERE id = ?",
+    )
+    .bind(&monitor_id)
+    .fetch_optional(ctx.db.reader())
+    .await?
+    .ok_or_else(|| SlabError::not_found("monitor not found"))?;
+
+    let page_limit = pagination.clamped_limit(20, 100);
+    let fetch_limit = pagination.fetch_limit(20, 100);
+    let limit_usize = usize::try_from(page_limit).unwrap_or(20);
+
+    let rows: Vec<CheckResultRow> = sqlx::query_as(
+        "SELECT id, status, status_code, latency_ms, error_message, checked_at \
+         FROM check_results \
+         WHERE monitor_id = ? AND (? IS NULL OR id < ?) \
+         ORDER BY id DESC \
+         LIMIT ?",
+    )
+    .bind(&monitor.id)
+    .bind(&pagination.cursor)
+    .bind(&pagination.cursor)
+    .bind(fetch_limit)
+    .fetch_all(ctx.db.reader())
+    .await?;
+
+    let page = CursorPage::from_rows(rows, limit_usize, |r| r.id.clone());
+
+    let latency_points: Vec<LatencyPoint> = page
+        .items
+        .iter()
+        .rev()
+        .map(|r| LatencyPoint {
+            checked_at: r.checked_at.clone(),
+            latency_ms: r.latency_ms,
+            status: r.status.clone(),
+            status_code: r.status_code,
+        })
+        .collect();
+    let latency_script = json_script("monitor-latency-data", &latency_points)?;
+
+    let (jar, flash) = htmx::take_flash(&ctx.auth, jar);
+    let brand = load_brand(&ctx).await;
+    let heartbeat_path = crate::routes::webhooks::receive_heartbeat(&monitor.id);
+    let next_href = page.next_cursor.as_ref().map(|cur| {
+        format!(
+            "{}?cursor={cur}",
+            crate::routes::monitors::show_monitor(&monitor.id)
+        )
+    });
+
+    let body = maud! {
+        div class="flex flex-wrap items-start justify-between gap-4" {
+            div class="space-y-1 min-w-0" {
+                div class="flex flex-wrap items-center gap-2.5" {
+                    a href=(crate::routes::monitors::list_monitors()) class="text-sm text-muted-foreground hover:text-foreground" {
+                        "Monitors"
+                    }
+                    span class="text-muted-foreground" { "/" }
+                    h1 class="text-2xl font-semibold tracking-tight" { (monitor.name) }
+                    (status_badge(&monitor.status))
+                    @if monitor.enabled == 0 {
+                        span class="badge" data-variant="outline" { "Paused" }
+                    }
+                }
+                p class="text-sm font-mono text-muted-foreground break-all" {
+                    (monitor.method) " " (monitor.url)
+                }
+            }
+            div class="flex flex-wrap items-center gap-2" {
+                a href=(crate::routes::status::visit_monitor(&monitor.slug)) class="btn-outline btn-sm" {
+                    "Open endpoint"
+                }
+                button type="button"
+                    class="btn btn-sm"
+                    hx-post=(crate::routes::monitors::run_check_now(&monitor.id))
+                    hx-target="#latest-check-result"
+                    hx-swap="innerHTML"
+                { "Run check now" }
+            }
+        }
+
+        div id="latest-check-result" class="empty:hidden" {}
+
+        section class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4" {
+            div class="card" {
+                section class="space-y-1" {
+                    p class="text-xs text-muted-foreground" { "Expected HTTP Status" }
+                    p class="text-lg font-semibold font-mono" { (monitor.expected_status) }
+                }
+            }
+            div class="card" {
+                section class="space-y-1" {
+                    p class="text-xs text-muted-foreground" { "Last Latency" }
+                    p class="text-lg font-semibold font-mono" {
+                        @if let Some(ms) = monitor.last_latency_ms {
+                            (ms) " ms"
+                        } @else {
+                            "—"
+                        }
+                    }
+                }
+            }
+            div class="card" {
+                section class="space-y-1" {
+                    p class="text-xs text-muted-foreground" { "Check Interval" }
+                    p class="text-lg font-semibold" { (monitor.interval_secs) "s" }
+                }
+            }
+            div class="card" {
+                section class="space-y-1" {
+                    p class="text-xs text-muted-foreground" { "Consecutive Failures" }
+                    p class="text-lg font-semibold font-mono" { (monitor.consecutive_failures) }
+                }
+            }
+        }
+
+        section class="card" {
+            header {
+                h2 { "Security & Heartbeat Push" }
+            }
+            section class="space-y-3 text-sm" {
+                div class="flex flex-wrap items-center justify-between gap-2" {
+                    span class="text-muted-foreground" { "Authorization header" }
+                    @if monitor.has_auth_header != 0 {
+                        span class="badge" data-variant="secondary" { "Configured (encrypted at rest)" }
+                    } @else {
+                        span class="badge" data-variant="outline" { "None" }
+                    }
+                }
+                div class="space-y-1" {
+                    p class="text-muted-foreground" { "Inbound Heartbeat Webhook Endpoint" }
+                    code class="block rounded bg-muted px-3 py-2 text-xs font-mono break-all" {
+                        "POST " (heartbeat_path)
+                    }
+                }
+                @if let Some(ref checked) = monitor.last_checked_at {
+                    p class="text-xs text-muted-foreground" {
+                        "Last checked at " (checked)
+                        @if let Some(code) = monitor.last_status_code {
+                            " (HTTP " (code) ")"
+                        }
+                    }
+                }
+            }
+        }
+
+        section class="card" {
+            header {
+                h2 { "Latency Sparkline & Check History" }
+                p { "Most recent probe executions." }
+            }
+            section class="space-y-4" {
+                div id="monitor-latency-chart" class="text-xs text-muted-foreground" {}
+                (latency_script)
+
+                @if page.items.is_empty() {
+                    p class="text-sm text-muted-foreground py-4 text-center" {
+                        "No checks recorded yet. Click \"Run check now\" to probe immediately."
+                    }
+                } @else {
+                    div class="overflow-x-auto" {
+                        table class="table w-full text-sm" {
+                            thead {
+                                tr {
+                                    th { "Checked At" }
+                                    th { "Status" }
+                                    th { "HTTP" }
+                                    th { "Latency" }
+                                    th { "Details" }
+                                }
+                            }
+                            tbody {
+                                @for row in &page.items {
+                                    tr {
+                                        td class="font-mono text-xs whitespace-nowrap" { (row.checked_at) }
+                                        td { (status_badge(&row.status)) }
+                                        td class="font-mono" {
+                                            @if let Some(code) = row.status_code {
+                                                (code)
+                                            } @else {
+                                                "—"
+                                            }
+                                        }
+                                        td class="font-mono whitespace-nowrap" { (row.latency_ms) " ms" }
+                                        td class="text-xs text-muted-foreground" {
+                                            (row.error_message.as_deref().unwrap_or("OK"))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                @if let Some(href) = next_href {
+                    div class="flex justify-end" {
+                        a href=(href) class="btn-outline btn-sm" { "Older checks" }
+                    }
+                }
+            }
+        }
+    };
+
+    Ok((
+        jar,
+        shell(
+            &ctx,
+            &brand,
+            Some(&session),
+            &monitor.name,
+            flash.as_ref(),
+            body,
+        ),
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn authenticated_user_views_monitor_and_history_without_leaking_secret() {
+        let app = crate::test_app().await;
+        let cookie = app.acting_as("usr_1", "member").await;
+
+        let monitor_id = id::new("mon");
+        let now = app.ctx.clock.now_rfc3339();
+        let secret_plain = "Bearer top-secret-should-never-render";
+        let secret_enc = app
+            .ctx
+            .auth
+            .encrypt_str("monitor_auth", secret_plain)
+            .unwrap();
+
+        sqlx::query(
+            "INSERT INTO monitors (id, name, slug, url, method, expected_status, interval_secs, \
+             auth_header_enc, position, status, last_status_code, last_latency_ms, last_checked_at, \
+             consecutive_failures, enabled, created_by, created_at, updated_at) \
+             VALUES (?, 'Checkout API', 'checkout-api', 'https://example.com/health', 'GET', 200, 60, \
+             ?, 1.0, 'up', 200, 42, ?, 0, 1, 'usr_1', ?, ?)",
+        )
+        .bind(&monitor_id)
+        .bind(&secret_enc)
+        .bind(&now)
+        .bind(&now)
+        .bind(&now)
+        .execute(app.ctx.db.writer())
+        .await
+        .unwrap();
+
+        let chk_id = id::new("chk");
+        sqlx::query(
+            "INSERT INTO check_results (id, monitor_id, status, status_code, latency_ms, error_message, checked_at) \
+             VALUES (?, ?, 'up', 200, 42, NULL, ?)",
+        )
+        .bind(&chk_id)
+        .bind(&monitor_id)
+        .bind(&now)
+        .execute(app.ctx.db.writer())
+        .await
+        .unwrap();
+
+        let resp = app
+            .get_with_cookie(&format!("/monitors/{monitor_id}"), &cookie)
+            .await;
+        resp.assert_ok()
+            .assert_contains("Checkout API")
+            .assert_contains("monitor-latency-data")
+            .assert_contains("Configured (encrypted at rest)")
+            .assert_contains(&format!("/webhooks/heartbeat/{monitor_id}"))
+            .assert_contains("42 ms");
+        assert!(!resp.text().contains(secret_plain));
+        assert!(!resp.text().contains(&secret_enc));
+    }
+
+    #[tokio::test]
+    async fn missing_monitor_returns_404_and_unauthenticated_returns_401() {
+        let app = crate::test_app().await;
+        app.get("/monitors/mon_missing").await.assert_unauthorized();
+
+        let cookie = app.acting_as("usr_1", "member").await;
+        app.get_with_cookie("/monitors/mon_missing", &cookie)
+            .await
+            .assert_not_found();
+    }
+}

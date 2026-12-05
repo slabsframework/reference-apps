@@ -1,0 +1,434 @@
+use serde_json::{json, Value};
+use slabs::prelude::*;
+use std::time::{Duration, Instant};
+
+pub fn job() -> JobDef {
+    JobDef::new("check_monitors", handle)
+        .queue("checks")
+        .summary("Poll enabled HTTP monitors, record check history, and manage incidents")
+}
+
+pub fn schedule() -> ScheduleDef {
+    ScheduleDef::every(Duration::from_secs(60), "check_monitors", json!({}))
+}
+
+#[derive(Debug, sqlx::FromRow)]
+struct MonitorTarget {
+    id: String,
+    name: String,
+    slug: String,
+    url: String,
+    method: String,
+    expected_status: i64,
+    auth_header_enc: Option<String>,
+    status: String,
+    consecutive_failures: i64,
+    created_by: String,
+}
+
+async fn handle(ctx: AppCtx, payload: Value) -> SlabResult<()> {
+    let target_monitor_id = payload
+        .get("monitor_id")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    let monitors: Vec<MonitorTarget> = if let Some(monitor_id) = target_monitor_id {
+        sqlx::query_as(
+            "SELECT id, name, slug, url, method, expected_status, auth_header_enc,
+                    status, consecutive_failures, created_by
+             FROM monitors
+             WHERE id = ? AND enabled = 1",
+        )
+        .bind(monitor_id)
+        .fetch_all(ctx.db.reader())
+        .await?
+    } else {
+        sqlx::query_as(
+            "SELECT id, name, slug, url, method, expected_status, auth_header_enc,
+                    status, consecutive_failures, created_by
+             FROM monitors
+             WHERE enabled = 1
+             ORDER BY position ASC, id ASC",
+        )
+        .fetch_all(ctx.db.reader())
+        .await?
+    };
+
+    for monitor in monitors {
+        check_one_monitor(&ctx, &monitor).await?;
+    }
+
+    Ok(())
+}
+
+async fn check_one_monitor(ctx: &AppCtx, monitor: &MonitorTarget) -> SlabResult<()> {
+    let client = ctx.http_client();
+    let mut req = match monitor.method.trim().to_ascii_uppercase().as_str() {
+        "HEAD" => client.head(&monitor.url),
+        "POST" => client.post(&monitor.url),
+        "PUT" => client.put(&monitor.url),
+        "PATCH" => client.patch(&monitor.url),
+        "DELETE" => client.delete(&monitor.url),
+        _ => client.get(&monitor.url),
+    }
+    .header(
+        "user-agent",
+        "BeaconUptimeMonitor/0.1 (+https://github.com/sogamoso/slabs)",
+    )
+    .timeout(Duration::from_secs(10));
+
+    if let Some(ref enc) = monitor.auth_header_enc {
+        match ctx.auth.decrypt_str("monitor_auth", enc) {
+            Ok(raw_header) => {
+                let trimmed = raw_header.trim();
+                if let Some((name, val)) = trimmed.split_once(':') {
+                    let h_name = name.trim();
+                    let h_val = val.trim();
+                    if !h_name.is_empty() && !h_val.is_empty() {
+                        req = req.header(h_name, h_val);
+                    }
+                } else if !trimmed.is_empty() {
+                    req = req.header("authorization", trimmed);
+                }
+            }
+            Err(err) => {
+                tracing::warn!(
+                    monitor_id = %monitor.id,
+                    error = %err,
+                    "failed to decrypt monitor auth header"
+                );
+            }
+        }
+    }
+
+    let started = Instant::now();
+    let response = req.send().await;
+    let latency_ms = i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX);
+
+    let (new_status, status_code, error_message) = match response {
+        Ok(resp) => {
+            let code = i64::from(resp.status().as_u16());
+            if code == monitor.expected_status {
+                ("up", Some(code), None)
+            } else {
+                (
+                    "down",
+                    Some(code),
+                    Some(format!(
+                        "unexpected HTTP status {code} (expected {})",
+                        monitor.expected_status
+                    )),
+                )
+            }
+        }
+        Err(err) => (
+            "down",
+            None,
+            Some(slabs::redact::redact_text(&err.to_string())),
+        ),
+    };
+
+    let next_failures = if new_status == "up" {
+        0
+    } else {
+        monitor.consecutive_failures.saturating_add(1)
+    };
+
+    let check_id = id::new("chk");
+    let now = ctx.clock.now_rfc3339();
+
+    let mut tx = ctx.db.begin().await?;
+
+    sqlx::query(
+        "INSERT INTO check_results
+            (id, monitor_id, status, status_code, latency_ms, error_message, checked_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(&check_id)
+    .bind(&monitor.id)
+    .bind(new_status)
+    .bind(status_code)
+    .bind(latency_ms)
+    .bind(&error_message)
+    .bind(&now)
+    .execute(&mut *tx)
+    .await?;
+
+    sqlx::query(
+        "UPDATE monitors
+         SET status = ?,
+             last_status_code = ?,
+             last_latency_ms = ?,
+             last_checked_at = ?,
+             consecutive_failures = ?,
+             updated_at = ?
+         WHERE id = ?",
+    )
+    .bind(new_status)
+    .bind(status_code)
+    .bind(latency_ms)
+    .bind(&now)
+    .bind(next_failures)
+    .bind(&now)
+    .bind(&monitor.id)
+    .execute(&mut *tx)
+    .await?;
+
+    if new_status == "down" && next_failures == 2 {
+        let existing_open: Option<(String,)> = sqlx::query_as(
+            "SELECT id
+             FROM status_incidents
+             WHERE monitor_id = ?
+               AND status IN ('investigating', 'identified', 'monitoring')
+             LIMIT 1",
+        )
+        .bind(&monitor.id)
+        .fetch_optional(&mut *tx)
+        .await?;
+
+        if existing_open.is_none() {
+            let incident_id = id::new("inc");
+            let title = format!("{} is down", monitor.name);
+            let inc_slug = slug::slugify(&format!("{}-{incident_id}", monitor.slug));
+            let fp = fingerprint(&["monitor_down", &monitor.id, &now]);
+            let detail = error_message
+                .as_deref()
+                .unwrap_or("health check did not return expected status");
+            let body_md = format!(
+                "Automated monitoring detected consecutive failures for **{}** ({}).\n\nLast error: `{detail}`",
+                monitor.name, monitor.url
+            );
+
+            sqlx::query(
+                "INSERT INTO status_incidents
+                    (id, monitor_id, title, slug, severity, status, body_md, fingerprint,
+                     version, created_by, created_at, updated_at)
+                 VALUES (?, ?, ?, ?, 'major', 'investigating', ?, ?, 1, ?, ?, ?)",
+            )
+            .bind(&incident_id)
+            .bind(&monitor.id)
+            .bind(&title)
+            .bind(&inc_slug)
+            .bind(&body_md)
+            .bind(&fp)
+            .bind(&monitor.created_by)
+            .bind(&now)
+            .bind(&now)
+            .execute(&mut *tx)
+            .await?;
+
+            ctx.webhooks
+                .dispatch_in_tx(
+                    &mut tx,
+                    "global",
+                    "incident.created",
+                    &json!({
+                        "incident_id": incident_id,
+                        "monitor_id": monitor.id,
+                        "monitor_name": monitor.name,
+                        "title": title,
+                        "severity": "major",
+                        "status": "investigating",
+                    }),
+                )
+                .await?;
+
+            ctx.jobs
+                .enqueue_with_options_in_tx(
+                    &mut tx,
+                    "escalate_incident",
+                    "alerts",
+                    json!({ "incident_id": incident_id }),
+                    5,
+                    900,
+                )
+                .await?;
+
+            let subscribers: Vec<(String,)> = sqlx::query_as(
+                "SELECT email
+                 FROM subscribers
+                 WHERE confirmed = 1
+                 ORDER BY created_at DESC
+                 LIMIT 100",
+            )
+            .fetch_all(&mut *tx)
+            .await?;
+
+            let incident_path = crate::routes::incidents::show_incident(&incident_id);
+            for (email,) in subscribers {
+                ctx.jobs
+                    .enqueue_with_options_in_tx(
+                        &mut tx,
+                        "send_alert_email",
+                        "alerts",
+                        json!({
+                            "to": email,
+                            "subject": format!("[Incident] {title}"),
+                            "headline": title,
+                            "body": format!("{detail}\nView details: {incident_path}"),
+                        }),
+                        5,
+                        0,
+                    )
+                    .await?;
+            }
+        }
+    } else if new_status == "up" && monitor.status == "down" {
+        let open_incidents: Vec<(String, String)> = sqlx::query_as(
+            "SELECT id, title
+             FROM status_incidents
+             WHERE monitor_id = ?
+               AND status IN ('investigating', 'identified', 'monitoring')",
+        )
+        .bind(&monitor.id)
+        .fetch_all(&mut *tx)
+        .await?;
+
+        for (inc_id, inc_title) in open_incidents {
+            sqlx::query(
+                "UPDATE status_incidents
+                 SET status = 'resolved',
+                     resolved_at = ?,
+                     version = version + 1,
+                     updated_at = ?
+                 WHERE id = ?",
+            )
+            .bind(&now)
+            .bind(&now)
+            .bind(&inc_id)
+            .execute(&mut *tx)
+            .await?;
+
+            ctx.webhooks
+                .dispatch_in_tx(
+                    &mut tx,
+                    "global",
+                    "incident.resolved",
+                    &json!({
+                        "incident_id": inc_id,
+                        "monitor_id": monitor.id,
+                        "monitor_name": monitor.name,
+                        "title": inc_title,
+                        "resolved_at": now,
+                    }),
+                )
+                .await?;
+        }
+    }
+
+    tx.commit().await?;
+
+    if let Err(err) = ctx.cache.delete("beacon:status_summary").await {
+        tracing::warn!(error = %err, "failed to invalidate status summary cache");
+    }
+
+    let _subs = ctx.realtime.publish_json(
+        "status:global",
+        "status_update",
+        &json!({
+            "monitor_id": monitor.id,
+            "status": new_status,
+            "status_code": status_code,
+            "latency_ms": latency_ms,
+            "checked_at": now,
+        }),
+    );
+
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+    use slabs::prelude::id;
+
+    #[tokio::test]
+    async fn runs_cleanly_with_no_monitors() {
+        let app = crate::test_app().await;
+        app.run_job_now("check_monitors", json!({})).await;
+    }
+
+    #[tokio::test]
+    async fn failing_monitor_records_check_result_and_opens_incident_on_second_failure() {
+        let app = crate::test_app().await;
+        let monitor_id = id::new("mon");
+        let sub_id = id::new("sub");
+        let now = app.ctx.clock.now_rfc3339();
+
+        // Register a webhook and confirmed subscriber to verify side effects
+        app.ctx
+            .webhooks
+            .register(
+                "global",
+                "Ops Hook",
+                "https://hooks.example.com/ops",
+                &["incident.created".to_string()],
+            )
+            .await
+            .unwrap();
+
+        sqlx::query(
+            "INSERT INTO subscribers (id, email, confirmed, created_at, confirmed_at)
+             VALUES (?, 'ops@example.com', 1, ?, ?)",
+        )
+        .bind(&sub_id)
+        .bind(&now)
+        .bind(&now)
+        .execute(app.ctx.db.writer())
+        .await
+        .unwrap();
+
+        // Insert a monitor with consecutive_failures = 1 targeting a non-global loopback address
+        // (immediately rejected by the SSRF-hardened client with zero network wait)
+        sqlx::query(
+            "INSERT INTO monitors
+                (id, name, slug, url, method, expected_status, interval_secs,
+                 auth_header_enc, heartbeat_secret_enc, position, status,
+                 consecutive_failures, enabled, created_by, created_at, updated_at)
+             VALUES (?, 'Payments API', 'payments-api', 'http://127.0.0.1:1/health', 'GET', 200, 60,
+                     NULL, NULL, 1.0, 'down', 1, 1, 'usr_admin', ?, ?)",
+        )
+        .bind(&monitor_id)
+        .bind(&now)
+        .bind(&now)
+        .execute(app.ctx.db.writer())
+        .await
+        .unwrap();
+
+        app.run_job_now("check_monitors", json!({ "monitor_id": monitor_id }))
+            .await;
+
+        let (status, failures): (String, i64) =
+            sqlx::query_as("SELECT status, consecutive_failures FROM monitors WHERE id = ?")
+                .bind(&monitor_id)
+                .fetch_one(app.ctx.db.reader())
+                .await
+                .unwrap();
+        assert_eq!(status, "down");
+        assert_eq!(failures, 2);
+
+        let (check_count,): (i64,) = sqlx::query_as(
+            "SELECT COUNT(*) FROM check_results WHERE monitor_id = ? AND status = 'down'",
+        )
+        .bind(&monitor_id)
+        .fetch_one(app.ctx.db.reader())
+        .await
+        .unwrap();
+        assert_eq!(check_count, 1);
+
+        let (incident_count,): (i64,) = sqlx::query_as(
+            "SELECT COUNT(*) FROM status_incidents WHERE monitor_id = ? AND status = 'investigating'",
+        )
+        .bind(&monitor_id)
+        .fetch_one(app.ctx.db.reader())
+        .await
+        .unwrap();
+        assert_eq!(incident_count, 1);
+
+        let jobs = app.enqueued_jobs().await;
+        assert!(jobs.iter().any(|j| j.job_name == "escalate_incident"));
+        assert!(jobs.iter().any(|j| j.job_name == "send_alert_email"));
+        assert!(jobs.iter().any(|j| j.job_name == "slabs.deliver_webhook"));
+    }
+}

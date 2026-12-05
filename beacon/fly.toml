@@ -1,0 +1,51 @@
+# Fly.io deployment configuration for `slabs-beacon` (SQLite).
+#
+# Set required secrets before deploying:
+#   fly secrets set SLABS_SECRET_KEY="$(openssl rand -hex 32)"
+#
+# On SIGTERM (`kill_timeout = "20s"`), Slabs drains in-flight requests and runs
+# `PRAGMA wal_checkpoint(TRUNCATE)` before exiting so the replacement machine
+# mounts `/data` cleanly.
+#
+# Roll back to a previous release with:
+#   fly releases rollback <version>
+
+app = "slabs-beacon"
+primary_region = "iad"
+
+kill_signal = "SIGTERM"
+kill_timeout = "20s"
+
+[deploy]
+  # Single-volume SQLite allows only one active writer at a time.
+  strategy = "immediate"
+
+[env]
+  SLABS_ENV = "production"
+  SLABS_COOKIE_SECURE = "true"
+  SLABS_TRUST_PROXY = "true"
+  SLABS_BIND = "0.0.0.0:3000"
+  DATABASE_URL = "sqlite:///data/beacon.db?mode=rwc"
+  SLABS_STORAGE_DIR = "/data/storage"
+  SLABS_LOG_FORMAT = "json"
+  SLABS_THEME = "system"
+  SLABS_WEBHOOKS_LIVE = "true"
+  BEACON_PUBLIC_URL = "https://slabs-beacon.fly.dev"
+
+[[mounts]]
+  source = "slabs_beacon_data"
+  destination = "/data"
+
+[http_service]
+  internal_port = 3000
+  force_https = true
+  auto_stop_machines = "off"
+  auto_start_machines = true
+  min_machines_running = 1
+
+  [[http_service.checks]]
+    grace_period = "10s"
+    interval = "15s"
+    method = "GET"
+    timeout = "3s"
+    path = "/health/ready"

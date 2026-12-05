@@ -1,0 +1,31 @@
+# Slabs mechanical agent guardrails
+# Exempt co-located #[cfg(test)] modules from panic/print restrictions while keeping
+# runtime slab and job code panic-free and non-blocking.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+allow-indexing-slicing-in-tests = true
+allow-dbg-in-tests = true
+allow-print-in-tests = true
+
+disallowed-types = [
+    { path = "sqlx::sqlite::SqlitePoolOptions", reason = "Do not open ad-hoc SQLite pools in app code; they bypass WAL split pools and graceful SIGTERM checkpoints. Use `ctx.db.reader()`, `ctx.db.writer()`, or `ctx.db.begin().await?`. Run: slabs docs read sqlite-wal" },
+]
+
+disallowed-methods = [
+    { path = "std::thread::sleep", reason = "Do not block a Tokio worker thread inside handlers or jobs. Use `tokio::time::sleep` or enqueue a delayed background job via `ctx.jobs.enqueue_with_options_in_tx`. Run: slabs docs read transactions-and-jobs" },
+    { path = "std::fs::read", reason = "Do not perform blocking filesystem I/O in endpoints or jobs. Use `tokio::fs::read` or streaming blob storage via `ctx.storage.get_stream`. Run: slabs docs read transactions-and-jobs" },
+    { path = "std::fs::read_to_string", reason = "Do not perform blocking filesystem I/O in endpoints or jobs. Use `tokio::fs::read_to_string` or `ctx.storage`. Run: slabs docs read transactions-and-jobs" },
+    { path = "std::fs::write", reason = "Do not perform blocking filesystem I/O in endpoints or jobs. Use `ctx.storage.put_stream` / `put_scoped_stream` for user files or `tokio::fs::write`. Run: slabs docs read transactions-and-jobs" },
+    { path = "std::fs::create_dir_all", reason = "Do not perform blocking filesystem I/O in endpoints or jobs. Use `tokio::fs::create_dir_all` or `ctx.storage`. Run: slabs docs read transactions-and-jobs" },
+    { path = "std::fs::remove_file", reason = "Do not perform blocking filesystem I/O in endpoints or jobs. Use `ctx.storage.delete` or `tokio::fs::remove_file`. Run: slabs docs read transactions-and-jobs" },
+    { path = "std::fs::File::open", reason = "Do not perform blocking filesystem I/O in endpoints or jobs. Use `tokio::fs::File::open` or `ctx.storage.get_stream`. Run: slabs docs read transactions-and-jobs" },
+    { path = "std::fs::File::create", reason = "Do not perform blocking filesystem I/O in endpoints or jobs. Use `tokio::fs::File::create` or `ctx.storage.put_stream`. Run: slabs docs read transactions-and-jobs" },
+    { path = "std::fs::OpenOptions::open", reason = "Do not perform blocking filesystem I/O in endpoints or jobs. Use `tokio::fs::OpenOptions::open` or `ctx.storage`. Run: slabs docs read transactions-and-jobs" },
+    { path = "tokio::task::spawn", reason = "Do not spawn detached background tasks in route handlers; they drop on shutdown and bypass transactional outbox guarantees. Enqueue a durable job via `ctx.jobs.enqueue_in_tx(&mut tx, ...)` or drive WebSockets with `ctx.realtime.ws_stream(ws, topic)`. Run: slabs docs read transactions-and-jobs" },
+    { path = "sqlx::Pool::connect", reason = "Do not open raw SQLx pools in app code; they bypass Slabs WAL split pools and shutdown checkpoints. Use `ctx.db.reader()`, `ctx.db.writer()`, or `ctx.db.begin().await?`. Run: slabs docs read sqlite-wal" },
+    { path = "sqlx::Pool::connect_with", reason = "Do not open raw SQLx pools in app code; they bypass Slabs WAL split pools and shutdown checkpoints. Use `ctx.db.reader()`, `ctx.db.writer()`, or `ctx.db.begin().await?`. Run: slabs docs read sqlite-wal" },
+    { path = "sqlx::Pool::begin", reason = "Do not call `.begin()` directly on a raw SQLx pool; SQLite defaults to `BEGIN DEFERRED`, which deadlocks on write upgrades (`SQLITE_BUSY_SNAPSHOT`). Use `ctx.db.begin().await?` for `BEGIN IMMEDIATE`. Run: slabs docs read sqlite-wal" },
+    { path = "slabs_db::Db::pool", reason = "Avoid ambiguous `ctx.db.pool()`. Use `ctx.db.reader()` for concurrent SELECTs, `ctx.db.writer()` for single-statement writes, or `ctx.db.begin().await?` for multi-step `BEGIN IMMEDIATE` transactions. Run: slabs docs read sqlite-wal" },
+    { path = "core::result::Result::unwrap_or_default", reason = "Do not silently swallow errors with `.unwrap_or_default()`. Propagate failures with `?` returning `SlabResult` or handle the `Err` explicitly. Run: slabs docs read principles" },
+]

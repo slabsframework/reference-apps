@@ -1,0 +1,354 @@
+use axum::extract::State;
+use axum::http::HeaderMap;
+use axum_extra::extract::CookieJar;
+use serde::{Deserialize, Serialize};
+use slabs::prelude::*;
+
+use crate::discovered_slabs::_layout::{load_brand, shell, status_badge, Brand};
+
+pub fn slab() -> SlabDef {
+    SlabDef::get("/incidents", handle)
+        .name("incidents.list")
+        .summary("List status incidents with FTS5 search and cursor pagination")
+        .public()
+}
+
+#[derive(Debug, Deserialize)]
+struct IncidentListQuery {
+    q: Option<String>,
+    cursor: Option<String>,
+    limit: Option<u32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
+struct IncidentRow {
+    id: String,
+    monitor_id: Option<String>,
+    title: String,
+    slug: String,
+    severity: String,
+    status: String,
+    body_md: String,
+    version: i64,
+    acknowledged_by: Option<String>,
+    acknowledged_at: Option<String>,
+    resolved_at: Option<String>,
+    created_by: String,
+    created_at: String,
+    updated_at: String,
+}
+
+fn encode_query_component(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for byte in raw.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            out.push(char::from(byte));
+        } else if byte == b' ' {
+            out.push('+');
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
+async fn handle(
+    State(ctx): State<AppCtx>,
+    jar: CookieJar,
+    headers: HeaderMap,
+    SlabQuery(query): SlabQuery<IncidentListQuery>,
+) -> SlabResult<(CookieJar, HtmlOrJson<CursorPage<IncidentRow>>)> {
+    let pagination = Pagination {
+        cursor: query.cursor.clone(),
+        limit: query.limit,
+    };
+    let page_limit = pagination.clamped_limit(20, 100);
+    let fetch_limit = pagination.fetch_limit(20, 100);
+    let limit_usize = usize::try_from(page_limit).unwrap_or(20);
+    let cursor = pagination
+        .cursor
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned);
+
+    let fts_match = query.q.as_deref().and_then(slabs::db::fts5_query);
+
+    let rows: Vec<IncidentRow> = if let Some(ref fts_q) = fts_match {
+        // slabs:allow-scan: FTS5 virtual table index lookup
+        sqlx::query_as(
+            "SELECT i.id, i.monitor_id, i.title, i.slug, i.severity, i.status, i.body_md, \
+                    i.version, i.acknowledged_by, i.acknowledged_at, i.resolved_at, \
+                    i.created_by, i.created_at, i.updated_at \
+             FROM status_incidents i \
+             INNER JOIN status_incidents_fts ON status_incidents_fts.incident_id = i.id \
+             WHERE status_incidents_fts MATCH ? AND (? IS NULL OR i.id < ?) \
+             ORDER BY i.id DESC \
+             LIMIT ?",
+        )
+        .bind(fts_q)
+        .bind(&cursor)
+        .bind(&cursor)
+        .bind(fetch_limit)
+        .fetch_all(ctx.db.reader())
+        .await?
+    } else {
+        sqlx::query_as(
+            "SELECT id, monitor_id, title, slug, severity, status, body_md, \
+                    version, acknowledged_by, acknowledged_at, resolved_at, \
+                    created_by, created_at, updated_at \
+             FROM status_incidents \
+             WHERE (? IS NULL OR id < ?) \
+             ORDER BY id DESC \
+             LIMIT ?",
+        )
+        .bind(&cursor)
+        .bind(&cursor)
+        .bind(fetch_limit)
+        .fetch_all(ctx.db.reader())
+        .await?
+    };
+
+    let page = CursorPage::from_rows(rows, limit_usize, |inc| inc.id.clone());
+    let session = ctx.auth.optional_session(&jar).await?;
+    let (jar, flash) = htmx::take_flash(&ctx.auth, jar);
+    let brand = load_brand(&ctx).await;
+
+    let response = HtmlOrJson::negotiate(
+        &headers,
+        || {
+            render_page(
+                &ctx,
+                &brand,
+                session.as_ref(),
+                flash.as_ref(),
+                &query,
+                &page,
+            )
+        },
+        || page.clone(),
+    );
+    Ok((jar, response))
+}
+
+fn render_page(
+    ctx: &AppCtx,
+    brand: &Brand,
+    session: Option<&Session>,
+    flash: Option<&Flash>,
+    query: &IncidentListQuery,
+    page: &CursorPage<IncidentRow>,
+) -> Markup {
+    let search_val = query.q.as_deref().unwrap_or("");
+    let next_href = page.next_cursor.as_ref().map(|cur| {
+        if search_val.trim().is_empty() {
+            format!(
+                "{}?cursor={cur}",
+                crate::routes::incidents::list_incidents()
+            )
+        } else {
+            format!(
+                "{}?q={}&cursor={cur}",
+                crate::routes::incidents::list_incidents(),
+                encode_query_component(search_val.trim())
+            )
+        }
+    });
+
+    let body = maud! {
+        div class="flex flex-wrap items-center justify-between gap-4" {
+            div {
+                h1 class="text-2xl font-semibold tracking-tight" { "Incidents" }
+                p class="text-sm text-muted-foreground mt-1" {
+                    "Active outages, investigations, and historical incident reports."
+                }
+            }
+            form method="get" action=(crate::routes::incidents::list_incidents()) class="flex items-center gap-2" {
+                input type="search" name="q" value=(search_val) placeholder="Search incidents..." class="input w-56 sm:w-64";
+                button type="submit" class="btn-outline btn-sm" { "Search" }
+            }
+        }
+
+        @if session.is_some() {
+            section class="card" {
+                header {
+                    h2 { "Declare Incident" }
+                    p { "Publish a status incident and alert subscribed webhooks." }
+                }
+                section {
+                    form method="post" action=(crate::routes::incidents::create_incident()) class="space-y-4" {
+                        div class="grid grid-cols-1 sm:grid-cols-3 gap-4" {
+                            div class="sm:col-span-2 space-y-1.5" {
+                                label for="title" class="label" { "Title" }
+                                input id="title" name="title" type="text" required placeholder="Elevated API latency in us-east" class="input w-full";
+                            }
+                            div class="space-y-1.5" {
+                                label for="severity" class="label" { "Severity" }
+                                select id="severity" name="severity" class="select w-full" {
+                                    option value="minor" { "Minor" }
+                                    option value="major" selected { "Major" }
+                                    option value="critical" { "Critical" }
+                                }
+                            }
+                        }
+                        div class="space-y-1.5" {
+                            label for="body_md" class="label" { "Initial Update (Markdown)" }
+                            textarea id="body_md" name="body_md" rows="3" required placeholder="Investigating elevated 5xx error rates..." class="textarea w-full" {}
+                        }
+                        div class="flex justify-end" {
+                            button type="submit" class="btn" { "Declare Incident" }
+                        }
+                    }
+                }
+            }
+        }
+
+        section class="space-y-3" {
+            @if page.items.is_empty() {
+                div class="card" {
+                    section class="text-center py-8 text-sm text-muted-foreground" {
+                        @if search_val.trim().is_empty() {
+                            "No incidents recorded."
+                        } @else {
+                            "No incidents matched \"" (search_val.trim()) "\"."
+                        }
+                    }
+                }
+            } @else {
+                @for inc in &page.items {
+                    article class="card" {
+                        section class="flex flex-wrap items-start justify-between gap-4" {
+                            div class="space-y-1.5 min-w-0" {
+                                div class="flex flex-wrap items-center gap-2" {
+                                    a href=(crate::routes::incidents::show_incident(&inc.id)) class="font-medium hover:underline" {
+                                        (inc.title)
+                                    }
+                                    (status_badge(&inc.status))
+                                    span class="badge" data-variant="outline" { (inc.severity) }
+                                }
+                                p class="text-xs text-muted-foreground" {
+                                    "Opened " (inc.created_at)
+                                    @if let Some(ref ack) = inc.acknowledged_at {
+                                        " · Acknowledged " (ack)
+                                    }
+                                    @if let Some(ref resolved) = inc.resolved_at {
+                                        " · Resolved " (resolved)
+                                    }
+                                }
+                            }
+                            a href=(crate::routes::incidents::show_incident(&inc.id)) class="btn-outline btn-sm" {
+                                "View"
+                            }
+                        }
+                    }
+                }
+            }
+
+            @if let Some(href) = next_href {
+                div class="flex justify-end pt-2" {
+                    a href=(href) class="btn-outline btn-sm" { "Older incidents" }
+                }
+            }
+        }
+    };
+
+    shell(ctx, brand, session, "Incidents", flash, body)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::{
+        body::Body,
+        http::{header, Method, Request},
+    };
+
+    async fn seed_incident(app: &slabs::test::TestApp, id: &str, title: &str, body_md: &str) {
+        let now = app.ctx.clock.now_rfc3339();
+        let slug_val = slug::slugify(title);
+        let fp = fingerprint(&["incident", "global", &slug_val]);
+        sqlx::query(
+            "INSERT INTO status_incidents (id, title, slug, severity, status, body_md, \
+             fingerprint, version, created_by, created_at, updated_at) \
+             VALUES (?, ?, ?, 'major', 'investigating', ?, ?, 1, 'usr_1', ?, ?)",
+        )
+        .bind(id)
+        .bind(title)
+        .bind(&slug_val)
+        .bind(body_md)
+        .bind(&fp)
+        .bind(&now)
+        .bind(&now)
+        .execute(app.ctx.db.writer())
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn fts5_search_matches_title_and_body_and_excludes_unrelated() {
+        let app = crate::test_app().await;
+        seed_incident(
+            &app,
+            "inc_01",
+            "PostgreSQL replication lag",
+            "Read replicas fell behind by 45 seconds.",
+        )
+        .await;
+        seed_incident(
+            &app,
+            "inc_02",
+            "CDN cache purge delay",
+            "Edge invalidations taking longer than normal.",
+        )
+        .await;
+
+        let req = Request::builder()
+            .method(Method::GET)
+            .uri("/incidents?q=replication")
+            .header(header::ACCEPT, "application/json")
+            .body(Body::empty())
+            .unwrap();
+        let resp = app.request(req).await;
+        resp.assert_ok();
+        let page: CursorPage<IncidentRow> = resp.json();
+        assert_eq!(page.items.len(), 1);
+        assert_eq!(page.items[0].id, "inc_01");
+
+        let html_resp = app.get("/incidents?q=invalidation").await;
+        html_resp
+            .assert_ok()
+            .assert_contains("CDN cache purge delay");
+        assert!(!html_resp.text().contains("PostgreSQL replication lag"));
+    }
+
+    #[tokio::test]
+    async fn json_negotiation_and_cursor_pagination_work() {
+        let app = crate::test_app().await;
+        seed_incident(&app, "inc_001", "Incident One", "Details one").await;
+        seed_incident(&app, "inc_002", "Incident Two", "Details two").await;
+        seed_incident(&app, "inc_003", "Incident Three", "Details three").await;
+
+        let req1 = Request::builder()
+            .method(Method::GET)
+            .uri("/incidents?limit=2")
+            .header(header::ACCEPT, "application/json")
+            .body(Body::empty())
+            .unwrap();
+        let p1: CursorPage<IncidentRow> = app.request(req1).await.assert_ok().json();
+        assert_eq!(p1.items.len(), 2);
+        assert_eq!(p1.items[0].id, "inc_003");
+        assert_eq!(p1.items[1].id, "inc_002");
+        assert!(p1.has_more);
+        let cur = p1.next_cursor.expect("expected next_cursor");
+
+        let req2 = Request::builder()
+            .method(Method::GET)
+            .uri(format!("/incidents?limit=2&cursor={cur}"))
+            .header(header::ACCEPT, "application/json")
+            .body(Body::empty())
+            .unwrap();
+        let p2: CursorPage<IncidentRow> = app.request(req2).await.assert_ok().json();
+        assert_eq!(p2.items.len(), 1);
+        assert_eq!(p2.items[0].id, "inc_001");
+        assert!(!p2.has_more);
+    }
+}

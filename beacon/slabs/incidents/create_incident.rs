@@ -1,0 +1,352 @@
+use axum::extract::State;
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::Json;
+use axum_extra::extract::CookieJar;
+use serde::{Deserialize, Serialize};
+use slabs::prelude::*;
+use std::collections::BTreeMap;
+
+use crate::discovered_slabs::_layout::{load_brand, shell, Brand};
+
+pub fn slab() -> SlabDef {
+    SlabDef::post("/incidents", handle)
+        .name("incidents.create")
+        .summary("Declare a new status incident, dispatch webhooks, and schedule escalation")
+}
+
+#[derive(Debug, Deserialize)]
+struct CreateIncidentInput {
+    title: String,
+    severity: String,
+    body_md: String,
+    monitor_id: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct CreatedIncident {
+    id: String,
+    monitor_id: Option<String>,
+    title: String,
+    slug: String,
+    severity: String,
+    status: String,
+    version: i64,
+    created_at: String,
+}
+
+async fn handle(
+    State(ctx): State<AppCtx>,
+    jar: CookieJar,
+    headers: HeaderMap,
+    SlabForm(input): SlabForm<CreateIncidentInput>,
+) -> SlabResult<Response> {
+    let principal = ctx.auth.require_write_auth(&jar, &headers).await?;
+
+    let title = input.title.trim().to_string();
+    let severity = input.severity.trim().to_ascii_lowercase();
+    let body_md = input.body_md.trim().to_string();
+    let monitor_id = input
+        .monitor_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned);
+
+    let mut v = Validate::new();
+    v.required("title", &title)
+        .min_len("title", &title, 3)
+        .max_len("title", &title, 200);
+    v.one_of("severity", &severity, &["minor", "major", "critical"]);
+    v.required("body_md", &body_md)
+        .min_len("body_md", &body_md, 3)
+        .max_len("body_md", &body_md, 10_000);
+
+    if let Some(ref mid) = monitor_id {
+        let exists: Option<(i64,)> = sqlx::query_as("SELECT 1 FROM monitors WHERE id = ?")
+            .bind(mid)
+            .fetch_optional(ctx.db.reader())
+            .await?;
+        if exists.is_none() {
+            v.push("monitor_id", "selected monitor does not exist");
+        }
+    }
+
+    if !v.is_empty() {
+        if principal.auth_kind == "bearer" || wants_json(&headers) {
+            return Err(SlabError::ValidationErrors(v.errors().clone()));
+        }
+        let session = ctx.auth.optional_session(&jar).await?;
+        let brand = load_brand(&ctx).await;
+        let partial = render_error_partial(v.errors());
+        let full_page = render_error_page(
+            &ctx,
+            &brand,
+            session.as_ref(),
+            v.errors(),
+            &title,
+            &severity,
+            &body_md,
+        );
+        return Ok(htmx::form_error_response(&headers, partial, full_page));
+    }
+
+    let inc_id = id::new("inc");
+    let slug_val = slug::slugify(&title);
+    let fp = fingerprint(&[
+        "incident",
+        monitor_id.as_deref().unwrap_or("global"),
+        &slug_val,
+    ]);
+    let now = ctx.clock.now_rfc3339();
+
+    let mut tx = ctx.db.begin().await?;
+    sqlx::query(
+        "INSERT INTO status_incidents (id, monitor_id, title, slug, severity, status, body_md, \
+         fingerprint, version, created_by, created_at, updated_at) \
+         VALUES (?, ?, ?, ?, ?, 'investigating', ?, ?, 1, ?, ?, ?)",
+    )
+    .bind(&inc_id)
+    .bind(&monitor_id)
+    .bind(&title)
+    .bind(&slug_val)
+    .bind(&severity)
+    .bind(&body_md)
+    .bind(&fp)
+    .bind(&principal.user_id)
+    .bind(&now)
+    .bind(&now)
+    .execute(&mut *tx)
+    .await?;
+
+    ctx.audit
+        .record_in_tx(
+            &mut tx,
+            Some(&principal.user_id),
+            "incident.created",
+            "incident",
+            &inc_id,
+            &serde_json::json!({
+                "title": title,
+                "severity": severity,
+                "monitor_id": monitor_id,
+            }),
+        )
+        .await?;
+
+    let _deliveries = ctx
+        .webhooks
+        .dispatch_in_tx(
+            &mut tx,
+            "global",
+            "incident.created",
+            &serde_json::json!({
+                "id": inc_id,
+                "title": title,
+                "severity": severity,
+            }),
+        )
+        .await?;
+
+    let _job_id = ctx
+        .jobs
+        .enqueue_with_options_in_tx(
+            &mut tx,
+            "escalate_incident",
+            "alerts",
+            serde_json::json!({ "incident_id": inc_id }),
+            3,
+            900,
+        )
+        .await?;
+
+    tx.commit().await?;
+
+    if let Err(err) = ctx.cache.delete("beacon:status_summary").await {
+        tracing::warn!(
+            error = %err,
+            incident_id = %inc_id,
+            "failed to invalidate status summary cache"
+        );
+    }
+
+    let event_payload = serde_json::json!({
+        "incident_id": inc_id,
+        "title": title,
+        "severity": severity,
+        "status": "investigating",
+    })
+    .to_string();
+    let _subscribers = ctx
+        .realtime
+        .publish_text("status:global", "status_update", event_payload);
+
+    if principal.auth_kind == "bearer" || wants_json(&headers) {
+        let created = CreatedIncident {
+            id: inc_id,
+            monitor_id,
+            title,
+            slug: slug_val,
+            severity,
+            status: "investigating".to_string(),
+            version: 1,
+            created_at: now,
+        };
+        return Ok((StatusCode::CREATED, Json(created)).into_response());
+    }
+
+    Ok(htmx::flash_redirect(
+        &ctx.auth,
+        jar,
+        &crate::routes::incidents::show_incident(&inc_id),
+        &Flash::success("Incident declared."),
+    ))
+}
+
+fn render_error_partial(errors: &BTreeMap<String, Vec<String>>) -> Markup {
+    maud! {
+        div class="space-y-2" {
+            (error_summary(errors))
+            (field_error(errors, "title"))
+            (field_error(errors, "severity"))
+            (field_error(errors, "body_md"))
+            (field_error(errors, "monitor_id"))
+        }
+    }
+}
+
+fn render_error_page(
+    ctx: &AppCtx,
+    brand: &Brand,
+    session: Option<&Session>,
+    errors: &BTreeMap<String, Vec<String>>,
+    title: &str,
+    severity: &str,
+    body_md: &str,
+) -> Markup {
+    let body = maud! {
+        section class="card max-w-2xl" {
+            header {
+                h1 { "Declare Incident" }
+                p { "Fix the highlighted fields and resubmit." }
+            }
+            section class="space-y-4" {
+                (error_summary(errors))
+                form method="post" action=(crate::routes::incidents::create_incident()) class="space-y-4" {
+                    div class="space-y-1.5" {
+                        label for="title" class="label" { "Title" }
+                        input id="title" name="title" type="text" required value=(title) class="input w-full";
+                        (field_error(errors, "title"))
+                    }
+                    div class="space-y-1.5" {
+                        label for="severity" class="label" { "Severity" }
+                        select id="severity" name="severity" class="select w-full" {
+                            option value="minor" selected[severity == "minor"] { "Minor" }
+                            option value="major" selected[severity == "major"] { "Major" }
+                            option value="critical" selected[severity == "critical"] { "Critical" }
+                        }
+                        (field_error(errors, "severity"))
+                    }
+                    div class="space-y-1.5" {
+                        label for="body_md" class="label" { "Details (Markdown)" }
+                        textarea id="body_md" name="body_md" rows="4" required class="textarea w-full" { (body_md) }
+                        (field_error(errors, "body_md"))
+                    }
+                    div class="flex items-center justify-between pt-2" {
+                        a href=(crate::routes::incidents::list_incidents()) class="btn-outline btn-sm" { "Back to incidents" }
+                        button type="submit" class="btn" { "Declare Incident" }
+                    }
+                }
+            }
+        }
+    };
+
+    shell(ctx, brand, session, "Declare Incident", None, body)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::{
+        body::Body,
+        http::{header, Method, Request},
+    };
+
+    #[tokio::test]
+    async fn creates_incident_dispatches_webhook_and_enqueues_delayed_escalation() {
+        let app = crate::test_app().await;
+        let write_token = app.acting_as_bearer("usr_1", "member", "write").await;
+
+        app.ctx
+            .webhooks
+            .register(
+                "global",
+                "Pager Webhook",
+                "https://hooks.example.com/beacon",
+                &["incident.created".to_string()],
+            )
+            .await
+            .unwrap();
+
+        let req = Request::builder()
+            .method(Method::POST)
+            .uri("/incidents")
+            .header(header::AUTHORIZATION, format!("Bearer {write_token}"))
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .body(Body::from(
+                "title=Database+Failover&severity=critical&body_md=Investigating+primary+failover",
+            ))
+            .unwrap();
+        let resp = app.request(req).await;
+        resp.assert_created();
+        let created: CreatedIncident = resp.json();
+        assert_eq!(created.severity, "critical");
+        assert_eq!(created.status, "investigating");
+        assert_eq!(created.version, 1);
+
+        let (delivery_count,): (i64,) = sqlx::query_as(
+            "SELECT COUNT(*) FROM slabs_webhook_deliveries WHERE action = 'incident.created'",
+        )
+        .fetch_one(app.ctx.db.reader())
+        .await
+        .unwrap();
+        assert_eq!(delivery_count, 1);
+
+        let jobs = app.enqueued_jobs().await;
+        assert!(jobs
+            .iter()
+            .any(|j| j.job_name == "escalate_incident" && j.queue == "alerts"));
+
+        let audits = app.audit_entries(10).await;
+        assert!(audits
+            .iter()
+            .any(|a| a.action == "incident.created" && a.target_id == created.id));
+    }
+
+    #[tokio::test]
+    async fn invalid_severity_returns_422_and_read_only_bearer_returns_403() {
+        let app = crate::test_app().await;
+        let cookie = app.acting_as("usr_1", "member").await;
+
+        app.post_form_with_cookie(
+            "/incidents",
+            &cookie,
+            "title=Bad+Severity&severity=catastrophic&body_md=Something+broke",
+        )
+        .await
+        .assert_unprocessable()
+        .assert_contains("data-form-errors");
+
+        let read_token = app.acting_as_bearer("usr_1", "member", "read").await;
+        let req = Request::builder()
+            .method(Method::POST)
+            .uri("/incidents")
+            .header(header::AUTHORIZATION, format!("Bearer {read_token}"))
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .body(Body::from(
+                "title=Valid+Title&severity=minor&body_md=Valid+body+text",
+            ))
+            .unwrap();
+        app.request(req).await.assert_forbidden();
+    }
+}

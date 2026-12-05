@@ -1,0 +1,58 @@
+[package]
+name = "beacon"
+version = "0.1.0"
+edition = "2021"
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+
+[dependencies]
+axum = { version = "0.8", features = ["ws", "multipart"] }
+axum-extra = { version = "0.10", features = ["cookie"] }
+chrono = "0.4"
+maud = { version = "0.27", features = ["axum"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+slabs-framework = { version = "0.14.1", features = ["images"] }
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "tls-rustls", "sqlite", "migrate", "chrono", "json", "macros"] }
+tokio = { version = "1", features = ["full"] }
+tracing = "0.1"
+
+[build-dependencies]
+slabs-build = "0.14.1"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+# Crash & panic paths (co-located #[cfg(test)] modules are exempted via clippy.toml)
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+indexing_slicing = "deny"
+
+# Debug leftovers & silent lint escape hatches
+dbg_macro = "deny"
+print_stdout = "deny"
+print_stderr = "deny"
+allow_attributes_without_reason = "deny"
+
+# Silent error-swallowing patterns
+let_underscore_must_use = "deny"
+unused_result_ok = "deny"
+
+# Async runtime safety & clippy.toml disallowed-* enforcement
+await_holding_lock = "deny"
+await_holding_refcell_ref = "deny"
+disallowed_methods = "deny"
+disallowed_types = "deny"

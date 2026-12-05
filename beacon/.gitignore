@@ -1,0 +1,10 @@
+/target
+*.db
+*.db-wal
+*.db-shm
+storage/
+.env
+.env.*
+!.env.example
+.DS_Store
+assets/styles/app.css

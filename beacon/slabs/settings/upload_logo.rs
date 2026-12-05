@@ -1,0 +1,182 @@
+use axum::{
+    body::Bytes,
+    extract::{Multipart, State},
+    http::{HeaderMap, StatusCode},
+    response::{IntoResponse, Response},
+    Json,
+};
+use axum_extra::extract::CookieJar;
+use serde::Serialize;
+use serde_json::json;
+use slabs::prelude::*;
+
+pub fn slab() -> SlabDef {
+    SlabDef::post("/settings/logo", handle)
+        .name("settings.upload_logo")
+        .summary("Upload and resize the status page brand logo")
+        .max_body_bytes(5 * 1024 * 1024)
+}
+
+#[derive(Debug, Serialize)]
+struct UploadLogoOutput {
+    logo_blob_id: String,
+    content_type: String,
+}
+
+async fn handle(
+    State(ctx): State<AppCtx>,
+    headers: HeaderMap,
+    jar: CookieJar,
+    mut multipart: Multipart,
+) -> SlabResult<Response> {
+    let admin = ctx.auth.require_admin(&jar).await?;
+
+    let mut logo_file: Option<(String, Bytes)> = None;
+    while let Some(field) = multipart
+        .next_field()
+        .await
+        .map_err(|e| SlabError::bad_request(format!("invalid multipart payload: {e}")))?
+    {
+        if field.name() == Some("logo") {
+            let filename = field
+                .file_name()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or("logo.png")
+                .to_string();
+            let bytes = field
+                .bytes()
+                .await
+                .map_err(|e| SlabError::bad_request(format!("failed to read logo upload: {e}")))?;
+            logo_file = Some((filename, bytes));
+            break;
+        }
+    }
+
+    let Some((filename, data)) = logo_file else {
+        return Err(SlabError::validation("logo", "logo file is required"));
+    };
+    if data.is_empty() {
+        return Err(SlabError::validation("logo", "logo file cannot be empty"));
+    }
+
+    let blob = ctx
+        .storage
+        .put_resized_image(&filename, data, 128, 128)
+        .await?;
+
+    let now = ctx.clock.now_rfc3339();
+    let mut tx = ctx.db.begin().await?;
+    sqlx::query("UPDATE settings SET logo_blob_id = ?, updated_at = ? WHERE id = 'default'")
+        .bind(&blob.id)
+        .bind(&now)
+        .execute(&mut *tx)
+        .await?;
+
+    ctx.audit
+        .record_in_tx(
+            &mut tx,
+            Some(&admin.user_id),
+            "settings.logo_uploaded",
+            "settings",
+            "default",
+            &json!({
+                "blob_id": blob.id,
+                "filename": blob.filename,
+                "byte_size": blob.byte_size,
+            }),
+        )
+        .await?;
+
+    tx.commit().await?;
+
+    if let Err(err) = ctx.cache.delete("beacon:status_summary").await {
+        tracing::warn!(error = %err, "failed to invalidate status summary cache");
+    }
+
+    if wants_json(&headers) {
+        return Ok((
+            StatusCode::OK,
+            Json(UploadLogoOutput {
+                logo_blob_id: blob.id,
+                content_type: blob.content_type,
+            }),
+        )
+            .into_response());
+    }
+
+    Ok(htmx::flash_redirect(
+        &ctx.auth,
+        jar,
+        crate::routes::settings::show_settings(),
+        &Flash::success("Brand logo updated."),
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::{
+        body::Body,
+        http::{header, Method, Request},
+    };
+
+    const VALID_1X1_PNG: &[u8] = &[
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44,
+        0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x02, 0x00, 0x00, 0x00, 0x90,
+        0x77, 0x53, 0xde, 0x00, 0x00, 0x00, 0x0c, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0xf8,
+        0xcf, 0xc0, 0x00, 0x00, 0x03, 0x01, 0x01, 0x00, 0xc9, 0xfe, 0x92, 0xef, 0x00, 0x00, 0x00,
+        0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+    ];
+
+    fn multipart_logo_request(cookie: &str, png_bytes: &[u8]) -> Request<Body> {
+        let boundary = "BEACONLOGOBOUNDARY";
+        let mut body = Vec::new();
+        body.extend_from_slice(
+            format!(
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"logo\"; filename=\"brand.png\"\r\nContent-Type: image/png\r\n\r\n"
+            )
+            .as_bytes(),
+        );
+        body.extend_from_slice(png_bytes);
+        body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+
+        Request::builder()
+            .method(Method::POST)
+            .uri("/settings/logo")
+            .header(header::COOKIE, cookie)
+            .header(
+                header::CONTENT_TYPE,
+                format!("multipart/form-data; boundary={boundary}"),
+            )
+            .body(Body::from(body))
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn admin_uploads_logo_png_and_updates_settings() {
+        let app = crate::test_app().await;
+
+        let member_cookie = app.acting_as("usr_member", "member").await;
+        app.request(multipart_logo_request(&member_cookie, VALID_1X1_PNG))
+            .await
+            .assert_forbidden();
+
+        let admin_cookie = app.acting_as("usr_admin", "admin").await;
+        app.request(multipart_logo_request(&admin_cookie, VALID_1X1_PNG))
+            .await
+            .assert_redirect("/settings");
+
+        let (logo_blob_id,): (Option<String>,) =
+            sqlx::query_as("SELECT logo_blob_id FROM settings WHERE id = 'default'")
+                .fetch_one(app.ctx.db.reader())
+                .await
+                .unwrap();
+        let blob_id = logo_blob_id.expect("logo_blob_id should be set");
+
+        let (meta, bytes) = app.ctx.storage.get(&blob_id).await.unwrap();
+        assert_eq!(meta.content_type, "image/png");
+        assert!(!bytes.is_empty());
+
+        let audits = app.audit_entries(10).await;
+        assert!(audits.iter().any(|a| a.action == "settings.logo_uploaded"));
+    }
+}

@@ -1,0 +1,373 @@
+use axum::extract::State;
+use axum::http::HeaderMap;
+use axum_extra::extract::CookieJar;
+use serde::{Deserialize, Serialize};
+use slabs::prelude::*;
+
+use crate::discovered_slabs::_layout::{load_brand, shell, status_badge, Brand};
+
+pub fn slab() -> SlabDef {
+    SlabDef::get("/monitors", handle)
+        .name("monitors.list")
+        .summary("List configured HTTP monitors with cursor pagination")
+}
+
+#[derive(Debug, Deserialize)]
+struct ListQuery {
+    enabled: Option<i64>,
+    cursor: Option<String>,
+    limit: Option<u32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
+struct MonitorRow {
+    id: String,
+    name: String,
+    slug: String,
+    url: String,
+    method: String,
+    expected_status: i64,
+    interval_secs: i64,
+    position: f64,
+    status: String,
+    last_status_code: Option<i64>,
+    last_latency_ms: Option<i64>,
+    last_checked_at: Option<String>,
+    consecutive_failures: i64,
+    enabled: i64,
+    created_by: String,
+    created_at: String,
+    updated_at: String,
+}
+
+fn parse_cursor(raw: &str) -> SlabResult<(f64, String)> {
+    let Some((pos_str, id_str)) = raw.split_once(':') else {
+        return Err(SlabError::bad_request("invalid pagination cursor"));
+    };
+    let pos: f64 = pos_str
+        .parse()
+        .map_err(|_| SlabError::bad_request("invalid pagination cursor"))?;
+    if !pos.is_finite() || id_str.trim().is_empty() {
+        return Err(SlabError::bad_request("invalid pagination cursor"));
+    }
+    Ok((pos, id_str.to_string()))
+}
+
+async fn handle(
+    State(ctx): State<AppCtx>,
+    jar: CookieJar,
+    headers: HeaderMap,
+    SlabQuery(query): SlabQuery<ListQuery>,
+) -> SlabResult<(CookieJar, HtmlOrJson<CursorPage<MonitorRow>>)> {
+    let principal = ctx.auth.require_auth(&jar, &headers).await?;
+
+    let pagination = Pagination {
+        cursor: query.cursor.clone(),
+        limit: query.limit,
+    };
+    let page_limit = pagination.clamped_limit(25, 100);
+    let fetch_limit = pagination.fetch_limit(25, 100);
+    let limit_usize = usize::try_from(page_limit).unwrap_or(25);
+    let cursor_parts = match pagination.cursor.as_deref().filter(|s| !s.is_empty()) {
+        Some(raw) => Some(parse_cursor(raw)?),
+        None => None,
+    };
+
+    let mut qb: QueryBuilder<'_, sqlx::Sqlite> = QueryBuilder::new(
+        "SELECT id, name, slug, url, method, expected_status, interval_secs, \
+                position, status, last_status_code, last_latency_ms, last_checked_at, \
+                consecutive_failures, enabled, created_by, created_at, updated_at \
+         FROM monitors",
+    );
+
+    let mut has_where = false;
+    if let Some(enabled) = query.enabled {
+        qb.push(" WHERE enabled = ");
+        qb.push_bind(enabled);
+        has_where = true;
+    }
+    if let Some((cursor_pos, cursor_id)) = cursor_parts {
+        qb.push(if has_where { " AND " } else { " WHERE " });
+        qb.push("(position > ");
+        qb.push_bind(cursor_pos);
+        qb.push(" OR (position = ");
+        qb.push_bind(cursor_pos);
+        qb.push(" AND id > ");
+        qb.push_bind(cursor_id);
+        qb.push("))");
+    }
+    qb.push(" ORDER BY position ASC, id ASC LIMIT ");
+    qb.push_bind(fetch_limit);
+
+    let rows: Vec<MonitorRow> = qb
+        .build_query_as::<MonitorRow>()
+        .fetch_all(ctx.db.reader())
+        .await?;
+
+    let page = CursorPage::from_rows(rows, limit_usize, |m| format!("{}:{}", m.position, m.id));
+
+    if principal.auth_kind == "bearer" {
+        return Ok((jar, HtmlOrJson::Json(page)));
+    }
+
+    let session = ctx.auth.optional_session(&jar).await?;
+    let (jar, flash) = htmx::take_flash(&ctx.auth, jar);
+    let brand = load_brand(&ctx).await;
+
+    let response = HtmlOrJson::negotiate(
+        &headers,
+        || {
+            render_page(
+                &ctx,
+                &brand,
+                session.as_ref(),
+                flash.as_ref(),
+                &query,
+                &page,
+            )
+        },
+        || page.clone(),
+    );
+    Ok((jar, response))
+}
+
+fn render_page(
+    ctx: &AppCtx,
+    brand: &Brand,
+    session: Option<&Session>,
+    flash: Option<&Flash>,
+    query: &ListQuery,
+    page: &CursorPage<MonitorRow>,
+) -> Markup {
+    let is_admin = session.is_some_and(|s| s.role == "admin");
+    let next_href = page.next_cursor.as_ref().map(|cur| match query.enabled {
+        Some(en) => format!(
+            "{}?enabled={en}&cursor={cur}",
+            crate::routes::monitors::list_monitors()
+        ),
+        None => format!("{}?cursor={cur}", crate::routes::monitors::list_monitors()),
+    });
+
+    let body = maud! {
+        div class="flex flex-wrap items-center justify-between gap-4" {
+            div {
+                h1 class="text-2xl font-semibold tracking-tight" { "Monitors" }
+                p class="text-sm text-muted-foreground mt-1" {
+                    "HTTP endpoints and heartbeat targets monitored by Beacon."
+                }
+            }
+            div class="flex flex-wrap items-center gap-2 text-sm" {
+                a href=(crate::routes::monitors::list_monitors())
+                    class=(if query.enabled.is_none() { "btn btn-sm" } else { "btn-outline btn-sm" }) { "All" }
+                a href=(format!("{}?enabled=1", crate::routes::monitors::list_monitors()))
+                    class=(if query.enabled == Some(1) { "btn btn-sm" } else { "btn-outline btn-sm" }) { "Enabled" }
+                a href=(format!("{}?enabled=0", crate::routes::monitors::list_monitors()))
+                    class=(if query.enabled == Some(0) { "btn btn-sm" } else { "btn-outline btn-sm" }) { "Paused" }
+            }
+        }
+
+        section class="card" {
+            header {
+                h2 { "Add Monitor" }
+                p { "Configure a new HTTP probe with optional encrypted authorization header." }
+            }
+            section class="space-y-4" {
+                div id="monitor-form-errors" {}
+                form method="post"
+                    action=(crate::routes::monitors::create_monitor())
+                    hx-post=(crate::routes::monitors::create_monitor())
+                    hx-target="#monitor-form-errors"
+                    hx-swap="innerHTML"
+                    class="grid grid-cols-1 sm:grid-cols-2 gap-4"
+                {
+                    div class="space-y-1.5" {
+                        label for="name" class="label" { "Name" }
+                        input id="name" name="name" type="text" required placeholder="Primary API" class="input w-full";
+                    }
+                    div class="space-y-1.5" {
+                        label for="url" class="label" { "URL" }
+                        input id="url" name="url" type="url" required placeholder="https://api.example.com/health" class="input w-full";
+                    }
+                    div class="space-y-1.5" {
+                        label for="method" class="label" { "Method" }
+                        select id="method" name="method" class="select w-full" {
+                            option value="GET" selected { "GET" }
+                            option value="HEAD" { "HEAD" }
+                        }
+                    }
+                    div class="space-y-1.5" {
+                        label for="expected_status" class="label" { "Expected HTTP Status" }
+                        input id="expected_status" name="expected_status" type="number" value="200" min="100" max="599" class="input w-full";
+                    }
+                    div class="space-y-1.5" {
+                        label for="interval_secs" class="label" { "Check Interval (seconds)" }
+                        input id="interval_secs" name="interval_secs" type="number" value="60" min="15" max="86400" class="input w-full";
+                    }
+                    div class="space-y-1.5" {
+                        label for="auth_header" class="label" { "Authorization Header (optional)" }
+                        input id="auth_header" name="auth_header" type="password" autocomplete="off" placeholder="Bearer ..." class="input w-full";
+                    }
+                    div class="sm:col-span-2 flex justify-end" {
+                        button type="submit" class="btn" { "Create Monitor" }
+                    }
+                }
+            }
+        }
+
+        section class="space-y-3" {
+            @if page.items.is_empty() {
+                div class="card" {
+                    section class="text-center py-8 text-sm text-muted-foreground" {
+                        "No monitors configured yet."
+                    }
+                }
+            } @else {
+                div class="grid grid-cols-1 gap-3" {
+                    @for m in &page.items {
+                        article id=(format!("monitor-row-{}", m.id)) class="card" {
+                            section class="flex flex-wrap items-center justify-between gap-4" {
+                                div class="min-w-0 space-y-1" {
+                                    div class="flex flex-wrap items-center gap-2" {
+                                        a href=(crate::routes::monitors::show_monitor(&m.id)) class="font-medium hover:underline" {
+                                            (m.name)
+                                        }
+                                        (status_badge(&m.status))
+                                        @if m.enabled == 0 {
+                                            span class="badge" data-variant="outline" { "Paused" }
+                                        }
+                                    }
+                                    p class="text-xs text-muted-foreground font-mono break-all" {
+                                        (m.method) " " (m.url)
+                                    }
+                                    div class="flex flex-wrap items-center gap-3 text-xs text-muted-foreground" {
+                                        @if let Some(ms) = m.last_latency_ms {
+                                            span { "Latency: " (ms) " ms" }
+                                        }
+                                        @if let Some(code) = m.last_status_code {
+                                            span { "HTTP " (code) }
+                                        }
+                                        span { "Every " (m.interval_secs) "s" }
+                                        a href=(crate::routes::status::visit_monitor(&m.slug)) class="hover:underline" { "Visit" }
+                                    }
+                                }
+                                div class="flex flex-wrap items-center gap-2" {
+                                    a href=(crate::routes::monitors::show_monitor(&m.id)) class="btn-outline btn-sm" { "Inspect" }
+                                    @if is_admin {
+                                        button type="button"
+                                            class="btn-destructive btn-sm"
+                                            hx-delete=(crate::routes::monitors::delete_monitor(&m.id))
+                                            hx-confirm=(format!("Delete monitor {}?", m.name))
+                                        { "Delete" }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            @if let Some(href) = next_href {
+                div class="flex justify-end pt-2" {
+                    a href=(href) class="btn-outline btn-sm" { "Next page" }
+                }
+            }
+        }
+    };
+
+    shell(ctx, brand, session, "Monitors", flash, body)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    async fn seed_monitor(
+        app: &slabs::test::TestApp,
+        name: &str,
+        slug: &str,
+        pos: f64,
+        enabled: i64,
+    ) -> String {
+        let id = id::new("mon");
+        let now = app.ctx.clock.now_rfc3339();
+        sqlx::query(
+            "INSERT INTO monitors (id, name, slug, url, method, expected_status, interval_secs, \
+             position, status, consecutive_failures, enabled, created_by, created_at, updated_at) \
+             VALUES (?, ?, ?, 'https://example.com/health', 'GET', 200, 60, ?, 'up', 0, ?, 'usr_1', ?, ?)",
+        )
+        .bind(&id)
+        .bind(name)
+        .bind(slug)
+        .bind(pos)
+        .bind(enabled)
+        .bind(&now)
+        .bind(&now)
+        .execute(app.ctx.db.writer())
+        .await
+        .unwrap();
+        id
+    }
+
+    #[tokio::test]
+    async fn unauthenticated_request_is_rejected() {
+        let app = crate::test_app().await;
+        app.get("/monitors").await.assert_unauthorized();
+    }
+
+    #[tokio::test]
+    async fn bearer_read_token_gets_json_and_session_gets_html() {
+        let app = crate::test_app().await;
+        seed_monitor(&app, "Core API", "core-api", 1.0, 1).await;
+
+        let read_token = app.acting_as_bearer("usr_1", "member", "read").await;
+        let json_res = app.get_with_bearer("/monitors", &read_token).await;
+        json_res.assert_ok();
+        let page: CursorPage<MonitorRow> = json_res.json();
+        assert_eq!(page.items.len(), 1);
+        assert_eq!(page.items[0].name, "Core API");
+        assert!(!page.has_more);
+
+        let cookie = app.acting_as("usr_1", "member").await;
+        app.get_with_cookie("/monitors", &cookie)
+            .await
+            .assert_ok()
+            .assert_contains("<!DOCTYPE html>")
+            .assert_contains("Core API")
+            .assert_contains("monitor-form-errors");
+    }
+
+    #[tokio::test]
+    async fn cursor_pagination_and_enabled_filter_work() {
+        let app = crate::test_app().await;
+        seed_monitor(&app, "First", "first", 1.0, 1).await;
+        seed_monitor(&app, "Second", "second", 2.0, 1).await;
+        seed_monitor(&app, "Third", "third", 3.0, 1).await;
+        seed_monitor(&app, "Paused", "paused", 4.0, 0).await;
+
+        let token = app.acting_as_bearer("usr_1", "member", "read").await;
+
+        let p1: CursorPage<MonitorRow> = app
+            .get_with_bearer("/monitors?enabled=1&limit=2", &token)
+            .await
+            .assert_ok()
+            .json();
+        assert_eq!(p1.items.len(), 2);
+        assert_eq!(p1.items[0].name, "First");
+        assert_eq!(p1.items[1].name, "Second");
+        assert!(p1.has_more);
+        let cursor = p1.next_cursor.expect("expected next_cursor");
+
+        let p2: CursorPage<MonitorRow> = app
+            .get_with_bearer(
+                &format!("/monitors?enabled=1&limit=2&cursor={cursor}"),
+                &token,
+            )
+            .await
+            .assert_ok()
+            .json();
+        assert_eq!(p2.items.len(), 1);
+        assert_eq!(p2.items[0].name, "Third");
+        assert!(!p2.has_more);
+        assert!(p2.next_cursor.is_none());
+    }
+}

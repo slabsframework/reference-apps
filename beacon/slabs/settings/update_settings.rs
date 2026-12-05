@@ -1,0 +1,145 @@
+use axum::{
+    extract::State,
+    http::{HeaderMap, StatusCode},
+    response::{IntoResponse, Response},
+    Json,
+};
+use axum_extra::extract::CookieJar;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use slabs::prelude::*;
+
+pub fn slab() -> SlabDef {
+    SlabDef::post("/settings", handle)
+        .name("settings.update_settings")
+        .summary("Update public status page branding settings")
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UpdateSettingsInput {
+    pub site_name: String,
+    pub tagline: String,
+}
+
+#[derive(Debug, Serialize)]
+struct UpdateSettingsOutput {
+    site_name: String,
+    tagline: String,
+}
+
+async fn handle(
+    State(ctx): State<AppCtx>,
+    headers: HeaderMap,
+    jar: CookieJar,
+    SlabForm(input): SlabForm<UpdateSettingsInput>,
+) -> SlabResult<Response> {
+    let admin = ctx.auth.require_admin(&jar).await?;
+
+    let site_name = input.site_name.trim().to_string();
+    let tagline = input.tagline.trim().to_string();
+
+    let mut v = Validate::new();
+    v.required("site_name", &site_name)
+        .min_len("site_name", &site_name, 2)
+        .max_len("site_name", &site_name, 80)
+        .required("tagline", &tagline)
+        .max_len("tagline", &tagline, 200);
+    v.finish()?;
+
+    let now = ctx.clock.now_rfc3339();
+    let mut tx = ctx.db.begin().await?;
+    sqlx::query(
+        "INSERT INTO settings (id, site_name, tagline, updated_at)
+         VALUES ('default', ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET
+           site_name = excluded.site_name,
+           tagline = excluded.tagline,
+           updated_at = excluded.updated_at",
+    )
+    .bind(&site_name)
+    .bind(&tagline)
+    .bind(&now)
+    .execute(&mut *tx)
+    .await?;
+
+    ctx.audit
+        .record_in_tx(
+            &mut tx,
+            Some(&admin.user_id),
+            "settings.updated",
+            "settings",
+            "default",
+            &json!({
+                "site_name": site_name,
+                "tagline": tagline,
+            }),
+        )
+        .await?;
+
+    tx.commit().await?;
+
+    if let Err(err) = ctx.cache.delete("beacon:status_summary").await {
+        tracing::warn!(error = %err, "failed to invalidate status summary cache");
+    }
+
+    if wants_json(&headers) {
+        return Ok((
+            StatusCode::OK,
+            Json(UpdateSettingsOutput { site_name, tagline }),
+        )
+            .into_response());
+    }
+
+    Ok(htmx::flash_redirect(
+        &ctx.auth,
+        jar,
+        crate::routes::settings::show_settings(),
+        &Flash::success("Branding settings saved."),
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    #[tokio::test]
+    async fn admin_updates_branding_and_non_admin_gets_403() {
+        let app = crate::test_app().await;
+
+        let member_cookie = app.acting_as("usr_member", "member").await;
+        app.post_plain_form_with_cookie(
+            "/settings",
+            &member_cookie,
+            "site_name=Nope&tagline=Blocked",
+        )
+        .await
+        .assert_forbidden();
+
+        app.ctx
+            .cache
+            .set("beacon:status_summary", "stale", 300)
+            .await
+            .unwrap();
+
+        let admin_cookie = app.acting_as("usr_admin", "admin").await;
+        app.post_plain_form_with_cookie(
+            "/settings",
+            &admin_cookie,
+            "site_name=Acme+Status&tagline=All+systems+monitored",
+        )
+        .await
+        .assert_redirect("/settings");
+
+        let (site_name, tagline): (String, String) =
+            sqlx::query_as("SELECT site_name, tagline FROM settings WHERE id = 'default'")
+                .fetch_one(app.ctx.db.reader())
+                .await
+                .unwrap();
+        assert_eq!(site_name, "Acme Status");
+        assert_eq!(tagline, "All systems monitored");
+
+        let cached = app.ctx.cache.get("beacon:status_summary").await.unwrap();
+        assert!(cached.is_none());
+
+        let audits = app.audit_entries(10).await;
+        assert!(audits.iter().any(|a| a.action == "settings.updated"));
+    }
+}

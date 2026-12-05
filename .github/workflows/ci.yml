@@ -18,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        app: [campfire, fizzy, writebook]
+        app: [campfire, fizzy, writebook, beacon]
     defaults:
       run:
         working-directory: ${{ matrix.app }}

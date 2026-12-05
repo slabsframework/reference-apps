@@ -1,0 +1,239 @@
+use axum::extract::{Path, State};
+use axum::response::Response;
+use axum_extra::extract::CookieJar;
+use serde::Deserialize;
+use slabs::prelude::*;
+
+pub fn slab() -> SlabDef {
+    SlabDef::post("/incidents/{incident_id}/edit", handle)
+        .name("incidents.update")
+        .summary("Update a status incident with optimistic offline locking")
+}
+
+#[derive(Debug, Deserialize)]
+struct UpdateIncidentInput {
+    status: String,
+    severity: String,
+    body_md: String,
+    version: i64,
+}
+
+async fn handle(
+    State(ctx): State<AppCtx>,
+    jar: CookieJar,
+    Path(incident_id): Path<String>,
+    SlabForm(input): SlabForm<UpdateIncidentInput>,
+) -> SlabResult<Response> {
+    let session = ctx.auth.require_session(&jar).await?;
+
+    let status = input.status.trim().to_ascii_lowercase();
+    let severity = input.severity.trim().to_ascii_lowercase();
+    let body_md = input.body_md.trim().to_string();
+
+    let mut v = Validate::new();
+    v.one_of(
+        "status",
+        &status,
+        &["investigating", "identified", "monitoring", "resolved"],
+    );
+    v.one_of("severity", &severity, &["minor", "major", "critical"]);
+    v.required("body_md", &body_md)
+        .min_len("body_md", &body_md, 3)
+        .max_len("body_md", &body_md, 10_000);
+    v.check("version", input.version >= 1, "must be at least 1");
+    v.finish()?;
+
+    let now = ctx.clock.now_rfc3339();
+    let next_version = input.version.saturating_add(1);
+
+    let mut tx = ctx.db.begin().await?;
+    // slabs:allow-unscoped: shared team resource
+    let res = sqlx::query(
+        "UPDATE status_incidents \
+         SET status = ?, \
+             severity = ?, \
+             body_md = ?, \
+             version = version + 1, \
+             resolved_at = CASE WHEN ? = 'resolved' THEN COALESCE(resolved_at, ?) ELSE NULL END, \
+             updated_at = ? \
+         WHERE id = ? AND version = ?",
+    )
+    .bind(&status)
+    .bind(&severity)
+    .bind(&body_md)
+    .bind(&status)
+    .bind(&now)
+    .bind(&now)
+    .bind(&incident_id)
+    .bind(input.version)
+    .execute(&mut *tx)
+    .await?;
+
+    if res.rows_affected() == 0 {
+        let exists: Option<(String,)> =
+            sqlx::query_as("SELECT id FROM status_incidents WHERE id = ?")
+                .bind(&incident_id)
+                .fetch_optional(&mut *tx)
+                .await?;
+        if exists.is_some() {
+            return Err(SlabError::conflict(
+                "incident was modified by another responder; reload and retry",
+            ));
+        }
+        return Err(SlabError::not_found("incident not found"));
+    }
+
+    let webhook_action = if status == "resolved" {
+        "incident.resolved"
+    } else {
+        "incident.updated"
+    };
+
+    let _deliveries = ctx
+        .webhooks
+        .dispatch_in_tx(
+            &mut tx,
+            "global",
+            webhook_action,
+            &serde_json::json!({
+                "id": incident_id,
+                "status": status,
+                "severity": severity,
+                "version": next_version,
+            }),
+        )
+        .await?;
+
+    ctx.audit
+        .record_in_tx(
+            &mut tx,
+            Some(&session.user_id),
+            "incident.updated",
+            "incident",
+            &incident_id,
+            &serde_json::json!({
+                "status": status,
+                "severity": severity,
+                "version": next_version,
+            }),
+        )
+        .await?;
+
+    tx.commit().await?;
+
+    if let Err(err) = ctx.cache.delete("beacon:status_summary").await {
+        tracing::warn!(
+            error = %err,
+            incident_id = %incident_id,
+            "failed to invalidate status summary cache"
+        );
+    }
+
+    let sse_payload = serde_json::json!({
+        "incident_id": incident_id,
+        "status": status,
+        "severity": severity,
+        "version": next_version,
+        "updated_at": now,
+    })
+    .to_string();
+    let _sse_subs = ctx
+        .realtime
+        .publish_text("status:global", "status_update", sse_payload);
+
+    let _ws_subs = ctx.realtime.publish_json(
+        &format!("incident:{incident_id}"),
+        "incident_updated",
+        &serde_json::json!({
+            "incident_id": incident_id,
+            "status": status,
+            "severity": severity,
+            "version": next_version,
+            "updated_at": now,
+        }),
+    );
+
+    Ok(htmx::flash_redirect(
+        &ctx.auth,
+        jar,
+        &crate::routes::incidents::show_incident(&incident_id),
+        &Flash::success("Incident updated."),
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::http::StatusCode;
+
+    async fn seed_incident(app: &slabs::test::TestApp) -> String {
+        let inc_id = id::new("inc");
+        let now = app.ctx.clock.now_rfc3339();
+        let fp = fingerprint(&["incident", "global", "latency"]);
+        sqlx::query(
+            "INSERT INTO status_incidents (id, title, slug, severity, status, body_md, \
+             fingerprint, version, created_by, created_at, updated_at) \
+             VALUES (?, 'Elevated Latency', 'elevated-latency', 'major', 'investigating', \
+             'Initial report', ?, 1, 'usr_1', ?, ?)",
+        )
+        .bind(&inc_id)
+        .bind(&fp)
+        .bind(&now)
+        .bind(&now)
+        .execute(app.ctx.db.writer())
+        .await
+        .unwrap();
+        inc_id
+    }
+
+    #[tokio::test]
+    async fn optimistic_locking_bumps_version_and_rejects_stale_updates_with_409() {
+        let app = crate::test_app().await;
+        let cookie = app.acting_as("usr_1", "member").await;
+        let inc_id = seed_incident(&app).await;
+
+        let ok_resp = app
+            .post_form_with_cookie(
+                &format!("/incidents/{inc_id}/edit"),
+                &cookie,
+                "status=resolved&severity=major&body_md=Issue+mitigated+and+verified&version=1",
+            )
+            .await;
+        ok_resp
+            .assert_status(StatusCode::SEE_OTHER)
+            .assert_redirect(&format!("/incidents/{inc_id}"));
+
+        let (version, status, resolved_at): (i64, String, Option<String>) = sqlx::query_as(
+            "SELECT version, status, resolved_at FROM status_incidents WHERE id = ?",
+        )
+        .bind(&inc_id)
+        .fetch_one(app.ctx.db.reader())
+        .await
+        .unwrap();
+        assert_eq!(version, 2);
+        assert_eq!(status, "resolved");
+        assert!(resolved_at.is_some());
+
+        let stale_resp = app
+            .post_form_with_cookie(
+                &format!("/incidents/{inc_id}/edit"),
+                &cookie,
+                "status=monitoring&severity=minor&body_md=Stale+overwrite&version=1",
+            )
+            .await;
+        stale_resp.assert_status(StatusCode::CONFLICT);
+    }
+
+    #[tokio::test]
+    async fn unknown_incident_returns_404() {
+        let app = crate::test_app().await;
+        let cookie = app.acting_as("usr_1", "member").await;
+        app.post_form_with_cookie(
+            "/incidents/inc_missing/edit",
+            &cookie,
+            "status=identified&severity=minor&body_md=Investigating&version=1",
+        )
+        .await
+        .assert_not_found();
+    }
+}

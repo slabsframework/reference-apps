@@ -1,0 +1,23 @@
+# Railway configuration for Beacon (standalone app directory build context).
+#
+# Setup in Railway:
+#   1. Create a new service from this repository and set Root Directory to `beacon`
+#      (or leave at `/` if deploying this directory as its own repository).
+#   2. Under Settings -> Config-as-code, set Config File to `railway.toml`.
+#   3. Attach a Persistent Volume mounted at `/data`.
+#   4. Set required variable: SLABS_SECRET_KEY (64-char hex string).
+#      Optional: BEACON_PUBLIC_URL, SLABS_METRICS_TOKEN, SLABS_RESEND_API_KEY, SLABS_MAIL_FROM, LITESTREAM_*.
+#   5. Do NOT set RAILWAY_RUN_UID=0: docker-entrypoint.sh fixes /data ownership
+#      at boot and immediately drops privileges to uid 10001 (`slabs`).
+
+[build]
+builder = "DOCKERFILE"
+dockerfilePath = "Dockerfile"
+watchPatterns = ["**"]
+
+[deploy]
+numReplicas = 1
+healthcheckPath = "/health/ready"
+healthcheckTimeout = 30
+restartPolicyType = "ON_FAILURE"
+restartPolicyMaxRetries = 5

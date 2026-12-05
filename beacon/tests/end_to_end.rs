@@ -1,0 +1,148 @@
+use axum::{
+    body::Body,
+    http::{header, Method, Request, StatusCode},
+};
+use serde_json::Value;
+use slabs::test::TestApp;
+
+async fn boot_test_app() -> TestApp {
+    TestApp::boot(
+        "beacon",
+        &beacon::MIGRATOR,
+        beacon::collect_slabs(),
+        beacon::collect_jobs(),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn beacon_end_to_end_monitoring_incidents_and_subscriptions_flow() {
+    let app = boot_test_app().await;
+
+    // 1. First user signup promotes to admin and returns a session cookie.
+    let signup = app
+        .post_plain_form(
+            "/signup",
+            "name=Admin+Ops&email=admin%40beacon.test&password=super-secret-password",
+        )
+        .await;
+    signup.assert_redirect("/monitors");
+    let admin_cookie = signup
+        .session_cookie()
+        .expect("signup must issue session cookie");
+
+    // 2. Issue a write-scoped Bearer Personal Access Token and create a monitor via API.
+    let token_res = app
+        .post_json_with_cookie(
+            "/api/tokens",
+            &admin_cookie,
+            &serde_json::json!({
+                "description": "CI monitor sync",
+                "permission": "write"
+            }),
+        )
+        .await;
+    token_res.assert_created();
+    let token_body: Value = token_res.json();
+    let bearer = token_body["token"]
+        .as_str()
+        .expect("token field")
+        .to_string();
+    assert!(bearer.starts_with("slb_"));
+
+    let create_req = Request::builder()
+        .method(Method::POST)
+        .uri("/monitors")
+        .header(header::AUTHORIZATION, format!("Bearer {bearer}"))
+        .header(header::ACCEPT, "application/json")
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body(Body::from(
+            "name=Public+API&url=https%3A%2F%2Fexample.com%2Fhealth&method=GET&expected_status=200&interval_secs=60&auth_header=Bearer+secret-probe",
+        ))
+        .expect("request builder");
+    let created = app.request(create_req).await;
+    created.assert_created();
+    let created_json: Value = created.json();
+    let monitor_id = created_json["id"].as_str().expect("monitor id").to_string();
+
+    // 3. Public status page serves both HTML (with Theme::System) and JSON including the monitor.
+    let status_html = app.get("/").await;
+    status_html.assert_ok();
+    status_html.assert_contains("data-theme=\"system\"");
+    status_html.assert_contains("Public API");
+
+    let status_json_req = Request::builder()
+        .method(Method::GET)
+        .uri("/")
+        .header(header::ACCEPT, "application/json")
+        .body(Body::empty())
+        .expect("json status req");
+    let status_json: Value = app.request(status_json_req).await.assert_ok().json();
+    assert_eq!(status_json["monitors"].as_array().map(Vec::len), Some(1));
+
+    // 4. Declare an incident, update it with matching version, and reject stale version (409).
+    let inc_req = Request::builder()
+        .method(Method::POST)
+        .uri("/incidents")
+        .header(header::COOKIE, &admin_cookie)
+        .header(header::ACCEPT, "application/json")
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body(Body::from(format!(
+            "title=Elevated+API+Latency&severity=major&body_md=Investigating+edge+timeouts.&monitor_id={monitor_id}"
+        )))
+        .expect("incident req");
+    let inc_res = app.request(inc_req).await;
+    inc_res.assert_created();
+    let inc_json: Value = inc_res.json();
+    let incident_id = inc_json["id"].as_str().expect("incident id").to_string();
+
+    let update_ok = app
+        .post_plain_form_with_cookie(
+            &format!("/incidents/{incident_id}/edit"),
+            &admin_cookie,
+            "status=monitoring&severity=major&body_md=Fix+deployed.&version=1",
+        )
+        .await;
+    update_ok.assert_redirect(&format!("/incidents/{incident_id}"));
+
+    let stale_update = app
+        .post_plain_form_with_cookie(
+            &format!("/incidents/{incident_id}/edit"),
+            &admin_cookie,
+            "status=resolved&severity=major&body_md=Stale+write.&version=1",
+        )
+        .await;
+    stale_update.assert_status(StatusCode::CONFLICT);
+
+    // 5. Subscribe an email, drain the confirmation email job, and confirm via signed URL.
+    let sub_res = app
+        .post_plain_form("/subscribe", "email=watcher%40example.com")
+        .await;
+    sub_res.assert_redirect("/");
+
+    // Drain only send_alert_email (other delayed/check jobs may exist; run_job_now or drain).
+    let enqueued = app.enqueued_jobs().await;
+    let alert_job = enqueued
+        .iter()
+        .find(|j| j.job_name == "send_alert_email")
+        .expect("confirmation email job should be enqueued");
+    let payload: Value = serde_json::from_str(&alert_job.payload_json).expect("valid job payload");
+    let confirm_url = payload["cta_url"]
+        .as_str()
+        .expect("cta_url in confirmation payload")
+        .to_string();
+    app.run_job_now("send_alert_email", payload).await;
+
+    let sent = app.sent_emails().await;
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].to_addr, "watcher@example.com");
+
+    let confirm_res = app.get(&confirm_url).await;
+    confirm_res.assert_redirect("/");
+
+    // 6. Verify audit log captured signup, token creation, monitor creation, and incident actions.
+    let audits = app.audit_entries(20).await;
+    assert!(audits.iter().any(|a| a.action == "user.signup"));
+    assert!(audits.iter().any(|a| a.action == "monitor.created"));
+    assert!(audits.iter().any(|a| a.action == "incident.created"));
+}

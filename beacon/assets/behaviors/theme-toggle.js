@@ -35,12 +35,7 @@
 
     if (toggle) {
       const next = nextPreference(pref);
-      const labels = {
-        system: `Theme: System (click to switch to ${next})`,
-        light: `Theme: Light (click to switch to ${next})`,
-        dark: `Theme: Dark (click to switch to ${next})`,
-      };
-      const label = labels[pref] || labels.system;
+      const label = `Switch theme to ${next}`;
       toggle.setAttribute("data-theme-pref", pref);
       toggle.setAttribute("value", next);
       toggle.setAttribute("aria-label", label);

@@ -79,9 +79,9 @@ async fn handle(
     }
 
     let message = match theme {
-        Some("light") => "Theme set to Light.",
-        Some("dark") => "Theme set to Dark.",
-        Some("system") => "Theme set to follow system.",
+        Some("light") => "Theme set to light.",
+        Some("dark") => "Theme set to dark.",
+        Some("system") => "Theme set to system.",
         _ => "Preference updated.",
     };
     let redirect_to = safe_return_path(&headers);

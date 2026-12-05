@@ -164,12 +164,12 @@ fn render_page(
             div {
                 h1 class="text-2xl font-semibold tracking-tight" { "Incidents" }
                 p class="text-sm text-muted-foreground mt-1" {
-                    "Active outages, investigations, and historical incident reports."
+                    "Open and resolved incident reports."
                 }
             }
-            form method="get" action=(crate::routes::incidents::list_incidents()) class="flex items-center gap-2" role="search" {
+            form method="get" action=(crate::routes::incidents::list_incidents()) class="flex flex-wrap items-center gap-2 w-full sm:w-auto" role="search" {
                 label for="incident-search" class="sr-only" { "Search incidents" }
-                input id="incident-search" type="search" name="q" value=(search_val) placeholder="Search incidents…" class="input w-56 sm:w-64";
+                input id="incident-search" type="search" name="q" value=(search_val) placeholder="Search incidents…" class="input flex-1 min-w-0 sm:w-64 sm:flex-none";
                 button type="submit" class="btn-outline btn-sm" { "Search" }
                 @if !search_val.trim().is_empty() {
                     a href=(crate::routes::incidents::list_incidents()) class="badge-outline hover:bg-accent" { "Clear" }
@@ -184,7 +184,7 @@ fn render_page(
                         span class="text-sm font-semibold" { "+ Declare incident" }
                         p class="text-xs font-normal text-muted-foreground" { "Publish a status incident and alert subscribed webhooks." }
                     }
-                    span class="badge-outline text-xs" { "Toggle form" }
+                    span class="badge-outline text-xs" { "Open form" }
                 }
                 section class="pt-0" {
                     form method="post" action=(crate::routes::incidents::create_incident()) class="space-y-4" {
@@ -203,7 +203,7 @@ fn render_page(
                             }
                         }
                         div class="space-y-1.5" {
-                            label for="body_md" class="label" { "Initial update (Markdown)" }
+                            label for="body_md" class="label" { "Initial update in Markdown" }
                             textarea id="body_md" name="body_md" rows="3" required placeholder="Investigating elevated 5xx error rates…" class="textarea w-full" {}
                         }
                         div class="flex justify-end" {
@@ -219,9 +219,9 @@ fn render_page(
                 div class="bc-panel px-6 py-10 text-center space-y-1.5 text-sm text-muted-foreground" {
                     @if search_val.trim().is_empty() {
                         p class="font-semibold text-foreground" { "No incidents recorded" }
-                        p { "All systems have been running smoothly with no posted incidents." }
+                        p { "No incidents have been posted." }
                     } @else {
-                        p { "No incidents matched “" (search_val.trim()) "”." }
+                        p { "No incidents matched \"" (search_val.trim()) "\"." }
                         a href=(crate::routes::incidents::list_incidents()) class="btn-outline btn-sm mt-2" { "Clear search" }
                     }
                 }
@@ -229,9 +229,9 @@ fn render_page(
                 div class="bc-panel bc-service-list" {
                     @for inc in &page.items {
                         article class="bc-service-row flex flex-wrap items-start justify-between gap-4" {
-                            div class="space-y-1.5 min-w-0" {
+                            div class="space-y-1.5 min-w-0 flex-1" {
                                 div class="flex flex-wrap items-center gap-2" {
-                                    a href=(crate::routes::incidents::show_incident(&inc.id)) class="font-semibold text-foreground hover:underline" {
+                                    a href=(crate::routes::incidents::show_incident(&inc.id)) class="font-semibold text-foreground hover:underline break-words" {
                                         (inc.title)
                                     }
                                     (status_badge(&inc.status))

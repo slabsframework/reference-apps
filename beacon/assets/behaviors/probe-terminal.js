@@ -158,7 +158,7 @@
       latency.textContent = `${payload.latency_ms} ms`;
     } else {
       latency.className = "probe-latency";
-      latency.textContent = "—";
+      latency.textContent = "N/A";
     }
     row.appendChild(latency);
 
@@ -242,7 +242,7 @@
     const appendPayload = (payload) => {
       const shouldScroll = isNearBottom();
       const line = buildEventLine(payload, monitors);
-      body.insertBefore(line, waitingRow);
+      body.appendChild(line);
 
       const lines = body.querySelectorAll(".probe-line");
       if (lines.length > MAX_LINES) {

@@ -73,13 +73,13 @@ async fn handle(
                 span class="font-mono text-xs" { (inc.id) }
             }
             div class="flex flex-wrap items-center justify-between gap-3" {
-                div class="flex flex-wrap items-center gap-2.5" {
-                    h1 class="text-2xl font-bold tracking-tight" { (inc.title) }
+                div class="flex flex-wrap items-center gap-2.5 min-w-0" {
+                    h1 class="text-2xl font-bold tracking-tight break-words" { (inc.title) }
                     (status_badge(&inc.status))
                     (severity_badge(&inc.severity))
                 }
                 @if let Some(ref link) = ack_url {
-                    a href=(link) class="btn-outline btn-sm" { "Acknowledge Incident" }
+                    a href=(link) class="btn-outline btn-sm" { "Acknowledge incident" }
                 }
             }
             p class="text-xs text-muted-foreground" {
@@ -106,7 +106,7 @@ async fn handle(
         @let report_cls = format!("card {}", status_accent_class(&inc.status));
         article class=(report_cls) {
             header {
-                h2 { "Incident Report" }
+                h2 { "Incident report" }
             }
             section class="prose prose-sm max-w-none space-y-3" {
                 (rendered_body)
@@ -115,8 +115,8 @@ async fn handle(
 
         section class="card accent-emerald" {
             header {
-                h2 { "Active War-Room Responders" }
-                p { "Live presence tracked for this incident." }
+                h2 { "Active responders" }
+                p { "Operators viewing this incident over WebSockets." }
             }
             section class="space-y-3 text-sm" {
                 @if responders.is_empty() {
@@ -133,7 +133,7 @@ async fn handle(
                 }
                 @if session.is_some() {
                     div class="space-y-1 pt-2 border-t border-border" {
-                        p class="text-xs text-muted-foreground" { "War-Room WebSocket Endpoint" }
+                        p class="text-xs text-muted-foreground" { "Responder WebSocket endpoint" }
                         code class="block rounded bg-muted px-3 py-2 text-xs font-mono break-all" {
                             (ws_endpoint)
                         }
@@ -145,8 +145,8 @@ async fn handle(
         @if session.is_some() {
             section class="card accent-blue" {
                 header {
-                    h2 { "Post Incident Update" }
-                    p { "Protected by optimistic locking (version " (inc.version) ")." }
+                    h2 { "Post an update" }
+                    p { "Uses optimistic locking at version " (inc.version) "." }
                 }
                 section {
                     form method="post" action=(crate::routes::incidents::update_incident(&inc.id)) class="space-y-4" {
@@ -171,11 +171,11 @@ async fn handle(
                             }
                         }
                         div class="space-y-1.5" {
-                            label for="body_md" class="label" { "Update Body (Markdown)" }
+                            label for="body_md" class="label" { "Update body in Markdown" }
                             textarea id="body_md" name="body_md" rows="5" required class="textarea w-full" { (inc.body_md) }
                         }
                         div class="flex justify-end" {
-                            button type="submit" class="btn" { "Save Update" }
+                            button type="submit" class="btn" { "Save update" }
                         }
                     }
                 }

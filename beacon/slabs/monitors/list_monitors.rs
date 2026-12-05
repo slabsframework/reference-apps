@@ -158,7 +158,7 @@ fn render_page(
             div {
                 h1 class="text-2xl font-semibold tracking-tight" { "Monitors" }
                 p class="text-sm text-muted-foreground mt-1" {
-                    "HTTP endpoints and heartbeat targets monitored by Beacon."
+                    "HTTP endpoints and heartbeat URLs checked by Beacon."
                 }
             }
             div class="flex flex-wrap items-center gap-1.5 text-sm" {
@@ -175,9 +175,9 @@ fn render_page(
             summary class="cursor-pointer list-none flex flex-wrap items-center justify-between gap-2 px-6 py-4 font-semibold" {
                 div class="space-y-0.5" {
                     span class="text-base font-semibold" { "+ Add monitor" }
-                    p class="text-xs font-normal text-muted-foreground" { "Configure a new HTTP probe with an optional encrypted authorization header." }
+                    p class="text-xs font-normal text-muted-foreground" { "Add an HTTP endpoint to check on a schedule." }
                 }
-                span class="badge-outline text-xs" { "Toggle form" }
+                span class="badge-outline text-xs" { "Open form" }
             }
             section class="space-y-4 pt-0" {
                 div id="monitor-form-errors" role="status" aria-live="polite" {}
@@ -208,15 +208,15 @@ fn render_page(
                         input id="expected_status" name="expected_status" type="number" inputmode="numeric" value="200" min="100" max="599" class="input w-full";
                     }
                     div class="space-y-1.5" {
-                        label for="interval_secs" class="label" { "Check interval (seconds)" }
+                        label for="interval_secs" class="label" { "Check interval in seconds" }
                         input id="interval_secs" name="interval_secs" type="number" inputmode="numeric" value="60" min="15" max="86400" class="input w-full";
                     }
                     div class="space-y-1.5" {
-                        label for="auth_header" class="label" { "Authorization header (optional)" }
+                        label for="auth_header" class="label" { "Authorization header, optional" }
                         input id="auth_header" name="auth_header" type="password" autocomplete="new-password" spellcheck="false" placeholder="Bearer …" class="input w-full";
                     }
                     div class="sm:col-span-2 flex justify-end" {
-                        button type="submit" class="btn" { "Create monitor" }
+                        button type="submit" class="btn w-full sm:w-auto" { "Create monitor" }
                     }
                 }
             }
@@ -228,7 +228,7 @@ fn render_page(
                     section class="text-center py-8 space-y-1.5" {
                         p class="font-medium text-sm" { "No monitors yet" }
                         p class="text-sm text-muted-foreground" {
-                            "Add your first HTTP endpoint above to begin 60-second uptime checks and status page reporting."
+                            "Add an HTTP endpoint above to start 60-second checks."
                         }
                     }
                 }
@@ -238,9 +238,9 @@ fn render_page(
                         @let row_cls = format!("card beacon-card {}", status_accent_class(&m.status));
                         article id=(format!("monitor-row-{}", m.id)) class=(row_cls) {
                             section class="flex flex-wrap items-center justify-between gap-4" {
-                                div class="min-w-0 space-y-1.5" {
+                                div class="min-w-0 flex-1 space-y-1.5" {
                                     div class="flex flex-wrap items-center gap-2" {
-                                        a href=(crate::routes::monitors::show_monitor(&m.id)) class="font-semibold hover:underline" {
+                                        a href=(crate::routes::monitors::show_monitor(&m.id)) class="font-semibold hover:underline break-words" {
                                             (m.name)
                                         }
                                         (status_badge(&m.status))
@@ -259,11 +259,11 @@ fn render_page(
                                             span class="badge-outline font-mono" { "HTTP " (code) }
                                         }
                                         span class="badge-outline font-mono" { "Every " (m.interval_secs) "s" }
-                                        a href=(crate::routes::status::visit_monitor(&m.slug)) class="badge-outline hover:bg-accent" { "Visit ↗" }
+                                        a href=(crate::routes::status::visit_monitor(&m.slug)) class="badge-outline hover:bg-accent" { "Visit" }
                                     }
                                 }
                                 div class="flex flex-wrap items-center gap-2" {
-                                    a href=(crate::routes::monitors::show_monitor(&m.id)) class="btn-outline btn-sm" { "Inspect →" }
+                                    a href=(crate::routes::monitors::show_monitor(&m.id)) class="btn-outline btn-sm" { "Inspect" }
                                     @if is_admin {
                                         button type="button"
                                             class="btn-destructive btn-sm"

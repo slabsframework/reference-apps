@@ -127,13 +127,13 @@ async fn load_or_build_snapshot(ctx: &AppCtx) -> SlabResult<StatusSnapshot> {
         monitors.iter().any(|m| m.status == "degraded") || !active_incidents.is_empty();
 
     let (overall_status, overall_label) = if has_outage {
-        ("major_outage".to_string(), "Major Outage".to_string())
+        ("major_outage".to_string(), "Major outage".to_string())
     } else if has_degraded {
-        ("degraded".to_string(), "Degraded Performance".to_string())
+        ("degraded".to_string(), "Degraded performance".to_string())
     } else {
         (
             "operational".to_string(),
-            "All Systems Operational".to_string(),
+            "All systems operational".to_string(),
         )
     };
 
@@ -343,7 +343,7 @@ fn render_status_page(
                                 @if let Some(ms) = avg_latency {
                                     (ms) " ms"
                                 } @else {
-                                    "—"
+                                    "N/A"
                                 }
                             }
                         }
@@ -368,7 +368,7 @@ fn render_status_page(
             section id="live-status" class="space-y-3" {
                 div class="flex flex-wrap items-center justify-between gap-3" {
                     div class="flex items-center gap-2.5" {
-                        h2 class="text-base font-semibold tracking-[-0.015em]" { "Monitored Services" }
+                        h2 class="text-base font-semibold tracking-[-0.015em]" { "Monitored services" }
                         @if !is_authenticated {
                             a
                                 href="#probe-terminal"
@@ -390,7 +390,7 @@ fn render_status_page(
 
                 @if snapshot.monitors.is_empty() {
                     div class="bc-panel px-6 py-10 text-center text-sm text-muted-foreground" {
-                        "No services are currently published on this status page."
+                        "No services are configured yet."
                     }
                 } @else {
                     div class="bc-panel bc-service-list" {
@@ -402,15 +402,15 @@ fn render_status_page(
                                 Some((ok * 100) / monitor.recent_statuses.len())
                             };
                             details class="bc-service-row bc-service-disclosure" data-service-card="" {
-                                summary class="bc-service-summary flex flex-wrap items-center justify-between gap-3 text-sm" {
-                                    div class="flex items-center gap-3 min-w-0" {
+                                summary class="bc-service-summary flex flex-wrap items-center justify-between gap-x-3 gap-y-2 text-sm" {
+                                    div class="flex items-center gap-3 min-w-0 flex-1" {
                                         (status_badge(&monitor.status))
-                                        div class="min-w-0" {
+                                        div class="min-w-0 flex-1" {
                                             div class="font-semibold text-foreground truncate" { (monitor.name) }
                                             div class="text-xs font-mono text-muted-foreground truncate" { (monitor.url) }
                                         }
                                     }
-                                    div class="flex items-center gap-2 text-xs text-muted-foreground" {
+                                    div class="flex flex-wrap items-center gap-2 text-xs text-muted-foreground shrink-0" {
                                         @if let Some(code) = monitor.last_status_code {
                                             span class="bc-meta-chip bc-compact-only" { "HTTP " (code) }
                                         }
@@ -427,7 +427,7 @@ fn render_status_page(
                                             rel="noopener noreferrer"
                                             aria-label=(format!("Visit {}", monitor.name))
                                         {
-                                            "Visit ↗"
+                                            "Visit"
                                         }
                                         span class="bc-service-chevron" aria-hidden="true" {
                                             svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="h-4 w-4" {
@@ -466,7 +466,7 @@ fn render_status_page(
                                                 class="badge-outline"
                                                 aria-label=(format!("Inspect {}", monitor.name))
                                             {
-                                                "Inspect →"
+                                                "Inspect"
                                             }
                                         }
                                     }
@@ -526,8 +526,8 @@ mod tests {
             .assert_ok()
             .assert_contains("data-theme=\"system\"")
             .assert_contains("id=\"beacon-status-data\"")
-            .assert_contains("All Systems Operational")
-            .assert_contains("Know before your users do.")
+            .assert_contains("All systems operational")
+            .assert_contains("Monitor HTTP endpoints every 60 seconds.")
             .assert_contains("id=\"subscriber-email\"")
             .assert_contains("Core API")
             .assert_contains("data-sse-url=\"/stream/status\"")
@@ -537,7 +537,7 @@ mod tests {
         let anon_html = html_res.text();
         assert!(!anon_html.contains("name=\"density\""));
         let services_pos = anon_html.find("id=\"live-status\"").unwrap();
-        let bento_pos = anon_html.find("Built for calm incident response").unwrap();
+        let bento_pos = anon_html.find("How Beacon runs").unwrap();
         let terminal_pos = anon_html.find("id=\"probe-terminal\"").unwrap();
         assert!(
             services_pos < bento_pos && bento_pos < terminal_pos,
@@ -549,14 +549,14 @@ mod tests {
         let authed_res = app.get_with_cookie("/", &authed_cookie).await;
         authed_res
             .assert_ok()
-            .assert_contains("All Systems Operational")
+            .assert_contains("All systems operational")
             .assert_contains("id=\"probe-terminal\"")
             .assert_contains("data-service-card=\"\"")
-            .assert_contains("Inspect →");
+            .assert_contains("Inspect");
         let authed_html = authed_res.text();
         assert!(!authed_html.contains("name=\"density\""));
-        assert!(!authed_html.contains("Know before your users do."));
-        assert!(!authed_html.contains("Built for calm incident response"));
+        assert!(!authed_html.contains("Monitor HTTP endpoints every 60 seconds."));
+        assert!(!authed_html.contains("How Beacon runs"));
         assert!(!authed_html.contains("id=\"subscriber-email\""));
 
         let json_req = Request::builder()

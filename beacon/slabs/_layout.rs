@@ -23,7 +23,7 @@ impl Default for Brand {
     fn default() -> Self {
         Self {
             site_name: "Beacon Status".to_string(),
-            tagline: "Real-time service health and incident updates.".to_string(),
+            tagline: "Live endpoint checks and incident updates.".to_string(),
             logo_blob_id: None,
         }
     }
@@ -174,13 +174,9 @@ pub fn shell_themed(
     };
 
     let (theme_pref, next_theme, theme_label) = match theme {
-        Theme::Light => ("light", "dark", "Theme: Light (click to switch to dark)"),
-        Theme::Dark => ("dark", "system", "Theme: Dark (click to switch to system)"),
-        Theme::System => (
-            "system",
-            "light",
-            "Theme: System (click to switch to light)",
-        ),
+        Theme::Light => ("light", "dark", "Switch theme to dark"),
+        Theme::Dark => ("dark", "system", "Switch theme to system"),
+        Theme::System => ("system", "light", "Switch theme to light"),
     };
 
     html::Page::new(
@@ -189,8 +185,8 @@ pub fn shell_themed(
             a href="#main-content" class="skip-link" { "Skip to content" }
             div class="min-h-screen flex flex-col beacon-canvas" {
                 header class="bc-header" {
-                    div class="mx-auto w-full max-w-4xl px-4 sm:px-6 h-14 flex items-center justify-between gap-3" {
-                        a href=(crate::routes::status::show_status()) class="flex items-center gap-2.5 font-semibold tracking-tight text-foreground" {
+                    div class="mx-auto w-full max-w-4xl px-4 sm:px-6 min-h-14 py-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-2" {
+                        a href=(crate::routes::status::show_status()) class="flex items-center gap-2.5 font-semibold tracking-tight text-foreground shrink-0" {
                             @if let Some(ref blob_id) = brand.logo_blob_id {
                                 img src=(crate::routes::status::serve_logo(blob_id)) alt=(brand.site_name) width="32" height="32" class="h-8 w-8 rounded-lg object-cover border border-border";
                             } @else {
@@ -422,7 +418,7 @@ pub fn render_probe_terminal(seeded: &[SeedProbe<'_>]) -> Markup {
             class="probe-terminal"
             data-probe-terminal=""
             data-sse-url=(crate::routes::realtime::status_sse())
-            aria-label="Live Probe Stream"
+            aria-label="Live probe stream"
         {
             div class="probe-terminal-header" {
                 div class="probe-terminal-title" {
@@ -432,9 +428,11 @@ pub fn render_probe_terminal(seeded: &[SeedProbe<'_>]) -> Markup {
                         span class="probe-window-dot probe-window-dot-green" {}
                     }
                     span class="probe-terminal-cmd" {
-                        strong { "Live Probe Stream" }
-                        "  ·  tail -f "
-                        (crate::routes::realtime::status_sse())
+                        strong { "Live probe stream" }
+                        span class="probe-terminal-subcmd" {
+                            "  ·  tail -f "
+                            (crate::routes::realtime::status_sse())
+                        }
                     }
                 }
                 div class="probe-terminal-controls" {
@@ -509,26 +507,26 @@ pub fn render_probe_terminal(seeded: &[SeedProbe<'_>]) -> Markup {
                             @if let Some(ms) = probe.latency_ms {
                                 (ms) " ms"
                             } @else {
-                                "—"
+                                "N/A"
                             }
                         }
                         span class=(format!("probe-status probe-status-{tone}")) { (label) }
                     }
                 }
+            }
 
-                div class="probe-waiting" data-terminal-waiting="" {
-                    div class="probe-waiting-left" {
-                        span class="probe-radar" aria-hidden="true" {
-                            span class="probe-radar-ring" {}
-                            span class="probe-radar-pulse" {}
-                        }
-                        span {
-                            span data-waiting-text="" { "Listening for next probe" }
-                            span class="probe-cursor" aria-hidden="true" {}
-                        }
+            div class="probe-waiting" data-terminal-waiting="" {
+                div class="probe-waiting-left" {
+                    span class="probe-radar" aria-hidden="true" {
+                        span class="probe-radar-ring" {}
+                        span class="probe-radar-pulse" {}
                     }
-                    span class="probe-waiting-meta" data-waiting-elapsed="" { "0s" }
+                    span {
+                        span data-waiting-text="" { "Listening for next probe" }
+                        span class="probe-cursor" aria-hidden="true" {}
+                    }
                 }
+                span class="probe-waiting-meta" data-waiting-elapsed="" { "0s" }
             }
         }
     }
@@ -571,32 +569,31 @@ pub fn render_marketing_hero(
                 }
 
                 h1 class="bc-mkt-headline" {
-                    "Know before your users do."
+                    "Monitor HTTP endpoints every 60 seconds."
                     br;
-                    span class="bc-mkt-headline-muted" { "Prove it in real time." }
+                    span class="bc-mkt-headline-muted" { "Publish live status from one Rust binary." }
                 }
 
                 p class="bc-mkt-subhead" {
-                    "Self-hosted uptime monitoring, every-minute HTTP probes, instant incident alerts, and a live public status page — shipped in a single Rust binary."
+                    "Beacon checks your URLs from SQLite, sends email and webhook alerts on failure, and streams probe results over Server-Sent Events. No external broker or JavaScript build step."
                 }
 
                 div class="bc-mkt-actions" {
                     a href=(format!("{}#create-account", crate::routes::auth::show_login())) class="btn btn-lg" {
-                        "Start monitoring free"
+                        "Create an account"
                         svg viewBox="0 0 20 20" fill="currentColor" class="h-4 w-4" aria-hidden="true" {
                             path fill-rule="evenodd" d="M3 10a.75.75 0 0 1 .75-.75h10.638L10.23 5.29a.75.75 0 1 1 1.04-1.08l5.5 5.25a.75.75 0 0 1 0 1.08l-5.5 5.25a.75.75 0 1 1-1.04-1.08l4.158-3.96H3.75A.75.75 0 0 1 3 10Z" clip-rule="evenodd" {}
                         }
                     }
                     a href="#subscribe" class="btn-outline btn-lg" {
-                        "Get outage alerts"
+                        "Subscribe to alerts"
                     }
                 }
 
-                ul class="bc-mkt-proof" aria-label="Highlights" {
-                    li { "60s SSRF-safe probes" }
-                    li { "Auto-subscribed alerts" }
-                    li { "WebSocket war rooms" }
-                    li { "Zero JS build chain" }
+                ul class="bc-mkt-proof" aria-label="Product highlights" {
+                    li { "Checks every 60 seconds" }
+                    li { "Email and webhook alerts" }
+                    li { "Self-hosted with SQLite" }
                 }
             }
         }
@@ -607,10 +604,10 @@ pub fn render_marketing_hero(
 #[must_use]
 pub fn render_marketing_bento() -> Markup {
     maud! {
-        section class="space-y-3" aria-label="Why Beacon" {
-            div class="flex items-baseline justify-between gap-2" {
-                h2 class="text-base font-semibold tracking-[-0.015em]" { "Built for calm incident response" }
-                span class="text-xs text-muted-foreground" { "Everything included out of the box" }
+        section class="space-y-3" aria-label="How Beacon runs" {
+            div class="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1" {
+                h2 class="text-base font-semibold tracking-[-0.015em]" { "How Beacon runs" }
+                span class="text-xs text-muted-foreground" { "One binary, backed by SQLite" }
             }
             div class="bc-bento-grid" {
                 article class="bc-bento-card" {
@@ -619,9 +616,9 @@ pub fn render_marketing_bento() -> Markup {
                             path d="M22 12h-4l-3 9L9 3l-3 9H2" {}
                         }
                     }
-                    h3 class="text-sm font-semibold text-foreground" { "Every-minute HTTP probes" }
+                    h3 class="text-sm font-semibold text-foreground" { "Scheduled HTTP checks" }
                     p class="text-xs leading-relaxed text-muted-foreground" {
-                        "SSRF-safe checks with AES-256-GCM encrypted auth headers, 20-check uptime strips, latency sparklines, and timestamped HMAC heartbeats."
+                        "Beacon probes each endpoint every 60 seconds and blocks private network targets. It encrypts authorization headers with AES-256-GCM and accepts signed HMAC heartbeats."
                     }
                 }
                 article class="bc-bento-card" {
@@ -631,9 +628,9 @@ pub fn render_marketing_bento() -> Markup {
                             path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" {}
                         }
                     }
-                    h3 class="text-sm font-semibold text-foreground" { "Instant alerts & war rooms" }
+                    h3 class="text-sm font-semibold text-foreground" { "Email and webhook alerts" }
                     p class="text-xs leading-relaxed text-muted-foreground" {
-                        "Double opt-in email updates, signed one-click acknowledgements, delayed escalations, signed webhooks, and live WebSocket responder presence."
+                        "Two failed checks open an incident and send signed webhook payloads. Subscribers confirm by email, and responders track active presence over WebSockets."
                     }
                 }
                 article class="bc-bento-card" {
@@ -644,9 +641,9 @@ pub fn render_marketing_bento() -> Markup {
                             path d="m14 15 3-3-3-3" {}
                         }
                     }
-                    h3 class="text-sm font-semibold text-foreground" { "Own your entire stack" }
+                    h3 class="text-sm font-semibold text-foreground" { "Single-binary deployment" }
                     p class="text-xs leading-relaxed text-muted-foreground" {
-                        "One 44 MB Rust + SQLite binary with Litestream backups, Light/Dark/System themes, and zero Node.js runtime or external brokers."
+                        "The server compiles to one 44 MB Rust binary with embedded SQLite and Litestream backups. It runs without Redis, Postgres, or a Node.js runtime."
                     }
                 }
             }
@@ -654,21 +651,21 @@ pub fn render_marketing_bento() -> Markup {
     }
 }
 
-/// Render the closing subscribe & sign-up conversion band shown only to logged-out visitors.
+/// Render the closing subscribe and sign-up band shown only to logged-out visitors.
 #[must_use]
 pub fn render_subscribe_cta() -> Markup {
     maud! {
         section id="subscribe" class="bc-cta-band" {
             div class="space-y-1.5 max-w-md" {
                 h2 class="text-base font-semibold tracking-[-0.015em] text-foreground" {
-                    "Never miss an outage"
+                    "Subscribe to incident emails"
                 }
                 p class="text-xs leading-relaxed text-muted-foreground" {
-                    "Subscribe for instant incident emails, or "
+                    "Enter your email to get notified when an incident opens or resolves. You can also "
                     a href=(format!("{}#create-account", crate::routes::auth::show_login())) class="font-medium text-foreground underline underline-offset-4 hover:opacity-80" {
-                        "create an operator account"
+                        "create an account"
                     }
-                    " to add your own monitors and get subscribed automatically."
+                    " to manage monitors and receive alerts right away."
                 }
             }
             div id="subscribe-slot" class="w-full sm:w-auto sm:min-w-[340px]" {
@@ -678,7 +675,7 @@ pub fn render_subscribe_cta() -> Markup {
                     hx-post=(crate::routes::subscribers::subscribe())
                     hx-target="#subscribe-slot"
                     hx-swap="innerHTML"
-                    class="flex items-center gap-2 w-full"
+                    class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 w-full"
                 {
                     label for="subscriber-email" class="sr-only" { "Email address" }
                     input

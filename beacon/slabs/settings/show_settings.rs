@@ -50,7 +50,7 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
                 div class="space-y-1" {
                     h1 class="text-2xl font-semibold tracking-tight" { "Settings" }
                     p class="text-sm text-muted-foreground" {
-                        "Manage public status page branding, outgoing webhooks, API tokens, and support."
+                        "Configure status page branding, webhooks, API tokens, and bug reports."
                     }
                 }
                 div class="flex flex-wrap items-center gap-2 text-xs" {
@@ -64,7 +64,7 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
             }
 
             div class="grid gap-6 md:grid-cols-2" {
-                article class="card accent-blue p-5 space-y-4" {
+                article class="card accent-blue p-5 space-y-4 min-w-0" {
                     div class="space-y-1" {
                         h2 class="text-lg font-medium" { "Site branding" }
                         p class="text-sm text-muted-foreground" {
@@ -105,22 +105,22 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
                     }
                 }
 
-                article class="card accent-violet p-5 space-y-4" {
+                article class="card accent-violet p-5 space-y-4 min-w-0" {
                     div class="space-y-1" {
                         h2 class="text-lg font-medium" { "Brand logo" }
                         p class="text-sm text-muted-foreground" {
-                            "Upload a PNG, JPEG, WebP, or GIF image (resized to 128x128 PNG)."
+                            "Upload a PNG, JPEG, WebP, or GIF image. Beacon resizes it to a 128x128 PNG."
                         }
                     }
                     @if let Some(ref blob_id) = brand.logo_blob_id {
-                        div class="flex items-center gap-3" {
+                        div class="flex flex-wrap items-center gap-3 min-w-0" {
                             img
                                 src=(crate::routes::status::serve_logo(blob_id))
                                 alt=(brand.site_name)
                                 width="48"
                                 height="48"
-                                class="h-12 w-12 rounded-md border border-border object-cover";
-                            span class="text-xs text-muted-foreground" { "Current logo (" (blob_id) ")" }
+                                class="h-12 w-12 rounded-md border border-border object-cover shrink-0";
+                            span class="text-xs text-muted-foreground break-all" { "Current logo (" (blob_id) ")" }
                         }
                     }
                     form
@@ -146,12 +146,12 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
                 }
             }
 
-            article class="card accent-emerald p-5 space-y-4" {
+            article class="card accent-emerald p-5 space-y-4 min-w-0" {
                 div class="space-y-1" {
                     h2 class="text-lg font-medium" { "Outgoing webhooks" }
                     p class="text-sm text-muted-foreground" {
                         "Receive HMAC-SHA256 signed event payloads via "
-                        code { "POST " (crate::routes::webhooks::register_webhook()) }
+                        code class="break-all" { "POST " (crate::routes::webhooks::register_webhook()) }
                         "."
                     }
                 }
@@ -176,7 +176,7 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
                                     tr data-webhook-id=(hook.id) {
                                         td class="font-medium" { (hook.name) }
                                         td { code class="text-xs break-all" { (hook.url) } }
-                                        td { code class="text-xs" { (hook.subscribed_actions_json) } }
+                                        td { code class="text-xs break-all" { (hook.subscribed_actions_json) } }
                                         td {
                                             @if hook.active {
                                                 span class="badge" data-variant="secondary" { "Active" }
@@ -239,12 +239,12 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
                 }
             }
 
-            article class="card accent-amber p-5 space-y-4" {
+            article class="card accent-amber p-5 space-y-4 min-w-0" {
                 div class="space-y-1" {
                     h2 class="text-lg font-medium" { "Personal access tokens" }
                     p class="text-sm text-muted-foreground" {
                         "Issue scoped Bearer tokens via "
-                        code { "POST " (crate::routes::auth::create_api_token()) }
+                        code class="break-all" { "POST " (crate::routes::auth::create_api_token()) }
                         " for CI and automation."
                     }
                 }
@@ -270,7 +270,7 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
                         label for="token-permission" class="label" { "Permission" }
                         select id="token-permission" name="permission" class="select w-full" {
                             option value="read" { "Read-only" }
-                            option value="write" { "Read & write" }
+                            option value="write" { "Read and write" }
                         }
                     }
                     button type="submit" class="btn-outline w-full sm:w-auto justify-self-start" {
@@ -280,7 +280,7 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
                 }
             }
 
-            article class="card accent-rose p-5 space-y-4" {
+            article class="card accent-rose p-5 space-y-4 min-w-0" {
                 div class="space-y-1" {
                     h2 class="text-lg font-medium" { "Report a bug" }
                     p class="text-sm text-muted-foreground" {
@@ -295,7 +295,7 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
                 {
                     input type="hidden" name="source_file" value="slabs/settings/show_settings.rs";
                     div class="grid gap-1.5" {
-                        label for="bug-report-title" class="label" { "Summary (optional)" }
+                        label for="bug-report-title" class="label" { "Summary, optional" }
                         input
                             id="bug-report-title"
                             name="title"
@@ -318,7 +318,7 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
                     }
                     div class="grid gap-1.5" {
                         label for="bug-report-attachments" class="label" {
-                            "Attachments (up to 3 files: PNG, JPEG, WebP, GIF, MP4, WebM, TXT, LOG)"
+                            "Attachments, up to 3 files"
                         }
                         input
                             id="bug-report-attachments"
@@ -326,7 +326,11 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
                             type="file"
                             multiple
                             accept="image/png,image/jpeg,image/webp,image/gif,video/mp4,video/webm,text/plain,.txt,.log"
+                            aria-describedby="bug-report-attachments-hint"
                             class="input w-full";
+                        p id="bug-report-attachments-hint" class="text-xs text-muted-foreground" {
+                            "Accepted formats: PNG, JPEG, WebP, GIF, MP4, WebM, TXT, and LOG."
+                        }
                     }
                     button type="submit" class="btn w-full sm:w-auto justify-self-start" {
                         "Submit bug report"

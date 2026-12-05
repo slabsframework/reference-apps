@@ -5,8 +5,88 @@ slabs::discover_slabs!();
 
 pub static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
 
+fn demo_incidents_enabled() -> bool {
+    std::env::var("BEACON_SEED_DEMO_INCIDENTS")
+        .ok()
+        .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
+}
+
+async fn seed_demo_incidents(ctx: &slabs::prelude::AppCtx) -> slabs::SlabResult<()> {
+    struct DemoIncident {
+        id: &'static str,
+        monitor_slug: &'static str,
+        title: &'static str,
+        slug: &'static str,
+        severity: &'static str,
+        body_md: &'static str,
+        created_at: &'static str,
+        acknowledged_at: &'static str,
+        resolved_at: &'static str,
+    }
+
+    const SAMPLES: &[DemoIncident] = &[
+        DemoIncident {
+            id: "inc_01JBEACON00000000000000001",
+            monitor_slug: "slabs-docs",
+            title: "Stale search asset on Slabs Docs after deploy",
+            slug: "stale-search-asset-on-slabs-docs-after-deploy",
+            severity: "minor",
+            body_md: "### Summary\n\nAfter publishing the `v0.14.1` build to `https://sogamoso.github.io/slabs-docs/`, requests for the search index returned HTTP 404 for 9 minutes while GitHub Pages finished syncing the new artifact.\n\n### Timeline\n\n- **14:21 UTC:** The first check after the release workflow reported a degraded response.\n- **14:24 UTC:** HTML documentation pages stayed up with HTTP 200 while the search manifest finished propagating.\n- **14:30 UTC:** All docs routes and search assets returned HTTP 200 at 12 ms median latency. Incident marked resolved.\n\n### Follow-up\n\nValidate the generated search manifest in CI before uploading the Pages artifact.",
+            created_at: "2026-12-03T14:21:00.000000Z",
+            acknowledged_at: "2026-12-03T14:24:00.000000Z",
+            resolved_at: "2026-12-03T14:30:00.000000Z",
+        },
+        DemoIncident {
+            id: "inc_01JBEACON00000000000000002",
+            monitor_slug: "slabs-homepage",
+            title: "Elevated edge latency on Slabs Homepage",
+            slug: "elevated-edge-latency-on-slabs-homepage",
+            severity: "major",
+            body_md: "### Summary\n\nRequests to `https://sogamoso.github.io/slabs-website/` returned slow TLS handshakes and intermittent HTTP 502 responses for 14 minutes after an edge routing change.\n\n### Timeline\n\n- **18:04 UTC:** Beacon recorded two consecutive slow checks above 1,800 ms and opened this incident.\n- **18:07 UTC:** An operator acknowledged the alert and confirmed slow origin fetches from the `iad` edge node.\n- **18:13 UTC:** Stale edge cache entries expired and responses dropped below 40 ms.\n- **18:18 UTC:** Five consecutive HTTP 200 checks passed. Incident marked resolved.\n\n### Follow-up\n\nKeep the 60-second check interval and verify static cache headers after deploys.",
+            created_at: "2026-12-04T18:04:00.000000Z",
+            acknowledged_at: "2026-12-04T18:07:00.000000Z",
+            resolved_at: "2026-12-04T18:18:00.000000Z",
+        },
+    ];
+
+    for sample in SAMPLES {
+        let monitor_id: Option<(String,)> =
+            sqlx::query_as("SELECT id FROM monitors WHERE slug = ?")
+                .bind(sample.monitor_slug)
+                .fetch_optional(ctx.db.reader())
+                .await?;
+        let monitor_id = monitor_id.map(|(id,)| id);
+        let fp = slabs::prelude::fingerprint(&["incident", "demo", sample.slug]);
+
+        sqlx::query(
+            "INSERT OR IGNORE INTO status_incidents \
+             (id, monitor_id, title, slug, severity, status, body_md, fingerprint, version, \
+              acknowledged_by, acknowledged_at, resolved_at, created_by, created_at, updated_at) \
+             VALUES (?, ?, ?, ?, ?, 'resolved', ?, ?, 2, 'ops@beacon.local', ?, ?, 'usr_seed', ?, ?)",
+        )
+        .bind(sample.id)
+        .bind(monitor_id)
+        .bind(sample.title)
+        .bind(sample.slug)
+        .bind(sample.severity)
+        .bind(sample.body_md)
+        .bind(&fp)
+        .bind(sample.acknowledged_at)
+        .bind(sample.resolved_at)
+        .bind(sample.created_at)
+        .bind(sample.resolved_at)
+        .execute(ctx.db.writer())
+        .await?;
+    }
+
+    Ok(())
+}
+
 pub async fn boot(config: slabs::AppConfig) -> slabs::SlabResult<SlabsApp> {
     let app = SlabsApp::boot(config, &MIGRATOR, collect_slabs(), collect_jobs()).await?;
+    if demo_incidents_enabled() {
+        seed_demo_incidents(&app.ctx).await?;
+    }
     Ok(app.with_schedules(collect_schedules()))
 }
 

@@ -135,7 +135,7 @@ async fn handle(
                         "Monitors"
                     }
                     span class="text-muted-foreground" { "/" }
-                    h1 class="text-2xl font-semibold tracking-tight" { (monitor.name) }
+                    h1 class="text-2xl font-semibold tracking-tight break-words" { (monitor.name) }
                     (status_badge(&monitor.status))
                     @if monitor.enabled == 0 {
                         span class="badge" data-variant="outline" { "Paused" }
@@ -160,34 +160,34 @@ async fn handle(
 
         div id="latest-check-result" role="status" aria-live="polite" class="empty:hidden" {}
 
-        section class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4" {
+        section class="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4" {
             div class="card accent-blue" {
                 section class="space-y-1" {
-                    p class="text-xs text-muted-foreground" { "Expected HTTP Status" }
+                    p class="text-xs text-muted-foreground" { "Expected status" }
                     p class="text-xl font-bold font-mono" { (monitor.expected_status) }
                 }
             }
             div class="card accent-emerald" {
                 section class="space-y-1" {
-                    p class="text-xs text-muted-foreground" { "Last Latency" }
+                    p class="text-xs text-muted-foreground" { "Last latency" }
                     p class="text-xl font-bold font-mono" {
                         @if let Some(ms) = monitor.last_latency_ms {
                             (ms) " ms"
                         } @else {
-                            "—"
+                            "N/A"
                         }
                     }
                 }
             }
             div class="card accent-violet" {
                 section class="space-y-1" {
-                    p class="text-xs text-muted-foreground" { "Check Interval" }
+                    p class="text-xs text-muted-foreground" { "Check interval" }
                     p class="text-xl font-bold font-mono" { (monitor.interval_secs) "s" }
                 }
             }
             div class=(fail_accent) {
                 section class="space-y-1" {
-                    p class="text-xs text-muted-foreground" { "Consecutive Failures" }
+                    p class="text-xs text-muted-foreground" { "Consecutive failures" }
                     p class="text-xl font-bold font-mono" { (monitor.consecutive_failures) }
                 }
             }
@@ -195,19 +195,19 @@ async fn handle(
 
         section class="card accent-violet" {
             header {
-                h2 { "Security & Heartbeat Push" }
+                h2 { "Authentication and heartbeat push" }
             }
             section class="space-y-3 text-sm" {
                 div class="flex flex-wrap items-center justify-between gap-2" {
                     span class="text-muted-foreground" { "Authorization header" }
                     @if monitor.has_auth_header != 0 {
-                        span class="status-pill pill-violet" { "Configured (encrypted at rest)" }
+                        span class="status-pill pill-violet" { "Encrypted at rest" }
                     } @else {
                         span class="status-pill pill-pending" { "None" }
                     }
                 }
                 div class="space-y-1" {
-                    p class="text-muted-foreground" { "Inbound Heartbeat Webhook Endpoint" }
+                    p class="text-muted-foreground" { "Inbound heartbeat endpoint" }
                     code class="block rounded bg-muted px-3 py-2 text-xs font-mono break-all" translate="no" {
                         "POST " (heartbeat_path)
                     }
@@ -226,13 +226,13 @@ async fn handle(
 
         section class="card accent-blue" {
             header {
-                h2 { "Latency Sparkline & Check History" }
-                p { "Most recent probe executions." }
+                h2 { "Latency and check history" }
+                p { "Recent check results for this monitor." }
             }
             section class="space-y-4" {
-                div id="monitor-latency-chart" class="rounded-lg border border-border bg-background/60 p-3" {
+                div id="monitor-latency-chart" class="rounded-lg border border-border bg-background/60 p-3 overflow-x-auto" {
                     @if latency_points.is_empty() {
-                        p class="text-xs text-muted-foreground text-center py-4" { "Latency bars will appear after the first probe." }
+                        p class="text-xs text-muted-foreground text-center py-4" { "Latency bars appear after the first check." }
                     } @else {
                         div class="sparkline-grid" aria-label="Latency sparkline" {
                             @for pt in &latency_points {
@@ -265,14 +265,14 @@ async fn handle(
 
                 @if page.items.is_empty() {
                     p class="text-sm text-muted-foreground py-4 text-center" {
-                        "No checks recorded yet. Click \"Run check now\" to probe immediately."
+                        "No checks recorded yet. Click \"Run check now\" to run one now."
                     }
                 } @else {
                     div class="overflow-x-auto" {
                         table class="table w-full text-sm" {
                             thead {
                                 tr {
-                                    th { "Checked At" }
+                                    th { "Checked at" }
                                     th { "Status" }
                                     th { "HTTP" }
                                     th { "Latency" }
@@ -288,7 +288,7 @@ async fn handle(
                                             @if let Some(code) = row.status_code {
                                                 (code)
                                             } @else {
-                                                "—"
+                                                "N/A"
                                             }
                                         }
                                         td class="font-mono whitespace-nowrap" { (row.latency_ms) " ms" }
@@ -377,7 +377,7 @@ mod tests {
         resp.assert_ok()
             .assert_contains("Checkout API")
             .assert_contains("monitor-latency-data")
-            .assert_contains("Configured (encrypted at rest)")
+            .assert_contains("Encrypted at rest")
             .assert_contains(&format!("/webhooks/heartbeat/{monitor_id}"))
             .assert_contains("42 ms");
         assert!(!resp.text().contains(secret_plain));

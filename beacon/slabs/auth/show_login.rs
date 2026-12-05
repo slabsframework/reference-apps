@@ -73,14 +73,14 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
         maud! {
             div class="mx-auto max-w-3xl space-y-6" {
                 div class="space-y-1" {
-                    h1 class="text-2xl font-semibold tracking-[-0.025em]" { "Operator Access" }
+                    h1 class="text-2xl font-semibold tracking-[-0.025em]" { "Operator access" }
                     p class="text-sm text-muted-foreground" {
                         "Sign in with your password, create an operator account, or request a one-time sign-in code."
                     }
                 }
 
                 div class="grid gap-5 md:grid-cols-2" {
-                    section id="create-account" class="card" {
+                    section id="sign-in" class="card min-w-0" {
                         header {
                             h2 class="text-base font-semibold" { "Sign in" }
                             p class="text-xs text-muted-foreground" { "Use your Beacon operator credentials." }
@@ -90,7 +90,7 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
                         }
                     }
 
-                    section id="create-account" class="card" {
+                    section id="create-account" class="card min-w-0" {
                         header {
                             h2 class="text-base font-semibold" { "Create account" }
                             p class="text-xs text-muted-foreground" {
@@ -145,9 +145,9 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
 
                 section class="card" {
                     header {
-                        h2 class="text-base font-semibold" { "Passwordless Magic Link" }
+                        h2 class="text-base font-semibold" { "Email sign-in code" }
                         p class="text-xs text-muted-foreground" {
-                            "Receive a 6-character one-time verification code by email and verify it below."
+                            "Request a 6-character sign-in code by email, then enter it on the right."
                         }
                     }
                     section class="grid gap-6 md:grid-cols-2" {
@@ -189,7 +189,7 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
                                     placeholder="ABC234"
                                     class="input w-full uppercase tracking-widest";
                             }
-                            button type="submit" class="btn-primary w-full" { "Verify & sign in" }
+                            button type="submit" class="btn-primary w-full" { "Verify and sign in" }
                         }
                     }
                 }

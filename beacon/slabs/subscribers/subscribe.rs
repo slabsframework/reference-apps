@@ -78,7 +78,7 @@ async fn handle(
                         hx-post=(crate::routes::subscribers::subscribe())
                         hx-target="#subscribe-slot"
                         hx-swap="innerHTML"
-                        class="flex items-center gap-2 w-full"
+                        class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 w-full"
                     {
                         label for="subscriber-email" class="sr-only" { "Email address" }
                         input
@@ -168,7 +168,7 @@ async fn handle(
 
     if htmx::is_htmx(&headers) {
         let toast = Flash::success(
-            "Confirmation email sent — check your inbox to activate incident alerts.",
+            "Confirmation email sent. Check your inbox to confirm your subscription.",
         );
         let confirmation = maud! {
             div class="bc-sub-confirm" role="status" aria-live="polite" {
@@ -179,12 +179,12 @@ async fn handle(
                 }
                 div class="space-y-1 min-w-0" {
                     p class="text-xs font-semibold text-foreground" {
-                        "Almost there — check your inbox to confirm"
+                        "Check your inbox to confirm"
                     }
                     p class="text-xs text-muted-foreground leading-relaxed" {
-                        "We sent a confirmation link to "
-                        strong class="font-medium text-foreground" { (email) }
-                        ". Click it to activate instant outage alerts."
+                        "Beacon sent a confirmation link to "
+                        strong class="font-medium text-foreground break-all" { (email) }
+                        ". Open that link to confirm incident emails."
                     }
                 }
             }
@@ -251,7 +251,7 @@ mod tests {
             .post_form("/subscribe", "email=reader%40example.com")
             .await;
         res.assert_ok()
-            .assert_contains("check your inbox to confirm")
+            .assert_contains("Check your inbox to confirm")
             .assert_contains("reader@example.com")
             .assert_contains("data-flash-toast");
     }

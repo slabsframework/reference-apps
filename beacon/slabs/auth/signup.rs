@@ -122,7 +122,7 @@ async fn handle(
         &ctx.auth,
         jar,
         crate::routes::monitors::list_monitors(),
-        &Flash::success("Account created — you're subscribed to incident alerts."),
+        &Flash::success("Account created. You are subscribed to incident alerts."),
     ))
 }
 

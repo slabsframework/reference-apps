@@ -279,23 +279,10 @@ fn render_page(
         .map(|cur| build_incidents_href(ongoing_only, Some(search_val), Some(cur)));
 
     let body = maud! {
-        div class="flex flex-wrap items-center justify-between gap-4" {
-            div {
-                h1 class="text-2xl font-semibold tracking-[-0.025em]" { "Incidents" }
-                p class="text-sm text-muted-foreground mt-1" {
-                    "Open and resolved incident reports."
-                }
-            }
-            form method="get" action=(crate::routes::incidents::list_incidents()) class="flex flex-wrap items-center gap-2 w-full sm:w-auto" role="search" {
-                @if ongoing_only {
-                    input type="hidden" name="status" value="ongoing";
-                }
-                label for="incident-search" class="sr-only" { "Search incidents" }
-                input id="incident-search" type="search" name="q" value=(search_val) placeholder="Search incidents…" class="input flex-1 min-w-0 sm:w-64 sm:flex-none";
-                button type="submit" class="btn-outline btn-sm" { "Search" }
-                @if !search_val.trim().is_empty() {
-                    a href=(build_incidents_href(ongoing_only, None, None)) class="badge-outline hover:bg-accent" { "Clear" }
-                }
+        div {
+            h1 class="text-2xl font-semibold tracking-[-0.025em]" { "Incidents" }
+            p class="text-sm text-muted-foreground mt-1" {
+                "Open and resolved incident reports."
             }
         }
 
@@ -361,6 +348,17 @@ fn render_page(
                         @if ongoing_count > 0 {
                             span class="bc-filter-count" { (ongoing_count) }
                         }
+                    }
+                }
+                form method="get" action=(crate::routes::incidents::list_incidents()) class="flex flex-wrap items-center gap-2 w-full sm:w-auto sm:ml-auto" role="search" {
+                    @if ongoing_only {
+                        input type="hidden" name="status" value="ongoing";
+                    }
+                    label for="incident-search" class="sr-only" { "Search incidents" }
+                    input id="incident-search" type="search" name="q" value=(search_val) placeholder="Search incidents…" class="input flex-1 min-w-0 sm:w-64 sm:flex-none";
+                    button type="submit" class="btn-outline btn-sm" { "Search" }
+                    @if !search_val.trim().is_empty() {
+                        a href=(build_incidents_href(ongoing_only, None, None)) class="badge-outline hover:bg-accent" { "Clear" }
                     }
                 }
             }
@@ -737,6 +735,17 @@ mod tests {
         let all_html = app.get("/incidents").await.assert_ok().text();
         assert_eq!(all_html.matches("bc-incident-row-ongoing").count(), 2);
         assert!(all_html.contains("data-incident-status=\"resolved\""));
+        let filters_at = all_html
+            .find("aria-label=\"Filter incidents\"")
+            .expect("filter nav");
+        let search_at = all_html
+            .find("id=\"incident-search\"")
+            .expect("incident search");
+        let list_at = all_html.find("bc-service-list").expect("incident list");
+        assert!(
+            filters_at < search_at && search_at < list_at,
+            "search sits on the filter row, above the incident list"
+        );
     }
 
     #[tokio::test]

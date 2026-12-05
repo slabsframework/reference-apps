@@ -4,10 +4,12 @@ use axum::response::{IntoResponse, Response};
 use axum_extra::extract::CookieJar;
 use slabs::prelude::*;
 
+use crate::discovered_slabs::_organizations::load_current_organization;
+
 pub fn slab() -> SlabDef {
     SlabDef::delete("/monitors/{monitor_id}", handle)
         .name("monitors.delete")
-        .summary("Delete a monitor (admin only)")
+        .summary("Delete a monitor in the current organization")
 }
 
 async fn handle(
@@ -16,11 +18,14 @@ async fn handle(
     headers: HeaderMap,
     Path(monitor_id): Path<String>,
 ) -> SlabResult<Response> {
-    let admin = ctx.auth.require_admin(&jar).await?;
+    let session = ctx.auth.require_session(&jar).await?;
+    let org = load_current_organization(&ctx, &jar, &session.user_id, &session.role).await?;
 
     let mut tx = ctx.db.begin().await?;
-    let res = sqlx::query("DELETE FROM monitors WHERE id = ?")
+    // slabs:allow-unscoped: current organization membership resolved before the query
+    let res = sqlx::query("DELETE FROM monitors WHERE id = ? AND organization_id = ?")
         .bind(&monitor_id)
+        .bind(&org.id)
         .execute(&mut *tx)
         .await?;
     if res.rows_affected() == 0 {
@@ -30,7 +35,7 @@ async fn handle(
     ctx.audit
         .record_in_tx(
             &mut tx,
-            Some(&admin.user_id),
+            Some(&session.user_id),
             "monitor.deleted",
             "monitor",
             &monitor_id,
@@ -87,7 +92,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn member_is_forbidden_and_admin_can_delete_with_htmx_or_plain() {
+    async fn member_can_delete_with_htmx_and_admin_can_delete_plain() {
         let app = crate::test_app().await;
         let member_cookie = app.acting_as("usr_member", "member").await;
         let admin_cookie = app.acting_as("usr_admin", "admin").await;
@@ -95,14 +100,10 @@ mod tests {
         let m1 = seed_monitor(&app, "api-one").await;
         let m2 = seed_monitor(&app, "api-two").await;
 
-        app.delete_with_cookie(&format!("/monitors/{m1}"), &member_cookie)
-            .await
-            .assert_forbidden();
-
         let htmx_req = Request::builder()
             .method(Method::DELETE)
             .uri(format!("/monitors/{m1}"))
-            .header(header::COOKIE, &admin_cookie)
+            .header(header::COOKIE, &member_cookie)
             .header("hx-request", "true")
             .body(Body::empty())
             .unwrap();

@@ -4,6 +4,8 @@ use axum::response::{IntoResponse, Response};
 use axum_extra::extract::CookieJar;
 use serde::Deserialize;
 use slabs::prelude::*;
+
+use crate::discovered_slabs::_organizations::load_current_organization;
 use std::time::{Duration, Instant};
 
 use super::_helpers::{
@@ -41,16 +43,18 @@ async fn handle(
     Path(monitor_id): Path<String>,
     SlabQuery(query): SlabQuery<MonitorWindowQuery>,
 ) -> SlabResult<Response> {
-    let _session = ctx.auth.require_session(&jar).await?;
+    let session = ctx.auth.require_session(&jar).await?;
+    let org = load_current_organization(&ctx, &jar, &session.user_id, &session.role).await?;
     let window = TimeWindow::from_query(query.window.as_deref());
 
-    // slabs:allow-unscoped: shared team resource
+    // slabs:allow-unscoped: current organization membership resolved before the query
     let monitor: MonitorTarget = sqlx::query_as(
         "SELECT id, name, url, method, expected_status, auth_header_enc, consecutive_failures \
          FROM monitors \
-         WHERE id = ?",
+         WHERE id = ? AND organization_id = ?",
     )
     .bind(&monitor_id)
+    .bind(&org.id)
     .fetch_optional(ctx.db.reader())
     .await?
     .ok_or_else(|| SlabError::not_found("monitor not found"))?;
@@ -127,7 +131,7 @@ async fn handle(
         "UPDATE monitors \
          SET status = ?, last_status_code = ?, last_latency_ms = ?, last_checked_at = ?, \
              consecutive_failures = ?, updated_at = ? \
-         WHERE id = ?",
+         WHERE id = ? AND organization_id = ?",
     )
     .bind(&status)
     .bind(status_code)
@@ -136,6 +140,7 @@ async fn handle(
     .bind(consecutive_failures)
     .bind(&now)
     .bind(&monitor.id)
+    .bind(&org.id)
     .execute(&mut *tx)
     .await?;
 

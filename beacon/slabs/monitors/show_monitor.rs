@@ -12,6 +12,7 @@ use crate::discovered_slabs::_layout::{
     format_timestamp, load_brand, resolve_theme, shell_themed, status_badge,
     take_one_time_heartbeat_secret,
 };
+use crate::discovered_slabs::_organizations::load_current_organization;
 
 pub fn slab() -> SlabDef {
     SlabDef::get("/monitors/{monitor_id}", handle)
@@ -189,17 +190,19 @@ async fn handle(
     SlabQuery(query): SlabQuery<MonitorShowQuery>,
 ) -> SlabResult<(CookieJar, Markup)> {
     let session = ctx.auth.require_session(&jar).await?;
+    let org = load_current_organization(&ctx, &jar, &session.user_id, &session.role).await?;
 
-    // slabs:allow-unscoped: shared team resource
+    // slabs:allow-unscoped: current organization membership resolved before the query
     let monitor: MonitorDetail = sqlx::query_as(
         "SELECT id, name, slug, url, method, expected_status, interval_secs, \
                 (auth_header_enc IS NOT NULL) AS has_auth_header, \
                 status, last_status_code, last_latency_ms, last_checked_at, \
                 consecutive_failures, enabled \
          FROM monitors \
-         WHERE id = ?",
+         WHERE id = ? AND organization_id = ?",
     )
     .bind(&monitor_id)
+    .bind(&org.id)
     .fetch_optional(ctx.db.reader())
     .await?
     .ok_or_else(|| SlabError::not_found("monitor not found"))?;
@@ -914,6 +917,64 @@ mod tests {
 
         let cookie = app.acting_as("usr_1", "member").await;
         app.get_with_cookie("/monitors/mon_missing", &cookie)
+            .await
+            .assert_not_found();
+    }
+
+    #[tokio::test]
+    async fn monitor_in_another_organization_is_not_found() {
+        let app = crate::test_app().await;
+        let now = app.ctx.clock.now_rfc3339();
+        let monitor_id = id::new("mon");
+        sqlx::query(
+            "INSERT INTO monitors (id, name, slug, url, method, expected_status, interval_secs, \
+             position, status, consecutive_failures, enabled, created_by, created_at, updated_at) \
+             VALUES (?, 'Hidden', 'hidden-monitor', 'https://example.com', 'GET', 200, 60, \
+                     1.0, 'up', 0, 1, 'usr_1', ?, ?)",
+        )
+        .bind(&monitor_id)
+        .bind(&now)
+        .bind(&now)
+        .execute(app.ctx.db.writer())
+        .await
+        .unwrap();
+
+        let user_id = id::new("usr");
+        let org_id = id::new("org");
+        sqlx::query(
+            "INSERT INTO users (id, email, name, password_hash, role, created_at) \
+             VALUES (?, 'other@example.com', 'Other', 'hash', 'member', ?)",
+        )
+        .bind(&user_id)
+        .bind(&now)
+        .execute(app.ctx.db.writer())
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO organizations (id, name, slug, created_at) VALUES (?, 'Other Org', ?, ?)",
+        )
+        .bind(&org_id)
+        .bind(format!(
+            "other-{}",
+            &org_id[org_id.len().saturating_sub(6)..]
+        ))
+        .bind(&now)
+        .execute(app.ctx.db.writer())
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO organization_members (organization_id, user_id, role, created_at) \
+             VALUES (?, ?, 'member', ?)",
+        )
+        .bind(&org_id)
+        .bind(&user_id)
+        .bind(&now)
+        .execute(app.ctx.db.writer())
+        .await
+        .unwrap();
+
+        let cookie = app.acting_as(&user_id, "admin").await;
+        app.get_with_cookie(&format!("/monitors/{monitor_id}"), &cookie)
             .await
             .assert_not_found();
     }

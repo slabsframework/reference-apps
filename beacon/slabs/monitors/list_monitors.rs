@@ -9,6 +9,9 @@ use crate::discovered_slabs::_layout::{
     icon_grip_vertical, icon_minus, icon_plus, load_brand, resolve_theme, shell_themed,
     status_badge, Brand,
 };
+use crate::discovered_slabs::_organizations::{
+    load_current_organization, organization_switcher, CurrentOrganization, MAX_MONITORS,
+};
 
 pub fn slab() -> SlabDef {
     SlabDef::get("/monitors", handle)
@@ -64,6 +67,7 @@ async fn handle(
     SlabQuery(query): SlabQuery<ListQuery>,
 ) -> SlabResult<(CookieJar, HtmlOrJson<CursorPage<MonitorRow>>)> {
     let principal = ctx.auth.require_auth(&jar, &headers).await?;
+    let org = load_current_organization(&ctx, &jar, &principal.user_id, &principal.role).await?;
 
     let pagination = Pagination {
         cursor: query.cursor.clone(),
@@ -81,17 +85,16 @@ async fn handle(
         "SELECT id, name, slug, url, method, expected_status, interval_secs, \
                 position, status, last_status_code, last_latency_ms, last_checked_at, \
                 consecutive_failures, enabled, created_by, created_at, updated_at \
-         FROM monitors",
+         FROM monitors WHERE organization_id = ",
     );
+    qb.push_bind(org.id.clone());
 
-    let mut has_where = false;
     if let Some(enabled) = query.enabled {
-        qb.push(" WHERE enabled = ");
+        qb.push(" AND enabled = ");
         qb.push_bind(enabled);
-        has_where = true;
     }
     if let Some((cursor_pos, cursor_id)) = cursor_parts {
-        qb.push(if has_where { " AND " } else { " WHERE " });
+        qb.push(" AND ");
         qb.push("(position > ");
         qb.push_bind(cursor_pos);
         qb.push(" OR (position = ");
@@ -118,6 +121,11 @@ async fn handle(
     let (jar, flash) = htmx::take_flash(&ctx.auth, jar);
     let theme = resolve_theme(&ctx, &jar);
     let brand = load_brand(&ctx).await;
+    let (monitor_count,): (i64,) =
+        sqlx::query_as("SELECT COUNT(*) FROM monitors WHERE organization_id = ?")
+            .bind(&org.id)
+            .fetch_one(ctx.db.reader())
+            .await?;
 
     let response = HtmlOrJson::negotiate(
         &headers,
@@ -128,13 +136,24 @@ async fn handle(
                 session.as_ref(),
                 theme,
                 flash.as_ref(),
-                &query,
-                &page,
+                &MonitorList {
+                    query: &query,
+                    page: &page,
+                    org: &org,
+                    monitor_count,
+                },
             )
         },
         || page.clone(),
     );
     Ok((jar, response))
+}
+
+struct MonitorList<'a> {
+    query: &'a ListQuery,
+    page: &'a CursorPage<MonitorRow>,
+    org: &'a CurrentOrganization,
+    monitor_count: i64,
 }
 
 fn render_page(
@@ -143,10 +162,15 @@ fn render_page(
     session: Option<&Session>,
     theme: Theme,
     flash: Option<&Flash>,
-    query: &ListQuery,
-    page: &CursorPage<MonitorRow>,
+    list: &MonitorList<'_>,
 ) -> Markup {
-    let is_admin = session.is_some_and(|s| s.role == "admin");
+    let MonitorList {
+        query,
+        page,
+        org,
+        monitor_count,
+    } = list;
+    let can_add = org.role == "admin" && *monitor_count < MAX_MONITORS;
     let next_href = page.next_cursor.as_ref().map(|cur| match query.enabled {
         Some(en) => format!(
             "{}?enabled={en}&cursor={cur}",
@@ -156,13 +180,16 @@ fn render_page(
     });
 
     let body = maud! {
-        div {
-            h1 class="text-2xl font-semibold tracking-[-0.025em]" { "Monitors" }
-            p class="text-sm text-muted-foreground mt-1" {
-                "HTTP endpoints and heartbeat URLs checked by Beacon."
+        div class="space-y-4" {
+            (organization_switcher(org))
+            div {
+                h1 class="text-2xl font-semibold tracking-[-0.025em]" { "Monitors" }
+                p class="text-sm text-muted-foreground mt-1" {
+                    (org.name) " · " (monitor_count) " of " (MAX_MONITORS) " monitors."
+                }
             }
-        }
 
+        @if can_add {
         details class="card bc-disclosure" open[page.items.is_empty() && query.enabled.is_none()] {
             summary class="cursor-pointer flex items-center gap-3.5" {
                 span class="bc-disclosure-icon" aria-hidden="true" {
@@ -215,6 +242,11 @@ fn render_page(
                     }
                 }
             }
+        }
+        } @else if org.role != "admin" {
+            p class="text-sm text-muted-foreground" { "Only an organization admin can add a monitor." }
+        } @else {
+            p class="text-sm text-muted-foreground" { "This organization already has 10 monitors." }
         }
 
         section class="space-y-3" {
@@ -317,13 +349,11 @@ fn render_page(
                             div class="flex flex-wrap items-center gap-2" {
                                 a href=(crate::routes::monitors::show_monitor(&m.id)) class="btn-outline btn-sm" { "Inspect" }
                                 (toggle_monitor_form(&m.id, m.enabled, Some("list")))
-                                @if is_admin {
-                                    button type="button"
-                                        class="btn-destructive btn-sm"
-                                        hx-delete=(crate::routes::monitors::delete_monitor(&m.id))
-                                        hx-confirm=(format!("Delete monitor {}?", m.name))
-                                    { "Delete" }
-                                }
+                                button type="button"
+                                    class="btn-destructive btn-sm"
+                                    hx-delete=(crate::routes::monitors::delete_monitor(&m.id))
+                                    hx-confirm=(format!("Delete monitor {}?", m.name))
+                                { "Delete" }
                             }
                         }
                     }
@@ -335,6 +365,7 @@ fn render_page(
                     a href=(href) class="btn-outline btn-sm" { "Next page" }
                 }
             }
+        }
         }
     };
 
@@ -397,7 +428,7 @@ mod tests {
             .assert_ok()
             .assert_contains("<!DOCTYPE html>")
             .assert_contains("Core API")
-            .assert_contains("monitor-form-errors")
+            .assert_contains("Only an organization admin can add a monitor.")
             .assert_contains("href=\"/go/core-api\" target=\"_blank\" rel=\"noopener noreferrer\"")
             .assert_contains("/toggle?from=list")
             .assert_contains(">Pause</button>");
@@ -454,7 +485,7 @@ mod tests {
     #[tokio::test]
     async fn disclosure_card_renders_toggle_icons_without_form_button() {
         let app = crate::test_app().await;
-        let cookie = app.acting_as("usr_1", "member").await;
+        let cookie = app.acting_as("usr_1", "admin").await;
 
         let resp = app.get_with_cookie("/monitors", &cookie).await;
         resp.assert_ok()
@@ -473,7 +504,7 @@ mod tests {
         let app = crate::test_app().await;
         seed_monitor(&app, "Core API", "core-api", 1.0, 1).await;
         seed_monitor(&app, "Paused API", "paused-api", 2.0, 0).await;
-        let cookie = app.acting_as("usr_1", "member").await;
+        let cookie = app.acting_as("usr_1", "admin").await;
 
         let all_html = app
             .get_with_cookie("/monitors", &cookie)

@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use slabs::prelude::*;
 
 use super::_helpers::{paused_badge, toggle_monitor_form};
+use crate::discovered_slabs::_organizations::load_current_organization;
 
 pub fn slab() -> SlabDef {
     SlabDef::post("/monitors/{monitor_id}/toggle", handle)
@@ -33,13 +34,15 @@ async fn handle(
     SlabQuery(query): SlabQuery<ToggleQuery>,
 ) -> SlabResult<Response> {
     let principal = ctx.auth.require_write_auth(&jar, &headers).await?;
+    let org = load_current_organization(&ctx, &jar, &principal.user_id, &principal.role).await?;
 
     let mut tx = ctx.db.begin().await?;
 
-    // slabs:allow-unscoped: shared team resource
+    // slabs:allow-unscoped: current organization membership resolved before the query
     let row: Option<(String, i64)> =
-        sqlx::query_as("SELECT name, enabled FROM monitors WHERE id = ?")
+        sqlx::query_as("SELECT name, enabled FROM monitors WHERE id = ? AND organization_id = ?")
             .bind(&monitor_id)
+            .bind(&org.id)
             .fetch_optional(&mut *tx)
             .await?;
 
@@ -50,12 +53,15 @@ async fn handle(
     let next_enabled: i64 = if current_enabled == 0 { 1 } else { 0 };
     let now = ctx.clock.now_rfc3339();
 
-    sqlx::query("UPDATE monitors SET enabled = ?, updated_at = ? WHERE id = ?")
-        .bind(next_enabled)
-        .bind(&now)
-        .bind(&monitor_id)
-        .execute(&mut *tx)
-        .await?;
+    sqlx::query(
+        "UPDATE monitors SET enabled = ?, updated_at = ? WHERE id = ? AND organization_id = ?",
+    )
+    .bind(next_enabled)
+    .bind(&now)
+    .bind(&monitor_id)
+    .bind(&org.id)
+    .execute(&mut *tx)
+    .await?;
 
     let audit_action = if next_enabled == 0 {
         "monitor.paused"

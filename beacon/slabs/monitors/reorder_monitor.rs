@@ -4,6 +4,8 @@ use axum_extra::extract::CookieJar;
 use serde::{Deserialize, Serialize};
 use slabs::prelude::*;
 
+use crate::discovered_slabs::_organizations::load_current_organization;
+
 pub fn slab() -> SlabDef {
     SlabDef::patch("/monitors/{monitor_id}/position", handle)
         .name("monitors.reorder")
@@ -28,23 +30,29 @@ async fn handle(
     Path(monitor_id): Path<String>,
     SlabJson(input): SlabJson<ReorderInput>,
 ) -> SlabResult<Json<ReorderResponse>> {
-    let _session = ctx.auth.require_session(&jar).await?;
+    let session = ctx.auth.require_session(&jar).await?;
+    let org = load_current_organization(&ctx, &jar, &session.user_id, &session.role).await?;
 
-    // slabs:allow-unscoped: shared team resource
-    let exists: Option<(String,)> = sqlx::query_as("SELECT id FROM monitors WHERE id = ?")
-        .bind(&monitor_id)
-        .fetch_optional(ctx.db.reader())
-        .await?;
+    // slabs:allow-unscoped: current organization membership resolved before the query
+    let exists: Option<(String,)> =
+        sqlx::query_as("SELECT id FROM monitors WHERE id = ? AND organization_id = ?")
+            .bind(&monitor_id)
+            .bind(&org.id)
+            .fetch_optional(ctx.db.reader())
+            .await?;
     if exists.is_none() {
         return Err(SlabError::not_found("monitor not found"));
     }
 
     let before_pos = match input.before_id.as_deref().filter(|s| !s.is_empty()) {
         Some(bid) => {
-            let row: Option<(f64,)> = sqlx::query_as("SELECT position FROM monitors WHERE id = ?")
-                .bind(bid)
-                .fetch_optional(ctx.db.reader())
-                .await?;
+            let row: Option<(f64,)> = sqlx::query_as(
+                "SELECT position FROM monitors WHERE id = ? AND organization_id = ?",
+            )
+            .bind(bid)
+            .bind(&org.id)
+            .fetch_optional(ctx.db.reader())
+            .await?;
             Some(
                 row.ok_or_else(|| SlabError::not_found("before_id monitor not found"))?
                     .0,
@@ -55,10 +63,13 @@ async fn handle(
 
     let after_pos = match input.after_id.as_deref().filter(|s| !s.is_empty()) {
         Some(aid) => {
-            let row: Option<(f64,)> = sqlx::query_as("SELECT position FROM monitors WHERE id = ?")
-                .bind(aid)
-                .fetch_optional(ctx.db.reader())
-                .await?;
+            let row: Option<(f64,)> = sqlx::query_as(
+                "SELECT position FROM monitors WHERE id = ? AND organization_id = ?",
+            )
+            .bind(aid)
+            .bind(&org.id)
+            .fetch_optional(ctx.db.reader())
+            .await?;
             Some(
                 row.ok_or_else(|| SlabError::not_found("after_id monitor not found"))?
                     .0,
@@ -70,12 +81,15 @@ async fn handle(
     let new_pos = position::between(before_pos, after_pos);
     let now = ctx.clock.now_rfc3339();
 
-    sqlx::query("UPDATE monitors SET position = ?, updated_at = ? WHERE id = ?")
-        .bind(new_pos)
-        .bind(&now)
-        .bind(&monitor_id)
-        .execute(ctx.db.writer())
-        .await?;
+    sqlx::query(
+        "UPDATE monitors SET position = ?, updated_at = ? WHERE id = ? AND organization_id = ?",
+    )
+    .bind(new_pos)
+    .bind(&now)
+    .bind(&monitor_id)
+    .bind(&org.id)
+    .execute(ctx.db.writer())
+    .await?;
 
     if let Err(err) = ctx.cache.delete("beacon:status_summary").await {
         tracing::warn!(

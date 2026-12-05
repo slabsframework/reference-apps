@@ -1,5 +1,6 @@
 use axum::{extract::State, http::HeaderMap};
 use axum_extra::extract::CookieJar;
+use chrono::{DateTime, Duration, SecondsFormat, Utc};
 use slabs::prelude::*;
 
 use super::_helpers::{
@@ -51,22 +52,96 @@ async fn handle(
     Ok((jar, body))
 }
 
-fn render_uptime_strip(recent: &[String]) -> Markup {
+fn parse_utc(raw: &str) -> Option<DateTime<Utc>> {
+    DateTime::parse_from_rfc3339(raw)
+        .ok()
+        .map(|dt| dt.with_timezone(&Utc))
+}
+
+fn compute_slot_times(
+    recent_checked_at: &[String],
+    interval_secs: i64,
+    fallback_now: &str,
+) -> Vec<DateTime<Utc>> {
+    let fallback_dt = parse_utc(fallback_now).unwrap_or(DateTime::<Utc>::UNIX_EPOCH);
+    let step_secs = interval_secs.max(1);
+    let skip = recent_checked_at.len().saturating_sub(RECENT_CHECKS_LIMIT);
+    let visible: Vec<DateTime<Utc>> = recent_checked_at
+        .iter()
+        .skip(skip)
+        .map(|raw| parse_utc(raw).unwrap_or(fallback_dt))
+        .collect();
+    let empty_slots = RECENT_CHECKS_LIMIT.saturating_sub(visible.len());
+
+    let mut slots = Vec::with_capacity(RECENT_CHECKS_LIMIT);
+    if let Some(&oldest) = visible.first() {
+        for idx in 0..empty_slots {
+            let offset = i64::try_from(empty_slots.saturating_sub(idx)).unwrap_or(0);
+            slots.push(oldest - Duration::seconds(step_secs.saturating_mul(offset)));
+        }
+        slots.extend(visible);
+    } else {
+        for idx in 0..RECENT_CHECKS_LIMIT {
+            let offset = i64::try_from((RECENT_CHECKS_LIMIT - 1).saturating_sub(idx)).unwrap_or(0);
+            slots.push(fallback_dt - Duration::seconds(step_secs.saturating_mul(offset)));
+        }
+    }
+    slots
+}
+
+fn render_uptime_strip(recent: &[String], slot_times: &[DateTime<Utc>]) -> Markup {
     let skip = recent.len().saturating_sub(RECENT_CHECKS_LIMIT);
     let visible_len = recent.len().min(RECENT_CHECKS_LIMIT);
     let empty_slots = RECENT_CHECKS_LIMIT.saturating_sub(visible_len);
     maud! {
-        div class="uptime-strip" aria-label="Recent check history" {
+        div class="uptime-strip" aria-label="Last 60 checks" {
             @for _ in 0..empty_slots {
                 span class="uptime-bar uptime-bar-empty" title="No check recorded" {}
             }
-            @for status in recent.iter().skip(skip) {
-                @let (cls, title) = match status.as_str() {
+            @for (idx, status) in recent.iter().skip(skip).enumerate() {
+                @let (cls, label) = match status.as_str() {
                     "up" => ("uptime-bar uptime-bar-up", "Operational"),
                     "degraded" => ("uptime-bar uptime-bar-degraded", "Degraded"),
                     _ => ("uptime-bar uptime-bar-down", "Outage"),
                 };
+                @let title = match slot_times.get(empty_slots + idx) {
+                    Some(dt) => format!("{label} · {}", dt.format("%b %-d, %Y · %H:%M UTC")),
+                    None => label.to_string(),
+                };
                 span class=(cls) title=(title) {}
+            }
+        }
+    }
+}
+
+fn render_uptime_axis(slot_times: &[DateTime<Utc>]) -> Markup {
+    const TICK_POSITIONS: [usize; 5] = [0, 15, 30, 45, RECENT_CHECKS_LIMIT - 1];
+    let multi_day = match (slot_times.first(), slot_times.last()) {
+        (Some(first), Some(last)) => (*last - *first).num_hours().abs() >= 24,
+        _ => false,
+    };
+
+    maud! {
+        div class="uptime-axis" aria-label="Check timeline" {
+            @for pos in TICK_POSITIONS {
+                @if let Some(dt) = slot_times.get(pos) {
+                    @let is_edge = pos == 0 || pos == RECENT_CHECKS_LIMIT - 1;
+                    @let is_minor = pos == 15 || pos == 45;
+                    @let cls = if is_minor {
+                        "uptime-axis-tick uptime-axis-minor"
+                    } else {
+                        "uptime-axis-tick"
+                    };
+                    @let label = match (multi_day, is_edge) {
+                        (true, true) => dt.format("%b %-d %H:%M UTC").to_string(),
+                        (true, false) => dt.format("%b %-d %H:%M").to_string(),
+                        (false, true) => dt.format("%H:%M UTC").to_string(),
+                        (false, false) => dt.format("%H:%M").to_string(),
+                    };
+                    @let iso = dt.to_rfc3339_opts(SecondsFormat::Secs, true);
+                    @let full = dt.format("%b %-d, %Y · %H:%M UTC").to_string();
+                    time class=(cls) datetime=(iso) title=(full) { (label) }
+                }
             }
         }
     }
@@ -258,12 +333,17 @@ fn render_status_page(
                                 }
 
                                 div class="bc-service-detail space-y-3" {
+                                    @let slot_times = compute_slot_times(
+                                        &monitor.recent_checked_at,
+                                        monitor.interval_secs,
+                                        monitor
+                                            .last_checked_at
+                                            .as_deref()
+                                            .unwrap_or(&snapshot.generated_at),
+                                    );
                                     div {
-                                        (render_uptime_strip(&monitor.recent_statuses))
-                                        div class="uptime-axis" {
-                                            span { (RECENT_CHECKS_LIMIT) " checks ago" }
-                                            span { "Now" }
-                                        }
+                                        (render_uptime_strip(&monitor.recent_statuses, &slot_times))
+                                        (render_uptime_axis(&slot_times))
                                     }
 
                                     div class="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground" {
@@ -350,8 +430,9 @@ mod tests {
             .assert_contains("data-sse-url=\"/stream/status\"")
             .assert_contains("id=\"probe-terminal\"")
             .assert_contains("data-service-card=\"\"")
-            .assert_contains("60 checks ago");
+            .assert_contains("class=\"uptime-axis\"");
         let anon_html = html_res.text();
+        assert_eq!(anon_html.matches("class=\"uptime-axis-tick").count(), 5);
         assert!(!anon_html.contains("name=\"density\""));
         assert!(!anon_html.contains("Monitor HTTP endpoints every 60 seconds."));
         assert!(!anon_html.contains("How Beacon runs"));
@@ -420,9 +501,9 @@ mod tests {
     async fn status_strip_shows_up_to_60_most_recent_checks() {
         let app = crate::test_app().await;
         let mon_id = seed_monitor(&app, "up").await;
-        let now = app.ctx.clock.now_rfc3339();
+        let base_time = parse_utc("2026-12-05T07:13:00Z").unwrap();
 
-        // Seed 65 checks: oldest 5 are "down", newest 60 alternate with index 5 = "degraded" and rest "up"
+        // Seed 65 checks spaced 1 minute apart: oldest 5 are "down", index 5 is "degraded", rest "up"
         for i in 0..65usize {
             let chk_id = format!("chk_{i:04}");
             let status = if i < 5 {
@@ -432,6 +513,9 @@ mod tests {
             } else {
                 "up"
             };
+            let mins_ago = i64::try_from(64 - i).unwrap();
+            let checked_at = (base_time - Duration::minutes(mins_ago))
+                .to_rfc3339_opts(SecondsFormat::Micros, true);
             sqlx::query(
                 "INSERT INTO check_results (id, monitor_id, status, status_code, latency_ms, error_message, checked_at)
                  VALUES (?, ?, ?, 200, 12, NULL, ?)",
@@ -439,7 +523,7 @@ mod tests {
             .bind(&chk_id)
             .bind(&mon_id)
             .bind(status)
-            .bind(&now)
+            .bind(&checked_at)
             .execute(app.ctx.db.writer())
             .await
             .unwrap();
@@ -455,6 +539,7 @@ mod tests {
         json_res.assert_ok();
         let snapshot: StatusSnapshot = json_res.json();
         assert_eq!(snapshot.monitors[0].recent_statuses.len(), 60);
+        assert_eq!(snapshot.monitors[0].recent_checked_at.len(), 60);
         assert_eq!(snapshot.monitors[0].recent_statuses[0], "degraded");
         assert_eq!(snapshot.monitors[0].recent_statuses[59], "up");
         assert!(!snapshot.monitors[0]
@@ -463,7 +548,13 @@ mod tests {
             .any(|s| s == "down"));
 
         let html_res = app.get("/dashboard").await;
-        html_res.assert_ok().assert_contains("60 checks ago");
+        html_res
+            .assert_ok()
+            .assert_contains(">06:14 UTC</time>")
+            .assert_contains(">06:29</time>")
+            .assert_contains(">06:44</time>")
+            .assert_contains(">06:59</time>")
+            .assert_contains(">07:13 UTC</time>");
         let html = html_res.text();
         assert_eq!(
             html.matches("class=\"uptime-bar uptime-bar-empty\"")
@@ -479,5 +570,25 @@ mod tests {
             html.matches("class=\"uptime-bar uptime-bar-up\"").count(),
             59
         );
+    }
+
+    #[test]
+    fn uptime_axis_extrapolates_partial_history_and_formats_multiday_spans() {
+        let partial = vec![
+            "2026-12-05T07:11:00Z".to_string(),
+            "2026-12-05T07:12:00Z".to_string(),
+            "2026-12-05T07:13:00Z".to_string(),
+        ];
+        let slots = compute_slot_times(&partial, 60, "2026-12-05T07:13:00Z");
+        assert_eq!(slots.len(), 60);
+        let axis_html = render_uptime_axis(&slots).into_string();
+        assert!(axis_html.contains(">06:14 UTC</time>"));
+        assert!(axis_html.contains(">06:44</time>"));
+        assert!(axis_html.contains(">07:13 UTC</time>"));
+
+        let hourly_slots = compute_slot_times(&[], 3600, "2026-12-05T07:00:00Z");
+        let multiday_html = render_uptime_axis(&hourly_slots).into_string();
+        assert!(multiday_html.contains(">Dec 2 20:00 UTC</time>"));
+        assert!(multiday_html.contains(">Dec 5 07:00 UTC</time>"));
     }
 }

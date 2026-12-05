@@ -5,18 +5,26 @@ const STATUS_CACHE_KEY: &str = "beacon:status_summary";
 const STATUS_CACHE_TTL_SECS: i64 = 15;
 pub const RECENT_CHECKS_LIMIT: usize = 60;
 
+fn default_interval_secs() -> i64 {
+    60
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MonitorSummary {
     pub id: String,
     pub name: String,
     pub slug: String,
     pub url: String,
+    #[serde(default = "default_interval_secs")]
+    pub interval_secs: i64,
     pub status: String,
     pub last_status_code: Option<i64>,
     pub last_latency_ms: Option<i64>,
     pub last_checked_at: Option<String>,
     #[serde(default)]
     pub recent_statuses: Vec<String>,
+    #[serde(default)]
+    pub recent_checked_at: Vec<String>,
 }
 
 #[derive(Debug, sqlx::FromRow)]
@@ -25,6 +33,7 @@ struct MonitorRow {
     name: String,
     slug: String,
     url: String,
+    interval_secs: i64,
     status: String,
     last_status_code: Option<i64>,
     last_latency_ms: Option<i64>,
@@ -91,7 +100,7 @@ pub async fn load_or_build_snapshot(ctx: &AppCtx) -> SlabResult<StatusSnapshot> 
     }
 
     let monitor_rows: Vec<MonitorRow> = sqlx::query_as(
-        "SELECT id, name, slug, url, status, last_status_code, last_latency_ms, last_checked_at
+        "SELECT id, name, slug, url, interval_secs, status, last_status_code, last_latency_ms, last_checked_at
          FROM monitors
          WHERE enabled = 1
          ORDER BY position ASC, id ASC",
@@ -101,8 +110,8 @@ pub async fn load_or_build_snapshot(ctx: &AppCtx) -> SlabResult<StatusSnapshot> 
 
     let mut monitors = Vec::with_capacity(monitor_rows.len());
     for row in monitor_rows {
-        let mut history: Vec<(String,)> = sqlx::query_as(
-            "SELECT status
+        let mut history: Vec<(String, String)> = sqlx::query_as(
+            "SELECT status, checked_at
              FROM check_results
              WHERE monitor_id = ?
              ORDER BY id DESC
@@ -112,17 +121,24 @@ pub async fn load_or_build_snapshot(ctx: &AppCtx) -> SlabResult<StatusSnapshot> 
         .fetch_all(ctx.db.reader())
         .await?;
         history.reverse();
-        let recent_statuses = history.into_iter().map(|(s,)| s).collect();
+        let mut recent_statuses = Vec::with_capacity(history.len());
+        let mut recent_checked_at = Vec::with_capacity(history.len());
+        for (status, checked_at) in history {
+            recent_statuses.push(status);
+            recent_checked_at.push(checked_at);
+        }
         monitors.push(MonitorSummary {
             id: row.id,
             name: row.name,
             slug: row.slug,
             url: row.url,
+            interval_secs: row.interval_secs,
             status: row.status,
             last_status_code: row.last_status_code,
             last_latency_ms: row.last_latency_ms,
             last_checked_at: row.last_checked_at,
             recent_statuses,
+            recent_checked_at,
         });
     }
 

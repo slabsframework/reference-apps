@@ -1045,9 +1045,20 @@ html.dark .severity-minor {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 0.5rem;
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
   font-size: 0.68rem;
+  font-variant-numeric: tabular-nums;
   color: var(--muted-foreground);
-  margin-top: 0.35rem;
+  margin-top: 0.4rem;
+}
+.uptime-axis-tick {
+  white-space: nowrap;
+}
+@media (max-width: 480px) {
+  .uptime-axis-minor {
+    display: none;
+  }
 }
 
 /* Latency sparkline bars on monitor detail */

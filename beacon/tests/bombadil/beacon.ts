@@ -128,6 +128,7 @@ const pageSnapshot = extract((state) => {
     "#brand-logo",
     "#webhook-name",
     "#token-description",
+    "#subscribers-card",
     'form[action="/logout"]',
   ];
   const adminMatches = adminSelectors.filter((sel) => doc.querySelector(sel) !== null);

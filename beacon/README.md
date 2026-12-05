@@ -14,7 +14,7 @@ A self-hosted uptime monitor and public status page built on [`sogamoso/slabs`](
 
 ## Structure
 
-- **38 slabs** across `auth`, `incidents`, `monitors`, `pwa`, `realtime`, `settings`, `status`, `subscribers`, `support`, and `webhooks`, plus shared `html::Page` shells in [`slabs/_layout.rs`](slabs/_layout.rs).
+- **39 slabs** across `auth`, `incidents`, `monitors`, `pwa`, `realtime`, `settings`, `status`, `subscribers`, `support`, and `webhooks`, plus shared `html::Page` shells in [`slabs/_layout.rs`](slabs/_layout.rs).
 - **4 background jobs:** `jobs/check_monitors.rs` (60s schedule), `jobs/send_alert_email.rs`, `jobs/escalate_incident.rs`, and `jobs/prune_checks.rs` (daily 30-day retention schedule).
 - **Schema snapshot:** [`schema.sql`](schema.sql) and [`migrations/`](migrations/).
 

@@ -56,7 +56,7 @@ chmod +x ~/.local/bin/bombadil
 
 ### Routes explored (unauthenticated)
 
-- `/` — Public status page (hero status banner, `[data-live-badge]`, monitored services, `Detailed`/`Compact` view density toggle, `#probe-terminal` `Pause`/`Clear` controls, `Light`/`Dark`/`System` theme toggle)
+- `/` — Public status page (hero status banner, `[data-live-badge]`, expandable monitored service cards, `#probe-terminal` `Pause`/`Clear` controls, `Light`/`Dark`/`System` theme toggle)
 - `/incidents` — Incident history and FTS5 search (`#incident-search` + `Search`)
 - `/login` — Operator access shell (`#login-form`)
 

@@ -168,7 +168,7 @@ function pointInExcludedRect({ x, y }: Point<Range>): boolean {
   );
 }
 
-// High-value interactive targets (nav links, theme toggles, density toggles,
+// High-value interactive targets (nav links, theme toggle, expandable service cards,
 // and probe terminal controls) extracted for focused exploration alongside
 // Bombadil's general DOM clicker.
 const keyControls = extract((state): ClickTarget[] => {
@@ -177,7 +177,7 @@ const keyControls = extract((state): ClickTarget[] => {
     'header nav[aria-label="Primary"] a[href="/incidents"]',
     'header nav[aria-label="Primary"] a[href="/login"]',
     "#theme-toggle",
-    'form[action="/prefs"] button[name="density"]',
+    "details[data-service-card] > summary",
     "#probe-terminal [data-terminal-pause]",
     "#probe-terminal [data-terminal-clear]",
     "#incident-search",

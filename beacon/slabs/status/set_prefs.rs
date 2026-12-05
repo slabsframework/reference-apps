@@ -8,21 +8,18 @@ use serde::Deserialize;
 use slabs::prelude::*;
 use std::time::Duration;
 
-const PREFS_COOKIE_NAME: &str = "beacon_prefs";
 const THEME_COOKIE_NAME: &str = "beacon_theme";
 const PREFS_TTL_SECS: u64 = 30 * 86_400;
 
 pub fn slab() -> SlabDef {
     SlabDef::post("/prefs", handle)
         .name("status.set_prefs")
-        .summary("Store signed display density and theme preference cookies")
+        .summary("Store signed theme preference cookie")
         .public()
 }
 
 #[derive(Debug, Deserialize)]
 struct PrefsForm {
-    #[serde(default)]
-    density: Option<String>,
     #[serde(default)]
     theme: Option<String>,
 }
@@ -57,11 +54,6 @@ async fn handle(
     mut jar: CookieJar,
     SlabForm(form): SlabForm<PrefsForm>,
 ) -> SlabResult<Response> {
-    let density = form
-        .density
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
     let theme = form
         .theme
         .as_deref()
@@ -69,23 +61,16 @@ async fn handle(
         .filter(|s| !s.is_empty());
 
     let mut v = Validate::new();
-    if density.is_none() && theme.is_none() {
-        v.push("prefs", "provide either a density or theme preference");
-    }
-    if let Some(d) = density {
-        v.one_of("density", d, &["compact", "detailed"]);
-    }
-    if let Some(t) = theme {
-        v.one_of("theme", t, &["system", "light", "dark"]);
+    match theme {
+        Some(t) => {
+            v.one_of("theme", t, &["system", "light", "dark"]);
+        }
+        None => {
+            v.push("theme", "provide a theme preference");
+        }
     }
     v.finish()?;
 
-    if let Some(d) = density {
-        let cookie =
-            ctx.auth
-                .sign_cookie(PREFS_COOKIE_NAME, d, Duration::from_secs(PREFS_TTL_SECS))?;
-        jar = jar.add(cookie);
-    }
     if let Some(t) = theme {
         let cookie =
             ctx.auth
@@ -93,11 +78,11 @@ async fn handle(
         jar = jar.add(cookie);
     }
 
-    let message = match (density, theme) {
-        (None, Some("light")) => "Theme set to Light.",
-        (None, Some("dark")) => "Theme set to Dark.",
-        (None, Some("system")) => "Theme set to follow system.",
-        _ => "Display preference updated.",
+    let message = match theme {
+        Some("light") => "Theme set to Light.",
+        Some("dark") => "Theme set to Dark.",
+        Some("system") => "Theme set to follow system.",
+        _ => "Preference updated.",
     };
     let redirect_to = safe_return_path(&headers);
 
@@ -112,38 +97,6 @@ async fn handle(
 #[cfg(test)]
 mod tests {
     use axum::http::header;
-
-    #[tokio::test]
-    async fn sets_signed_cookie_and_ignores_tampered_value() {
-        let app = crate::test_app().await;
-
-        let res = app.post_form("/prefs", "density=detailed").await;
-        res.assert_redirect("/");
-
-        let pref_cookie = res
-            .headers
-            .get_all(header::SET_COOKIE)
-            .iter()
-            .filter_map(|v| v.to_str().ok())
-            .filter_map(|raw| raw.split(';').next())
-            .find(|pair| pair.starts_with("beacon_prefs="))
-            .expect("missing beacon_prefs Set-Cookie")
-            .to_string();
-
-        app.get_with_cookie("/", &pref_cookie)
-            .await
-            .assert_ok()
-            .assert_contains("data-density=\"detailed\"");
-
-        app.get_with_cookie("/", "beacon_prefs=detailed.forged")
-            .await
-            .assert_ok()
-            .assert_contains("data-density=\"compact\"");
-
-        app.post_form("/prefs", "density=invalid")
-            .await
-            .assert_unprocessable();
-    }
 
     #[tokio::test]
     async fn sets_signed_theme_cookie_for_light_dark_and_system() {

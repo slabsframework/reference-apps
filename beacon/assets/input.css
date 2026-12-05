@@ -459,43 +459,6 @@ button.badge-outline:hover {
   display: block;
 }
 
-/* Compact segmented controls (View density) */
-.bc-seg {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  padding: 3px;
-  height: 2rem;
-  border-radius: 0.5rem;
-  border: 1px solid var(--bc-hairline);
-  background-color: var(--bc-surface-subtle);
-}
-.bc-seg-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  height: 100%;
-  border: 0;
-  border-radius: 0.35rem;
-  padding: 0 0.55rem;
-  font-size: 0.72rem;
-  font-weight: 500;
-  line-height: 1;
-  color: var(--muted-foreground);
-  background: transparent;
-  cursor: pointer;
-  transition: background-color 120ms ease, color 120ms ease, box-shadow 120ms ease;
-}
-.bc-seg-btn:hover {
-  color: var(--foreground);
-}
-.bc-seg-btn-active {
-  background-color: var(--bc-surface);
-  color: var(--foreground);
-  font-weight: 600;
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.1);
-}
-
 /* Clean architectural panel (OpenStatus / Linear Status aesthetic) */
 .bc-panel {
   border-radius: 0.85rem;
@@ -650,8 +613,55 @@ button.badge-outline:hover {
   background-color: color-mix(in oklab, var(--bc-surface-subtle) 55%, transparent);
 }
 
-.bc-service-row-compact {
-  padding: 0.85rem 1.5rem;
+.bc-service-disclosure {
+  padding: 0;
+}
+.bc-service-disclosure[open] {
+  background-color: color-mix(in oklab, var(--bc-surface-subtle) 32%, transparent);
+}
+
+.bc-service-summary {
+  list-style: none;
+  padding: 0.9rem 1.5rem;
+  cursor: pointer;
+  user-select: none;
+}
+.bc-service-summary::-webkit-details-marker {
+  display: none;
+}
+.bc-service-summary::marker {
+  content: "";
+}
+.bc-service-summary:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+
+.bc-service-detail {
+  padding: 0.1rem 1.5rem 1.15rem;
+  cursor: pointer;
+}
+
+.bc-service-chevron {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted-foreground);
+  transition: transform 160ms ease, color 140ms ease;
+}
+.bc-service-disclosure:hover .bc-service-chevron {
+  color: var(--foreground);
+}
+.bc-service-disclosure[open] .bc-service-chevron {
+  transform: rotate(180deg);
+  color: var(--foreground);
+}
+
+.bc-service-disclosure[open] .bc-compact-only {
+  display: none;
+}
+.bc-service-disclosure:not([open]) .bc-detail-only {
+  display: none;
 }
 
 .bc-meta-chip {

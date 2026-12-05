@@ -11,7 +11,6 @@ use crate::discovered_slabs::_layout::{
 
 const STATUS_CACHE_KEY: &str = "beacon:status_summary";
 const STATUS_CACHE_TTL_SECS: i64 = 15;
-const PREFS_COOKIE_NAME: &str = "beacon_prefs";
 
 pub fn slab() -> SlabDef {
     SlabDef::get("/", handle)
@@ -161,26 +160,11 @@ async fn handle(
     let session = ctx.auth.optional_session(&jar).await?;
     let (jar, flash) = htmx::take_flash(&ctx.auth, jar);
 
-    let default_density = if session.is_some() {
-        "detailed"
-    } else {
-        "compact"
-    };
-    let density = ctx
-        .auth
-        .verify_cookie(&jar, PREFS_COOKIE_NAME)
-        .filter(|val| val == "compact" || val == "detailed")
-        .unwrap_or_else(|| default_density.to_string());
     let theme = resolve_theme(&ctx, &jar);
 
     let snapshot = load_or_build_snapshot(&ctx).await?;
     let brand = load_brand(&ctx).await;
     let data_script = json_script("beacon-status-data", &snapshot)?;
-
-    let prefs = PagePrefs {
-        density: &density,
-        theme,
-    };
 
     let body = HtmlOrJson::negotiate(
         &headers,
@@ -190,7 +174,7 @@ async fn handle(
                 &brand,
                 session.as_ref(),
                 flash.as_ref(),
-                prefs,
+                theme,
                 &snapshot,
                 data_script,
             )
@@ -242,23 +226,15 @@ fn build_probe_terminal(snapshot: &StatusSnapshot) -> Markup {
     render_probe_terminal(&seeded)
 }
 
-#[derive(Clone, Copy)]
-struct PagePrefs<'a> {
-    density: &'a str,
-    theme: Theme,
-}
-
 fn render_status_page(
     ctx: &AppCtx,
     brand: &Brand,
     session: Option<&Session>,
     flash: Option<&Flash>,
-    prefs: PagePrefs<'_>,
+    theme: Theme,
     snapshot: &StatusSnapshot,
     data_script: Markup,
 ) -> Markup {
-    let density = prefs.density;
-    let theme = prefs.theme;
     let (hero_cls, emblem_cls) = match snapshot.overall_status.as_str() {
         "major_outage" => (
             "bc-hero bc-hero-outage",
@@ -382,32 +358,14 @@ fn render_status_page(
                             "Updated "
                             (format_timestamp(&snapshot.generated_at))
                         }
-                        form method="post" action=(crate::routes::status::set_prefs()) class="flex items-center gap-2" {
-                            span class="text-xs text-muted-foreground" { "Density" }
-                            div class="bc-seg" {
-                                button
-                                    type="submit"
-                                    name="density"
-                                    value="detailed"
-                                    class=(if density == "detailed" { "bc-seg-btn bc-seg-btn-active" } else { "bc-seg-btn" })
-                                {
-                                    "Detailed"
-                                }
-                                button
-                                    type="submit"
-                                    name="density"
-                                    value="compact"
-                                    class=(if density == "compact" { "bc-seg-btn bc-seg-btn-active" } else { "bc-seg-btn" })
-                                {
-                                    "Compact"
-                                }
-                            }
+                        span class="text-xs text-muted-foreground" {
+                            "Click any service to expand check history"
                         }
                     }
                 }
             }
 
-            section id="live-status" class="space-y-3" data-density=(density) {
+            section id="live-status" class="space-y-3" {
                 div class="flex flex-wrap items-center justify-between gap-3" {
                     div class="flex items-center gap-2.5" {
                         h2 class="text-base font-semibold tracking-[-0.015em]" { "Monitored Services" }
@@ -427,62 +385,12 @@ fn render_status_page(
                             (snapshot.monitors.len())
                             @if snapshot.monitors.len() == 1 { " service" } @else { " services" }
                         }
-                        @if !is_authenticated {
-                            form method="post" action=(crate::routes::status::set_prefs()) class="flex items-center gap-1.5" {
-                                div class="bc-seg" {
-                                    button
-                                        type="submit"
-                                        name="density"
-                                        value="detailed"
-                                        class=(if density == "detailed" { "bc-seg-btn bc-seg-btn-active" } else { "bc-seg-btn" })
-                                    {
-                                        "Detailed"
-                                    }
-                                    button
-                                        type="submit"
-                                        name="density"
-                                        value="compact"
-                                        class=(if density == "compact" { "bc-seg-btn bc-seg-btn-active" } else { "bc-seg-btn" })
-                                    {
-                                        "Compact"
-                                    }
-                                }
-                            }
-                        }
                     }
                 }
 
                 @if snapshot.monitors.is_empty() {
                     div class="bc-panel px-6 py-10 text-center text-sm text-muted-foreground" {
                         "No services are currently published on this status page."
-                    }
-                } @else if density == "compact" {
-                    div class="bc-panel bc-service-list" {
-                        @for monitor in &snapshot.monitors {
-                            div class="bc-service-row bc-service-row-compact flex flex-wrap items-center justify-between gap-3 text-sm" {
-                                div class="flex items-center gap-3 min-w-0" {
-                                    (status_badge(&monitor.status))
-                                    div class="min-w-0" {
-                                        div class="font-semibold text-foreground truncate" { (monitor.name) }
-                                        div class="text-xs font-mono text-muted-foreground truncate" { (monitor.url) }
-                                    }
-                                }
-                                div class="flex items-center gap-2 text-xs text-muted-foreground" {
-                                    @if let Some(code) = monitor.last_status_code {
-                                        span class="bc-meta-chip" { "HTTP " (code) }
-                                    }
-                                    @if let Some(ms) = monitor.last_latency_ms {
-                                        span class="bc-meta-chip" { (ms) " ms" }
-                                    }
-                                    a href=(crate::routes::status::visit_monitor(&monitor.slug))
-                                        class="badge-outline"
-                                        rel="noopener noreferrer"
-                                    {
-                                        "Visit ↗"
-                                    }
-                                }
-                            }
-                        }
                     }
                 } @else {
                     div class="bc-panel bc-service-list" {
@@ -493,59 +401,73 @@ fn render_status_page(
                                 let ok = monitor.recent_statuses.iter().filter(|s| s.as_str() == "up").count();
                                 Some((ok * 100) / monitor.recent_statuses.len())
                             };
-                            article class="bc-service-row space-y-3" {
-                                div class="flex flex-wrap items-center justify-between gap-2" {
-                                    div class="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 min-w-0" {
-                                        h3 class="text-[0.95rem] font-semibold tracking-[-0.015em] text-foreground" {
-                                            (monitor.name)
-                                        }
-                                        a href=(crate::routes::status::visit_monitor(&monitor.slug))
-                                            class="text-xs font-mono text-muted-foreground hover:text-foreground hover:underline truncate max-w-[260px] sm:max-w-[360px]"
-                                            rel="noopener noreferrer"
-                                            aria-label=(format!("Visit {}", monitor.name))
-                                        {
-                                            (monitor.url) " ↗"
+                            details class="bc-service-row bc-service-disclosure" data-service-card="" {
+                                summary class="bc-service-summary flex flex-wrap items-center justify-between gap-3 text-sm" {
+                                    div class="flex items-center gap-3 min-w-0" {
+                                        (status_badge(&monitor.status))
+                                        div class="min-w-0" {
+                                            div class="font-semibold text-foreground truncate" { (monitor.name) }
+                                            div class="text-xs font-mono text-muted-foreground truncate" { (monitor.url) }
                                         }
                                     }
-                                    div class="flex items-center gap-2.5" {
+                                    div class="flex items-center gap-2 text-xs text-muted-foreground" {
+                                        @if let Some(code) = monitor.last_status_code {
+                                            span class="bc-meta-chip bc-compact-only" { "HTTP " (code) }
+                                        }
+                                        @if let Some(ms) = monitor.last_latency_ms {
+                                            span class="bc-meta-chip bc-compact-only" { (ms) " ms" }
+                                        }
                                         @if let Some(pct) = uptime_pct {
-                                            span class="text-xs font-mono font-semibold text-foreground" {
+                                            span class="bc-detail-only text-xs font-mono font-semibold text-foreground" {
                                                 (pct) "% uptime"
                                             }
                                         }
-                                        (status_badge(&monitor.status))
-                                    }
-                                }
-
-                                div {
-                                    (render_uptime_strip(&monitor.recent_statuses))
-                                    div class="uptime-axis" {
-                                        span { "20 checks ago" }
-                                        span { "Now" }
-                                    }
-                                }
-
-                                div class="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground" {
-                                    div class="flex flex-wrap items-center gap-1.5" {
-                                        @if let Some(code) = monitor.last_status_code {
-                                            span class="bc-meta-chip" { "HTTP " (code) }
+                                        a href=(crate::routes::status::visit_monitor(&monitor.slug))
+                                            class="badge-outline"
+                                            rel="noopener noreferrer"
+                                            aria-label=(format!("Visit {}", monitor.name))
+                                        {
+                                            "Visit ↗"
                                         }
-                                        @if let Some(ms) = monitor.last_latency_ms {
-                                            span class="bc-meta-chip" { (ms) " ms" }
-                                        }
-                                        @if let Some(ref ts) = monitor.last_checked_at {
-                                            span class="ml-1" {
-                                                "Checked "
-                                                (format_timestamp(ts))
+                                        span class="bc-service-chevron" aria-hidden="true" {
+                                            svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="h-4 w-4" {
+                                                path d="m6 9 6 6 6-6" {}
                                             }
                                         }
                                     }
-                                    @if session.is_some() {
-                                        a href=(crate::routes::monitors::show_monitor(&monitor.id))
-                                            class="badge-outline"
-                                            aria-label=(format!("Inspect {}", monitor.name))
-                                        {
-                                            "Inspect →"
+                                }
+
+                                div class="bc-service-detail space-y-3" {
+                                    div {
+                                        (render_uptime_strip(&monitor.recent_statuses))
+                                        div class="uptime-axis" {
+                                            span { "20 checks ago" }
+                                            span { "Now" }
+                                        }
+                                    }
+
+                                    div class="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground" {
+                                        div class="flex flex-wrap items-center gap-1.5" {
+                                            @if let Some(code) = monitor.last_status_code {
+                                                span class="bc-meta-chip" { "HTTP " (code) }
+                                            }
+                                            @if let Some(ms) = monitor.last_latency_ms {
+                                                span class="bc-meta-chip" { (ms) " ms" }
+                                            }
+                                            @if let Some(ref ts) = monitor.last_checked_at {
+                                                span class="ml-1" {
+                                                    "Checked "
+                                                    (format_timestamp(ts))
+                                                }
+                                            }
+                                        }
+                                        @if session.is_some() {
+                                            a href=(crate::routes::monitors::show_monitor(&monitor.id))
+                                                class="badge-outline"
+                                                aria-label=(format!("Inspect {}", monitor.name))
+                                            {
+                                                "Inspect →"
+                                            }
                                         }
                                     }
                                 }
@@ -555,10 +477,13 @@ fn render_status_page(
                 }
             }
 
+            @if !is_authenticated {
+                (render_marketing_bento())
+            }
+
             (build_probe_terminal(snapshot))
 
             @if !is_authenticated {
-                (render_marketing_bento())
                 (render_subscribe_cta())
             }
         },
@@ -607,18 +532,31 @@ mod tests {
             .assert_contains("Core API")
             .assert_contains("data-sse-url=\"/stream/status\"")
             .assert_contains("id=\"probe-terminal\"")
-            .assert_contains("data-density=\"compact\"");
+            .assert_contains("data-service-card=\"\"")
+            .assert_contains("20 checks ago");
+        let anon_html = html_res.text();
+        assert!(!anon_html.contains("name=\"density\""));
+        let services_pos = anon_html.find("id=\"live-status\"").unwrap();
+        let bento_pos = anon_html.find("Built for calm incident response").unwrap();
+        let terminal_pos = anon_html.find("id=\"probe-terminal\"").unwrap();
+        assert!(
+            services_pos < bento_pos && bento_pos < terminal_pos,
+            "marketing bento should sit between monitored services and probe terminal"
+        );
 
-        // Logged-in operators see the clean status dashboard in detailed density with no marketing pitch or subscribe form
+        // Logged-in operators see the clean status dashboard with expandable compact rows and no marketing pitch or subscribe form
         let authed_cookie = app.acting_as("usr_op", "member").await;
         let authed_res = app.get_with_cookie("/", &authed_cookie).await;
         authed_res
             .assert_ok()
             .assert_contains("All Systems Operational")
             .assert_contains("id=\"probe-terminal\"")
-            .assert_contains("data-density=\"detailed\"");
+            .assert_contains("data-service-card=\"\"")
+            .assert_contains("Inspect →");
         let authed_html = authed_res.text();
+        assert!(!authed_html.contains("name=\"density\""));
         assert!(!authed_html.contains("Know before your users do."));
+        assert!(!authed_html.contains("Built for calm incident response"));
         assert!(!authed_html.contains("id=\"subscriber-email\""));
 
         let json_req = Request::builder()
@@ -633,62 +571,6 @@ mod tests {
         assert_eq!(snapshot.overall_status, "operational");
         assert_eq!(snapshot.monitors.len(), 1);
         assert_eq!(snapshot.monitors[0].name, "Core API");
-    }
-
-    #[tokio::test]
-    async fn signed_preference_cookie_switches_density_and_rejects_tampering() {
-        let app = crate::test_app().await;
-        let _mon_id = seed_monitor(&app, "up").await;
-
-        let detailed_cookie = app
-            .ctx
-            .auth
-            .sign_cookie(
-                PREFS_COOKIE_NAME,
-                "detailed",
-                std::time::Duration::from_secs(3600),
-            )
-            .unwrap();
-        let detailed_hdr = format!("{}={}", detailed_cookie.name(), detailed_cookie.value());
-
-        app.get_with_cookie("/", &detailed_hdr)
-            .await
-            .assert_ok()
-            .assert_contains("data-density=\"detailed\"");
-
-        app.get_with_cookie("/", "beacon_prefs=detailed.tampered_sig")
-            .await
-            .assert_ok()
-            .assert_contains("data-density=\"compact\"");
-
-        let authed_cookie = app.acting_as("usr_op", "member").await;
-        let compact_cookie = app
-            .ctx
-            .auth
-            .sign_cookie(
-                PREFS_COOKIE_NAME,
-                "compact",
-                std::time::Duration::from_secs(3600),
-            )
-            .unwrap();
-        let compact_authed_hdr = format!(
-            "{authed_cookie}; {}={}",
-            compact_cookie.name(),
-            compact_cookie.value()
-        );
-
-        app.get_with_cookie("/", &compact_authed_hdr)
-            .await
-            .assert_ok()
-            .assert_contains("data-density=\"compact\"");
-
-        app.get_with_cookie(
-            "/",
-            &format!("{authed_cookie}; beacon_prefs=compact.tampered_sig"),
-        )
-        .await
-        .assert_ok()
-        .assert_contains("data-density=\"detailed\"");
     }
 
     #[tokio::test]

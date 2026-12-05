@@ -1,4 +1,5 @@
 use axum::extract::{Path, State};
+use axum::http::HeaderMap;
 use axum_extra::extract::CookieJar;
 use serde::Serialize;
 use slabs::prelude::*;
@@ -51,9 +52,52 @@ struct LatencyPoint {
     status_code: Option<i64>,
 }
 
+fn render_check_row(row: &CheckResultRow) -> Markup {
+    maud! {
+        tr {
+            td class="text-xs whitespace-nowrap" { (format_timestamp(&row.checked_at)) }
+            td { (status_badge(&row.status)) }
+            td class="font-mono" {
+                @if let Some(code) = row.status_code {
+                    (code)
+                } @else {
+                    "N/A"
+                }
+            }
+            td class="font-mono whitespace-nowrap" { (row.latency_ms) " ms" }
+            td class="text-xs text-muted-foreground" {
+                (row.error_message.as_deref().unwrap_or("OK"))
+            }
+        }
+    }
+}
+
+fn render_older_checks_control(next_href: Option<&str>, oob: bool) -> Markup {
+    match next_href {
+        Some(href) => maud! {
+            div
+                id="monitor-checks-more"
+                class="flex justify-end"
+                hx-swap-oob=[oob.then_some("outerHTML")]
+            {
+                a
+                    href=(href)
+                    hx-get=(href)
+                    hx-swap="none"
+                    hx-sync="this:drop"
+                    class="btn-outline btn-sm"
+                { "Older checks" }
+            }
+        },
+        None if oob => htmx::oob_delete("monitor-checks-more"),
+        None => maud! {},
+    }
+}
+
 async fn handle(
     State(ctx): State<AppCtx>,
     jar: CookieJar,
+    headers: HeaderMap,
     Path(monitor_id): Path<String>,
     SlabQuery(pagination): SlabQuery<Pagination>,
 ) -> SlabResult<(CookieJar, Markup)> {
@@ -76,6 +120,11 @@ async fn handle(
     let page_limit = pagination.clamped_limit(20, 100);
     let fetch_limit = pagination.fetch_limit(20, 100);
     let limit_usize = usize::try_from(page_limit).unwrap_or(20);
+    let cursor = pagination
+        .cursor
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned);
 
     let rows: Vec<CheckResultRow> = sqlx::query_as(
         "SELECT id, status, status_code, latency_ms, error_message, checked_at \
@@ -85,13 +134,41 @@ async fn handle(
          LIMIT ?",
     )
     .bind(&monitor.id)
-    .bind(&pagination.cursor)
-    .bind(&pagination.cursor)
+    .bind(&cursor)
+    .bind(&cursor)
     .bind(fetch_limit)
     .fetch_all(ctx.db.reader())
     .await?;
 
     let page = CursorPage::from_rows(rows, limit_usize, |r| r.id.clone());
+    let next_href = page.next_cursor.as_ref().map(|cur| {
+        let base = crate::routes::monitors::show_monitor(&monitor.id);
+        match pagination.limit {
+            Some(_) => format!("{base}?cursor={cur}&limit={page_limit}"),
+            None => format!("{base}?cursor={cur}"),
+        }
+    });
+
+    let is_boosted = headers
+        .get("hx-boosted")
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.trim().eq_ignore_ascii_case("true"));
+
+    if htmx::is_htmx(&headers) && !is_boosted {
+        let fragment = maud! {
+            @if !page.items.is_empty() {
+                table {
+                    tbody hx-swap-oob="beforeend:#monitor-checks-tbody" {
+                        @for row in &page.items {
+                            (render_check_row(row))
+                        }
+                    }
+                }
+            }
+            (render_older_checks_control(next_href.as_deref(), true))
+        };
+        return Ok((jar, fragment));
+    }
 
     let latency_points: Vec<LatencyPoint> = page
         .items
@@ -111,12 +188,6 @@ async fn handle(
     let theme = resolve_theme(&ctx, &jar);
     let brand = load_brand(&ctx).await;
     let heartbeat_path = crate::routes::webhooks::receive_heartbeat(&monitor.id);
-    let next_href = page.next_cursor.as_ref().map(|cur| {
-        format!(
-            "{}?cursor={cur}",
-            crate::routes::monitors::show_monitor(&monitor.id)
-        )
-    });
 
     let max_latency = latency_points
         .iter()
@@ -296,31 +367,13 @@ async fn handle(
                         }
                         tbody id="monitor-checks-tbody" {
                             @for row in &page.items {
-                                tr {
-                                    td class="text-xs whitespace-nowrap" { (format_timestamp(&row.checked_at)) }
-                                    td { (status_badge(&row.status)) }
-                                    td class="font-mono" {
-                                        @if let Some(code) = row.status_code {
-                                            (code)
-                                        } @else {
-                                            "N/A"
-                                        }
-                                    }
-                                    td class="font-mono whitespace-nowrap" { (row.latency_ms) " ms" }
-                                    td class="text-xs text-muted-foreground" {
-                                        (row.error_message.as_deref().unwrap_or("OK"))
-                                    }
-                                }
+                                (render_check_row(row))
                             }
                         }
                     }
                 }
 
-                @if let Some(href) = next_href {
-                    div class="flex justify-end" {
-                        a href=(href) class="btn-outline btn-sm" { "Older checks" }
-                    }
-                }
+                (render_older_checks_control(next_href.as_deref(), false))
             }
         }
     };
@@ -342,6 +395,54 @@ async fn handle(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use axum::{
+        body::Body,
+        http::{header, Method, Request},
+    };
+
+    async fn seed_monitor_with_checks(
+        app: &slabs::test::TestApp,
+        slug: &str,
+        check_count: usize,
+    ) -> String {
+        let monitor_id = id::new("mon");
+        let now = app.ctx.clock.now_rfc3339();
+        sqlx::query(
+            "INSERT INTO monitors (id, name, slug, url, method, expected_status, interval_secs, \
+             position, status, last_status_code, last_latency_ms, last_checked_at, \
+             consecutive_failures, enabled, created_by, created_at, updated_at) \
+             VALUES (?, 'API Monitor', ?, 'https://example.com/health', 'GET', 200, 60, \
+             1.0, 'up', 200, 15, ?, 0, 1, 'usr_1', ?, ?)",
+        )
+        .bind(&monitor_id)
+        .bind(slug)
+        .bind(&now)
+        .bind(&now)
+        .bind(&now)
+        .execute(app.ctx.db.writer())
+        .await
+        .unwrap();
+
+        for i in 1..=check_count {
+            let chk_id = format!("chk_{i:04}");
+            let latency_ms = i64::try_from(i).unwrap();
+            let detail = format!("check-{i:04}");
+            sqlx::query(
+                "INSERT INTO check_results (id, monitor_id, status, status_code, latency_ms, error_message, checked_at) \
+                 VALUES (?, ?, 'up', 200, ?, ?, ?)",
+            )
+            .bind(&chk_id)
+            .bind(&monitor_id)
+            .bind(latency_ms)
+            .bind(&detail)
+            .bind(&now)
+            .execute(app.ctx.db.writer())
+            .await
+            .unwrap();
+        }
+
+        monitor_id
+    }
 
     #[tokio::test]
     async fn authenticated_user_views_monitor_and_history_without_leaking_secret() {
@@ -399,8 +500,144 @@ mod tests {
             )
             .assert_contains(">Pause</button>")
             .assert_contains("42 ms");
+        assert!(!resp.text().contains("Older checks"));
+        assert!(!resp.text().contains("monitor-checks-more"));
         assert!(!resp.text().contains(secret_plain));
         assert!(!resp.text().contains(&secret_enc));
+    }
+
+    #[tokio::test]
+    async fn older_checks_button_is_not_rendered_when_all_checks_fit_on_first_page() {
+        let app = crate::test_app().await;
+        let cookie = app.acting_as("usr_1", "member").await;
+
+        let monitor_id = seed_monitor_with_checks(&app, "exact-20", 20).await;
+        let resp = app
+            .get_with_cookie(&format!("/monitors/{monitor_id}"), &cookie)
+            .await;
+        resp.assert_ok()
+            .assert_contains("check-0020")
+            .assert_contains("check-0001");
+        assert!(!resp.text().contains("Older checks"));
+        assert!(!resp.text().contains("monitor-checks-more"));
+    }
+
+    #[tokio::test]
+    async fn htmx_older_checks_appends_rows_in_place_and_removes_button_when_exhausted() {
+        let app = crate::test_app().await;
+        let cookie = app.acting_as("usr_1", "member").await;
+
+        let monitor_id = seed_monitor_with_checks(&app, "paged-45", 45).await;
+
+        // Initial page renders newest 20 rows (0045..=0026) and HTMX "Older checks" button.
+        let page1 = app
+            .get_with_cookie(&format!("/monitors/{monitor_id}"), &cookie)
+            .await;
+        page1
+            .assert_ok()
+            .assert_contains("check-0045")
+            .assert_contains("check-0026")
+            .assert_contains("id=\"monitor-checks-more\"")
+            .assert_contains(&format!(
+                "hx-get=\"/monitors/{monitor_id}?cursor=chk_0026\""
+            ))
+            .assert_contains("hx-swap=\"none\"")
+            .assert_contains(">Older checks</a>");
+        assert!(!page1.text().contains("check-0025"));
+
+        // First HTMX click appends rows 0025..=0006 and updates the button cursor to chk_0006.
+        let req2 = Request::builder()
+            .method(Method::GET)
+            .uri(format!("/monitors/{monitor_id}?cursor=chk_0026"))
+            .header(header::COOKIE, &cookie)
+            .header("hx-request", "true")
+            .body(Body::empty())
+            .unwrap();
+        let page2 = app.request(req2).await;
+        page2
+            .assert_ok()
+            .assert_contains("hx-swap-oob=\"beforeend:#monitor-checks-tbody\"")
+            .assert_contains("check-0025")
+            .assert_contains("check-0006")
+            .assert_contains("id=\"monitor-checks-more\"")
+            .assert_contains("hx-swap-oob=\"outerHTML\"")
+            .assert_contains(&format!(
+                "hx-get=\"/monitors/{monitor_id}?cursor=chk_0006\""
+            ))
+            .assert_contains(">Older checks</a>");
+        assert!(!page2.text().contains("<!DOCTYPE html>"));
+        assert!(!page2.text().contains("check-0005"));
+
+        // Final HTMX click appends rows 0005..=0001 and deletes the button because no more rows exist.
+        let req3 = Request::builder()
+            .method(Method::GET)
+            .uri(format!("/monitors/{monitor_id}?cursor=chk_0006"))
+            .header(header::COOKIE, &cookie)
+            .header("hx-request", "true")
+            .body(Body::empty())
+            .unwrap();
+        let page3 = app.request(req3).await;
+        page3
+            .assert_ok()
+            .assert_contains("hx-swap-oob=\"beforeend:#monitor-checks-tbody\"")
+            .assert_contains("check-0005")
+            .assert_contains("check-0001")
+            .assert_contains("id=\"monitor-checks-more\"")
+            .assert_contains("hx-swap-oob=\"delete\"");
+        assert!(!page3.text().contains("Older checks"));
+        assert!(!page3.text().contains("<!DOCTYPE html>"));
+
+        // Stale cursor with 0 rows still cleanly deletes the button without emitting an empty table.
+        let req_empty = Request::builder()
+            .method(Method::GET)
+            .uri(format!("/monitors/{monitor_id}?cursor=chk_0001"))
+            .header(header::COOKIE, &cookie)
+            .header("hx-request", "true")
+            .body(Body::empty())
+            .unwrap();
+        let empty_page = app.request(req_empty).await;
+        empty_page
+            .assert_ok()
+            .assert_contains("id=\"monitor-checks-more\"")
+            .assert_contains("hx-swap-oob=\"delete\"");
+        assert!(!empty_page.text().contains("<tbody"));
+        assert!(!empty_page.text().contains("Older checks"));
+
+        // Non-HTMX navigation with ?cursor=... still renders a full HTML document (progressive enhancement).
+        let plain_page2 = app
+            .get_with_cookie(&format!("/monitors/{monitor_id}?cursor=chk_0026"), &cookie)
+            .await;
+        plain_page2
+            .assert_ok()
+            .assert_contains("<!DOCTYPE html>")
+            .assert_contains("check-0025")
+            .assert_contains("check-0006")
+            .assert_contains(">Older checks</a>");
+    }
+
+    #[tokio::test]
+    async fn htmx_older_checks_removes_button_immediately_on_exact_page_boundary() {
+        let app = crate::test_app().await;
+        let cookie = app.acting_as("usr_1", "member").await;
+
+        let monitor_id = seed_monitor_with_checks(&app, "exact-40", 40).await;
+
+        let req2 = Request::builder()
+            .method(Method::GET)
+            .uri(format!("/monitors/{monitor_id}?cursor=chk_0021"))
+            .header(header::COOKIE, &cookie)
+            .header("hx-request", "true")
+            .body(Body::empty())
+            .unwrap();
+        let page2 = app.request(req2).await;
+        page2
+            .assert_ok()
+            .assert_contains("hx-swap-oob=\"beforeend:#monitor-checks-tbody\"")
+            .assert_contains("check-0020")
+            .assert_contains("check-0001")
+            .assert_contains("id=\"monitor-checks-more\"")
+            .assert_contains("hx-swap-oob=\"delete\"");
+        assert!(!page2.text().contains("Older checks"));
     }
 
     #[tokio::test]

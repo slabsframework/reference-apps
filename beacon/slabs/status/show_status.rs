@@ -404,7 +404,7 @@ fn render_status_page(
                 } @else {
                     div class="bc-panel bc-service-list" {
                         @for inc in &snapshot.active_incidents {
-                            article class="bc-service-row flex flex-wrap items-start justify-between gap-4" {
+                            article class="bc-service-row bc-incident-row-ongoing flex flex-wrap items-start justify-between gap-4" data-incident-status=(inc.status) {
                                 div class="space-y-1.5 min-w-0 flex-1" {
                                     div class="flex flex-wrap items-center gap-2" {
                                         a href=(crate::routes::incidents::show_incident(&inc.id)) class="font-semibold text-foreground hover:underline break-words" {
@@ -759,6 +759,10 @@ mod tests {
             let incidents_section = &html[incidents_pos..];
             assert!(incidents_section.contains("Ongoing incidents"));
             assert!(incidents_section.contains("3 incidents"));
+            assert_eq!(
+                incidents_section.matches("bc-incident-row-ongoing").count(),
+                3
+            );
             assert!(incidents_section.contains("Checkout API errors"));
             assert!(incidents_section.contains("href=\"/incidents/inc_inv\""));
             assert!(incidents_section.contains("Investigating"));

@@ -393,10 +393,15 @@ fn render_page(
                 div class="bc-panel bc-service-list" {
                     @for inc in &page.items {
                         @let is_ongoing = inc.status != "resolved";
+                        @let row_cls = if is_ongoing {
+                            "bc-service-row bc-incident-row-ongoing flex flex-wrap items-start justify-between gap-4"
+                        } else {
+                            "bc-service-row flex flex-wrap items-start justify-between gap-4"
+                        };
                         @let show_updated = inc.updated_at != inc.created_at
                             && inc.acknowledged_at.as_deref() != Some(inc.updated_at.as_str())
                             && inc.resolved_at.as_deref() != Some(inc.updated_at.as_str());
-                        article class="bc-service-row flex flex-wrap items-start justify-between gap-4" data-incident-status=(inc.status) {
+                        article class=(row_cls) data-incident-status=(inc.status) {
                             div class="space-y-1.5 min-w-0 flex-1" {
                                 div class="flex flex-wrap items-center gap-2" {
                                     a href=(crate::routes::incidents::show_incident(&inc.id)) class="font-semibold text-foreground hover:underline break-words" {
@@ -724,13 +729,13 @@ mod tests {
         assert!(ongoing_html.contains("Ongoing database failover"));
         assert!(ongoing_html.contains("Ongoing API latency"));
         assert!(!ongoing_html.contains("Resolved API outage"));
+        assert!(ongoing_html.contains("bc-incident-row-ongoing"));
         assert!(ongoing_html.contains("name=\"status\" value=\"ongoing\""));
         assert!(ongoing_html.contains("bc-filter-count\">2<"));
 
-        // All view includes both ongoing and resolved incidents.
+        // All view highlights only ongoing rows and leaves resolved rows untinted.
         let all_html = app.get("/incidents").await.assert_ok().text();
-        assert!(all_html.contains("Ongoing database failover"));
-        assert!(all_html.contains("Resolved API outage"));
+        assert_eq!(all_html.matches("bc-incident-row-ongoing").count(), 2);
         assert!(all_html.contains("data-incident-status=\"resolved\""));
     }
 
@@ -788,6 +793,7 @@ mod tests {
         assert!(resolved_html.contains("severity-badge severity-major"));
         assert!(resolved_html.contains("bc-event-dot-resolved"));
         assert!(!resolved_html.contains("pill-resolved"));
+        assert!(!resolved_html.contains("bc-incident-row-ongoing"));
 
         seed_incident(
             &app,
@@ -800,6 +806,7 @@ mod tests {
         assert!(open_html.contains("Active outage"));
         assert!(open_html.contains("Investigating"));
         assert!(open_html.contains("severity-badge severity-major"));
+        assert!(open_html.contains("bc-incident-row-ongoing"));
     }
 
     #[tokio::test]

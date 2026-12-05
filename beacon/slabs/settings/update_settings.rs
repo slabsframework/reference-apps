@@ -33,7 +33,7 @@ async fn handle(
     jar: CookieJar,
     SlabForm(input): SlabForm<UpdateSettingsInput>,
 ) -> SlabResult<Response> {
-    let admin = ctx.auth.require_admin(&jar).await?;
+    let session = ctx.auth.require_session(&jar).await?;
 
     let site_name = input.site_name.trim().to_string();
     let tagline = input.tagline.trim().to_string();
@@ -65,7 +65,7 @@ async fn handle(
     ctx.audit
         .record_in_tx(
             &mut tx,
-            Some(&admin.user_id),
+            Some(&session.user_id),
             "settings.updated",
             "settings",
             "default",
@@ -101,17 +101,8 @@ async fn handle(
 #[cfg(test)]
 mod tests {
     #[tokio::test]
-    async fn admin_updates_branding_and_non_admin_gets_403() {
+    async fn signed_in_user_updates_branding() {
         let app = crate::test_app().await;
-
-        let member_cookie = app.acting_as("usr_member", "member").await;
-        app.post_plain_form_with_cookie(
-            "/settings",
-            &member_cookie,
-            "site_name=Nope&tagline=Blocked",
-        )
-        .await
-        .assert_forbidden();
 
         app.ctx
             .cache
@@ -119,10 +110,10 @@ mod tests {
             .await
             .unwrap();
 
-        let admin_cookie = app.acting_as("usr_admin", "admin").await;
+        let member_cookie = app.acting_as("usr_member", "member").await;
         app.post_plain_form_with_cookie(
             "/settings",
-            &admin_cookie,
+            &member_cookie,
             "site_name=Acme+Status&tagline=All+systems+monitored",
         )
         .await

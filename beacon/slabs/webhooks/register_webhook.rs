@@ -31,7 +31,7 @@ async fn handle(
     jar: CookieJar,
     SlabJson(input): SlabJson<RegisterWebhookInput>,
 ) -> SlabResult<(StatusCode, Json<RegisterWebhookOutput>)> {
-    let admin = ctx.auth.require_admin(&jar).await?;
+    let session = ctx.auth.require_session(&jar).await?;
 
     let record = ctx
         .webhooks
@@ -42,7 +42,7 @@ async fn handle(
     ctx.audit
         .record_in_tx(
             &mut tx,
-            Some(&admin.user_id),
+            Some(&session.user_id),
             "webhook.registered",
             "webhook",
             &record.id,
@@ -72,7 +72,7 @@ mod tests {
     use serde_json::json;
 
     #[tokio::test]
-    async fn admin_registers_https_webhook_and_rejects_non_admin_and_ssrf() {
+    async fn signed_in_user_registers_https_webhook_and_rejects_ssrf() {
         let app = crate::test_app().await;
 
         let member_cookie = app.acting_as("usr_member", "member").await;
@@ -80,13 +80,13 @@ mod tests {
             "/api/webhooks",
             &member_cookie,
             &json!({
-                "name": "Unauthorized",
-                "url": "https://hooks.example.com/beacon",
+                "name": "Member hook",
+                "url": "https://hooks.example.com/member",
                 "subscribed_actions": ["incident.created"],
             }),
         )
         .await
-        .assert_forbidden();
+        .assert_created();
 
         let admin_cookie = app.acting_as("usr_admin", "admin").await;
 

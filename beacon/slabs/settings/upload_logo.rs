@@ -29,7 +29,7 @@ async fn handle(
     jar: CookieJar,
     mut multipart: Multipart,
 ) -> SlabResult<Response> {
-    let admin = ctx.auth.require_admin(&jar).await?;
+    let session = ctx.auth.require_session(&jar).await?;
 
     let mut logo_file: Option<(String, Bytes)> = None;
     while let Some(field) = multipart
@@ -75,7 +75,7 @@ async fn handle(
     ctx.audit
         .record_in_tx(
             &mut tx,
-            Some(&admin.user_id),
+            Some(&session.user_id),
             "settings.logo_uploaded",
             "settings",
             "default",
@@ -157,11 +157,6 @@ mod tests {
 
         let member_cookie = app.acting_as("usr_member", "member").await;
         app.request(multipart_logo_request(&member_cookie, VALID_1X1_PNG))
-            .await
-            .assert_forbidden();
-
-        let admin_cookie = app.acting_as("usr_admin", "admin").await;
-        app.request(multipart_logo_request(&admin_cookie, VALID_1X1_PNG))
             .await
             .assert_redirect("/settings");
 

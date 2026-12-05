@@ -7,7 +7,7 @@ use crate::discovered_slabs::_layout::{render_subscriber_row, SubscriberRow};
 pub fn slab() -> SlabDef {
     SlabDef::get("/settings", handle)
         .name("settings.show_settings")
-        .summary("Admin settings page for branding, logo, webhooks, API tokens, and subscribers")
+        .summary("Settings page for branding, logo, webhooks, API tokens, and subscribers")
 }
 
 #[derive(Debug, sqlx::FromRow)]
@@ -21,7 +21,7 @@ struct WebhookSummary {
 }
 
 async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(CookieJar, Markup)> {
-    let session = ctx.auth.require_admin(&jar).await?;
+    let session = ctx.auth.require_session(&jar).await?;
     let (jar, flash) = htmx::take_flash(&ctx.auth, jar);
     let theme = crate::discovered_slabs::_layout::resolve_theme(&ctx, &jar);
 
@@ -360,21 +360,13 @@ mod tests {
     use std::time::Duration;
 
     #[tokio::test]
-    async fn requires_admin_and_renders_settings_forms() {
+    async fn signed_in_user_renders_settings_forms() {
         let app = crate::test_app().await;
 
-        // Unauthenticated -> 401
         app.get("/settings").await.assert_unauthorized();
 
-        // Non-admin -> 403
         let member_cookie = app.acting_as("usr_member", "member").await;
-        app.get_with_cookie("/settings", &member_cookie)
-            .await
-            .assert_forbidden();
-
-        // Admin -> 200 with branding, logo upload, webhooks, tokens, subscribers card, and floating bug widget (outside <main>)
-        let admin_cookie = app.acting_as("usr_admin", "admin").await;
-        let res = app.get_with_cookie("/settings", &admin_cookie).await;
+        let res = app.get_with_cookie("/settings", &member_cookie).await;
         res.assert_ok()
             .assert_contains("Site branding")
             .assert_contains("/settings/logo")

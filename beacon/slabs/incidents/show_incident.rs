@@ -32,6 +32,33 @@ struct IncidentDetail {
     updated_at: String,
 }
 
+fn open_external_links_in_new_tab(mut markup: Markup) -> Markup {
+    const PREFIX: &str = "<a href=\"";
+    let mut out = String::with_capacity(markup.0.len());
+    let mut rest = markup.0.as_str();
+
+    while let Some((before, url_part)) = rest.split_once(PREFIX) {
+        out.push_str(before);
+        let bytes = url_part.as_bytes();
+        let is_external = bytes
+            .get(..8)
+            .is_some_and(|p| p.eq_ignore_ascii_case(b"https://"))
+            || bytes
+                .get(..7)
+                .is_some_and(|p| p.eq_ignore_ascii_case(b"http://"));
+        if is_external {
+            out.push_str("<a target=\"_blank\" href=\"");
+        } else {
+            out.push_str(PREFIX);
+        }
+        rest = url_part;
+    }
+
+    out.push_str(rest);
+    markup.0 = out;
+    markup
+}
+
 async fn handle(
     State(ctx): State<AppCtx>,
     jar: CookieJar,
@@ -50,7 +77,7 @@ async fn handle(
     .await?
     .ok_or_else(|| SlabError::not_found("incident not found"))?;
 
-    let rendered_body = slabs::html::render_markdown(&inc.body_md);
+    let rendered_body = open_external_links_in_new_tab(slabs::html::render_markdown(&inc.body_md));
     let responders = ctx.realtime.list_presence(&format!("incident:{}", inc.id));
 
     let session = ctx.auth.optional_session(&jar).await?;
@@ -326,7 +353,7 @@ mod tests {
         let app = crate::test_app().await;
         let inc_id = seed_incident(
             &app,
-            "**Root cause** found.\n\n<script>alert('xss')</script>\n\nSafe text.",
+            "**Root cause** found.\n\nSee [status docs](https://example.com/status) or [dashboard](/dashboard).\n\n<script>alert('xss')</script>\n\nSafe text.",
         )
         .await;
 
@@ -334,6 +361,12 @@ mod tests {
         public_resp
             .assert_ok()
             .assert_contains("<strong>Root cause</strong>")
+            .assert_contains(
+                "<a target=\"_blank\" href=\"https://example.com/status\" rel=\"noopener noreferrer ugc\">status docs</a>",
+            )
+            .assert_contains(
+                "<a href=\"/dashboard\" rel=\"noopener noreferrer ugc\">dashboard</a>",
+            )
             .assert_contains("Safe text.")
             .assert_contains("class=\"bc-timeline\"")
             .assert_contains("Operators viewing this incident.");

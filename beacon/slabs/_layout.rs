@@ -1079,3 +1079,101 @@ pub fn bug_report_form(source_file: &str) -> Markup {
         }
     }
 }
+
+pub const SUBSCRIBER_CONFIRMATION_TTL_HOURS: i64 = 48;
+
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct SubscriberRow {
+    pub id: String,
+    pub email: String,
+    pub confirmed: i64,
+    pub created_at: String,
+    pub confirmed_at: Option<String>,
+    pub invitation_sent_at: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct SubscriberInvitationState {
+    pub sent_at: String,
+    pub expires_at: String,
+    pub expired: bool,
+}
+
+pub fn subscriber_invitation_state(
+    sub: &SubscriberRow,
+    now: chrono::DateTime<chrono::Utc>,
+) -> SubscriberInvitationState {
+    let sent_at = sub
+        .invitation_sent_at
+        .as_deref()
+        .unwrap_or(&sub.created_at)
+        .to_string();
+    let sent_dt = chrono::DateTime::parse_from_rfc3339(&sent_at)
+        .map(|dt| dt.with_timezone(&chrono::Utc))
+        .unwrap_or(now);
+    let expires_dt = sent_dt + chrono::Duration::hours(SUBSCRIBER_CONFIRMATION_TTL_HOURS);
+    let expires_at = expires_dt.to_rfc3339_opts(chrono::SecondsFormat::Micros, true);
+    let expired = now >= expires_dt;
+    SubscriberInvitationState {
+        sent_at,
+        expires_at,
+        expired,
+    }
+}
+
+pub fn render_subscriber_row(sub: &SubscriberRow, now: chrono::DateTime<chrono::Utc>) -> Markup {
+    let row_id = format!("subscriber-row-{}", sub.id);
+    let confirmed = sub.confirmed != 0;
+    let invite = if confirmed {
+        None
+    } else {
+        Some(subscriber_invitation_state(sub, now))
+    };
+
+    maud! {
+        tr id=(row_id) data-subscriber-id=(sub.id) {
+            td class="font-medium break-all" { (sub.email) }
+            td {
+                @if confirmed {
+                    span class="status-pill pill-up" { "Confirmed" }
+                } @else if invite.as_ref().is_some_and(|i| i.expired) {
+                    div class="flex flex-wrap items-center gap-1.5" {
+                        span class="status-pill pill-pending" { "Pending" }
+                        span class="status-pill pill-down" { "Invitation expired" }
+                    }
+                } @else {
+                    span class="status-pill pill-pending" { "Pending" }
+                }
+            }
+            td class="text-xs text-muted-foreground" {
+                @if confirmed {
+                    @let confirmed_at = sub.confirmed_at.as_deref().unwrap_or(&sub.created_at);
+                    span { "Confirmed " (format_timestamp(confirmed_at)) }
+                } @else if let Some(ref inv) = invite {
+                    @if inv.expired {
+                        span { "Expired " (format_timestamp(&inv.expires_at)) }
+                    } @else {
+                        span { "Expires " (format_timestamp(&inv.expires_at)) }
+                    }
+                }
+            }
+            td class="text-right" {
+                @if !confirmed {
+                    form
+                        method="post"
+                        action=(crate::routes::subscribers::resend_invitation(&sub.id))
+                        hx-post=(crate::routes::subscribers::resend_invitation(&sub.id))
+                        hx-target=(format!("#subscriber-row-{}", sub.id))
+                        hx-swap="outerHTML"
+                        hx-disabled-elt="find button"
+                        class="inline-flex justify-end"
+                    {
+                        button type="submit" class="btn-outline btn-sm" {
+                            "Resend invitation"
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

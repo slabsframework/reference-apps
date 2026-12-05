@@ -2,10 +2,12 @@ use axum::extract::State;
 use axum_extra::extract::CookieJar;
 use slabs::prelude::*;
 
+use crate::discovered_slabs::_layout::{render_subscriber_row, SubscriberRow};
+
 pub fn slab() -> SlabDef {
     SlabDef::get("/settings", handle)
         .name("settings.show_settings")
-        .summary("Admin settings page for branding, logo, webhooks, and API tokens")
+        .summary("Admin settings page for branding, logo, webhooks, API tokens, and subscribers")
 }
 
 #[derive(Debug, sqlx::FromRow)]
@@ -44,24 +46,24 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
             .fetch_one(ctx.db.reader())
             .await?;
 
+    let total_subscribers = confirmed_subscribers + pending_subscribers;
+    let now = ctx.clock.now();
+
+    let subscribers: Vec<SubscriberRow> = sqlx::query_as(
+        "SELECT id, email, confirmed, created_at, confirmed_at, invitation_sent_at
+         FROM subscribers
+         ORDER BY confirmed ASC, created_at DESC
+         LIMIT 200",
+    )
+    .fetch_all(ctx.db.reader())
+    .await?;
+
     let body = maud! {
         section class="space-y-7" {
-            header class="flex flex-wrap items-center justify-between gap-4" {
-                div class="space-y-1" {
-                    h1 class="text-2xl font-semibold tracking-[-0.025em]" { "Settings" }
-                    p class="text-sm text-muted-foreground" {
-                        "Configure status page branding, webhooks, and API tokens."
-                    }
-                }
-                div class="flex flex-wrap items-center gap-2" {
-                    span class="status-pill pill-up" {
-                        span class="font-mono" { (confirmed_subscribers) }
-                        " confirmed subscribers"
-                    }
-                    span class="status-pill pill-pending" {
-                        span class="font-mono" { (pending_subscribers) }
-                        " pending"
-                    }
+            header class="space-y-1" {
+                h1 class="text-2xl font-semibold tracking-[-0.025em]" { "Settings" }
+                p class="text-sm text-muted-foreground" {
+                    "Configure status page branding, webhooks, API tokens, and subscribers."
                 }
             }
 
@@ -282,6 +284,59 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
                     }
                 }
             }
+
+            article id="subscribers-card" class="card min-w-0" {
+                header {
+                    div class="flex flex-wrap items-start justify-between gap-3" {
+                        div class="space-y-0.5 min-w-0" {
+                            h2 class="text-base font-semibold tracking-[-0.015em]" { "Subscribers" }
+                            p {
+                                "Email recipients for status alerts. Confirmation links expire after 48 hours."
+                            }
+                        }
+                        div class="flex flex-wrap items-center gap-2" {
+                            span class="status-pill pill-up" {
+                                span class="font-mono" { (confirmed_subscribers) }
+                                " confirmed"
+                            }
+                            span class="status-pill pill-pending" {
+                                span class="font-mono" { (pending_subscribers) }
+                                " pending"
+                            }
+                        }
+                    }
+                }
+                section class="space-y-4" {
+                    @if subscribers.is_empty() {
+                        p class="text-sm text-muted-foreground" {
+                            "No subscribers yet. Visitors can subscribe from the status dashboard."
+                        }
+                    } @else {
+                        div class="overflow-x-auto" {
+                            table class="table w-full text-sm" {
+                                thead {
+                                    tr {
+                                        th { "Email" }
+                                        th { "Status" }
+                                        th { "Invitation" }
+                                        th class="text-right" { "Action" }
+                                    }
+                                }
+                                tbody id="subscribers-tbody" {
+                                    @for sub in &subscribers {
+                                        (render_subscriber_row(sub, now))
+                                    }
+                                }
+                            }
+                        }
+                        @if total_subscribers > i64::try_from(subscribers.len()).unwrap_or(i64::MAX) {
+                            p class="text-xs text-muted-foreground" {
+                                "Showing the first " (subscribers.len()) " of " (total_subscribers) " subscribers."
+                            }
+                        }
+                    }
+                }
+            }
         }
     };
 
@@ -301,6 +356,9 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
 
 #[cfg(test)]
 mod tests {
+    use slabs::prelude::id;
+    use std::time::Duration;
+
     #[tokio::test]
     async fn requires_admin_and_renders_settings_forms() {
         let app = crate::test_app().await;
@@ -314,7 +372,7 @@ mod tests {
             .await
             .assert_forbidden();
 
-        // Admin -> 200 with branding, logo upload, webhooks, tokens, and floating bug widget (outside <main>)
+        // Admin -> 200 with branding, logo upload, webhooks, tokens, subscribers card, and floating bug widget (outside <main>)
         let admin_cookie = app.acting_as("usr_admin", "admin").await;
         let res = app.get_with_cookie("/settings", &admin_cookie).await;
         res.assert_ok()
@@ -323,6 +381,8 @@ mod tests {
             .assert_contains("enctype=\"multipart/form-data\"")
             .assert_contains("/api/webhooks")
             .assert_contains("/api/tokens")
+            .assert_contains("id=\"subscribers-card\"")
+            .assert_contains("No subscribers yet.")
             .assert_contains("data-bug-widget")
             .assert_contains("data-bug-dialog")
             .assert_contains("data-bug-trigger")
@@ -344,5 +404,122 @@ mod tests {
             !html.contains("slabs/settings/show_settings.rs"),
             "settings page must no longer embed its own inline bug report form"
         );
+
+        let tokens_pos = main_html
+            .find("Personal access tokens")
+            .expect("tokens card");
+        let subscribers_pos = main_html
+            .find("id=\"subscribers-card\"")
+            .expect("subscribers card");
+        assert!(
+            subscribers_pos > tokens_pos,
+            "subscribers card must appear at the bottom of the settings page"
+        );
+        assert!(
+            !main_html[..tokens_pos].contains("confirmed subscribers"),
+            "loose subscriber pills must not appear in the page header"
+        );
+    }
+
+    #[tokio::test]
+    async fn renders_subscribers_card_with_status_expiry_and_resend_action() {
+        let app = crate::test_app().await;
+        let t0 = app.ctx.clock.now_rfc3339();
+        let expired_id = id::new("sub");
+        sqlx::query(
+            "INSERT INTO subscribers (id, email, confirmed, created_at, invitation_sent_at)
+             VALUES (?, ?, 0, ?, ?)",
+        )
+        .bind(&expired_id)
+        .bind("expired@example.com")
+        .bind(&t0)
+        .bind(&t0)
+        .execute(app.ctx.db.writer())
+        .await
+        .unwrap();
+
+        // Advance past the 48-hour expiry window before adding an active pending and confirmed subscriber
+        app.advance_time(Duration::from_secs(49 * 3600));
+        let t1 = app.ctx.clock.now_rfc3339();
+
+        let active_pending_id = id::new("sub");
+        sqlx::query(
+            "INSERT INTO subscribers (id, email, confirmed, created_at, invitation_sent_at)
+             VALUES (?, ?, 0, ?, ?)",
+        )
+        .bind(&active_pending_id)
+        .bind("pending@example.com")
+        .bind(&t1)
+        .bind(&t1)
+        .execute(app.ctx.db.writer())
+        .await
+        .unwrap();
+
+        let confirmed_id = id::new("sub");
+        sqlx::query(
+            "INSERT INTO subscribers (id, email, confirmed, created_at, confirmed_at, invitation_sent_at)
+             VALUES (?, ?, 1, ?, ?, ?)",
+        )
+        .bind(&confirmed_id)
+        .bind("confirmed@example.com")
+        .bind(&t1)
+        .bind(&t1)
+        .bind(&t1)
+        .execute(app.ctx.db.writer())
+        .await
+        .unwrap();
+
+        let admin_cookie = app.acting_as("usr_admin", "admin").await;
+        let res = app.get_with_cookie("/settings", &admin_cookie).await;
+        res.assert_ok();
+
+        let html = res.text();
+        let card_start = html
+            .find("id=\"subscribers-card\"")
+            .expect("subscribers card");
+        let card_html = &html[card_start..];
+
+        assert!(card_html.contains("1</span> confirmed"));
+        assert!(card_html.contains("2</span> pending"));
+
+        // Expired pending row shows Invitation expired and Resend invitation button
+        let expired_row_start = card_html
+            .find(&format!("id=\"subscriber-row-{expired_id}\""))
+            .expect("expired row");
+        let expired_row_end = card_html[expired_row_start..]
+            .find("</tr>")
+            .expect("end of expired row");
+        let expired_row = &card_html[expired_row_start..expired_row_start + expired_row_end];
+        assert!(expired_row.contains("expired@example.com"));
+        assert!(expired_row.contains("Invitation expired"));
+        assert!(expired_row.contains(&format!("/settings/subscribers/{expired_id}/resend")));
+        assert!(expired_row.contains("Resend invitation"));
+
+        // Active pending row shows Pending + Expires + Resend invitation, not Invitation expired
+        let pending_row_start = card_html
+            .find(&format!("id=\"subscriber-row-{active_pending_id}\""))
+            .expect("pending row");
+        let pending_row_end = card_html[pending_row_start..]
+            .find("</tr>")
+            .expect("end of pending row");
+        let pending_row = &card_html[pending_row_start..pending_row_start + pending_row_end];
+        assert!(pending_row.contains("pending@example.com"));
+        assert!(pending_row.contains("Pending"));
+        assert!(pending_row.contains("Expires "));
+        assert!(!pending_row.contains("Invitation expired"));
+        assert!(pending_row.contains(&format!("/settings/subscribers/{active_pending_id}/resend")));
+
+        // Confirmed row shows Confirmed and no Resend invitation button
+        let confirmed_row_start = card_html
+            .find(&format!("id=\"subscriber-row-{confirmed_id}\""))
+            .expect("confirmed row");
+        let confirmed_row_end = card_html[confirmed_row_start..]
+            .find("</tr>")
+            .expect("end of confirmed row");
+        let confirmed_row =
+            &card_html[confirmed_row_start..confirmed_row_start + confirmed_row_end];
+        assert!(confirmed_row.contains("confirmed@example.com"));
+        assert!(confirmed_row.contains("Confirmed"));
+        assert!(!confirmed_row.contains("Resend invitation"));
     }
 }

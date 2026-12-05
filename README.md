@@ -26,7 +26,7 @@ Four standalone full-stack Rust web applications built on [Slabs](https://github
 Change into the app directory and run it directly:
 
 ```bash
-cd campfire
+cd beacon
 mise install
 slabs doctor
 slabs check --no-docs --strict-explain

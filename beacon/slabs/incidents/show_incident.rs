@@ -110,7 +110,9 @@ async fn handle(
                 div class="flex flex-wrap items-center justify-between gap-3" {
                     div class="flex flex-wrap items-center gap-2.5 min-w-0" {
                         h1 class="text-2xl font-semibold tracking-[-0.025em] break-words" { (inc.title) }
-                        (status_badge(&inc.status))
+                        @if inc.status != "resolved" {
+                            (status_badge(&inc.status))
+                        }
                         (severity_badge(&inc.severity))
                     }
                     @if let Some(ref link) = ack_url {
@@ -386,6 +388,37 @@ mod tests {
             .assert_contains(&format!("/incidents/{inc_id}/ack?"))
             .assert_contains(&format!("/ws/incidents/{inc_id}"));
         assert!(!auth_resp.text().to_ascii_lowercase().contains("websocket"));
+    }
+
+    #[tokio::test]
+    async fn resolved_incident_omits_redundant_status_pill_and_keeps_severity_badge() {
+        let app = crate::test_app().await;
+        let inc_id = id::new("inc");
+        let now = app.ctx.clock.now_rfc3339();
+        let fp = fingerprint(&["incident", "global", "resolved-detail"]);
+        sqlx::query(
+            "INSERT INTO status_incidents (id, title, slug, severity, status, body_md, \
+             fingerprint, version, created_by, resolved_at, created_at, updated_at) \
+             VALUES (?, 'Resolved detail', 'resolved-detail', 'minor', 'resolved', \
+             'Recovered.', ?, 2, 'usr_1', ?, ?, ?)",
+        )
+        .bind(&inc_id)
+        .bind(&fp)
+        .bind(&now)
+        .bind(&now)
+        .bind(&now)
+        .execute(app.ctx.db.writer())
+        .await
+        .unwrap();
+
+        let html = app
+            .get(&format!("/incidents/{inc_id}"))
+            .await
+            .assert_ok()
+            .text();
+        assert!(html.contains("severity-badge severity-minor"));
+        assert!(html.contains("bc-timeline-node-resolved"));
+        assert!(!html.contains("pill-resolved"));
     }
 
     #[tokio::test]

@@ -22,7 +22,6 @@ From inside `fizzy/`:
 
 ```bash
 slabs dev
-# or: mise exec -- cargo run
 ```
 
 Open `http://127.0.0.1:3000` in your browser to request a magic link and start tracking boards and cards. Inspect outgoing magic link emails at `/_slabs/mail` during local development.
@@ -50,7 +49,6 @@ Run every isolated slab test and the end-to-end suite in parallel:
 
 ```bash
 slabs check --no-docs --strict-explain
-# or: mise exec -- cargo nextest run
 ```
 
 ## License

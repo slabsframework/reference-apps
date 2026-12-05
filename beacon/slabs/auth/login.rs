@@ -4,7 +4,9 @@ use serde::Deserialize;
 use slabs::prelude::*;
 
 use super::_helpers::login_form;
-use crate::discovered_slabs::_layout::{load_brand, resolve_theme, shell_themed};
+use crate::discovered_slabs::_layout::{
+    flash_redirect_for, load_brand, resolve_theme, shell_themed,
+};
 
 const SESSION_TTL_DAYS: i64 = 30;
 
@@ -30,7 +32,7 @@ async fn render_login_error(
     email: &str,
     errors: &std::collections::BTreeMap<String, Vec<String>>,
 ) -> Response {
-    let partial = login_form(email, errors);
+    let partial = login_form(email, errors, true);
     let brand = load_brand(ctx).await;
     let theme = resolve_theme(ctx, jar);
     let full_page = shell_themed(
@@ -47,7 +49,7 @@ async fn render_login_error(
                         h1 class="text-xl font-semibold tracking-[-0.025em]" { "Sign in" }
                     }
                     section {
-                        (login_form(email, errors))
+                        (login_form(email, errors, true))
                     }
                 }
             }
@@ -106,10 +108,11 @@ async fn handle(
     tx.commit().await?;
 
     let jar = jar.add(cookie);
-    Ok(htmx::flash_redirect(
-        &ctx.auth,
+    Ok(flash_redirect_for(
+        &ctx,
+        &headers,
         jar,
-        crate::routes::monitors::list_monitors(),
+        crate::routes::status::show_status(),
         &Flash::success("Signed in."),
     ))
 }
@@ -157,8 +160,17 @@ mod tests {
         let ok = app
             .post_plain_form("/login", "email=ops@example.com&password=super-secret-pass")
             .await;
-        ok.assert_redirect("/monitors");
+        ok.assert_redirect("/status");
         assert!(ok.session_cookie().is_some());
+
+        // HTMX login must return 200 OK with HX-Redirect and no Location header so XHR does not
+        // follow a 303 redirect and swap the full destination page into #login-form.
+        let htmx_ok = app
+            .post_form("/login", "email=ops@example.com&password=super-secret-pass")
+            .await;
+        htmx_ok.assert_ok().assert_header("hx-redirect", "/status");
+        assert!(htmx_ok.headers.get(axum::http::header::LOCATION).is_none());
+        assert!(htmx_ok.session_cookie().is_some());
     }
 
     #[tokio::test]

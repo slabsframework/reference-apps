@@ -9,7 +9,7 @@ use crate::discovered_slabs::_layout::{load_brand, resolve_theme, shell_themed};
 pub fn slab() -> SlabDef {
     SlabDef::get("/login", handle)
         .name("auth.show_login")
-        .summary("Render operator sign-in, account creation, and magic-link forms")
+        .summary("Render the single-card sign-in, sign-in code, and account creation flow")
         .public()
 }
 
@@ -28,126 +28,166 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
         "Sign in",
         flash.as_ref(),
         maud! {
-            div class="mx-auto max-w-3xl space-y-6" {
-                div class="space-y-1" {
-                    h1 class="text-2xl font-semibold tracking-[-0.025em]" { "Operator access" }
-                    p class="text-sm text-muted-foreground" {
-                        "Sign in with your password, create an operator account, or request a one-time sign-in code."
-                    }
-                }
-
-                div class="grid gap-5 md:grid-cols-2" {
-                    section id="sign-in" class="card min-w-0" {
-                        header {
-                            h2 class="text-base font-semibold" { "Sign in" }
-                            p class="text-xs text-muted-foreground" { "Use your Beacon operator credentials." }
-                        }
-                        section {
-                            (login_form("", &empty_errors))
-                        }
+            div
+                class="mx-auto w-full max-w-md py-4 sm:py-8 space-y-5"
+                data-auth-flow=""
+                data-magic-link-url=(crate::routes::auth::request_magic_link())
+            {
+                section class="card" data-auth-card="" {
+                    header class="space-y-1" data-auth-header="signin" {
+                        h1 class="text-xl font-semibold tracking-[-0.025em]" { "Sign in" }
+                        p data-auth-subtitle="" { "Enter your email to continue." }
                     }
 
-                    section id="create-account" class="card min-w-0" {
-                        header {
-                            h2 class="text-base font-semibold" { "Create account" }
-                            p class="text-xs text-muted-foreground" {
-                                "The first operator account becomes workspace admin."
-                            }
-                        }
-                        section {
-                            form method="post" action=(crate::routes::auth::signup()) class="space-y-4" {
-                                div class="space-y-1.5" {
-                                    label for="signup-name" class="label" { "Full name" }
-                                    input
-                                        id="signup-name"
-                                        type="text"
-                                        name="name"
-                                        autocomplete="name"
-                                        required
-                                        minlength="2"
-                                        placeholder="Alex Rivera"
-                                        class="input w-full";
+                    header class="space-y-1" data-auth-header="signup" hidden {
+                        h1 class="text-xl font-semibold tracking-[-0.025em]" { "Create an account" }
+                        p { "The first operator account becomes workspace admin." }
+                    }
+
+                    section class="space-y-4" data-auth-panel="signin" {
+                        (login_form("", &empty_errors, false))
+
+                        form
+                            id="magic-verify-form"
+                            method="post"
+                            action=(crate::routes::auth::consume_magic_link())
+                            class="space-y-4"
+                            hidden
+                        {
+                            div class="bc-auth-email-summary" {
+                                span class="truncate text-sm font-medium text-foreground" data-auth-code-email-display="" {}
+                                button
+                                    type="button"
+                                    class="text-xs font-medium text-muted-foreground hover:text-foreground underline underline-offset-4 shrink-0 cursor-pointer"
+                                    data-auth-edit-email=""
+                                {
+                                    "Change"
                                 }
-                                div class="space-y-1.5" {
-                                    label for="signup-email" class="label" { "Email" }
-                                    input
-                                        id="signup-email"
-                                        type="email"
-                                        name="email"
-                                        autocomplete="email"
-                                        required
-                                        placeholder="alex@example.com"
-                                        class="input w-full";
-                                }
-                                div class="space-y-1.5" {
-                                    label for="signup-password" class="label" { "Password" }
-                                    input
-                                        id="signup-password"
-                                        type="password"
-                                        name="password"
-                                        autocomplete="new-password"
-                                        required
-                                        minlength="8"
-                                        aria-describedby="signup-password-hint"
-                                        class="input w-full";
-                                    p id="signup-password-hint" class="text-xs text-muted-foreground" {
-                                        "Use at least 8 characters."
-                                    }
-                                }
-                                button type="submit" class="btn-outline w-full" { "Create account" }
                             }
-                        }
-                    }
-                }
 
-                section class="card" {
-                    header {
-                        h2 class="text-base font-semibold" { "Email sign-in code" }
-                        p class="text-xs text-muted-foreground" {
-                            "Request a 6-character sign-in code by email, then enter it on the right."
-                        }
-                    }
-                    section class="grid gap-6 md:grid-cols-2" {
-                        form method="post" action=(crate::routes::auth::request_magic_link()) class="space-y-3" {
-                            h3 class="text-sm font-medium" { "1. Request a sign-in code" }
-                            div class="space-y-1.5" {
-                                label for="magic-request-email" class="label" { "Email" }
-                                input
-                                    id="magic-request-email"
-                                    type="email"
-                                    name="email"
-                                    required
-                                    placeholder="ops@example.com"
-                                    class="input w-full";
-                            }
-                            button type="submit" class="btn-outline w-full" { "Send sign-in code" }
-                        }
+                            input id="magic-verify-email" type="hidden" name="email" value="";
 
-                        form method="post" action=(crate::routes::auth::consume_magic_link()) class="space-y-3" {
-                            h3 class="text-sm font-medium" { "2. Verify your code" }
-                            div class="space-y-1.5" {
-                                label for="magic-verify-email" class="label" { "Email" }
-                                input
-                                    id="magic-verify-email"
-                                    type="email"
-                                    name="email"
-                                    required
-                                    placeholder="ops@example.com"
-                                    class="input w-full";
+                            div class="bc-auth-code-notice" role="status" aria-live="polite" {
+                                p class="text-xs leading-relaxed text-muted-foreground" data-auth-code-status="" {
+                                    "Sending a 6-character sign-in code..."
+                                }
+                                button
+                                    type="button"
+                                    class="text-xs font-medium text-foreground underline underline-offset-4 hover:opacity-80 shrink-0 cursor-pointer"
+                                    data-auth-resend-code=""
+                                {
+                                    "Resend"
+                                }
                             }
+
                             div class="space-y-1.5" {
-                                label for="magic-verify-code" class="label" { "6-character code" }
+                                label for="magic-verify-code" class="label" { "Sign-in code" }
                                 input
                                     id="magic-verify-code"
                                     type="text"
                                     name="code"
+                                    autocomplete="one-time-code"
                                     required
                                     maxlength="12"
                                     placeholder="ABC234"
-                                    class="input w-full uppercase tracking-widest";
+                                    class="input w-full uppercase tracking-widest font-mono";
                             }
+
                             button type="submit" class="btn-primary w-full" { "Verify and sign in" }
                         }
+
+                        div class="space-y-3" data-auth-alt-slot="" hidden {
+                            div class="bc-auth-divider" aria-hidden="true" {
+                                span { "or" }
+                            }
+                            button
+                                type="button"
+                                class="btn-outline w-full"
+                                data-auth-use-code=""
+                            {
+                                "Get sign-in code instead"
+                            }
+                            button
+                                type="button"
+                                class="btn-outline w-full"
+                                data-auth-use-password=""
+                                hidden
+                            {
+                                "Sign in with password"
+                            }
+                        }
+                    }
+
+                    section class="space-y-4" data-auth-panel="signup" hidden {
+                        form
+                            id="signup-form"
+                            method="post"
+                            action=(crate::routes::auth::signup())
+                            class="space-y-4"
+                        {
+                            div class="space-y-1.5" {
+                                label for="signup-name" class="label" { "Full name" }
+                                input
+                                    id="signup-name"
+                                    type="text"
+                                    name="name"
+                                    autocomplete="name"
+                                    required
+                                    minlength="2"
+                                    placeholder="Alex Rivera"
+                                    class="input w-full";
+                            }
+                            div class="space-y-1.5" {
+                                label for="signup-email" class="label" { "Email" }
+                                input
+                                    id="signup-email"
+                                    type="email"
+                                    name="email"
+                                    autocomplete="email"
+                                    spellcheck="false"
+                                    required
+                                    placeholder="alex@example.com"
+                                    class="input w-full";
+                            }
+                            div class="space-y-1.5" {
+                                label for="signup-password" class="label" { "Password" }
+                                input
+                                    id="signup-password"
+                                    type="password"
+                                    name="password"
+                                    autocomplete="new-password"
+                                    required
+                                    minlength="8"
+                                    aria-describedby="signup-password-hint"
+                                    class="input w-full";
+                                p id="signup-password-hint" class="text-xs text-muted-foreground" {
+                                    "Use at least 8 characters."
+                                }
+                            }
+                            button type="submit" class="btn-primary w-full" { "Create account" }
+                        }
+                    }
+                }
+
+                p class="text-center text-sm text-muted-foreground" data-auth-footer="signin" {
+                    "No account? "
+                    button
+                        type="button"
+                        class="font-medium text-foreground underline underline-offset-4 hover:opacity-80 transition-opacity cursor-pointer"
+                        data-auth-switch="signup"
+                    {
+                        "Sign up"
+                    }
+                }
+
+                p class="text-center text-sm text-muted-foreground" data-auth-footer="signup" hidden {
+                    "Have an account? "
+                    button
+                        type="button"
+                        class="font-medium text-foreground underline underline-offset-4 hover:opacity-80 transition-opacity cursor-pointer"
+                        data-auth-switch="signin"
+                    {
+                        "Log in"
                     }
                 }
             }
@@ -160,13 +200,18 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
 #[cfg(test)]
 mod tests {
     #[tokio::test]
-    async fn renders_login_signup_and_magic_link_forms() {
+    async fn renders_single_card_auth_flow_with_signin_code_and_signup() {
         let app = crate::test_app().await;
         let res = app.get("/login").await;
         res.assert_ok()
+            .assert_contains("data-auth-flow=\"\"")
             .assert_contains("action=\"/login\"")
             .assert_contains("action=\"/signup\"")
-            .assert_contains("action=\"/auth/magic-link\"")
-            .assert_contains("action=\"/auth/magic-link/verify\"");
+            .assert_contains("data-magic-link-url=\"/auth/magic-link\"")
+            .assert_contains("action=\"/auth/magic-link/verify\"")
+            .assert_contains("Get sign-in code instead")
+            .assert_contains("Sign in with password")
+            .assert_contains("No account?")
+            .assert_contains("Have an account?");
     }
 }

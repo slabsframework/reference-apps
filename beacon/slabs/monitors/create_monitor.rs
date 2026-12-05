@@ -8,7 +8,8 @@ use slabs::prelude::*;
 use std::collections::BTreeMap;
 
 use crate::discovered_slabs::_layout::{
-    load_brand, resolve_theme, set_one_time_heartbeat_secret, shell_themed, Brand,
+    flash_redirect_for, load_brand, resolve_theme, set_one_time_heartbeat_secret, shell_themed,
+    Brand,
 };
 
 pub fn slab() -> SlabDef {
@@ -211,8 +212,9 @@ async fn handle(
     }
 
     let jar = set_one_time_heartbeat_secret(&ctx, jar, &monitor_id, &hb_secret);
-    Ok(htmx::flash_redirect(
-        &ctx.auth,
+    Ok(flash_redirect_for(
+        &ctx,
+        &headers,
         jar,
         &crate::routes::monitors::show_monitor(&monitor_id),
         &Flash::success("Monitor created."),

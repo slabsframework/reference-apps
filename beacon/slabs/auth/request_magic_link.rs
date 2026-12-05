@@ -1,4 +1,9 @@
-use axum::{extract::State, response::Response};
+use axum::{
+    extract::State,
+    http::{HeaderMap, StatusCode},
+    response::{IntoResponse, Response},
+    Json,
+};
 use axum_extra::extract::CookieJar;
 use serde::Deserialize;
 use serde_json::json;
@@ -23,6 +28,7 @@ struct MagicLinkRequest {
 async fn handle(
     State(ctx): State<AppCtx>,
     ClientIp(ip): ClientIp,
+    headers: HeaderMap,
     jar: CookieJar,
     SlabForm(input): SlabForm<MagicLinkRequest>,
 ) -> SlabResult<Response> {
@@ -68,11 +74,24 @@ async fn handle(
         tx.commit().await?;
     }
 
+    let message = "If an account exists for that email address, we sent a sign-in code.";
+
+    if wants_json(&headers) {
+        return Ok((
+            StatusCode::OK,
+            Json(json!({
+                "status": "sent",
+                "message": message,
+            })),
+        )
+            .into_response());
+    }
+
     Ok(htmx::flash_redirect(
         &ctx.auth,
         jar,
         crate::routes::auth::show_login(),
-        &Flash::info("If an account exists for that email address, a sign-in code has been sent."),
+        &Flash::info(message),
     ))
 }
 
@@ -113,5 +132,21 @@ mod tests {
         assert_eq!(jobs[0].job_name, "send_alert_email");
         assert!(jobs[0].payload_json.contains("ops@example.com"));
         assert!(jobs[0].payload_json.contains("Your Beacon sign-in code"));
+
+        // JSON clients (used by the single-card sign-in code flow) receive 200 OK JSON.
+        let json_req = axum::http::Request::builder()
+            .method(axum::http::Method::POST)
+            .uri("/auth/magic-link")
+            .header(axum::http::header::ACCEPT, "application/json")
+            .header(
+                axum::http::header::CONTENT_TYPE,
+                "application/x-www-form-urlencoded",
+            )
+            .body(axum::body::Body::from("email=ops@example.com"))
+            .unwrap();
+        let json_res = app.request(json_req).await;
+        json_res
+            .assert_ok()
+            .assert_contains("If an account exists for that email address");
     }
 }

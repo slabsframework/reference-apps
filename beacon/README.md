@@ -22,7 +22,6 @@ From inside `beacon/`:
 
 ```bash
 slabs dev
-# or: mise exec -- cargo run
 ```
 
 Open `http://127.0.0.1:3000` in your browser, or sign up at `/login` (the first registered user becomes `admin`).

@@ -2,7 +2,7 @@
 # Build directly from this app directory:
 #   docker build -t fizzy .
 
-FROM lukemathwalker/cargo-chef:latest-rust-1-slim AS chef
+FROM lukemathwalker/cargo-chef:latest-rust-1-slim-bookworm AS chef
 WORKDIR /app
 
 FROM chef AS planner

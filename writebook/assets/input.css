@@ -1270,7 +1270,7 @@ a.wb-cover:focus-visible {
 
 @media only screen and (min-width: 70ch) {
   .wb-reader-shell {
-    grid-template-columns: auto 1fr;
+    grid-template-columns: auto minmax(0, 1fr);
     grid-template-areas:
       "sidebar header"
       "sidebar toolbar"
@@ -1369,12 +1369,14 @@ html[data-theme="dark"] .wb-section-inverted {
 
 .wb-reader-header {
   grid-area: header;
-  max-inline-size: 100vw;
+  min-inline-size: 0;
+  max-inline-size: 100%;
   z-index: 15;
 }
 
 .wb-reader-toolbar {
   grid-area: toolbar;
+  min-inline-size: 0;
   display: flex;
   justify-content: center;
   inset: 0 0 auto;

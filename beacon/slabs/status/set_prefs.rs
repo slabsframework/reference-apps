@@ -117,7 +117,7 @@ mod tests {
     async fn sets_signed_cookie_and_ignores_tampered_value() {
         let app = crate::test_app().await;
 
-        let res = app.post_form("/prefs", "density=compact").await;
+        let res = app.post_form("/prefs", "density=detailed").await;
         res.assert_redirect("/");
 
         let pref_cookie = res
@@ -133,12 +133,12 @@ mod tests {
         app.get_with_cookie("/", &pref_cookie)
             .await
             .assert_ok()
-            .assert_contains("data-density=\"compact\"");
+            .assert_contains("data-density=\"detailed\"");
 
-        app.get_with_cookie("/", "beacon_prefs=compact.forged")
+        app.get_with_cookie("/", "beacon_prefs=detailed.forged")
             .await
             .assert_ok()
-            .assert_contains("data-density=\"detailed\"");
+            .assert_contains("data-density=\"compact\"");
 
         app.post_form("/prefs", "density=invalid")
             .await

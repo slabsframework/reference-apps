@@ -161,11 +161,16 @@ async fn handle(
     let session = ctx.auth.optional_session(&jar).await?;
     let (jar, flash) = htmx::take_flash(&ctx.auth, jar);
 
+    let default_density = if session.is_some() {
+        "detailed"
+    } else {
+        "compact"
+    };
     let density = ctx
         .auth
         .verify_cookie(&jar, PREFS_COOKIE_NAME)
         .filter(|val| val == "compact" || val == "detailed")
-        .unwrap_or_else(|| "detailed".to_string());
+        .unwrap_or_else(|| default_density.to_string());
     let theme = resolve_theme(&ctx, &jar);
 
     let snapshot = load_or_build_snapshot(&ctx).await?;
@@ -602,15 +607,16 @@ mod tests {
             .assert_contains("Core API")
             .assert_contains("data-sse-url=\"/stream/status\"")
             .assert_contains("id=\"probe-terminal\"")
-            .assert_contains("data-density=\"detailed\"");
+            .assert_contains("data-density=\"compact\"");
 
-        // Logged-in operators see the clean status dashboard with no marketing pitch or subscribe form
+        // Logged-in operators see the clean status dashboard in detailed density with no marketing pitch or subscribe form
         let authed_cookie = app.acting_as("usr_op", "member").await;
         let authed_res = app.get_with_cookie("/", &authed_cookie).await;
         authed_res
             .assert_ok()
             .assert_contains("All Systems Operational")
-            .assert_contains("id=\"probe-terminal\"");
+            .assert_contains("id=\"probe-terminal\"")
+            .assert_contains("data-density=\"detailed\"");
         let authed_html = authed_res.text();
         assert!(!authed_html.contains("Know before your users do."));
         assert!(!authed_html.contains("id=\"subscriber-email\""));
@@ -634,7 +640,29 @@ mod tests {
         let app = crate::test_app().await;
         let _mon_id = seed_monitor(&app, "up").await;
 
-        let cookie = app
+        let detailed_cookie = app
+            .ctx
+            .auth
+            .sign_cookie(
+                PREFS_COOKIE_NAME,
+                "detailed",
+                std::time::Duration::from_secs(3600),
+            )
+            .unwrap();
+        let detailed_hdr = format!("{}={}", detailed_cookie.name(), detailed_cookie.value());
+
+        app.get_with_cookie("/", &detailed_hdr)
+            .await
+            .assert_ok()
+            .assert_contains("data-density=\"detailed\"");
+
+        app.get_with_cookie("/", "beacon_prefs=detailed.tampered_sig")
+            .await
+            .assert_ok()
+            .assert_contains("data-density=\"compact\"");
+
+        let authed_cookie = app.acting_as("usr_op", "member").await;
+        let compact_cookie = app
             .ctx
             .auth
             .sign_cookie(
@@ -643,17 +671,24 @@ mod tests {
                 std::time::Duration::from_secs(3600),
             )
             .unwrap();
-        let cookie_hdr = format!("{}={}", cookie.name(), cookie.value());
+        let compact_authed_hdr = format!(
+            "{authed_cookie}; {}={}",
+            compact_cookie.name(),
+            compact_cookie.value()
+        );
 
-        app.get_with_cookie("/", &cookie_hdr)
+        app.get_with_cookie("/", &compact_authed_hdr)
             .await
             .assert_ok()
             .assert_contains("data-density=\"compact\"");
 
-        app.get_with_cookie("/", "beacon_prefs=compact.tampered_sig")
-            .await
-            .assert_ok()
-            .assert_contains("data-density=\"detailed\"");
+        app.get_with_cookie(
+            "/",
+            &format!("{authed_cookie}; beacon_prefs=compact.tampered_sig"),
+        )
+        .await
+        .assert_ok()
+        .assert_contains("data-density=\"detailed\"");
     }
 
     #[tokio::test]

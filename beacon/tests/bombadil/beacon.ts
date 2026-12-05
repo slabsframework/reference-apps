@@ -81,6 +81,16 @@ const pageSnapshot = extract((state) => {
   const visibleText = body ? body.innerText || "" : "";
   const title = doc.title || "";
 
+  const hasFaviconIcoLink = Boolean(
+    doc.querySelector('head link[rel="icon"][href="/favicon.ico"]'),
+  );
+  const hasFaviconSvgLink = Boolean(
+    doc.querySelector('head link[rel="icon"][type="image/svg+xml"]'),
+  );
+  const hasAppleTouchIconLink = Boolean(
+    doc.querySelector('head link[rel="apple-touch-icon"]'),
+  );
+
   const nav = doc.querySelector('header nav[aria-label="Primary"]');
   const navRect = nav ? nav.getBoundingClientRect() : null;
   const hasStatusLink = Boolean(nav?.querySelector('a[href="/dashboard"]'));
@@ -159,6 +169,9 @@ const pageSnapshot = extract((state) => {
     innerWidth: win.innerWidth || 0,
     hasNav: Boolean(nav),
     navVisible: Boolean(navRect && navRect.width > 0 && navRect.height > 0),
+    hasFaviconIcoLink,
+    hasFaviconSvgLink,
+    hasAppleTouchIconLink,
     hasStatusLink,
     hasIncidentsLink,
     hasLoginLink,
@@ -333,6 +346,9 @@ export const publicPagesPreserveCoreShell = always(() => {
   const coreShellOk =
     s.hasNav &&
     s.navVisible &&
+    s.hasFaviconIcoLink &&
+    s.hasFaviconSvgLink &&
+    s.hasAppleTouchIconLink &&
     s.hasStatusLink &&
     s.hasIncidentsLink &&
     s.hasLoginLink &&

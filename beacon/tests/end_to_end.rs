@@ -70,6 +70,14 @@ async fn beacon_end_to_end_monitoring_incidents_and_subscriptions_flow() {
     landing_html.assert_ok();
     landing_html.assert_contains("data-theme=\"system\"");
     landing_html.assert_contains("Monitor HTTP endpoints every 60 seconds.");
+    landing_html.assert_contains("rel=\"icon\" href=\"/favicon.ico\"");
+    landing_html.assert_contains("type=\"image/svg+xml\"");
+    landing_html.assert_contains("rel=\"apple-touch-icon\"");
+
+    app.get("/favicon.ico")
+        .await
+        .assert_ok()
+        .assert_header("content-type", "image/x-icon");
 
     let status_html = app.get("/dashboard").await;
     status_html.assert_ok();

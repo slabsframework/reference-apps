@@ -1,15 +1,14 @@
 use axum::{
     extract::State,
-    http::{header, HeaderMap, StatusCode},
+    http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     Json,
 };
 use axum_extra::extract::CookieJar;
 use serde::{Deserialize, Serialize};
-use serde_json::json;
 use slabs::prelude::*;
-use std::time::Duration;
 
+use super::_helpers::enqueue_confirmation_email_in_tx;
 use crate::discovered_slabs::_layout::{flash_toast, icon_check_circle};
 
 pub fn slab() -> SlabDef {
@@ -28,34 +27,6 @@ pub struct SubscribeInput {
 struct SubscribeOutput {
     status: &'static str,
     email: String,
-}
-
-fn resolve_public_base_url(ctx: &AppCtx, headers: &HeaderMap) -> String {
-    if let Ok(raw) = std::env::var("BEACON_PUBLIC_URL") {
-        let trimmed = raw.trim().trim_end_matches('/');
-        if trimmed.starts_with("https://") || trimmed.starts_with("http://") {
-            return trimmed.to_string();
-        }
-    }
-    if let Some(host) = headers
-        .get(header::HOST)
-        .and_then(|v| v.to_str().ok())
-        .map(str::trim)
-        .filter(|h| !h.is_empty() && !h.chars().any(|c| c.is_whitespace() || c.is_control()))
-    {
-        let proto = if ctx.config.cookie_secure
-            || headers
-                .get("x-forwarded-proto")
-                .and_then(|v| v.to_str().ok())
-                .is_some_and(|p| p.trim().eq_ignore_ascii_case("https"))
-        {
-            "https"
-        } else {
-            "http"
-        };
-        return format!("{proto}://{host}");
-    }
-    String::new()
 }
 
 async fn handle(
@@ -110,11 +81,14 @@ async fn handle(
 
     let mut tx = ctx.db.begin().await?;
     sqlx::query(
-        "INSERT OR IGNORE INTO subscribers (id, email, confirmed, created_at)
-         VALUES (?, ?, 0, ?)",
+        "INSERT INTO subscribers (id, email, confirmed, created_at, invitation_sent_at)
+         VALUES (?, ?, 0, ?, ?)
+         ON CONFLICT(email) DO UPDATE SET
+             invitation_sent_at = CASE WHEN confirmed = 0 THEN excluded.invitation_sent_at ELSE invitation_sent_at END",
     )
     .bind(&new_id)
     .bind(&email)
+    .bind(&now)
     .bind(&now)
     .execute(&mut *tx)
     .await?;
@@ -124,34 +98,7 @@ async fn handle(
         .fetch_one(&mut *tx)
         .await?;
 
-    let confirm_path = ctx.auth.sign_url(
-        &format!("{}?id={sub_id}", crate::routes::subscribers::confirm()),
-        Duration::from_secs(48 * 3600),
-    )?;
-    let unsub_path = ctx.auth.sign_url(
-        &format!("{}?id={sub_id}", crate::routes::subscribers::unsubscribe()),
-        Duration::from_secs(365 * 86_400),
-    )?;
-    let base_url = resolve_public_base_url(&ctx, &headers);
-    let confirm_url = format!("{base_url}{confirm_path}");
-    let unsub_url = format!("{base_url}{unsub_path}");
-
-    ctx.jobs
-        .enqueue_in_tx(
-            &mut tx,
-            "send_alert_email",
-            json!({
-                "to": email,
-                "subject": "Confirm your Beacon status subscription",
-                "headline": "Confirm your subscription",
-                "body": "Click the button below to confirm your Beacon status alert subscription. This link expires in 48 hours.",
-                "cta_label": "Confirm subscription",
-                "cta_url": confirm_url,
-                "footer_link_label": "Unsubscribe",
-                "footer_link_url": unsub_url,
-            }),
-        )
-        .await?;
+    enqueue_confirmation_email_in_tx(&ctx, &mut tx, &headers, &sub_id, &email).await?;
 
     tx.commit().await?;
 

@@ -22,7 +22,6 @@ From inside `writebook/`:
 
 ```bash
 slabs dev
-# or: mise exec -- cargo run
 ```
 
 Open `http://127.0.0.1:3000` in your browser to complete first-run setup and publish your first book.
@@ -47,7 +46,6 @@ Run every isolated slab test and the end-to-end suite in parallel:
 
 ```bash
 slabs check --no-docs --strict-explain
-# or: mise exec -- cargo nextest run
 ```
 
 ## License

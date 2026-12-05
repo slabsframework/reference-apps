@@ -258,36 +258,6 @@ table th {
   padding-top: 0.35rem;
 }
 
-.bc-mkt-proof {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: center;
-  gap: 0.45rem 1.25rem;
-  margin: 0.5rem 0 0;
-  padding: 1.1rem 0 0;
-  width: 100%;
-  border-top: 1px solid var(--bc-hairline);
-  list-style: none;
-  font-size: 0.74rem;
-  font-weight: 500;
-  color: var(--muted-foreground);
-}
-
-.bc-mkt-proof li {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.4rem;
-}
-.bc-mkt-proof li::before {
-  content: "";
-  width: 0.35rem;
-  height: 0.35rem;
-  border-radius: 9999px;
-  background-color: #10b981;
-  opacity: 0.8;
-}
-
 .bc-bento-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

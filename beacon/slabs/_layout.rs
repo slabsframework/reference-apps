@@ -731,22 +731,6 @@ pub fn render_marketing_hero(
                         }
                     }
                 }
-
-                ul class="bc-mkt-proof" aria-label="Product highlights" {
-                    li { "Checks every 60 seconds" }
-                    li { "Email and webhook alerts" }
-                    li {
-                        "Hosted or "
-                        a
-                            href=(BEACON_REPO_URL)
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            class="underline underline-offset-4 hover:text-foreground transition-colors"
-                        {
-                            "self-hosted"
-                        }
-                    }
-                }
             }
         }
     }

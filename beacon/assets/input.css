@@ -2086,6 +2086,7 @@ html.dark .bc-timeline-node-resolved { color: #5eead4; }
   .beacon-dot-down,
   .flash-toast,
   .flash-toast-progress,
+  .bc-bug-dialog,
   .probe-line-fresh,
   .probe-radar-ring,
   .probe-radar-pulse,
@@ -2093,6 +2094,8 @@ html.dark .bc-timeline-node-resolved { color: #5eead4; }
     animation: none;
   }
   .flash-toast,
+  .bc-bug-trigger,
+  .bc-bug-dialog-close,
   .bc-monitor-draggable,
   .bc-drag-handle {
     transition: none;
@@ -2146,4 +2149,144 @@ html.dark .bc-timeline-node-resolved { color: #5eead4; }
   border-radius: 0.55rem;
   border: 1px solid var(--bc-hairline);
   background-color: var(--bc-surface-subtle);
+}
+
+/* Floating bottom-right bug report widget and anchored modal */
+[data-bug-widget] [hidden] {
+  display: none !important;
+}
+
+.bc-bug-widget {
+  position: fixed;
+  inset-block-end: 1.25rem;
+  inset-inline-end: 1.25rem;
+  z-index: 40;
+}
+
+.bc-bug-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  height: 2.5rem;
+  padding: 0 1rem;
+  border-radius: 9999px;
+  border: 1px solid var(--bc-hairline-strong);
+  background-color: var(--bc-surface);
+  color: var(--foreground);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: var(--bc-shadow-md);
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease, transform 140ms ease;
+}
+
+.bc-bug-trigger:hover {
+  background-color: var(--bc-surface-subtle);
+  border-color: #10b981;
+}
+
+.bc-bug-trigger[aria-expanded="true"] {
+  background-color: var(--bc-surface-subtle);
+  border-color: #10b981;
+}
+
+.bc-bug-dialog {
+  position: absolute;
+  inset-block-end: calc(100% + 0.75rem);
+  inset-inline-end: 0;
+  width: min(25rem, calc(100vw - 2rem));
+  max-height: calc(100dvh - 6.5rem);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: 0.9rem;
+  border: 1px solid var(--bc-hairline-strong);
+  background-color: var(--bc-surface);
+  color: var(--foreground);
+  box-shadow: var(--bc-shadow-md);
+  animation: bc-bug-dialog-in 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.bc-bug-dialog-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 1rem 1rem 0.85rem 1.25rem;
+  border-bottom: 1px solid var(--bc-hairline);
+  flex-shrink: 0;
+}
+
+.bc-bug-dialog-close {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2rem;
+  height: 2rem;
+  margin: -0.25rem -0.25rem 0 0;
+  border: 0;
+  border-radius: 0.45rem;
+  background: transparent;
+  color: var(--muted-foreground);
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.bc-bug-dialog-close:hover {
+  background-color: var(--bc-surface-subtle);
+  color: var(--foreground);
+}
+
+.bc-bug-dialog-body {
+  padding: 1rem 1.25rem 1.25rem;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.bc-bug-error {
+  border-radius: 0.55rem;
+  border: 1px solid rgba(244, 63, 94, 0.3);
+  background-color: rgba(244, 63, 94, 0.1);
+  color: #be123c;
+  padding: 0.6rem 0.75rem;
+  font-size: 0.8rem;
+  line-height: 1.4;
+}
+
+@media (prefers-color-scheme: dark) {
+  html[data-theme="system"] .bc-bug-error {
+    color: #fda4af;
+  }
+}
+
+html.dark .bc-bug-error {
+  color: #fda4af;
+}
+
+@keyframes bc-bug-dialog-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@media (max-width: 1024px) {
+  .beacon-canvas:has([data-bug-widget]) .bc-footer {
+    padding-bottom: 3.5rem;
+  }
+}
+
+@media (max-width: 640px) {
+  .bc-bug-widget {
+    inset-block-end: 1rem;
+    inset-inline-end: 1rem;
+  }
 }

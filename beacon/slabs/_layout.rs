@@ -301,6 +301,25 @@ pub fn icon_minus(class: &str) -> Markup {
     }
 }
 
+#[must_use]
+pub fn icon_bug(class: &str) -> Markup {
+    maud! {
+        svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" class=(class) aria-hidden="true" {
+            path d="m8 2 1.88 1.88" {}
+            path d="M14.12 3.88 16 2" {}
+            path d="M9 7.13v-1a3.003 3.003 0 1 1 6 0v1" {}
+            path d="M12 20c-3.3 0-6-2.7-6-6v-3a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v3c0 3.3-2.7 6-6 6" {}
+            path d="M12 20v-9" {}
+            path d="M6.53 9C4.6 8.8 3 7.1 3 5" {}
+            path d="M6 13H2" {}
+            path d="M3 21c0-2.1 1.7-3.9 3.8-4" {}
+            path d="M20.97 5c0 2.1-1.6 3.8-3.5 4" {}
+            path d="M22 13h-4" {}
+            path d="M17.2 17c2.1.1 3.8 1.9 3.8 4" {}
+        }
+    }
+}
+
 pub fn format_timestamp(raw: &str) -> Markup {
     let display = chrono::DateTime::parse_from_rfc3339(raw)
         .map(|dt| {
@@ -445,6 +464,10 @@ pub fn shell_themed(
                 }
 
                 (flash_toast(flash))
+
+                @if session.is_some() {
+                    (bug_report_widget("slabs/_layout.rs"))
+                }
 
                 footer class="bc-footer" {
                     div class="mx-auto w-full max-w-4xl px-4 sm:px-6 py-5 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground" {
@@ -913,14 +936,68 @@ pub fn render_subscribe_cta() -> Markup {
     }
 }
 
-/// Render a zero-JS, responsive Basecoat bug-report form posting multipart data to `/support/report_bug`.
+/// Render the bottom-right floating bug-report widget and anchored dialog for signed-in users.
+#[must_use]
+pub fn bug_report_widget(source_file: &str) -> Markup {
+    maud! {
+        div class="bc-bug-widget" data-bug-widget="" {
+            div
+                id="bug-report-dialog"
+                class="bc-bug-dialog"
+                role="dialog"
+                aria-modal="false"
+                aria-labelledby="bug-report-dialog-title"
+                aria-describedby="bug-report-dialog-desc"
+                data-bug-dialog=""
+                hidden
+            {
+                header class="bc-bug-dialog-header" {
+                    div class="space-y-1 min-w-0" {
+                        h2 id="bug-report-dialog-title" class="text-base font-semibold tracking-[-0.015em]" {
+                            "Report a bug"
+                        }
+                        p id="bug-report-dialog-desc" class="text-xs leading-relaxed text-muted-foreground" {
+                            "Submit diagnostics and optional screenshots directly to the runtime incident inbox."
+                        }
+                    }
+                    button
+                        type="button"
+                        class="bc-bug-dialog-close"
+                        aria-label="Close bug report form"
+                        data-bug-close=""
+                    {
+                        (icon_close("h-4 w-4"))
+                    }
+                }
+                div class="bc-bug-dialog-body" {
+                    (bug_report_form(source_file))
+                }
+            }
+
+            button
+                type="button"
+                class="bc-bug-trigger"
+                aria-haspopup="dialog"
+                aria-expanded="false"
+                aria-controls="bug-report-dialog"
+                data-bug-trigger=""
+            {
+                (icon_bug("h-4 w-4"))
+                span { "Report a bug" }
+            }
+        }
+    }
+}
+
+/// Render a responsive Basecoat bug-report form posting multipart data to `/support/report_bug`.
 pub fn bug_report_form(source_file: &str) -> Markup {
     maud! {
         form
             method="post"
             action=(crate::routes::support::report_bug())
             enctype="multipart/form-data"
-            class="form grid gap-4 w-full max-w-2xl"
+            data-bug-report-form=""
+            class="form grid gap-4 w-full"
         {
             input type="hidden" name="source_file" value=(source_file);
             div class="grid gap-1.5" {
@@ -941,7 +1018,7 @@ pub fn bug_report_form(source_file: &str) -> Markup {
                     required
                     minlength="3"
                     maxlength="4000"
-                    rows="5"
+                    rows="4"
                     placeholder="Describe what you expected and what happened instead."
                     class="textarea w-full" {}
             }
@@ -961,6 +1038,7 @@ pub fn bug_report_form(source_file: &str) -> Markup {
                     "Accepted formats: PNG, JPEG, WebP, GIF, MP4, WebM, TXT, and LOG."
                 }
             }
+            div id="bug-report-form-error" role="alert" aria-live="assertive" class="empty:hidden" data-bug-error="" {}
             button type="submit" class="btn w-full sm:w-auto justify-self-start" { "Submit bug report" }
         }
     }

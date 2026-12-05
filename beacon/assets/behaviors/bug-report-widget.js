@@ -1,0 +1,156 @@
+// Floating bottom-right bug-report widget behavior:
+// Opens an anchored dialog right above the widget button, submits multipart bug
+// reports asynchronously, and closes on successful submit, Escape, or the close (X) button.
+(() => {
+  function initBugWidget(widget) {
+    if (!widget || widget.dataset.bugWidgetBound === "true") return;
+    widget.dataset.bugWidgetBound = "true";
+
+    const trigger = widget.querySelector("[data-bug-trigger]");
+    const dialog = widget.querySelector("[data-bug-dialog]");
+    const closeBtn = widget.querySelector("[data-bug-close]");
+    const form = widget.querySelector("form[data-bug-report-form]");
+    const errorBox = widget.querySelector("[data-bug-error]");
+    const titleInput = widget.querySelector("#bug-report-title");
+    const descInput = widget.querySelector("#bug-report-description");
+    const fileInput = widget.querySelector("#bug-report-attachments");
+    const submitBtn = form ? form.querySelector('button[type="submit"]') : null;
+
+    if (!trigger || !dialog) return;
+
+    function clearError() {
+      if (errorBox) {
+        errorBox.textContent = "";
+      }
+    }
+
+    function showError(message) {
+      if (!errorBox) return;
+      errorBox.textContent = "";
+      const box = document.createElement("div");
+      box.className = "bc-bug-error";
+      box.textContent = message;
+      errorBox.appendChild(box);
+    }
+
+    function isOpen() {
+      return !dialog.hidden;
+    }
+
+    function openDialog() {
+      if (isOpen()) return;
+      clearError();
+      dialog.hidden = false;
+      trigger.setAttribute("aria-expanded", "true");
+      const target = titleInput || descInput || closeBtn;
+      if (target) {
+        target.focus();
+      }
+    }
+
+    function closeDialog(restoreFocus) {
+      if (!isOpen()) return;
+      dialog.hidden = true;
+      trigger.setAttribute("aria-expanded", "false");
+      clearError();
+      if (restoreFocus) {
+        trigger.focus();
+      }
+    }
+
+    trigger.addEventListener("click", () => {
+      if (isOpen()) {
+        closeDialog(false);
+      } else {
+        openDialog();
+      }
+    });
+
+    if (closeBtn) {
+      closeBtn.addEventListener("click", () => {
+        closeDialog(true);
+      });
+    }
+
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "Escape" && isOpen()) {
+        event.preventDefault();
+        event.stopPropagation();
+        closeDialog(true);
+      }
+    });
+
+    if (form) {
+      form.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        clearError();
+
+        if (fileInput && fileInput.files && fileInput.files.length > 3) {
+          showError("Attach at most 3 files.");
+          fileInput.focus();
+          return;
+        }
+
+        const originalLabel = submitBtn ? submitBtn.textContent : "";
+        if (submitBtn) {
+          submitBtn.disabled = true;
+          submitBtn.textContent = "Submitting...";
+        }
+
+        try {
+          const resp = await fetch(form.action, {
+            method: form.method || "POST",
+            headers: {
+              Accept: "application/json",
+            },
+            body: new FormData(form),
+            credentials: "same-origin",
+          });
+          const data = await resp.json().catch(() => ({}));
+
+          if (!resp.ok) {
+            const msg =
+              (typeof data.message === "string" && data.message.trim()) ||
+              (typeof data.error === "string" && data.error.trim()) ||
+              "Could not submit bug report. Check the fields and try again.";
+            showError(msg);
+            return;
+          }
+
+          form.reset();
+          closeDialog(true);
+
+          const refSuffix =
+            typeof data.id === "string" && data.id.trim()
+              ? ` (${data.id.trim()})`
+              : "";
+          document.dispatchEvent(
+            new CustomEvent("beacon:toast", {
+              detail: {
+                kind: "success",
+                message: `Bug report submitted${refSuffix}.`,
+              },
+            }),
+          );
+        } catch {
+          showError("Network error. Check your connection and try again.");
+        } finally {
+          if (submitBtn) {
+            submitBtn.disabled = false;
+            submitBtn.textContent = originalLabel;
+          }
+        }
+      });
+    }
+  }
+
+  function boot() {
+    document.querySelectorAll("[data-bug-widget]").forEach(initBugWidget);
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", boot);
+  } else {
+    boot();
+  }
+})();

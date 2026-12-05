@@ -502,4 +502,26 @@ mod tests {
         assert!(html.contains("class=\"dark\""));
         assert!(html.contains("Bug report submitted"));
     }
+
+    #[tokio::test]
+    async fn floating_bug_widget_renders_only_for_signed_in_users() {
+        let app = crate::test_app().await;
+
+        let anon = app.get("/dashboard").await;
+        anon.assert_ok();
+        let anon_html = anon.text();
+        assert!(!anon_html.contains("data-bug-widget"));
+        assert!(!anon_html.contains("/support/report_bug"));
+
+        let member_cookie = app.acting_as("usr_member", "member").await;
+        let authed = app.get_with_cookie("/dashboard", &member_cookie).await;
+        authed
+            .assert_ok()
+            .assert_contains("data-bug-widget")
+            .assert_contains("data-bug-trigger")
+            .assert_contains("data-bug-dialog")
+            .assert_contains("data-bug-close")
+            .assert_contains("data-bug-report-form")
+            .assert_contains("/support/report_bug");
+    }
 }

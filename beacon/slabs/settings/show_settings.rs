@@ -5,7 +5,7 @@ use slabs::prelude::*;
 pub fn slab() -> SlabDef {
     SlabDef::get("/settings", handle)
         .name("settings.show_settings")
-        .summary("Admin settings page for branding, logo, webhooks, tokens, and bug reports")
+        .summary("Admin settings page for branding, logo, webhooks, and API tokens")
 }
 
 #[derive(Debug, sqlx::FromRow)]
@@ -50,7 +50,7 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
                 div class="space-y-1" {
                     h1 class="text-2xl font-semibold tracking-[-0.025em]" { "Settings" }
                     p class="text-sm text-muted-foreground" {
-                        "Configure status page branding, webhooks, API tokens, and bug reports."
+                        "Configure status page branding, webhooks, and API tokens."
                     }
                 }
                 div class="flex flex-wrap items-center gap-2" {
@@ -282,16 +282,6 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
                     }
                 }
             }
-
-            article class="card min-w-0" {
-                header {
-                    h2 class="text-base font-semibold tracking-[-0.015em]" { "Report a bug" }
-                    p { "Submit diagnostics and optional screenshots directly to the runtime incident inbox." }
-                }
-                section {
-                    (crate::discovered_slabs::_layout::bug_report_form("slabs/settings/show_settings.rs"))
-                }
-            }
         }
     };
 
@@ -324,7 +314,7 @@ mod tests {
             .await
             .assert_forbidden();
 
-        // Admin -> 200 with branding, logo upload, webhooks, tokens, and bug report forms
+        // Admin -> 200 with branding, logo upload, webhooks, tokens, and floating bug widget (outside <main>)
         let admin_cookie = app.acting_as("usr_admin", "admin").await;
         let res = app.get_with_cookie("/settings", &admin_cookie).await;
         res.assert_ok()
@@ -333,7 +323,26 @@ mod tests {
             .assert_contains("enctype=\"multipart/form-data\"")
             .assert_contains("/api/webhooks")
             .assert_contains("/api/tokens")
+            .assert_contains("data-bug-widget")
+            .assert_contains("data-bug-dialog")
+            .assert_contains("data-bug-trigger")
+            .assert_contains("data-bug-close")
             .assert_contains("/support/report_bug")
-            .assert_contains("slabs/settings/show_settings.rs");
+            .assert_contains("slabs/_layout.rs");
+
+        let html = res.text();
+        let main_start = html
+            .find("<main id=\"main-content\"")
+            .expect("main element");
+        let main_end = html[main_start..].find("</main>").expect("closing main");
+        let main_html = &html[main_start..main_start + main_end];
+        assert!(
+            !main_html.contains("/support/report_bug"),
+            "bug report form must live in the floating widget, not inside settings <main>"
+        );
+        assert!(
+            !html.contains("slabs/settings/show_settings.rs"),
+            "settings page must no longer embed its own inline bug report form"
+        );
     }
 }

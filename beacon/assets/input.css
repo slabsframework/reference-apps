@@ -1048,23 +1048,63 @@ html.dark .severity-minor {
   }
 }
 
-/* Latency sparkline bars on monitor detail */
-.sparkline-grid {
+/* Latency sparkline chart with X-axis and timeline navigation on monitor detail */
+.sparkline-shell {
   display: flex;
+  align-items: stretch;
+  gap: 0.5rem;
+  padding: 0.75rem 0.5rem;
+  border-radius: 0.5rem;
+  border: 1px solid var(--border);
+  background-color: color-mix(in oklab, var(--background) 60%, transparent);
+}
+.sparkline-plot {
+  flex: 1 1 0%;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.sparkline-grid {
+  display: grid;
+  grid-template-columns: repeat(60, minmax(0, 1fr));
   align-items: flex-end;
-  gap: 4px;
+  gap: 3px;
   height: 84px;
-  padding: 8px 4px 0;
+  padding-top: 8px;
+}
+@media (max-width: 640px) {
+  .sparkline-shell {
+    gap: 0.35rem;
+    padding: 0.65rem 0.35rem;
+  }
+  .sparkline-grid {
+    gap: 2px;
+  }
+}
+@media (max-width: 480px) {
+  .sparkline-grid {
+    gap: 1px;
+  }
 }
 .sparkline-col {
-  flex: 1 1 0%;
-  min-width: 6px;
-  max-width: 28px;
-  border-radius: 4px 4px 2px 2px;
+  width: 100%;
+  border-radius: 3px 3px 2px 2px;
   transition: opacity 120ms ease;
 }
 .sparkline-col:hover {
   opacity: 0.85;
+}
+.sparkline-col-empty {
+  height: 4px;
+  border-radius: 2px;
+  background-color: var(--bc-hairline);
+}
+.sparkline-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 84px;
+  border-bottom: 1px dashed var(--bc-hairline);
 }
 .spark-h-1 { height: 18%; }
 .spark-h-2 { height: 30%; }
@@ -1074,6 +1114,64 @@ html.dark .severity-minor {
 .spark-h-6 { height: 78%; }
 .spark-h-7 { height: 90%; }
 .spark-h-8 { height: 100%; }
+
+.sparkline-axis {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 0.68rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted-foreground);
+  margin-top: 0.5rem;
+  padding-top: 0.4rem;
+  border-top: 1px solid var(--bc-hairline);
+}
+.sparkline-axis-tick {
+  white-space: nowrap;
+}
+@media (max-width: 480px) {
+  .sparkline-axis {
+    font-size: 0.625rem;
+    gap: 0.25rem;
+  }
+  .sparkline-axis-minor {
+    display: none;
+  }
+}
+
+.sparkline-nav-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  align-self: center;
+  width: 2rem;
+  height: 2rem;
+  border-radius: 0.45rem;
+  border: 1px solid var(--bc-hairline);
+  background-color: var(--bc-surface);
+  color: var(--muted-foreground);
+  text-decoration: none;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+.sparkline-nav-btn:hover:not(:disabled) {
+  background-color: var(--bc-surface-subtle);
+  border-color: var(--bc-hairline-strong);
+  color: var(--foreground);
+}
+.sparkline-nav-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+@media (max-width: 480px) {
+  .sparkline-nav-btn {
+    width: 1.75rem;
+    height: 1.75rem;
+  }
+}
 
 /* Floating flash toast notifications (top-right, clear of header and bottom-right bug widget) */
 .flash-toaster {

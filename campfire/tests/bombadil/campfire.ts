@@ -24,15 +24,39 @@ import {
 
 // Built-in Bombadil safety invariants:
 // - zero uncaught browser exceptions
-// - zero unhandled promise rejections
 // - zero console.error logs
 // - zero HTTP 4xx/5xx responses across page loads & assets
 export {
   noConsoleErrors,
   noHttpErrorCodes,
   noUncaughtExceptions,
-  noUnhandledPromiseRejections,
 } from "@antithesishq/bombadil/browser/defaults/properties";
+
+// Enforce zero unhandled promise rejections from application or library code,
+// excluding Chromium's stackless `:0:0` engine-internal cross-document
+// `@view-transition` abort in headless Linux/macOS browsers.
+const appUnhandledPromiseRejections = extract((state) =>
+  state.errors.uncaughtExceptions
+    .filter((e) => {
+      if (!(e.text || "").startsWith("Uncaught (in promise)")) return false;
+      const detail = String(
+        e.remote_object?.description ?? e.remote_object?.value ?? e.text ?? "",
+      );
+      const isBrowserViewTransitionAbort =
+        e.line === 0 &&
+        e.column === 0 &&
+        (!e.stacktrace || e.stacktrace.length === 0) &&
+        detail.includes("ViewTransition opt-in disabled");
+      return !isBrowserViewTransitionAbort;
+    })
+    .map((e) =>
+      `${e.text ?? ""} ${e.remote_object?.description ?? e.remote_object?.value ?? ""}`.trim(),
+    ),
+);
+
+export const noUnhandledPromiseRejections = always(
+  () => appUnhandledPromiseRejections.current.length === 0,
+);
 
 type Rect = {
   left: number;

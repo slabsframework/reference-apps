@@ -2,10 +2,14 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum_extra::extract::CookieJar;
+use serde::Deserialize;
 use slabs::prelude::*;
 use std::time::{Duration, Instant};
 
-use super::_helpers::check_result_row;
+use super::_helpers::{
+    build_monitor_href, check_result_row, load_latency_buckets, render_latency_chart, TimeWindow,
+    TimeWindowBounds,
+};
 use crate::discovered_slabs::_layout::{format_timestamp, status_badge};
 
 pub fn slab() -> SlabDef {
@@ -25,13 +29,20 @@ struct MonitorTarget {
     consecutive_failures: i64,
 }
 
+#[derive(Debug, Default, Deserialize)]
+struct MonitorWindowQuery {
+    window: Option<String>,
+}
+
 async fn handle(
     State(ctx): State<AppCtx>,
     jar: CookieJar,
     headers: HeaderMap,
     Path(monitor_id): Path<String>,
+    SlabQuery(query): SlabQuery<MonitorWindowQuery>,
 ) -> SlabResult<Response> {
     let _session = ctx.auth.require_session(&jar).await?;
+    let window = TimeWindow::from_query(query.window.as_deref());
 
     // slabs:allow-unscoped: shared team resource
     let monitor: MonitorTarget = sqlx::query_as(
@@ -154,22 +165,8 @@ async fn handle(
         .publish_text("status:global", "status_update", event_payload);
 
     if htmx::is_htmx(&headers) {
-        let recent: Vec<(String, i64, String)> = sqlx::query_as(
-            "SELECT status, latency_ms, checked_at
-             FROM check_results
-             WHERE monitor_id = ?
-             ORDER BY id DESC
-             LIMIT 20",
-        )
-        .bind(&monitor.id)
-        .fetch_all(ctx.db.reader())
-        .await?;
-        let max_latency = recent
-            .iter()
-            .map(|(_, ms, _)| *ms)
-            .max()
-            .unwrap_or(1)
-            .max(1);
+        let bounds = TimeWindowBounds::resolve(ctx.clock.now(), window, None);
+        let chart = load_latency_buckets(ctx.db.reader(), &monitor.id, &bounds).await?;
 
         let fragment = maud! {
             div class="alert" role="status" {
@@ -203,35 +200,9 @@ async fn handle(
                     " (HTTP " (code) ")"
                 }
             }
-            div id="monitor-latency-chart" class="rounded-lg border border-border bg-background/60 p-3 overflow-x-auto" hx-swap-oob="outerHTML" {
-                div class="sparkline-grid" aria-label="Latency sparkline" {
-                    @for (pt_status, pt_ms, pt_at) in recent.iter().rev() {
-                        @let pct = (((*pt_ms).max(0) * 100) / max_latency).clamp(12, 100);
-                        @let height_cls = match pct {
-                            0..=20 => "spark-h-1",
-                            21..=32 => "spark-h-2",
-                            33..=45 => "spark-h-3",
-                            46..=58 => "spark-h-4",
-                            59..=70 => "spark-h-5",
-                            71..=82 => "spark-h-6",
-                            83..=92 => "spark-h-7",
-                            _ => "spark-h-8",
-                        };
-                        @let tone_cls = match pt_status.as_str() {
-                            "up" => "uptime-bar-up",
-                            "degraded" => "uptime-bar-degraded",
-                            _ => "uptime-bar-down",
-                        };
-                        @let bar_cls = format!("sparkline-col {tone_cls} {height_cls}");
-                        div
-                            class=(bar_cls)
-                            title=(format!("{pt_at} · {pt_ms} ms ({pt_status})"))
-                        {}
-                    }
-                }
-            }
+            (render_latency_chart(&monitor.id, &bounds, &chart, true))
             p id="monitor-checks-empty" class="text-sm text-muted-foreground py-4 text-center hidden" hx-swap-oob="outerHTML" {
-                "No checks recorded yet. Click \"Run check now\" to run one now."
+                "No checks recorded in the " (bounds.window.recent_phrase()) ". Click \"Run check now\" to run one now."
             }
             table {
                 tbody hx-swap-oob="afterbegin:#monitor-checks-tbody" {
@@ -251,7 +222,7 @@ async fn handle(
     Ok(htmx::flash_redirect(
         &ctx.auth,
         jar,
-        &crate::routes::monitors::show_monitor(&monitor.id),
+        &build_monitor_href(&monitor.id, window, None, None, None),
         &Flash::info(format!("Check completed: {status} ({latency_ms} ms)")),
     ))
 }
@@ -286,7 +257,7 @@ mod tests {
 
         let req = Request::builder()
             .method(Method::POST)
-            .uri(format!("/monitors/{monitor_id}/check"))
+            .uri(format!("/monitors/{monitor_id}/check?window=4h"))
             .header(header::COOKIE, &cookie)
             .header("hx-request", "true")
             .body(Body::empty())
@@ -295,7 +266,10 @@ mod tests {
         resp.assert_ok()
             .assert_contains("Outage")
             .assert_contains("bc-check-when")
-            .assert_contains("hx-swap-oob=\"afterbegin:#monitor-checks-tbody\"");
+            .assert_contains("hx-swap-oob=\"afterbegin:#monitor-checks-tbody\"")
+            .assert_contains("class=\"sparkline-axis\"")
+            .assert_contains("aria-label=\"Previous 4 hours\"")
+            .assert_contains("aria-label=\"Next 4 hours\"");
 
         let (mon_status, failures): (String, i64) =
             sqlx::query_as("SELECT status, consecutive_failures FROM monitors WHERE id = ?")

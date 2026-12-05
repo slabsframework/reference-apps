@@ -509,7 +509,7 @@ fn format_clock_time(iso: &str) -> String {
     "--:--:--".to_string()
 }
 
-/// Render the Live Probe Stream terminal seeded with the latest checks and an animated waiting row.
+/// Render the Live Probe Stream terminal shown to logged-out visitors, seeded with the latest checks and an animated waiting row.
 #[must_use]
 pub fn render_probe_terminal(seeded: &[SeedProbe<'_>]) -> Markup {
     maud! {

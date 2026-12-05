@@ -306,15 +306,6 @@ fn render_status_page(
                                 p class="text-sm text-muted-foreground" { (brand.tagline) }
                             }
                         }
-
-                        a
-                            href="#probe-terminal"
-                            class="status-pill pill-up hover:opacity-90 transition-opacity"
-                            data-live-badge=""
-                        {
-                            span class="beacon-dot beacon-dot-up" aria-hidden="true" {}
-                            span data-live-badge-label="" { "Live" }
-                        }
                     }
 
                     div class="bc-metrics-bar" {
@@ -462,11 +453,7 @@ fn render_status_page(
 
             @if !is_authenticated {
                 (render_marketing_bento())
-            }
-
-            (build_probe_terminal(snapshot))
-
-            @if !is_authenticated {
+                (build_probe_terminal(snapshot))
                 (render_subscribe_cta())
             }
         },
@@ -527,19 +514,23 @@ mod tests {
             "marketing bento should sit between monitored services and probe terminal"
         );
 
-        // Logged-in operators see the clean status dashboard with expandable compact rows and no marketing pitch or subscribe form
+        // Logged-in operators see the clean status dashboard with expandable compact rows and no marketing pitch, live probe stream widget, or subscribe form
         let authed_cookie = app.acting_as("usr_op", "member").await;
         let authed_res = app.get_with_cookie("/", &authed_cookie).await;
         authed_res
             .assert_ok()
             .assert_contains("All systems operational")
-            .assert_contains("id=\"probe-terminal\"")
             .assert_contains("data-service-card=\"\"")
             .assert_contains("Inspect");
         let authed_html = authed_res.text();
         assert!(!authed_html.contains("name=\"density\""));
         assert!(!authed_html.contains("Monitor HTTP endpoints every 60 seconds."));
         assert!(!authed_html.contains("How Beacon runs"));
+        assert!(!authed_html.contains("id=\"probe-terminal\""));
+        assert!(!authed_html.contains("data-probe-terminal"));
+        assert!(!authed_html.contains("data-sse-url=\"/stream/status\""));
+        assert!(!authed_html.contains("href=\"#probe-terminal\""));
+        assert!(!authed_html.contains("data-live-badge"));
         assert!(!authed_html.contains("id=\"subscriber-email\""));
 
         let json_req = Request::builder()

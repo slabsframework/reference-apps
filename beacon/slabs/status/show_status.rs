@@ -5,7 +5,7 @@ use slabs::prelude::*;
 
 use crate::discovered_slabs::_layout::{
     format_timestamp, load_brand, render_probe_terminal, resolve_theme, severity_badge,
-    shell_themed, status_accent_class, status_badge, Brand, SeedProbe,
+    shell_themed, status_badge, Brand, SeedProbe,
 };
 
 const STATUS_CACHE_KEY: &str = "beacon:status_summary";
@@ -253,18 +253,18 @@ fn render_status_page(
 ) -> Markup {
     let density = prefs.density;
     let theme = prefs.theme;
-    let (hero_cls, hero_dot_cls) = match snapshot.overall_status.as_str() {
+    let (hero_cls, emblem_cls) = match snapshot.overall_status.as_str() {
         "major_outage" => (
-            "card hero-outage",
-            "beacon-dot beacon-dot-lg beacon-dot-down",
+            "bc-hero bc-hero-outage",
+            "bc-hero-emblem bc-hero-emblem-down",
         ),
         "degraded" => (
-            "card hero-degraded",
-            "beacon-dot beacon-dot-lg beacon-dot-degraded",
+            "bc-hero bc-hero-degraded",
+            "bc-hero-emblem bc-hero-emblem-degraded",
         ),
         _ => (
-            "card hero-operational",
-            "beacon-dot beacon-dot-lg beacon-dot-up",
+            "bc-hero bc-hero-operational",
+            "bc-hero-emblem bc-hero-emblem-up",
         ),
     };
 
@@ -297,36 +297,56 @@ fn render_status_page(
             (data_script)
 
             section class=(hero_cls) data-overall-status=(snapshot.overall_status) {
-                header class="flex flex-wrap items-start justify-between gap-4" {
-                    div class="flex items-start gap-3.5" {
-                        span class="mt-2" {
-                            span class=(hero_dot_cls) aria-hidden="true" {}
+                div class="bc-hero-top flex flex-wrap items-start justify-between gap-4" {
+                    div class="flex items-center gap-4" {
+                        span class=(emblem_cls) aria-hidden="true" {
+                            @match snapshot.overall_status.as_str() {
+                                "major_outage" => {
+                                    svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" class="h-5 w-5" {
+                                        path d="M18 6 6 18" {}
+                                        path d="m6 6 12 12" {}
+                                    }
+                                }
+                                "degraded" => {
+                                    svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" class="h-5 w-5" {
+                                        path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z" {}
+                                        path d="M12 9v4" {}
+                                        path d="M12 17h.01" {}
+                                    }
+                                }
+                                _ => {
+                                    svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" class="h-5 w-5" {
+                                        path d="M20 6 9 17l-5-5" {}
+                                    }
+                                }
+                            }
                         }
-                        div class="space-y-1" {
-                            h1 class="text-2xl sm:text-3xl font-bold tracking-tight" { (snapshot.overall_label) }
+                        div class="space-y-0.5" {
+                            h1 class="text-xl sm:text-2xl font-semibold tracking-[-0.025em] text-foreground" {
+                                (snapshot.overall_label)
+                            }
                             p class="text-sm text-muted-foreground" { (brand.tagline) }
                         }
                     }
-                    div class="flex items-center gap-2" {
-                        a
-                            href="#probe-terminal"
-                            class="status-pill pill-info hover:opacity-90 transition-opacity"
-                            data-live-badge=""
-                        {
-                            span class="beacon-dot beacon-dot-up" aria-hidden="true" {}
-                            span data-live-badge-label="" { "Live" }
-                        }
+
+                    a
+                        href="#probe-terminal"
+                        class="status-pill pill-info hover:opacity-90 transition-opacity"
+                        data-live-badge=""
+                    {
+                        span class="beacon-dot beacon-dot-up" aria-hidden="true" {}
+                        span data-live-badge-label="" { "Live" }
                     }
                 }
 
-                section class="grid grid-cols-1 sm:grid-cols-3 gap-3" {
-                    div class="rounded-lg border border-border bg-background/70 px-3.5 py-2.5 flex items-center justify-between" {
-                        span class="text-xs text-muted-foreground" { "Services healthy" }
-                        span class="font-mono text-sm font-semibold" { (up_count) " / " (total_count) }
+                div class="bc-metrics-bar" {
+                    div class="bc-metric-cell" {
+                        span class="bc-metric-label" { "Services healthy" }
+                        span class="bc-metric-value" { (up_count) " / " (total_count) }
                     }
-                    div class="rounded-lg border border-border bg-background/70 px-3.5 py-2.5 flex items-center justify-between" {
-                        span class="text-xs text-muted-foreground" { "Avg latency" }
-                        span class="font-mono text-sm font-semibold" {
+                    div class="bc-metric-cell" {
+                        span class="bc-metric-label" { "Average latency" }
+                        span class="bc-metric-value" {
                             @if let Some(ms) = avg_latency {
                                 (ms) " ms"
                             } @else {
@@ -334,71 +354,74 @@ fn render_status_page(
                             }
                         }
                     }
-                    div class="rounded-lg border border-border bg-background/70 px-3.5 py-2.5 flex items-center justify-between" {
-                        span class="text-xs text-muted-foreground" { "Active incidents" }
-                        span class="font-mono text-sm font-semibold" { (snapshot.active_incidents.len()) }
+                    div class="bc-metric-cell" {
+                        span class="bc-metric-label" { "Active incidents" }
+                        span class="bc-metric-value" { (snapshot.active_incidents.len()) }
                     }
                 }
 
-                footer class="flex flex-wrap items-center justify-between gap-3 text-xs text-muted-foreground" {
+                div class="bc-hero-footer" {
                     span {
                         "Updated "
                         (format_timestamp(&snapshot.generated_at))
                     }
-                    form method="post" action=(crate::routes::status::set_prefs()) class="flex items-center gap-1.5" {
-                        span class="mr-1" { "View:" }
-                        button
-                            type="submit"
-                            name="density"
-                            value="detailed"
-                            class=(if density == "detailed" { "badge cursor-pointer" } else { "badge-outline cursor-pointer hover:bg-accent" })
-                        {
-                            "Detailed"
-                        }
-                        button
-                            type="submit"
-                            name="density"
-                            value="compact"
-                            class=(if density == "compact" { "badge cursor-pointer" } else { "badge-outline cursor-pointer hover:bg-accent" })
-                        {
-                            "Compact"
+                    form method="post" action=(crate::routes::status::set_prefs()) class="flex items-center gap-2" {
+                        span class="text-xs text-muted-foreground" { "Density" }
+                        div class="bc-seg" {
+                            button
+                                type="submit"
+                                name="density"
+                                value="detailed"
+                                class=(if density == "detailed" { "bc-seg-btn bc-seg-btn-active" } else { "bc-seg-btn" })
+                            {
+                                "Detailed"
+                            }
+                            button
+                                type="submit"
+                                name="density"
+                                value="compact"
+                                class=(if density == "compact" { "bc-seg-btn bc-seg-btn-active" } else { "bc-seg-btn" })
+                            {
+                                "Compact"
+                            }
                         }
                     }
                 }
             }
 
             section class="space-y-3" data-density=(density) {
-                div class="flex items-center justify-between" {
-                    h2 class="text-lg font-semibold tracking-tight" { "Monitored Services" }
-                    span class="status-pill pill-pending font-mono" {
+                div class="flex items-center justify-between gap-2" {
+                    h2 class="text-base font-semibold tracking-[-0.015em]" { "Monitored Services" }
+                    span class="text-xs font-mono text-muted-foreground" {
                         (snapshot.monitors.len())
                         @if snapshot.monitors.len() == 1 { " service" } @else { " services" }
                     }
                 }
 
                 @if snapshot.monitors.is_empty() {
-                    div class="card accent-slate" {
-                        section class="text-sm text-muted-foreground py-4 text-center" {
-                            "No services are currently published on this status page."
-                        }
+                    div class="bc-panel px-6 py-10 text-center text-sm text-muted-foreground" {
+                        "No services are currently published on this status page."
                     }
                 } @else if density == "compact" {
-                    div class="card accent-emerald divide-y divide-border" {
+                    div class="bc-panel bc-service-list" {
                         @for monitor in &snapshot.monitors {
-                            div class="py-3 px-4 flex flex-wrap items-center justify-between gap-2 text-sm hover:bg-accent/40 transition-colors" {
-                                div class="flex items-center gap-2.5 min-w-0" {
+                            div class="bc-service-row bc-service-row-compact flex flex-wrap items-center justify-between gap-3 text-sm" {
+                                div class="flex items-center gap-3 min-w-0" {
                                     (status_badge(&monitor.status))
-                                    span class="font-semibold truncate" { (monitor.name) }
+                                    div class="min-w-0" {
+                                        div class="font-semibold text-foreground truncate" { (monitor.name) }
+                                        div class="text-xs font-mono text-muted-foreground truncate" { (monitor.url) }
+                                    }
                                 }
-                                div class="flex items-center gap-3 text-xs text-muted-foreground" {
+                                div class="flex items-center gap-2 text-xs text-muted-foreground" {
                                     @if let Some(code) = monitor.last_status_code {
-                                        span class="badge-outline font-mono" { "HTTP " (code) }
+                                        span class="bc-meta-chip" { "HTTP " (code) }
                                     }
                                     @if let Some(ms) = monitor.last_latency_ms {
-                                        span class="font-mono font-medium text-foreground" { (ms) " ms" }
+                                        span class="bc-meta-chip" { (ms) " ms" }
                                     }
                                     a href=(crate::routes::status::visit_monitor(&monitor.slug))
-                                        class="badge-outline hover:bg-accent"
+                                        class="badge-outline"
                                         rel="noopener noreferrer"
                                     {
                                         "Visit ↗"
@@ -408,56 +431,64 @@ fn render_status_page(
                         }
                     }
                 } @else {
-                    div class="grid gap-4 sm:grid-cols-2" {
+                    div class="bc-panel bc-service-list" {
                         @for monitor in &snapshot.monitors {
-                            @let card_cls = format!("card beacon-card {}", status_accent_class(&monitor.status));
                             @let uptime_pct = if monitor.recent_statuses.is_empty() {
                                 None
                             } else {
                                 let ok = monitor.recent_statuses.iter().filter(|s| s.as_str() == "up").count();
                                 Some((ok * 100) / monitor.recent_statuses.len())
                             };
-                            article class=(card_cls) {
-                                header class="flex items-start justify-between gap-3" {
-                                    div class="min-w-0 space-y-0.5" {
-                                        h3 class="text-base font-semibold tracking-tight truncate" { (monitor.name) }
-                                        p class="text-xs font-mono text-muted-foreground truncate" { (monitor.url) }
+                            article class="bc-service-row space-y-3" {
+                                div class="flex flex-wrap items-center justify-between gap-2" {
+                                    div class="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 min-w-0" {
+                                        h3 class="text-[0.95rem] font-semibold tracking-[-0.015em] text-foreground" {
+                                            (monitor.name)
+                                        }
+                                        a href=(crate::routes::status::visit_monitor(&monitor.slug))
+                                            class="text-xs font-mono text-muted-foreground hover:text-foreground hover:underline truncate max-w-[260px] sm:max-w-[360px]"
+                                            rel="noopener noreferrer"
+                                            aria-label=(format!("Visit {}", monitor.name))
+                                        {
+                                            (monitor.url) " ↗"
+                                        }
                                     }
-                                    (status_badge(&monitor.status))
-                                }
-                                section class="space-y-3" {
-                                    (render_uptime_strip(&monitor.recent_statuses))
-                                    div class="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground" {
-                                        div class="flex flex-wrap items-center gap-1.5" {
-                                            @if let Some(code) = monitor.last_status_code {
-                                                span class="badge-outline font-mono" { "HTTP " (code) }
-                                            }
-                                            @if let Some(ms) = monitor.last_latency_ms {
-                                                span class="badge-outline font-mono" { (ms) " ms" }
-                                            }
-                                            @if let Some(pct) = uptime_pct {
-                                                span class="status-pill pill-up font-mono" { (pct) "% up" }
+                                    div class="flex items-center gap-2.5" {
+                                        @if let Some(pct) = uptime_pct {
+                                            span class="text-xs font-mono font-semibold text-foreground" {
+                                                (pct) "% uptime"
                                             }
                                         }
+                                        (status_badge(&monitor.status))
+                                    }
+                                }
+
+                                div {
+                                    (render_uptime_strip(&monitor.recent_statuses))
+                                    div class="uptime-axis" {
+                                        span { "20 checks ago" }
+                                        span { "Now" }
+                                    }
+                                }
+
+                                div class="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground" {
+                                    div class="flex flex-wrap items-center gap-1.5" {
+                                        @if let Some(code) = monitor.last_status_code {
+                                            span class="bc-meta-chip" { "HTTP " (code) }
+                                        }
+                                        @if let Some(ms) = monitor.last_latency_ms {
+                                            span class="bc-meta-chip" { (ms) " ms" }
+                                        }
                                         @if let Some(ref ts) = monitor.last_checked_at {
-                                            span class="text-[11px]" {
+                                            span class="ml-1" {
                                                 "Checked "
                                                 (format_timestamp(ts))
                                             }
                                         }
                                     }
-                                }
-                                footer class="flex items-center justify-between gap-2 text-xs" {
-                                    a href=(crate::routes::status::visit_monitor(&monitor.slug))
-                                        class="badge-outline hover:bg-accent"
-                                        rel="noopener noreferrer"
-                                        aria-label=(format!("Visit {}", monitor.name))
-                                    {
-                                        "Visit service ↗"
-                                    }
                                     @if session.is_some() {
                                         a href=(crate::routes::monitors::show_monitor(&monitor.id))
-                                            class="badge-outline hover:bg-accent"
+                                            class="badge-outline"
                                             aria-label=(format!("Inspect {}", monitor.name))
                                         {
                                             "Inspect →"
@@ -473,28 +504,25 @@ fn render_status_page(
             (build_probe_terminal(snapshot))
 
             section class="space-y-3" {
-                div class="flex items-center justify-between" {
-                    h2 class="text-lg font-semibold tracking-tight" { "Active Incidents" }
-                    a href=(crate::routes::incidents::list_incidents()) class="badge-outline hover:bg-accent" {
+                div class="flex items-center justify-between gap-2" {
+                    h2 class="text-base font-semibold tracking-[-0.015em]" { "Active Incidents" }
+                    a href=(crate::routes::incidents::list_incidents()) class="text-xs font-medium text-muted-foreground hover:text-foreground hover:underline" {
                         "Incident history →"
                     }
                 }
 
                 @if snapshot.active_incidents.is_empty() {
-                    div class="card accent-emerald" {
-                        section class="flex items-center gap-3 text-sm text-muted-foreground" {
-                            span class="beacon-dot beacon-dot-up" aria-hidden="true" {}
-                            span { "All clear — no active incidents reported." }
-                        }
+                    div class="bc-panel px-5 py-4 flex items-center gap-3 text-sm text-muted-foreground" {
+                        span class="beacon-dot beacon-dot-up" aria-hidden="true" {}
+                        span { "All clear — no active incidents reported." }
                     }
                 } @else {
-                    div class="space-y-3" {
+                    div class="bc-panel bc-service-list" {
                         @for inc in &snapshot.active_incidents {
-                            @let inc_cls = format!("card beacon-card {}", status_accent_class(&inc.status));
-                            article class=(inc_cls) {
-                                header class="flex flex-wrap items-center justify-between gap-2" {
+                            article class="bc-service-row space-y-1.5" {
+                                div class="flex flex-wrap items-center justify-between gap-2" {
                                     a href=(crate::routes::incidents::show_incident(&inc.id))
-                                        class="font-semibold hover:underline"
+                                        class="font-semibold text-foreground hover:underline"
                                     {
                                         (inc.title)
                                     }
@@ -503,7 +531,7 @@ fn render_status_page(
                                         (status_badge(&inc.status))
                                     }
                                 }
-                                footer class="text-xs text-muted-foreground" {
+                                p class="text-xs text-muted-foreground" {
                                     "Opened "
                                     (format_timestamp(&inc.created_at))
                                 }
@@ -513,27 +541,25 @@ fn render_status_page(
                 }
             }
 
-            section class="card accent-violet" {
-                header {
-                    h2 class="text-base font-semibold tracking-tight" { "Subscribe to incident updates" }
+            section class="bc-panel p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4" {
+                div class="space-y-1" {
+                    h2 class="text-sm font-semibold tracking-[-0.01em] text-foreground" { "Subscribe to incident updates" }
                     p class="text-xs text-muted-foreground" {
-                        "Get instant email notifications whenever a service degrades or an incident is posted."
+                        "Get email notifications whenever a service degrades or an incident is posted."
                     }
                 }
-                section {
-                    form method="post" action=(crate::routes::subscribers::subscribe()) class="flex flex-wrap items-center gap-2" {
-                        label for="subscriber-email" class="sr-only" { "Email address" }
-                        input
-                            id="subscriber-email"
-                            type="email"
-                            name="email"
-                            autocomplete="email"
-                            spellcheck="false"
-                            required
-                            placeholder="you@example.com"
-                            class="input flex-1 min-w-[220px]";
-                        button type="submit" class="btn" { "Subscribe" }
-                    }
+                form method="post" action=(crate::routes::subscribers::subscribe()) class="flex items-center gap-2 w-full sm:w-auto sm:min-w-[320px]" {
+                    label for="subscriber-email" class="sr-only" { "Email address" }
+                    input
+                        id="subscriber-email"
+                        type="email"
+                        name="email"
+                        autocomplete="email"
+                        spellcheck="false"
+                        required
+                        placeholder="you@example.com"
+                        class="input flex-1 min-w-0";
+                    button type="submit" class="btn" { "Subscribe" }
                 }
             }
         },

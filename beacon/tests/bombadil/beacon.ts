@@ -1,0 +1,390 @@
+// Bombadil UI property-based testing specification for Beacon.
+//
+// Zero Node.js runtime required: run directly with the standalone `bombadil`
+// binary against an ephemeral Beacon server (see `./scripts/verify-bombadil.sh`).
+
+import { always } from "@antithesishq/bombadil";
+import { isAction, type Range } from "@antithesishq/bombadil/actions";
+import {
+  actions,
+  extract,
+  getFingerprint,
+  weighted,
+  type Point,
+} from "@antithesishq/bombadil/browser";
+import {
+  back,
+  clicks,
+  forward,
+  inputs,
+  reload,
+  scroll,
+  waitOnce,
+} from "@antithesishq/bombadil/browser/defaults/actions";
+
+// Built-in Bombadil safety invariants:
+// - zero uncaught browser exceptions
+// - zero unhandled promise rejections
+// - zero console.error logs
+// - zero HTTP 4xx/5xx responses across page loads & assets
+export {
+  noConsoleErrors,
+  noHttpErrorCodes,
+  noUncaughtExceptions,
+  noUnhandledPromiseRejections,
+} from "@antithesishq/bombadil/browser/defaults/properties";
+
+type Rect = {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+};
+
+type ClickTarget = {
+  fingerprint: ReturnType<typeof getFingerprint>;
+  point: { x: number; y: number };
+};
+
+const PUBLIC_ROUTES = new Set(["/", "/incidents", "/login"]);
+
+const pageSnapshot = extract((state) => {
+  const doc = state.document;
+  const win = state.window;
+  const html = doc.documentElement;
+  const body = doc.body;
+  const pathname = win.location.pathname || "/";
+  const visibleText = body ? body.innerText || "" : "";
+  const title = doc.title || "";
+
+  const nav = doc.querySelector('header nav[aria-label="Primary"]');
+  const navRect = nav ? nav.getBoundingClientRect() : null;
+  const hasStatusLink = Boolean(nav?.querySelector('a[href="/"]'));
+  const hasIncidentsLink = Boolean(nav?.querySelector('a[href="/incidents"]'));
+  const hasLoginLink = Boolean(nav?.querySelector('a[href="/login"]'));
+
+  const main = doc.querySelector("main#main-content");
+  const mainRect = main ? main.getBoundingClientRect() : null;
+  const mainText = main ? (main as HTMLElement).innerText || "" : "";
+
+  const probeTerminal = doc.querySelector("section#probe-terminal[data-probe-terminal]");
+  const probeRect = probeTerminal ? probeTerminal.getBoundingClientRect() : null;
+  const hasTerminalBody = Boolean(probeTerminal?.querySelector("[data-terminal-body]"));
+  const hasTerminalWaiting = Boolean(probeTerminal?.querySelector("[data-terminal-waiting]"));
+
+  const liveBadge = doc.querySelector("[data-live-badge]");
+  const liveBadgeText = liveBadge ? (liveBadge as HTMLElement).innerText || "" : null;
+  const liveBadgeLabelEl = doc.querySelector("[data-live-badge-label]");
+  const liveBadgeLabel = liveBadgeLabelEl
+    ? (liveBadgeLabelEl as HTMLElement).innerText || ""
+    : null;
+
+  const themeForm = doc.querySelector('form[action="/prefs"][aria-label="Theme preference"]');
+  const themeButtons = themeForm
+    ? Array.from(themeForm.querySelectorAll('button[name="theme"]')).map((btn) => ({
+        value: btn.getAttribute("value") || "",
+        pressed: btn.getAttribute("aria-pressed") === "true",
+      }))
+    : [];
+
+  const adminSelectors = [
+    'a[href="/settings"]',
+    'form[action="/settings"]',
+    'form[action="/settings/logo"]',
+    'form[action="/api/webhooks"]',
+    'form[action="/api/tokens"]',
+    'form[action="/support/report_bug"]',
+    "#site-name",
+    "#brand-logo",
+    "#webhook-name",
+    "#token-description",
+    'form[action="/logout"]',
+  ];
+  const adminMatches = adminSelectors.filter((sel) => doc.querySelector(sel) !== null);
+
+  return {
+    pathname,
+    title,
+    visibleText,
+    dataTheme: html ? html.getAttribute("data-theme") : null,
+    hasDarkClass: html ? html.classList.contains("dark") : false,
+    scrollWidth: html ? html.scrollWidth : 0,
+    innerWidth: win.innerWidth || 0,
+    hasNav: Boolean(nav),
+    navVisible: Boolean(navRect && navRect.width > 0 && navRect.height > 0),
+    hasStatusLink,
+    hasIncidentsLink,
+    hasLoginLink,
+    hasMain: Boolean(main),
+    mainVisible: Boolean(mainRect && mainRect.width > 0 && mainRect.height > 0),
+    mainTextLength: mainText.trim().length,
+    hasProbeTerminal: Boolean(probeTerminal),
+    probeTerminalVisible: Boolean(probeRect && probeRect.width > 0 && probeRect.height > 0),
+    hasTerminalBody,
+    hasTerminalWaiting,
+    liveBadgeText,
+    liveBadgeLabel,
+    hasThemeForm: Boolean(themeForm),
+    themeButtons,
+    hasIncidentSearch: Boolean(doc.querySelector("#incident-search")),
+    hasLoginForm: Boolean(doc.querySelector("#login-form")),
+    adminMatches,
+  };
+});
+
+// Elements whose clicks should be excluded from unauthenticated exploration:
+// - `/go/*` links redirect to external origins
+// - Auth/signup/subscribe submit buttons either create an authenticated admin
+//   session (violating unauthenticated exploration) or intentionally return 422
+//   validation errors on random fuzz strings.
+const excludedClickRects = extract((state): Rect[] => {
+  const selectors = [
+    'a[href^="/go/"]',
+    'form[action="/signup"] button[type="submit"]',
+    'form[action="/login"] button[type="submit"]',
+    'form[action="/auth/magic-link"] button[type="submit"]',
+    'form[action="/auth/magic-link/verify"] button[type="submit"]',
+    'form[action="/subscribe"] button[type="submit"]',
+  ];
+  const rects: Rect[] = [];
+  for (const sel of selectors) {
+    state.document.querySelectorAll(sel).forEach((el) => {
+      const r = el.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0) {
+        rects.push({
+          left: r.left,
+          top: r.top,
+          right: r.right,
+          bottom: r.bottom,
+        });
+      }
+    });
+  }
+  return rects;
+});
+
+function pointInExcludedRect({ x, y }: Point<Range>): boolean {
+  if (typeof x !== "number" || typeof y !== "number") {
+    return false;
+  }
+  return excludedClickRects.current.some(
+    (r) => x >= r.left && x <= r.right && y >= r.top && y <= r.bottom,
+  );
+}
+
+// High-value interactive targets (nav links, theme toggles, density toggles,
+// and probe terminal controls) extracted for focused exploration alongside
+// Bombadil's general DOM clicker.
+const keyControls = extract((state): ClickTarget[] => {
+  const selectors = [
+    'header nav[aria-label="Primary"] a[href="/"]',
+    'header nav[aria-label="Primary"] a[href="/incidents"]',
+    'header nav[aria-label="Primary"] a[href="/login"]',
+    'form[action="/prefs"][aria-label="Theme preference"] button[name="theme"]',
+    'form[action="/prefs"] button[name="density"]',
+    "#probe-terminal [data-terminal-pause]",
+    "#probe-terminal [data-terminal-clear]",
+    "#incident-search",
+    'form[role="search"] button[type="submit"]',
+  ];
+  const targets: ClickTarget[] = [];
+  const winW = state.window.innerWidth;
+  const winH = state.window.innerHeight;
+  for (const sel of selectors) {
+    state.document.querySelectorAll(sel).forEach((el) => {
+      const r = el.getBoundingClientRect();
+      if (
+        r.width > 0 &&
+        r.height > 0 &&
+        r.left >= 0 &&
+        r.top >= 0 &&
+        r.right <= winW &&
+        r.bottom <= winH
+      ) {
+        targets.push({
+          fingerprint: getFingerprint(el),
+          point: {
+            x: r.left + r.width / 2,
+            y: r.top + r.height / 2,
+          },
+        });
+      }
+    });
+  }
+  return targets;
+});
+
+// ---------------------------------------------------------------------------
+// Properties (LTL invariants)
+// ---------------------------------------------------------------------------
+
+const SERVER_ERROR_PATTERNS = [
+  "internal server error",
+  "500 internal",
+  "panicked at",
+  "rust_backtrace",
+  "application error",
+  "service unavailable",
+];
+
+// 1. Never render an HTTP 500, panic, or internal error page.
+export const noServerErrorPages = always(() => {
+  const s = pageSnapshot.current;
+  const lowerBody = s.visibleText.toLowerCase();
+  const lowerTitle = s.title.toLowerCase();
+  if (s.visibleText.trim().length === 0) {
+    return false;
+  }
+  return !SERVER_ERROR_PATTERNS.some(
+    (pat) => lowerBody.includes(pat) || lowerTitle.includes(pat),
+  );
+});
+
+const LEAKED_JSON_PATTERNS = [
+  '"overall_status":',
+  '"overall_label":',
+  '"generated_at":',
+  '"active_incidents":',
+  '"monitor_id":',
+  '"status_code":',
+  '"checked_at":',
+  '"latency_ms":',
+  '"monitors":[',
+];
+
+// 2. No raw JSON leaked into the hero Live badge or visible page body.
+// Note: `<script type="application/json" id="beacon-status-data">` is excluded
+// because `innerText` only reflects visible rendered DOM text.
+export const noRawJsonLeaked = always(() => {
+  const s = pageSnapshot.current;
+  if (s.liveBadgeText !== null) {
+    if (
+      s.liveBadgeText.includes("{") ||
+      s.liveBadgeText.includes("}") ||
+      s.liveBadgeText.includes('":')
+    ) {
+      return false;
+    }
+    if (s.liveBadgeLabel !== null && s.liveBadgeLabel.trim() !== "Live") {
+      return false;
+    }
+  }
+  return !LEAKED_JSON_PATTERNS.some((pat) => s.visibleText.includes(pat));
+});
+
+// 3. Public pages (`/`, `/incidents`, `/login`) always preserve primary
+// navigation, `#main-content`, and `#probe-terminal` on `/`.
+export const publicPagesPreserveCoreShell = always(() => {
+  const s = pageSnapshot.current;
+  if (!PUBLIC_ROUTES.has(s.pathname)) {
+    return true;
+  }
+
+  const coreShellOk =
+    s.hasNav &&
+    s.navVisible &&
+    s.hasStatusLink &&
+    s.hasIncidentsLink &&
+    s.hasLoginLink &&
+    s.hasMain &&
+    s.mainVisible &&
+    s.mainTextLength > 20;
+
+  if (!coreShellOk) {
+    return false;
+  }
+
+  if (s.pathname === "/") {
+    return (
+      s.hasProbeTerminal &&
+      s.probeTerminalVisible &&
+      s.hasTerminalBody &&
+      s.hasTerminalWaiting &&
+      s.liveBadgeText !== null
+    );
+  }
+
+  if (s.pathname === "/incidents") {
+    return s.hasIncidentSearch;
+  }
+
+  if (s.pathname === "/login") {
+    return s.hasLoginForm;
+  }
+
+  return true;
+});
+
+// 4. Theme toggle (`Light` / `Dark` / `System`) always results in a valid
+// `data-theme` / `dark` class state without breaking layout or dropping content.
+export const validThemeAndLayout = always(() => {
+  const s = pageSnapshot.current;
+  if (!s.hasThemeForm) {
+    return false;
+  }
+
+  const values = new Set(s.themeButtons.map((b) => b.value));
+  if (!values.has("light") || !values.has("dark") || !values.has("system")) {
+    return false;
+  }
+
+  const pressed = s.themeButtons.filter((b) => b.pressed);
+  if (pressed.length !== 1) {
+    return false;
+  }
+
+  const activeTheme = pressed[0].value;
+  let themeStateValid = false;
+  if (activeTheme === "system") {
+    themeStateValid = s.dataTheme === "system" && !s.hasDarkClass;
+  } else if (activeTheme === "dark") {
+    themeStateValid = s.dataTheme === null && s.hasDarkClass;
+  } else if (activeTheme === "light") {
+    themeStateValid = s.dataTheme === null && !s.hasDarkClass;
+  }
+
+  const layoutIntact =
+    s.mainVisible &&
+    s.navVisible &&
+    s.mainTextLength > 20 &&
+    (s.innerWidth === 0 || s.scrollWidth <= s.innerWidth + 2);
+
+  return themeStateValid && layoutIntact;
+});
+
+// 5. Unauthenticated exploration never renders admin-only Settings controls.
+export const noAdminSettingsWhenUnauthenticated = always(() => {
+  return pageSnapshot.current.adminMatches.length === 0;
+});
+
+// ---------------------------------------------------------------------------
+// Action generators
+// ---------------------------------------------------------------------------
+
+const safeClicks = clicks.filter((action) => {
+  if (!isAction(action, "Click")) {
+    return true;
+  }
+  const href = action.Click.fingerprint.href;
+  if (href && href.startsWith("/go/")) {
+    return false;
+  }
+  return !pointInExcludedRect(action.Click.point);
+});
+
+const safeInputs = inputs.when(() => pageSnapshot.current.pathname === "/incidents");
+
+const targetedControls = actions(() =>
+  keyControls.current.map((target) => ({ Click: target })),
+);
+
+export const beaconActions = weighted([
+  [45, targetedControls],
+  [25, safeClicks],
+  [10, safeInputs],
+  [10, scroll],
+  [4, back],
+  [2, forward],
+  [2, reload],
+  [2, waitOnce],
+]);

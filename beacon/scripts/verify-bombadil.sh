@@ -1,0 +1,141 @@
+#!/usr/bin/env bash
+# Run Bombadil UI property-based testing against an isolated ephemeral Beacon instance.
+#
+# Usage:
+#   ./scripts/verify-bombadil.sh
+#   BOMBADIL_TIME_LIMIT=45s ./scripts/verify-bombadil.sh
+#   BOMBADIL_TRACE=/tmp/beacon.trace ./scripts/verify-bombadil.sh
+
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+SPEC_FILE="${BOMBADIL_SPEC:-$ROOT_DIR/tests/bombadil/beacon.ts}"
+TIME_LIMIT="${BOMBADIL_TIME_LIMIT:-25s}"
+
+# Locate standalone bombadil binary (zero Node.js runtime required).
+if command -v bombadil >/dev/null 2>&1; then
+  BOMBADIL_BIN="$(command -v bombadil)"
+elif [[ -x "$HOME/.local/bin/bombadil" ]]; then
+  BOMBADIL_BIN="$HOME/.local/bin/bombadil"
+else
+  echo "error: bombadil binary not found on PATH or at \$HOME/.local/bin/bombadil" >&2
+  echo "install (macOS arm64):" >&2
+  echo "  mkdir -p ~/.local/bin && curl -fsSL -o ~/.local/bin/bombadil https://github.com/antithesishq/bombadil/releases/download/v0.8.1/bombadil-aarch64-darwin && chmod +x ~/.local/bin/bombadil" >&2
+  exit 1
+fi
+
+# Locate slabs CLI for `slabs dev --ephemeral`.
+if [[ -n "${SLABS_BIN:-}" && -x "$SLABS_BIN" ]]; then
+  SLABS_CMD="$SLABS_BIN"
+elif command -v slabs >/dev/null 2>&1; then
+  SLABS_CMD="$(command -v slabs)"
+elif [[ -x "$ROOT_DIR/../slabs/target/debug/slabs" ]]; then
+  SLABS_CMD="$ROOT_DIR/../slabs/target/debug/slabs"
+elif [[ -x "$ROOT_DIR/../slabs/target/release/slabs" ]]; then
+  SLABS_CMD="$ROOT_DIR/../slabs/target/release/slabs"
+else
+  echo "error: slabs binary not found (checked SLABS_BIN, PATH, ../slabs/target/{debug,release}/slabs)" >&2
+  exit 1
+fi
+
+if [[ ! -f "$SPEC_FILE" ]]; then
+  echo "error: Bombadil specification not found at $SPEC_FILE" >&2
+  exit 1
+fi
+
+# Pick a free local loopback port.
+PORT="$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()')"
+ORIGIN="http://127.0.0.1:${PORT}"
+
+TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/beacon-bombadil.XXXXXX")"
+SERVER_LOG="$TMP_DIR/beacon-server.log"
+KEEP_TRACE=0
+if [[ -n "${BOMBADIL_TRACE:-}" ]]; then
+  TRACE_PATH="$BOMBADIL_TRACE"
+  KEEP_TRACE=1
+else
+  TRACE_PATH="$TMP_DIR/beacon.trace"
+fi
+
+SERVER_PID=""
+cleanup() {
+  if [[ -n "$SERVER_PID" ]]; then
+    kill -TERM -- "-$SERVER_PID" 2>/dev/null || kill -TERM "$SERVER_PID" 2>/dev/null || true
+    for _ in $(seq 1 20); do
+      if ! kill -0 "$SERVER_PID" 2>/dev/null; then
+        break
+      fi
+      sleep 0.1
+    done
+    kill -KILL -- "-$SERVER_PID" 2>/dev/null || kill -KILL "$SERVER_PID" 2>/dev/null || true
+    wait "$SERVER_PID" 2>/dev/null || true
+  fi
+  if [[ "$KEEP_TRACE" -eq 0 ]]; then
+    rm -rf "$TMP_DIR"
+  else
+    rm -f "$SERVER_LOG"
+  fi
+}
+trap cleanup EXIT INT TERM
+
+echo "[bombadil] starting ephemeral Beacon on ${ORIGIN}..."
+(
+  cd "$ROOT_DIR"
+  if command -v setsid >/dev/null 2>&1; then
+    exec setsid "$SLABS_CMD" dev --ephemeral --bind "127.0.0.1:${PORT}"
+  else
+    exec python3 -c 'import os, sys; os.setsid(); os.execvp(sys.argv[1], sys.argv[1:])' \
+      "$SLABS_CMD" dev --ephemeral --bind "127.0.0.1:${PORT}"
+  fi
+) >"$SERVER_LOG" 2>&1 &
+SERVER_PID=$!
+
+# Wait for /health/ready (up to 60s to allow first-time compile if needed).
+READY=0
+for _ in $(seq 1 240); do
+  if curl -fsS "${ORIGIN}/health/ready" >/dev/null 2>&1; then
+    READY=1
+    break
+  fi
+  if ! kill -0 "$SERVER_PID" 2>/dev/null; then
+    echo "error: ephemeral Beacon exited before becoming ready" >&2
+    cat "$SERVER_LOG" >&2
+    exit 1
+  fi
+  sleep 0.25
+done
+
+if [[ "$READY" -ne 1 ]]; then
+  echo "error: timed out waiting for ${ORIGIN}/health/ready" >&2
+  cat "$SERVER_LOG" >&2
+  exit 1
+fi
+
+echo "[bombadil] running $("$BOMBADIL_BIN" --version) against ${ORIGIN} (time-limit=${TIME_LIMIT}, spec=${SPEC_FILE#$ROOT_DIR/})"
+set +e
+"$BOMBADIL_BIN" browser test \
+  --headless \
+  --exit-on-violation \
+  --time-limit "$TIME_LIMIT" \
+  --output-path "$TRACE_PATH" \
+  --output-path-overwrite \
+  "$ORIGIN" \
+  "$SPEC_FILE"
+STATUS=$?
+set -e
+
+if [[ -f "$TRACE_PATH" ]]; then
+  STATE_COUNT="$("$BOMBADIL_BIN" trace "$TRACE_PATH" | grep -c '^#' || true)"
+  echo "[bombadil] explored ${STATE_COUNT} browser states (exit=${STATUS})"
+fi
+
+if [[ "$STATUS" -ne 0 ]]; then
+  KEEP_TRACE=1
+  echo "[bombadil] FAILED (exit=${STATUS}). Trace preserved at: ${TRACE_PATH}" >&2
+  echo "[bombadil] Inspect trace:" >&2
+  echo "  $BOMBADIL_BIN trace ${TRACE_PATH}" >&2
+  echo "  $BOMBADIL_BIN browser inspect ${TRACE_PATH}" >&2
+  exit "$STATUS"
+fi
+
+echo "[bombadil] PASS — zero property violations."

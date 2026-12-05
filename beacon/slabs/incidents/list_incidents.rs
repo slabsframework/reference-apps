@@ -5,8 +5,7 @@ use serde::{Deserialize, Serialize};
 use slabs::prelude::*;
 
 use crate::discovered_slabs::_layout::{
-    format_timestamp, load_brand, resolve_theme, severity_badge, shell_themed, status_accent_class,
-    status_badge, Brand,
+    format_timestamp, load_brand, resolve_theme, severity_badge, shell_themed, status_badge, Brand,
 };
 
 pub fn slab() -> SlabDef {
@@ -179,10 +178,10 @@ fn render_page(
         }
 
         @if session.is_some() {
-            details class="card accent-rose" {
+            details class="card" {
                 summary class="cursor-pointer list-none flex flex-wrap items-center justify-between gap-2 px-6 py-4 font-semibold" {
                     div class="space-y-0.5" {
-                        span class="text-base font-semibold" { "+ Declare incident" }
+                        span class="text-sm font-semibold" { "+ Declare incident" }
                         p class="text-xs font-normal text-muted-foreground" { "Publish a status incident and alert subscribed webhooks." }
                     }
                     span class="badge-outline text-xs" { "Toggle form" }
@@ -217,25 +216,22 @@ fn render_page(
 
         section class="space-y-3" {
             @if page.items.is_empty() {
-                div class="card accent-emerald" {
-                    section class="text-center py-8 space-y-2 text-sm text-muted-foreground" {
-                        @if search_val.trim().is_empty() {
-                            p class="font-medium text-foreground" { "No incidents recorded" }
-                            p { "All systems have been running smoothly with no posted incidents." }
-                        } @else {
-                            p { "No incidents matched “" (search_val.trim()) "”." }
-                            a href=(crate::routes::incidents::list_incidents()) class="btn-outline btn-sm mt-1" { "Clear search" }
-                        }
+                div class="bc-panel px-6 py-10 text-center space-y-1.5 text-sm text-muted-foreground" {
+                    @if search_val.trim().is_empty() {
+                        p class="font-semibold text-foreground" { "No incidents recorded" }
+                        p { "All systems have been running smoothly with no posted incidents." }
+                    } @else {
+                        p { "No incidents matched “" (search_val.trim()) "”." }
+                        a href=(crate::routes::incidents::list_incidents()) class="btn-outline btn-sm mt-2" { "Clear search" }
                     }
                 }
             } @else {
-                @for inc in &page.items {
-                    @let inc_cls = format!("card beacon-card {}", status_accent_class(&inc.status));
-                    article class=(inc_cls) {
-                        section class="flex flex-wrap items-start justify-between gap-4" {
+                div class="bc-panel bc-service-list" {
+                    @for inc in &page.items {
+                        article class="bc-service-row flex flex-wrap items-start justify-between gap-4" {
                             div class="space-y-1.5 min-w-0" {
                                 div class="flex flex-wrap items-center gap-2" {
-                                    a href=(crate::routes::incidents::show_incident(&inc.id)) class="font-semibold hover:underline" {
+                                    a href=(crate::routes::incidents::show_incident(&inc.id)) class="font-semibold text-foreground hover:underline" {
                                         (inc.title)
                                     }
                                     (status_badge(&inc.status))

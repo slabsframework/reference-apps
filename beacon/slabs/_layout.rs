@@ -167,9 +167,9 @@ pub fn shell_themed(
 
     let nav_pill = |active: bool| -> &'static str {
         if active {
-            "badge cursor-pointer"
+            "bc-nav-link bc-nav-link-active"
         } else {
-            "badge-outline hover:bg-accent transition-colors"
+            "bc-nav-link"
         }
     };
 
@@ -186,18 +186,26 @@ pub fn shell_themed(
         maud! {
             a href="#main-content" class="skip-link" { "Skip to content" }
             div class="min-h-screen flex flex-col beacon-canvas" {
-                header class="border-b border-border bg-card/85 backdrop-blur-md sticky top-0 z-20" {
-                    div class="mx-auto w-full max-w-5xl px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3" {
-                        a href=(crate::routes::status::show_status()) class="flex items-center gap-2.5 font-semibold tracking-tight text-foreground group" {
+                header class="bc-header" {
+                    div class="mx-auto w-full max-w-4xl px-4 sm:px-6 h-14 flex items-center justify-between gap-3" {
+                        a href=(crate::routes::status::show_status()) class="flex items-center gap-2.5 font-semibold tracking-tight text-foreground" {
                             @if let Some(ref blob_id) = brand.logo_blob_id {
-                                img src=(crate::routes::status::serve_logo(blob_id)) alt=(brand.site_name) width="32" height="32" class="h-8 w-8 rounded-lg object-cover border border-border shadow-xs";
+                                img src=(crate::routes::status::serve_logo(blob_id)) alt=(brand.site_name) width="32" height="32" class="h-8 w-8 rounded-lg object-cover border border-border";
                             } @else {
-                                span class="beacon-mark inline-flex h-8 w-8 items-center justify-center rounded-lg text-sm font-bold" aria-hidden="true" { "◉" }
+                                span class="bc-brand-mark" aria-hidden="true" {
+                                    svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="h-4 w-4" {
+                                        circle cx="12" cy="12" r="2.5" fill="currentColor" stroke="none" {}
+                                        path d="M16.24 7.76a6 6 0 0 1 0 8.49" {}
+                                        path d="M7.76 16.24a6 6 0 0 1 0-8.49" {}
+                                        path d="M19.07 4.93a10 10 0 0 1 0 14.14" opacity="0.55" {}
+                                        path d="M4.93 19.07a10 10 0 0 1 0-14.14" opacity="0.55" {}
+                                    }
+                                }
                             }
-                            span class="text-base font-bold tracking-tight" translate="no" { (brand.site_name) }
+                            span class="text-[0.95rem] font-semibold tracking-[-0.02em]" translate="no" { (brand.site_name) }
                         }
 
-                        nav aria-label="Primary" class="flex flex-wrap items-center gap-1.5 sm:gap-2 text-sm" {
+                        nav aria-label="Primary" class="flex flex-wrap items-center gap-1 text-sm" {
                             a
                                 href=(crate::routes::status::show_status())
                                 class=(nav_pill(title.is_empty()))
@@ -223,7 +231,9 @@ pub fn shell_themed(
                                 }
                             }
 
-                            form method="post" action=(crate::routes::status::set_prefs()) class="theme-toggle ml-1" aria-label="Theme preference" {
+                            span class="bc-nav-sep hidden sm:inline-block" aria-hidden="true" {}
+
+                            form method="post" action=(crate::routes::status::set_prefs()) class="theme-toggle" aria-label="Theme preference" {
                                 button
                                     type="submit"
                                     name="theme"
@@ -253,20 +263,20 @@ pub fn shell_themed(
                                     button type="submit" class="btn-outline btn-sm" { "Sign out" }
                                 }
                             } @else {
-                                a href=(crate::routes::auth::show_login()) class="btn btn-sm ml-1" { "Sign in" }
+                                a href=(crate::routes::auth::show_login()) class="btn-outline btn-sm ml-1" { "Sign in" }
                             }
                         }
                     }
                 }
 
-                main id="main-content" class="flex-1 mx-auto w-full max-w-5xl px-4 sm:px-6 py-6 sm:py-10 space-y-6" {
+                main id="main-content" class="flex-1 mx-auto w-full max-w-4xl px-4 sm:px-6 py-8 sm:py-10 space-y-7" {
                     (body)
                 }
 
                 (flash_toast(flash))
 
-                footer class="border-t border-border bg-card/60 mt-12" {
-                    div class="mx-auto w-full max-w-5xl px-4 sm:px-6 py-5 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground" {
+                footer class="bc-footer" {
+                    div class="mx-auto w-full max-w-4xl px-4 sm:px-6 py-5 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground" {
                         div class="flex items-center gap-2" {
                             span class="beacon-dot beacon-dot-up" aria-hidden="true" {}
                             span { (brand.site_name) " · " (brand.tagline) }

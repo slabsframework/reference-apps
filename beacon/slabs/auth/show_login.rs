@@ -73,16 +73,16 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
         maud! {
             div class="mx-auto max-w-3xl space-y-6" {
                 div class="space-y-1" {
-                    h1 class="text-2xl font-bold tracking-tight" { "Operator Access" }
+                    h1 class="text-2xl font-semibold tracking-[-0.025em]" { "Operator Access" }
                     p class="text-sm text-muted-foreground" {
                         "Sign in with your password, create an operator account, or request a one-time sign-in code."
                     }
                 }
 
-                div class="grid gap-6 md:grid-cols-2" {
-                    section class="card accent-blue" {
+                div class="grid gap-5 md:grid-cols-2" {
+                    section class="card" {
                         header {
-                            h2 class="text-lg font-semibold" { "Sign in" }
+                            h2 class="text-base font-semibold" { "Sign in" }
                             p class="text-xs text-muted-foreground" { "Use your Beacon operator credentials." }
                         }
                         section {
@@ -90,9 +90,9 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
                         }
                     }
 
-                    section class="card accent-emerald" {
+                    section class="card" {
                         header {
-                            h2 class="text-lg font-semibold" { "Create account" }
+                            h2 class="text-base font-semibold" { "Create account" }
                             p class="text-xs text-muted-foreground" {
                                 "The first operator account becomes workspace admin."
                             }
@@ -143,9 +143,9 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
                     }
                 }
 
-                section class="card accent-violet" {
+                section class="card" {
                     header {
-                        h2 class="text-lg font-semibold" { "Passwordless Magic Link" }
+                        h2 class="text-base font-semibold" { "Passwordless Magic Link" }
                         p class="text-xs text-muted-foreground" {
                             "Receive a 6-character one-time verification code by email and verify it below."
                         }

@@ -77,7 +77,7 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
                 }
 
                 div class="grid gap-6 md:grid-cols-2" {
-                    section class="card" {
+                    section class="card accent-blue" {
                         header {
                             h2 class="text-lg font-semibold" { "Sign in" }
                             p class="text-xs text-muted-foreground" { "Use your Beacon operator credentials." }
@@ -87,7 +87,7 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
                         }
                     }
 
-                    section class="card" {
+                    section class="card accent-emerald" {
                         header {
                             h2 class="text-lg font-semibold" { "Create account" }
                             p class="text-xs text-muted-foreground" {
@@ -136,7 +136,7 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
                     }
                 }
 
-                section class="card" {
+                section class="card accent-violet" {
                     header {
                         h2 class="text-lg font-semibold" { "Passwordless Magic Link" }
                         p class="text-xs text-muted-foreground" {

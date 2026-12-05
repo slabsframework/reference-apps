@@ -112,6 +112,18 @@ async fn handle(
         )
     });
 
+    let max_latency = latency_points
+        .iter()
+        .map(|p| p.latency_ms)
+        .max()
+        .unwrap_or(1)
+        .max(1);
+    let fail_accent = if monitor.consecutive_failures > 0 {
+        "card accent-rose"
+    } else {
+        "card accent-emerald"
+    };
+
     let body = maud! {
         div class="flex flex-wrap items-start justify-between gap-4" {
             div class="space-y-1 min-w-0" {
@@ -146,16 +158,16 @@ async fn handle(
         div id="latest-check-result" class="empty:hidden" {}
 
         section class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4" {
-            div class="card" {
+            div class="card accent-blue" {
                 section class="space-y-1" {
                     p class="text-xs text-muted-foreground" { "Expected HTTP Status" }
-                    p class="text-lg font-semibold font-mono" { (monitor.expected_status) }
+                    p class="text-xl font-bold font-mono" { (monitor.expected_status) }
                 }
             }
-            div class="card" {
+            div class="card accent-emerald" {
                 section class="space-y-1" {
                     p class="text-xs text-muted-foreground" { "Last Latency" }
-                    p class="text-lg font-semibold font-mono" {
+                    p class="text-xl font-bold font-mono" {
                         @if let Some(ms) = monitor.last_latency_ms {
                             (ms) " ms"
                         } @else {
@@ -164,21 +176,21 @@ async fn handle(
                     }
                 }
             }
-            div class="card" {
+            div class="card accent-violet" {
                 section class="space-y-1" {
                     p class="text-xs text-muted-foreground" { "Check Interval" }
-                    p class="text-lg font-semibold" { (monitor.interval_secs) "s" }
+                    p class="text-xl font-bold font-mono" { (monitor.interval_secs) "s" }
                 }
             }
-            div class="card" {
+            div class=(fail_accent) {
                 section class="space-y-1" {
                     p class="text-xs text-muted-foreground" { "Consecutive Failures" }
-                    p class="text-lg font-semibold font-mono" { (monitor.consecutive_failures) }
+                    p class="text-xl font-bold font-mono" { (monitor.consecutive_failures) }
                 }
             }
         }
 
-        section class="card" {
+        section class="card accent-violet" {
             header {
                 h2 { "Security & Heartbeat Push" }
             }
@@ -186,9 +198,9 @@ async fn handle(
                 div class="flex flex-wrap items-center justify-between gap-2" {
                     span class="text-muted-foreground" { "Authorization header" }
                     @if monitor.has_auth_header != 0 {
-                        span class="badge" data-variant="secondary" { "Configured (encrypted at rest)" }
+                        span class="status-pill pill-violet" { "Configured (encrypted at rest)" }
                     } @else {
-                        span class="badge" data-variant="outline" { "None" }
+                        span class="status-pill pill-pending" { "None" }
                     }
                 }
                 div class="space-y-1" {
@@ -208,13 +220,43 @@ async fn handle(
             }
         }
 
-        section class="card" {
+        section class="card accent-blue" {
             header {
                 h2 { "Latency Sparkline & Check History" }
                 p { "Most recent probe executions." }
             }
             section class="space-y-4" {
-                div id="monitor-latency-chart" class="text-xs text-muted-foreground" {}
+                div id="monitor-latency-chart" class="rounded-lg border border-border bg-background/60 p-3" {
+                    @if latency_points.is_empty() {
+                        p class="text-xs text-muted-foreground text-center py-4" { "Latency bars will appear after the first probe." }
+                    } @else {
+                        div class="sparkline-grid" aria-label="Latency sparkline" {
+                            @for pt in &latency_points {
+                                @let pct = ((pt.latency_ms.max(0) * 100) / max_latency).clamp(12, 100);
+                                @let height_cls = match pct {
+                                    0..=20 => "spark-h-1",
+                                    21..=32 => "spark-h-2",
+                                    33..=45 => "spark-h-3",
+                                    46..=58 => "spark-h-4",
+                                    59..=70 => "spark-h-5",
+                                    71..=82 => "spark-h-6",
+                                    83..=92 => "spark-h-7",
+                                    _ => "spark-h-8",
+                                };
+                                @let tone_cls = match pt.status.as_str() {
+                                    "up" => "uptime-bar-up",
+                                    "degraded" => "uptime-bar-degraded",
+                                    _ => "uptime-bar-down",
+                                };
+                                @let bar_cls = format!("sparkline-col {tone_cls} {height_cls}");
+                                div
+                                    class=(bar_cls)
+                                    title=(format!("{} · {} ms ({})", pt.checked_at, pt.latency_ms, pt.status))
+                                {}
+                            }
+                        }
+                    }
+                }
                 (latency_script)
 
                 @if page.items.is_empty() {

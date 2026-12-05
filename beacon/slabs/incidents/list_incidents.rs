@@ -4,7 +4,9 @@ use axum_extra::extract::CookieJar;
 use serde::{Deserialize, Serialize};
 use slabs::prelude::*;
 
-use crate::discovered_slabs::_layout::{load_brand, shell, status_badge, Brand};
+use crate::discovered_slabs::_layout::{
+    load_brand, severity_badge, shell, status_accent_class, status_badge, Brand,
+};
 
 pub fn slab() -> SlabDef {
     SlabDef::get("/incidents", handle)
@@ -169,7 +171,7 @@ fn render_page(
         }
 
         @if session.is_some() {
-            section class="card" {
+            section class="card accent-rose" {
                 header {
                     h2 { "Declare Incident" }
                     p { "Publish a status incident and alert subscribed webhooks." }
@@ -215,17 +217,18 @@ fn render_page(
                 }
             } @else {
                 @for inc in &page.items {
-                    article class="card" {
+                    @let inc_cls = format!("card beacon-card {}", status_accent_class(&inc.status));
+                    article class=(inc_cls) {
                         section class="flex flex-wrap items-start justify-between gap-4" {
                             div class="space-y-1.5 min-w-0" {
                                 div class="flex flex-wrap items-center gap-2" {
-                                    a href=(crate::routes::incidents::show_incident(&inc.id)) class="font-medium hover:underline" {
+                                    a href=(crate::routes::incidents::show_incident(&inc.id)) class="font-semibold hover:underline" {
                                         (inc.title)
                                     }
                                     (status_badge(&inc.status))
-                                    span class="badge" data-variant="outline" { (inc.severity) }
+                                    (severity_badge(&inc.severity))
                                 }
-                                p class="text-xs text-muted-foreground" {
+                                p class="text-xs font-mono text-muted-foreground" {
                                     "Opened " (inc.created_at)
                                     @if let Some(ref ack) = inc.acknowledged_at {
                                         " · Acknowledged " (ack)

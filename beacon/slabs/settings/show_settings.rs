@@ -63,7 +63,7 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
             }
 
             div class="grid gap-6 md:grid-cols-2" {
-                article class="card p-5 space-y-4" {
+                article class="card accent-blue p-5 space-y-4" {
                     div class="space-y-1" {
                         h2 class="text-lg font-medium" { "Site branding" }
                         p class="text-sm text-muted-foreground" {
@@ -104,7 +104,7 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
                     }
                 }
 
-                article class="card p-5 space-y-4" {
+                article class="card accent-violet p-5 space-y-4" {
                     div class="space-y-1" {
                         h2 class="text-lg font-medium" { "Brand logo" }
                         p class="text-sm text-muted-foreground" {
@@ -143,7 +143,7 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
                 }
             }
 
-            article class="card p-5 space-y-4" {
+            article class="card accent-emerald p-5 space-y-4" {
                 div class="space-y-1" {
                     h2 class="text-lg font-medium" { "Outgoing webhooks" }
                     p class="text-sm text-muted-foreground" {
@@ -229,7 +229,7 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
                 }
             }
 
-            article class="card p-5 space-y-4" {
+            article class="card accent-amber p-5 space-y-4" {
                 div class="space-y-1" {
                     h2 class="text-lg font-medium" { "Personal access tokens" }
                     p class="text-sm text-muted-foreground" {
@@ -266,7 +266,7 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
                 }
             }
 
-            article class="card p-5 space-y-4" {
+            article class="card accent-rose p-5 space-y-4" {
                 div class="space-y-1" {
                     h2 class="text-lg font-medium" { "Report a bug" }
                     p class="text-sm text-muted-foreground" {

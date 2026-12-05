@@ -3,7 +3,9 @@ use axum_extra::extract::CookieJar;
 use slabs::prelude::*;
 use std::time::Duration;
 
-use crate::discovered_slabs::_layout::{load_brand, shell, status_badge};
+use crate::discovered_slabs::_layout::{
+    load_brand, severity_badge, shell, status_accent_class, status_badge,
+};
 
 pub fn slab() -> SlabDef {
     SlabDef::get("/incidents/{incident_id}", handle)
@@ -70,9 +72,9 @@ async fn handle(
             }
             div class="flex flex-wrap items-center justify-between gap-3" {
                 div class="flex flex-wrap items-center gap-2.5" {
-                    h1 class="text-2xl font-semibold tracking-tight" { (inc.title) }
+                    h1 class="text-2xl font-bold tracking-tight" { (inc.title) }
                     (status_badge(&inc.status))
-                    span class="badge" data-variant="outline" { (inc.severity) }
+                    (severity_badge(&inc.severity))
                 }
                 @if let Some(ref link) = ack_url {
                     a href=(link) class="btn-outline btn-sm" { "Acknowledge Incident" }
@@ -99,7 +101,8 @@ async fn handle(
             }
         }
 
-        article class="card" {
+        @let report_cls = format!("card {}", status_accent_class(&inc.status));
+        article class=(report_cls) {
             header {
                 h2 { "Incident Report" }
             }
@@ -108,7 +111,7 @@ async fn handle(
             }
         }
 
-        section class="card" {
+        section class="card accent-emerald" {
             header {
                 h2 { "Active War-Room Responders" }
                 p { "Live presence tracked for this incident." }
@@ -119,7 +122,10 @@ async fn handle(
                 } @else {
                     ul class="flex flex-wrap gap-2" {
                         @for entry in &responders {
-                            li class="badge" data-variant="secondary" { (entry.key) }
+                            li class="status-pill pill-up" {
+                                span class="beacon-dot beacon-dot-up" aria-hidden="true" {}
+                                span { (entry.key) }
+                            }
                         }
                     }
                 }
@@ -135,7 +141,7 @@ async fn handle(
         }
 
         @if session.is_some() {
-            section class="card" {
+            section class="card accent-blue" {
                 header {
                     h2 { "Post Incident Update" }
                     p { "Protected by optimistic locking (version " (inc.version) ")." }

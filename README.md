@@ -37,12 +37,12 @@ Each directory includes `Dockerfile`, `fly.toml`, `railway.toml`, `render.yaml`,
 
 ## License and attribution
 
-Each standalone application carries its own license file. Applications inspired by open-source 37signals software match the license of the original application, while original Slabs applications are released under the MIT License:
+Each standalone application carries its own license file:
 
 - Repository root documentation and configuration: MIT License ([`LICENSE`](LICENSE)).
 - [`campfire/`](campfire/): MIT License ([`campfire/LICENSE`](campfire/LICENSE)).
 - [`writebook/`](writebook/): MIT License ([`writebook/LICENSE`](writebook/LICENSE)).
 - [`fizzy/`](fizzy/): O'Saasy License Agreement ([`fizzy/LICENSE.md`](fizzy/LICENSE.md)).
-- [`beacon/`](beacon/): MIT License ([`beacon/LICENSE`](beacon/LICENSE)) — original Slabs application.
+- [`beacon/`](beacon/): MIT License ([`beacon/LICENSE`](beacon/LICENSE)).
 
-`campfire`, `fizzy`, and `writebook` are independent, unofficial Rust reference implementations built on Slabs. They are not affiliated with, sponsored by, or endorsed by 37signals, LLC.
+`campfire`, `fizzy`, and `writebook` are inspired by open-source 37signals software and match the license of the original application. They're independent, unofficial Rust reference implementations built on Slabs. Not affiliated with, sponsored by, or endorsed by 37signals, LLC.

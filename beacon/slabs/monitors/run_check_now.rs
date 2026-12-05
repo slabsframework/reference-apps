@@ -16,6 +16,7 @@ pub fn slab() -> SlabDef {
 #[derive(Debug, sqlx::FromRow)]
 struct MonitorTarget {
     id: String,
+    name: String,
     url: String,
     method: String,
     expected_status: i64,
@@ -33,7 +34,7 @@ async fn handle(
 
     // slabs:allow-unscoped: shared team resource
     let monitor: MonitorTarget = sqlx::query_as(
-        "SELECT id, url, method, expected_status, auth_header_enc, consecutive_failures \
+        "SELECT id, name, url, method, expected_status, auth_header_enc, consecutive_failures \
          FROM monitors \
          WHERE id = ?",
     )
@@ -137,7 +138,10 @@ async fn handle(
     }
 
     let event_payload = serde_json::json!({
+        "kind": "probe",
         "monitor_id": monitor.id,
+        "monitor_name": monitor.name,
+        "url": monitor.url,
         "status": status,
         "status_code": status_code,
         "latency_ms": latency_ms,

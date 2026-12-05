@@ -187,9 +187,7 @@ async fn handle(
                 // Hidden listener receives HTMX OOB swaps for live boost updates
                 div class="hidden" sse-swap="boost-updated" hx-swap="none" {}
 
-                @if flash.is_some() {
-                    div class="px-6 pt-3" { (html::flash_banner(flash.as_ref())) }
-                }
+                (crate::discovered_slabs::_layout::flash_toast(flash.as_ref()))
 
                 section id="feed"
                         class="cf-feed"

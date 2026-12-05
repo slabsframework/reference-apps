@@ -130,6 +130,7 @@ async fn handle(
     }
 
     let sse_payload = serde_json::json!({
+        "kind": "incident",
         "incident_id": incident_id,
         "status": status,
         "severity": severity,

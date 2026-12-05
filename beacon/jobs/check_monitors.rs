@@ -327,7 +327,10 @@ async fn check_one_monitor(ctx: &AppCtx, monitor: &MonitorTarget) -> SlabResult<
         "status:global",
         "status_update",
         &json!({
+            "kind": "probe",
             "monitor_id": monitor.id,
+            "monitor_name": monitor.name,
+            "url": monitor.url,
             "status": new_status,
             "status_code": status_code,
             "latency_ms": latency_ms,

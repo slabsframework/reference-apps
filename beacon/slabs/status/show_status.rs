@@ -4,8 +4,8 @@ use serde::{Deserialize, Serialize};
 use slabs::prelude::*;
 
 use crate::discovered_slabs::_layout::{
-    format_timestamp, load_brand, resolve_theme, severity_badge, shell_themed, status_accent_class,
-    status_badge, Brand,
+    format_timestamp, load_brand, render_probe_terminal, resolve_theme, severity_badge,
+    shell_themed, status_accent_class, status_badge, Brand, SeedProbe,
 };
 
 const STATUS_CACHE_KEY: &str = "beacon:status_summary";
@@ -214,6 +214,28 @@ fn render_uptime_strip(recent: &[String]) -> Markup {
     }
 }
 
+fn build_probe_terminal(snapshot: &StatusSnapshot) -> Markup {
+    let mut rows: Vec<&MonitorSummary> = snapshot
+        .monitors
+        .iter()
+        .filter(|m| m.last_checked_at.is_some())
+        .collect();
+    rows.sort_by(|a, b| a.last_checked_at.cmp(&b.last_checked_at));
+    let seeded: Vec<SeedProbe<'_>> = rows
+        .into_iter()
+        .filter_map(|m| {
+            m.last_checked_at.as_deref().map(|checked_at| SeedProbe {
+                name: &m.name,
+                status: &m.status,
+                status_code: m.last_status_code,
+                latency_ms: m.last_latency_ms,
+                checked_at,
+            })
+        })
+        .collect();
+    render_probe_terminal(&seeded)
+}
+
 #[derive(Clone, Copy)]
 struct PagePrefs<'a> {
     density: &'a str,
@@ -285,13 +307,14 @@ fn render_status_page(
                             p class="text-sm text-muted-foreground" { (brand.tagline) }
                         }
                     }
-                    div class="flex items-center gap-2"
-                        hx-ext="sse"
-                        sse-connect=(crate::routes::realtime::status_sse())
-                    {
-                        span class="status-pill pill-info" role="status" aria-live="polite" sse-swap="status_update" {
+                    div class="flex items-center gap-2" {
+                        a
+                            href="#probe-terminal"
+                            class="status-pill pill-info hover:opacity-90 transition-opacity"
+                            data-live-badge=""
+                        {
                             span class="beacon-dot beacon-dot-up" aria-hidden="true" {}
-                            "Live"
+                            span data-live-badge-label="" { "Live" }
                         }
                     }
                 }
@@ -447,6 +470,8 @@ fn render_status_page(
                 }
             }
 
+            (build_probe_terminal(snapshot))
+
             section class="space-y-3" {
                 div class="flex items-center justify-between" {
                     h2 class="text-lg font-semibold tracking-tight" { "Active Incidents" }
@@ -553,7 +578,8 @@ mod tests {
             .assert_contains("id=\"beacon-status-data\"")
             .assert_contains("All Systems Operational")
             .assert_contains("Core API")
-            .assert_contains("sse-connect=\"/stream/status\"")
+            .assert_contains("data-sse-url=\"/stream/status\"")
+            .assert_contains("id=\"probe-terminal\"")
             .assert_contains("data-density=\"detailed\"");
 
         let json_req = Request::builder()

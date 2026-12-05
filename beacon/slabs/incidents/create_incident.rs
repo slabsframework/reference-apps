@@ -171,10 +171,12 @@ async fn handle(
     }
 
     let event_payload = serde_json::json!({
+        "kind": "incident",
         "incident_id": inc_id,
         "title": title,
         "severity": severity,
         "status": "investigating",
+        "checked_at": now,
     })
     .to_string();
     let _subscribers = ctx

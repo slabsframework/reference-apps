@@ -855,7 +855,127 @@ html.dark {
   .cf-msg,
   .cf-boost-pill,
   .cf-btn-primary,
-  .cf-send-btn {
+  .cf-send-btn,
+  .flash-toast {
     transition: none;
   }
+
+  .flash-toast,
+  .flash-toast-progress {
+    animation: none;
+  }
+}
+
+/* Floating flash toast notifications */
+.flash-toaster {
+  position: fixed;
+  inset-block-end: 1.25rem;
+  inset-inline-end: 1.25rem;
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  max-width: min(24rem, calc(100vw - 2rem));
+  pointer-events: none;
+}
+
+@media (max-width: 640px) {
+  .flash-toaster {
+    inset-inline: 1rem;
+    inset-block-end: 1rem;
+    max-width: none;
+  }
+}
+
+.flash-toast {
+  position: relative;
+  overflow: hidden;
+  pointer-events: auto;
+  display: flex;
+  align-items: flex-start;
+  gap: 0.65rem;
+  padding: 0.75rem 0.75rem 0.85rem 0.875rem;
+  border-radius: 0.75rem;
+  border: 1px solid var(--cf-border, var(--border));
+  background-color: var(--cf-canvas, var(--card));
+  color: var(--cf-ink, var(--card-foreground));
+  box-shadow: 0 14px 34px -12px rgba(15, 23, 42, 0.28), 0 4px 10px -4px rgba(15, 23, 42, 0.14);
+  animation: flash-toast-in 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  transition: opacity 180ms ease, transform 180ms ease;
+}
+
+.flash-toast[data-dismissing="true"] {
+  opacity: 0;
+  transform: translateY(8px) scale(0.98);
+  pointer-events: none;
+}
+
+.flash-toast-icon {
+  flex-shrink: 0;
+  margin-top: 0.1rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.flash-toast-message {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  font-size: 0.875rem;
+  font-weight: 500;
+  line-height: 1.35;
+}
+
+.flash-toast-close {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  margin: -0.25rem -0.25rem -0.25rem 0;
+  border: 0;
+  border-radius: 0.5rem;
+  background: transparent;
+  color: var(--cf-ink-muted, var(--muted-foreground));
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.flash-toast-close:hover {
+  background-color: var(--cf-surface-subtle, var(--muted));
+  color: var(--cf-ink, var(--foreground));
+}
+
+.flash-toast-progress {
+  position: absolute;
+  inset-inline: 0;
+  inset-block-end: 0;
+  height: 2.5px;
+  transform-origin: left center;
+  animation: flash-toast-countdown 4500ms linear forwards;
+}
+
+.flash-toast-warning .flash-toast-progress { animation-duration: 6000ms; }
+.flash-toast-error .flash-toast-progress { animation-duration: 6500ms; }
+.flash-toast[data-paused="true"] .flash-toast-progress { animation-play-state: paused; }
+
+.flash-toast-success .flash-toast-icon { color: #10b981; }
+.flash-toast-success .flash-toast-progress { background-color: #10b981; }
+.flash-toast-info .flash-toast-icon { color: #3b82f6; }
+.flash-toast-info .flash-toast-progress { background-color: #3b82f6; }
+.flash-toast-warning .flash-toast-icon { color: #f59e0b; }
+.flash-toast-warning .flash-toast-progress { background-color: #f59e0b; }
+.flash-toast-error .flash-toast-icon { color: #f43f5e; }
+.flash-toast-error .flash-toast-progress { background-color: #f43f5e; }
+
+@keyframes flash-toast-in {
+  from { opacity: 0; transform: translateY(10px) scale(0.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes flash-toast-countdown {
+  from { transform: scaleX(1); }
+  to { transform: scaleX(0); }
 }

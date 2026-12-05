@@ -51,13 +51,13 @@ async fn handle(
         .parse()
         .map_err(|_| SlabError::bad_request("invalid x-beacon-timestamp header"))?;
 
-    let row: Option<(Option<String>,)> =
-        sqlx::query_as("SELECT heartbeat_secret_enc FROM monitors WHERE id = ?")
+    let row: Option<(String, Option<String>)> =
+        sqlx::query_as("SELECT name, heartbeat_secret_enc FROM monitors WHERE id = ?")
             .bind(&monitor_id)
             .fetch_optional(ctx.db.reader())
             .await?;
 
-    let Some((heartbeat_secret_enc,)) = row else {
+    let Some((monitor_name, heartbeat_secret_enc)) = row else {
         return Err(SlabError::not_found("monitor not found"));
     };
 
@@ -138,8 +138,12 @@ async fn handle(
         "status:global",
         "status_update",
         &json!({
+            "kind": "heartbeat",
             "monitor_id": monitor_id,
+            "monitor_name": monitor_name,
             "status": "up",
+            "status_code": 200,
+            "latency_ms": 0,
             "checked_at": now,
         }),
     );

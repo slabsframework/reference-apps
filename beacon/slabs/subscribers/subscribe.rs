@@ -10,6 +10,8 @@ use serde_json::json;
 use slabs::prelude::*;
 use std::time::Duration;
 
+use crate::discovered_slabs::_layout::flash_toast;
+
 pub fn slab() -> SlabDef {
     SlabDef::post("/subscribe", handle)
         .name("subscribers.subscribe")
@@ -66,7 +68,40 @@ async fn handle(
     let email = input.email.trim().to_ascii_lowercase();
     let mut v = Validate::new();
     v.email("email", &email);
-    v.finish()?;
+    if let Err(err) = v.finish() {
+        if htmx::is_htmx(&headers) {
+            let err_fragment = maud! {
+                div class="space-y-2 w-full" {
+                    form
+                        method="post"
+                        action=(crate::routes::subscribers::subscribe())
+                        hx-post=(crate::routes::subscribers::subscribe())
+                        hx-target="#subscribe-slot"
+                        hx-swap="innerHTML"
+                        class="flex items-center gap-2 w-full"
+                    {
+                        label for="subscriber-email" class="sr-only" { "Email address" }
+                        input
+                            id="subscriber-email"
+                            type="email"
+                            name="email"
+                            value=(input.email.trim())
+                            autocomplete="email"
+                            spellcheck="false"
+                            required
+                            placeholder="you@company.com"
+                            class="input flex-1 min-w-0";
+                        button type="submit" class="btn" { "Subscribe" }
+                    }
+                    p class="text-xs font-medium text-destructive" role="alert" {
+                        "Please enter a valid email address."
+                    }
+                }
+            };
+            return Ok((StatusCode::UNPROCESSABLE_ENTITY, err_fragment).into_response());
+        }
+        return Err(err);
+    }
 
     ctx.rate_limit.check(&format!("subscribe:{ip}"), 20, 300)?;
 
@@ -131,6 +166,33 @@ async fn handle(
             .into_response());
     }
 
+    if htmx::is_htmx(&headers) {
+        let toast = Flash::success(
+            "Confirmation email sent — check your inbox to activate incident alerts.",
+        );
+        let confirmation = maud! {
+            div class="bc-sub-confirm" role="status" aria-live="polite" {
+                span class="bc-sub-confirm-icon" aria-hidden="true" {
+                    svg viewBox="0 0 20 20" fill="currentColor" class="h-4 w-4" {
+                        path fill-rule="evenodd" d="M10 18a8 8 0 1 0 0-16 8 8 0 0 0 0 16Zm3.857-9.809a.75.75 0 0 0-1.214-.882l-3.483 4.79-1.88-1.88a.75.75 0 1 0-1.06 1.061l2.5 2.5a.75.75 0 0 0 1.137-.089l4-5.5Z" clip-rule="evenodd" {}
+                    }
+                }
+                div class="space-y-1 min-w-0" {
+                    p class="text-xs font-semibold text-foreground" {
+                        "Almost there — check your inbox to confirm"
+                    }
+                    p class="text-xs text-muted-foreground leading-relaxed" {
+                        "We sent a confirmation link to "
+                        strong class="font-medium text-foreground" { (email) }
+                        ". Click it to activate instant outage alerts."
+                    }
+                }
+            }
+            (flash_toast(Some(&toast)))
+        };
+        return Ok((StatusCode::OK, confirmation).into_response());
+    }
+
     Ok(htmx::flash_redirect(
         &ctx.auth,
         jar,
@@ -180,5 +242,17 @@ mod tests {
             .post_plain_form("/subscribe", "email=not-an-email")
             .await;
         res.assert_status(StatusCode::UNPROCESSABLE_ENTITY);
+    }
+
+    #[tokio::test]
+    async fn htmx_subscribe_replaces_form_with_confirmation_and_toast() {
+        let app = crate::test_app().await;
+        let res = app
+            .post_form("/subscribe", "email=reader%40example.com")
+            .await;
+        res.assert_ok()
+            .assert_contains("check your inbox to confirm")
+            .assert_contains("reader@example.com")
+            .assert_contains("data-flash-toast");
     }
 }

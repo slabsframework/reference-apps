@@ -80,12 +80,8 @@ const pageSnapshot = extract((state) => {
     : null;
 
   const themeForm = doc.querySelector('form[action="/prefs"][aria-label="Theme preference"]');
-  const themeButtons = themeForm
-    ? Array.from(themeForm.querySelectorAll('button[name="theme"]')).map((btn) => ({
-        value: btn.getAttribute("value") || "",
-        pressed: btn.getAttribute("aria-pressed") === "true",
-      }))
-    : [];
+  const themeToggle = doc.querySelector("#theme-toggle");
+  const themePref = themeToggle ? themeToggle.getAttribute("data-theme-pref") : null;
 
   const adminSelectors = [
     'a[href="/settings"]',
@@ -125,7 +121,7 @@ const pageSnapshot = extract((state) => {
     liveBadgeText,
     liveBadgeLabel,
     hasThemeForm: Boolean(themeForm),
-    themeButtons,
+    themePref,
     hasIncidentSearch: Boolean(doc.querySelector("#incident-search")),
     hasLoginForm: Boolean(doc.querySelector("#login-form")),
     adminMatches,
@@ -180,7 +176,7 @@ const keyControls = extract((state): ClickTarget[] => {
     'header nav[aria-label="Primary"] a[href="/"]',
     'header nav[aria-label="Primary"] a[href="/incidents"]',
     'header nav[aria-label="Primary"] a[href="/login"]',
-    'form[action="/prefs"][aria-label="Theme preference"] button[name="theme"]',
+    "#theme-toggle",
     'form[action="/prefs"] button[name="density"]',
     "#probe-terminal [data-terminal-pause]",
     "#probe-terminal [data-terminal-clear]",
@@ -315,25 +311,15 @@ export const publicPagesPreserveCoreShell = always(() => {
   return true;
 });
 
-// 4. Theme toggle (`Light` / `Dark` / `System`) always results in a valid
-// `data-theme` / `dark` class state without breaking layout or dropping content.
+// 4. Theme toggle (`#theme-toggle` cycling `system` / `light` / `dark`) always
+// results in a valid `data-theme` / `dark` class state without breaking layout.
 export const validThemeAndLayout = always(() => {
   const s = pageSnapshot.current;
-  if (!s.hasThemeForm) {
+  if (!s.hasThemeForm || !s.themePref) {
     return false;
   }
 
-  const values = new Set(s.themeButtons.map((b) => b.value));
-  if (!values.has("light") || !values.has("dark") || !values.has("system")) {
-    return false;
-  }
-
-  const pressed = s.themeButtons.filter((b) => b.pressed);
-  if (pressed.length !== 1) {
-    return false;
-  }
-
-  const activeTheme = pressed[0].value;
+  const activeTheme = s.themePref;
   let themeStateValid = false;
   if (activeTheme === "system") {
     themeStateValid = s.dataTheme === "system" && !s.hasDarkClass;

@@ -4,8 +4,9 @@ use serde::{Deserialize, Serialize};
 use slabs::prelude::*;
 
 use crate::discovered_slabs::_layout::{
-    format_timestamp, load_brand, render_probe_terminal, resolve_theme, severity_badge,
-    shell_themed, status_badge, Brand, SeedProbe,
+    format_timestamp, load_brand, render_marketing_bento, render_marketing_hero,
+    render_probe_terminal, render_subscribe_cta, resolve_theme, severity_badge, shell_themed,
+    status_badge, Brand, SeedProbe,
 };
 
 const STATUS_CACHE_KEY: &str = "beacon:status_summary";
@@ -286,6 +287,8 @@ fn render_status_page(
         i64::try_from(latencies.len()).ok().map(|n| sum / n)
     };
 
+    let is_authenticated = session.is_some();
+
     shell_themed(
         ctx,
         brand,
@@ -296,105 +299,151 @@ fn render_status_page(
         maud! {
             (data_script)
 
-            section class=(hero_cls) data-overall-status=(snapshot.overall_status) {
-                div class="bc-hero-top flex flex-wrap items-start justify-between gap-4" {
-                    div class="flex items-center gap-4" {
-                        span class=(emblem_cls) aria-hidden="true" {
-                            @match snapshot.overall_status.as_str() {
-                                "major_outage" => {
-                                    svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" class="h-5 w-5" {
-                                        path d="M18 6 6 18" {}
-                                        path d="m6 6 12 12" {}
+            @if !is_authenticated {
+                (render_marketing_hero(
+                    &snapshot.overall_status,
+                    &snapshot.overall_label,
+                    up_count,
+                    total_count,
+                    avg_latency,
+                ))
+            } @else {
+                section class=(hero_cls) data-overall-status=(snapshot.overall_status) {
+                    div class="bc-hero-top flex flex-wrap items-start justify-between gap-4" {
+                        div class="flex items-center gap-4" {
+                            span class=(emblem_cls) aria-hidden="true" {
+                                @match snapshot.overall_status.as_str() {
+                                    "major_outage" => {
+                                        svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" class="h-5 w-5" {
+                                            path d="M18 6 6 18" {}
+                                            path d="m6 6 12 12" {}
+                                        }
+                                    }
+                                    "degraded" => {
+                                        svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" class="h-5 w-5" {
+                                            path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z" {}
+                                            path d="M12 9v4" {}
+                                            path d="M12 17h.01" {}
+                                        }
+                                    }
+                                    _ => {
+                                        svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" class="h-5 w-5" {
+                                            path d="M20 6 9 17l-5-5" {}
+                                        }
                                     }
                                 }
-                                "degraded" => {
-                                    svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" class="h-5 w-5" {
-                                        path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z" {}
-                                        path d="M12 9v4" {}
-                                        path d="M12 17h.01" {}
-                                    }
+                            }
+                            div class="space-y-0.5" {
+                                h1 class="text-xl sm:text-2xl font-semibold tracking-[-0.025em] text-foreground" {
+                                    (snapshot.overall_label)
                                 }
-                                _ => {
-                                    svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" class="h-5 w-5" {
-                                        path d="M20 6 9 17l-5-5" {}
-                                    }
-                                }
+                                p class="text-sm text-muted-foreground" { (brand.tagline) }
                             }
                         }
-                        div class="space-y-0.5" {
-                            h1 class="text-xl sm:text-2xl font-semibold tracking-[-0.025em] text-foreground" {
-                                (snapshot.overall_label)
-                            }
-                            p class="text-sm text-muted-foreground" { (brand.tagline) }
+
+                        a
+                            href="#probe-terminal"
+                            class="status-pill pill-info hover:opacity-90 transition-opacity"
+                            data-live-badge=""
+                        {
+                            span class="beacon-dot beacon-dot-up" aria-hidden="true" {}
+                            span data-live-badge-label="" { "Live" }
                         }
                     }
 
-                    a
-                        href="#probe-terminal"
-                        class="status-pill pill-info hover:opacity-90 transition-opacity"
-                        data-live-badge=""
-                    {
-                        span class="beacon-dot beacon-dot-up" aria-hidden="true" {}
-                        span data-live-badge-label="" { "Live" }
-                    }
-                }
-
-                div class="bc-metrics-bar" {
-                    div class="bc-metric-cell" {
-                        span class="bc-metric-label" { "Services healthy" }
-                        span class="bc-metric-value" { (up_count) " / " (total_count) }
-                    }
-                    div class="bc-metric-cell" {
-                        span class="bc-metric-label" { "Average latency" }
-                        span class="bc-metric-value" {
-                            @if let Some(ms) = avg_latency {
-                                (ms) " ms"
-                            } @else {
-                                "—"
+                    div class="bc-metrics-bar" {
+                        div class="bc-metric-cell" {
+                            span class="bc-metric-label" { "Services healthy" }
+                            span class="bc-metric-value" { (up_count) " / " (total_count) }
+                        }
+                        div class="bc-metric-cell" {
+                            span class="bc-metric-label" { "Average latency" }
+                            span class="bc-metric-value" {
+                                @if let Some(ms) = avg_latency {
+                                    (ms) " ms"
+                                } @else {
+                                    "—"
+                                }
                             }
                         }
+                        div class="bc-metric-cell" {
+                            span class="bc-metric-label" { "Active incidents" }
+                            span class="bc-metric-value" { (snapshot.active_incidents.len()) }
+                        }
                     }
-                    div class="bc-metric-cell" {
-                        span class="bc-metric-label" { "Active incidents" }
-                        span class="bc-metric-value" { (snapshot.active_incidents.len()) }
-                    }
-                }
 
-                div class="bc-hero-footer" {
-                    span {
-                        "Updated "
-                        (format_timestamp(&snapshot.generated_at))
-                    }
-                    form method="post" action=(crate::routes::status::set_prefs()) class="flex items-center gap-2" {
-                        span class="text-xs text-muted-foreground" { "Density" }
-                        div class="bc-seg" {
-                            button
-                                type="submit"
-                                name="density"
-                                value="detailed"
-                                class=(if density == "detailed" { "bc-seg-btn bc-seg-btn-active" } else { "bc-seg-btn" })
-                            {
-                                "Detailed"
-                            }
-                            button
-                                type="submit"
-                                name="density"
-                                value="compact"
-                                class=(if density == "compact" { "bc-seg-btn bc-seg-btn-active" } else { "bc-seg-btn" })
-                            {
-                                "Compact"
+                    div class="bc-hero-footer" {
+                        span {
+                            "Updated "
+                            (format_timestamp(&snapshot.generated_at))
+                        }
+                        form method="post" action=(crate::routes::status::set_prefs()) class="flex items-center gap-2" {
+                            span class="text-xs text-muted-foreground" { "Density" }
+                            div class="bc-seg" {
+                                button
+                                    type="submit"
+                                    name="density"
+                                    value="detailed"
+                                    class=(if density == "detailed" { "bc-seg-btn bc-seg-btn-active" } else { "bc-seg-btn" })
+                                {
+                                    "Detailed"
+                                }
+                                button
+                                    type="submit"
+                                    name="density"
+                                    value="compact"
+                                    class=(if density == "compact" { "bc-seg-btn bc-seg-btn-active" } else { "bc-seg-btn" })
+                                {
+                                    "Compact"
+                                }
                             }
                         }
                     }
                 }
             }
 
-            section class="space-y-3" data-density=(density) {
-                div class="flex items-center justify-between gap-2" {
-                    h2 class="text-base font-semibold tracking-[-0.015em]" { "Monitored Services" }
-                    span class="text-xs font-mono text-muted-foreground" {
-                        (snapshot.monitors.len())
-                        @if snapshot.monitors.len() == 1 { " service" } @else { " services" }
+            section id="live-status" class="space-y-3" data-density=(density) {
+                div class="flex flex-wrap items-center justify-between gap-3" {
+                    div class="flex items-center gap-2.5" {
+                        h2 class="text-base font-semibold tracking-[-0.015em]" { "Monitored Services" }
+                        @if !is_authenticated {
+                            a
+                                href="#probe-terminal"
+                                class="status-pill pill-info hover:opacity-90 transition-opacity"
+                                data-live-badge=""
+                            {
+                                span class="beacon-dot beacon-dot-up" aria-hidden="true" {}
+                                span data-live-badge-label="" { "Live" }
+                            }
+                        }
+                    }
+                    div class="flex items-center gap-3" {
+                        span class="text-xs font-mono text-muted-foreground" {
+                            (snapshot.monitors.len())
+                            @if snapshot.monitors.len() == 1 { " service" } @else { " services" }
+                        }
+                        @if !is_authenticated {
+                            form method="post" action=(crate::routes::status::set_prefs()) class="flex items-center gap-1.5" {
+                                div class="bc-seg" {
+                                    button
+                                        type="submit"
+                                        name="density"
+                                        value="detailed"
+                                        class=(if density == "detailed" { "bc-seg-btn bc-seg-btn-active" } else { "bc-seg-btn" })
+                                    {
+                                        "Detailed"
+                                    }
+                                    button
+                                        type="submit"
+                                        name="density"
+                                        value="compact"
+                                        class=(if density == "compact" { "bc-seg-btn bc-seg-btn-active" } else { "bc-seg-btn" })
+                                    {
+                                        "Compact"
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -541,26 +590,9 @@ fn render_status_page(
                 }
             }
 
-            section class="bc-panel p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4" {
-                div class="space-y-1" {
-                    h2 class="text-sm font-semibold tracking-[-0.01em] text-foreground" { "Subscribe to incident updates" }
-                    p class="text-xs text-muted-foreground" {
-                        "Get email notifications whenever a service degrades or an incident is posted."
-                    }
-                }
-                form method="post" action=(crate::routes::subscribers::subscribe()) class="flex items-center gap-2 w-full sm:w-auto sm:min-w-[320px]" {
-                    label for="subscriber-email" class="sr-only" { "Email address" }
-                    input
-                        id="subscriber-email"
-                        type="email"
-                        name="email"
-                        autocomplete="email"
-                        spellcheck="false"
-                        required
-                        placeholder="you@example.com"
-                        class="input flex-1 min-w-0";
-                    button type="submit" class="btn" { "Subscribe" }
-                }
+            @if !is_authenticated {
+                (render_marketing_bento())
+                (render_subscribe_cta())
             }
         },
     )
@@ -603,10 +635,23 @@ mod tests {
             .assert_contains("data-theme=\"system\"")
             .assert_contains("id=\"beacon-status-data\"")
             .assert_contains("All Systems Operational")
+            .assert_contains("Know before your users do.")
+            .assert_contains("id=\"subscriber-email\"")
             .assert_contains("Core API")
             .assert_contains("data-sse-url=\"/stream/status\"")
             .assert_contains("id=\"probe-terminal\"")
             .assert_contains("data-density=\"detailed\"");
+
+        // Logged-in operators see the clean status dashboard with no marketing pitch or subscribe form
+        let authed_cookie = app.acting_as("usr_op", "member").await;
+        let authed_res = app.get_with_cookie("/", &authed_cookie).await;
+        authed_res
+            .assert_ok()
+            .assert_contains("All Systems Operational")
+            .assert_contains("id=\"probe-terminal\"");
+        let authed_html = authed_res.text();
+        assert!(!authed_html.contains("Know before your users do."));
+        assert!(!authed_html.contains("id=\"subscriber-email\""));
 
         let json_req = Request::builder()
             .method(Method::GET)

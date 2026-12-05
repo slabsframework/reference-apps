@@ -83,6 +83,21 @@ async fn handle(
     .execute(&mut *tx)
     .await?;
 
+    let subscriber_id = id::new("sub");
+    sqlx::query(
+        "INSERT INTO subscribers (id, email, confirmed, created_at, confirmed_at)
+         VALUES (?, ?, 1, ?, ?)
+         ON CONFLICT(email) DO UPDATE SET
+             confirmed = 1,
+             confirmed_at = COALESCE(confirmed_at, excluded.confirmed_at)",
+    )
+    .bind(&subscriber_id)
+    .bind(&email)
+    .bind(&created_at)
+    .bind(&created_at)
+    .execute(&mut *tx)
+    .await?;
+
     let (_session, cookie) = ctx
         .auth
         .create_session_in_tx(&mut tx, &user_id, role, SESSION_TTL_DAYS)
@@ -107,7 +122,7 @@ async fn handle(
         &ctx.auth,
         jar,
         crate::routes::monitors::list_monitors(),
-        &Flash::success("Account created."),
+        &Flash::success("Account created — you're subscribed to incident alerts."),
     ))
 }
 
@@ -134,6 +149,13 @@ mod tests {
                 .await
                 .unwrap();
         assert_eq!(first_role, "admin");
+
+        let (alice_sub_confirmed,): (i64,) =
+            sqlx::query_as("SELECT confirmed FROM subscribers WHERE email = 'alice@example.com'")
+                .fetch_one(app.ctx.db.reader())
+                .await
+                .unwrap();
+        assert_eq!(alice_sub_confirmed, 1);
 
         let second = app
             .post_form(

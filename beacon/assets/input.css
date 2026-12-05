@@ -181,6 +181,165 @@ table th {
   border-radius: 0.45rem;
 }
 
+.btn-lg {
+  height: 2.65rem;
+  padding: 0 1.25rem;
+  font-size: 0.875rem;
+  font-weight: 600;
+  border-radius: 0.6rem;
+}
+
+/* Tailark / OpenStatus marketing landing sections (logged-out root page) */
+.bc-mkt-hero {
+  position: relative;
+  border-radius: 1rem;
+  border: 1px solid var(--bc-hairline);
+  background-color: var(--bc-surface);
+  background-image:
+    radial-gradient(640px circle at 50% -10%, rgba(16, 185, 129, 0.12), transparent 62%),
+    radial-gradient(520px circle at 85% 110%, rgba(56, 189, 248, 0.08), transparent 60%);
+  box-shadow: var(--bc-shadow-sm);
+  overflow: hidden;
+}
+
+.bc-mkt-hero-inner {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  padding: 3rem 1.5rem 2.5rem;
+  gap: 1.25rem;
+}
+
+.bc-mkt-headline {
+  margin: 0;
+  max-width: 18ch;
+  font-size: clamp(2rem, 4.6vw, 3.1rem);
+  font-weight: 700;
+  line-height: 1.08;
+  letter-spacing: -0.035em;
+  color: var(--foreground);
+}
+
+.bc-mkt-headline-muted {
+  color: var(--muted-foreground);
+  font-weight: 600;
+}
+
+.bc-mkt-subhead {
+  margin: 0;
+  max-width: 38rem;
+  font-size: 0.98rem;
+  line-height: 1.6;
+  color: var(--muted-foreground);
+}
+
+.bc-mkt-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.75rem;
+  padding-top: 0.35rem;
+}
+
+.bc-mkt-proof {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem 1.25rem;
+  margin: 0.5rem 0 0;
+  padding: 1.1rem 0 0;
+  width: 100%;
+  border-top: 1px solid var(--bc-hairline);
+  list-style: none;
+  font-size: 0.74rem;
+  font-weight: 500;
+  color: var(--muted-foreground);
+}
+
+.bc-mkt-proof li {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+.bc-mkt-proof li::before {
+  content: "";
+  width: 0.35rem;
+  height: 0.35rem;
+  border-radius: 9999px;
+  background-color: #10b981;
+  opacity: 0.8;
+}
+
+.bc-bento-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.85rem;
+}
+
+@media (max-width: 768px) {
+  .bc-bento-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.bc-bento-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  padding: 1.25rem;
+  border-radius: 0.85rem;
+  border: 1px solid var(--bc-hairline);
+  background-color: var(--bc-surface);
+  box-shadow: var(--bc-shadow-sm);
+}
+
+.bc-bento-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2rem;
+  height: 2rem;
+  border-radius: 0.5rem;
+  background-color: rgba(16, 185, 129, 0.1);
+  color: #10b981;
+  border: 1px solid rgba(16, 185, 129, 0.22);
+  margin-bottom: 0.15rem;
+}
+
+.bc-cta-band {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1.25rem;
+  padding: 1.5rem 1.75rem;
+  border-radius: 0.9rem;
+  border: 1px solid var(--bc-hairline);
+  background-color: var(--bc-surface);
+  background-image: radial-gradient(480px circle at 100% 0%, rgba(16, 185, 129, 0.08), transparent 65%);
+  box-shadow: var(--bc-shadow-sm);
+}
+
+.bc-sub-confirm {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.65rem;
+  padding: 0.75rem 0.9rem;
+  border-radius: 0.65rem;
+  border: 1px solid rgba(16, 185, 129, 0.32);
+  background-color: rgba(16, 185, 129, 0.08);
+}
+
+.bc-sub-confirm-icon {
+  flex-shrink: 0;
+  margin-top: 0.1rem;
+  color: #10b981;
+  display: inline-flex;
+}
+
 .badge-outline {
   display: inline-flex;
   align-items: center;
@@ -268,8 +427,39 @@ button.badge-outline:hover {
   margin: 0 0.25rem;
 }
 
-/* Compact segmented controls (Theme + View density) */
-.theme-toggle,
+/* Single icon-cycling theme toggle (matching Slabs homepage) */
+.theme-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2rem;
+  height: 2rem;
+  padding: 0;
+  border-radius: 0.45rem;
+  border: 1px solid var(--bc-hairline-strong);
+  background-color: var(--bc-surface);
+  color: var(--foreground);
+  box-shadow: var(--bc-shadow-sm);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+.theme-toggle:hover {
+  background-color: var(--bc-surface-subtle);
+  border-color: #10b981;
+}
+.theme-toggle svg {
+  width: 1rem;
+  height: 1rem;
+  display: none;
+}
+.theme-toggle[data-theme-pref="system"] .icon-system,
+.theme-toggle[data-theme-pref="light"] .icon-sun,
+.theme-toggle[data-theme-pref="dark"] .icon-moon {
+  display: block;
+}
+
+/* Compact segmented controls (View density) */
 .bc-seg {
   display: inline-flex;
   align-items: center;
@@ -280,7 +470,6 @@ button.badge-outline:hover {
   border: 1px solid var(--bc-hairline);
   background-color: var(--bc-surface-subtle);
 }
-.theme-toggle-btn,
 .bc-seg-btn {
   display: inline-flex;
   align-items: center;
@@ -297,11 +486,9 @@ button.badge-outline:hover {
   cursor: pointer;
   transition: background-color 120ms ease, color 120ms ease, box-shadow 120ms ease;
 }
-.theme-toggle-btn:hover,
 .bc-seg-btn:hover {
   color: var(--foreground);
 }
-.theme-toggle-btn-active,
 .bc-seg-btn-active {
   background-color: var(--bc-surface);
   color: var(--foreground);

@@ -173,12 +173,14 @@ pub fn shell_themed(
         }
     };
 
-    let theme_btn = |target: Theme| -> &'static str {
-        if theme == target {
-            "theme-toggle-btn theme-toggle-btn-active"
-        } else {
-            "theme-toggle-btn"
-        }
+    let (theme_pref, next_theme, theme_label) = match theme {
+        Theme::Light => ("light", "dark", "Theme: Light (click to switch to dark)"),
+        Theme::Dark => ("dark", "system", "Theme: Dark (click to switch to system)"),
+        Theme::System => (
+            "system",
+            "light",
+            "Theme: System (click to switch to light)",
+        ),
     };
 
     html::Page::new(
@@ -233,28 +235,37 @@ pub fn shell_themed(
 
                             span class="bc-nav-sep hidden sm:inline-block" aria-hidden="true" {}
 
-                            form method="post" action=(crate::routes::status::set_prefs()) class="theme-toggle" aria-label="Theme preference" {
+                            form method="post" action=(crate::routes::status::set_prefs()) class="inline-flex" aria-label="Theme preference" {
                                 button
+                                    id="theme-toggle"
                                     type="submit"
                                     name="theme"
-                                    value="light"
-                                    aria-pressed=(if theme == Theme::Light { "true" } else { "false" })
-                                    class=(theme_btn(Theme::Light))
-                                { "Light" }
-                                button
-                                    type="submit"
-                                    name="theme"
-                                    value="dark"
-                                    aria-pressed=(if theme == Theme::Dark { "true" } else { "false" })
-                                    class=(theme_btn(Theme::Dark))
-                                { "Dark" }
-                                button
-                                    type="submit"
-                                    name="theme"
-                                    value="system"
-                                    aria-pressed=(if theme == Theme::System { "true" } else { "false" })
-                                    class=(theme_btn(Theme::System))
-                                { "System" }
+                                    value=(next_theme)
+                                    class="theme-toggle"
+                                    data-theme-pref=(theme_pref)
+                                    aria-label=(theme_label)
+                                    title=(theme_label)
+                                {
+                                    svg class="icon-system" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" {
+                                        rect x="2" y="3" width="20" height="14" rx="2.5" {}
+                                        line x1="2.5" y1="13.5" x2="21.5" y2="13.5" {}
+                                        path d="M9.5 17L8 21h8l-1.5-4" {}
+                                    }
+                                    svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" {
+                                        circle cx="12" cy="12" r="4" {}
+                                        path d="M12 2v2" {}
+                                        path d="M12 20v2" {}
+                                        path d="m4.93 4.93 1.41 1.41" {}
+                                        path d="m17.66 17.66 1.41 1.41" {}
+                                        path d="M2 12h2" {}
+                                        path d="M20 12h2" {}
+                                        path d="m6.34 17.66-1.41 1.41" {}
+                                        path d="m19.07 4.93-1.41 1.41" {}
+                                    }
+                                    svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" {
+                                        path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" {}
+                                    }
+                                }
                             }
 
                             @if let Some(ses) = session {
@@ -517,6 +528,169 @@ pub fn render_probe_terminal(seeded: &[SeedProbe<'_>]) -> Markup {
                         }
                     }
                     span class="probe-waiting-meta" data-waiting-elapsed="" { "0s" }
+                }
+            }
+        }
+    }
+}
+
+/// Render the public logged-out marketing hero anchored with real live telemetry.
+#[must_use]
+pub fn render_marketing_hero(
+    overall_status: &str,
+    overall_label: &str,
+    up_count: usize,
+    total_count: usize,
+    avg_latency: Option<i64>,
+) -> Markup {
+    let pill_cls = match overall_status {
+        "major_outage" => "status-pill pill-down",
+        "degraded" => "status-pill pill-degraded",
+        _ => "status-pill pill-up",
+    };
+    let dot_cls = match overall_status {
+        "major_outage" => "beacon-dot beacon-dot-down",
+        "degraded" => "beacon-dot beacon-dot-degraded",
+        _ => "beacon-dot beacon-dot-up",
+    };
+
+    maud! {
+        section class="bc-mkt-hero" data-overall-status=(overall_status) {
+            div class="bc-mkt-hero-inner" {
+                a href="#live-status" class=(pill_cls) {
+                    span class=(dot_cls) aria-hidden="true" {}
+                    span { (overall_label) }
+                    @if total_count > 0 {
+                        span class="opacity-60" aria-hidden="true" { "·" }
+                        span class="font-mono" { (up_count) "/" (total_count) " healthy" }
+                    }
+                    @if let Some(ms) = avg_latency {
+                        span class="opacity-60" aria-hidden="true" { "·" }
+                        span class="font-mono" { (ms) " ms" }
+                    }
+                }
+
+                h1 class="bc-mkt-headline" {
+                    "Know before your users do."
+                    br;
+                    span class="bc-mkt-headline-muted" { "Prove it in real time." }
+                }
+
+                p class="bc-mkt-subhead" {
+                    "Self-hosted uptime monitoring, every-minute HTTP probes, instant incident alerts, and a live public status page — shipped in a single Rust binary."
+                }
+
+                div class="bc-mkt-actions" {
+                    a href=(format!("{}#create-account", crate::routes::auth::show_login())) class="btn btn-lg" {
+                        "Start monitoring free"
+                        svg viewBox="0 0 20 20" fill="currentColor" class="h-4 w-4" aria-hidden="true" {
+                            path fill-rule="evenodd" d="M3 10a.75.75 0 0 1 .75-.75h10.638L10.23 5.29a.75.75 0 1 1 1.04-1.08l5.5 5.25a.75.75 0 0 1 0 1.08l-5.5 5.25a.75.75 0 1 1-1.04-1.08l4.158-3.96H3.75A.75.75 0 0 1 3 10Z" clip-rule="evenodd" {}
+                        }
+                    }
+                    a href="#subscribe" class="btn-outline btn-lg" {
+                        "Get outage alerts"
+                    }
+                }
+
+                ul class="bc-mkt-proof" aria-label="Highlights" {
+                    li { "60s SSRF-safe probes" }
+                    li { "Auto-subscribed alerts" }
+                    li { "WebSocket war rooms" }
+                    li { "Zero JS build chain" }
+                }
+            }
+        }
+    }
+}
+
+/// Render the 3-card product feature bento grid shown only to logged-out visitors.
+#[must_use]
+pub fn render_marketing_bento() -> Markup {
+    maud! {
+        section class="space-y-3" aria-label="Why Beacon" {
+            div class="flex items-baseline justify-between gap-2" {
+                h2 class="text-base font-semibold tracking-[-0.015em]" { "Built for calm incident response" }
+                span class="text-xs text-muted-foreground" { "Everything included out of the box" }
+            }
+            div class="bc-bento-grid" {
+                article class="bc-bento-card" {
+                    span class="bc-bento-icon" aria-hidden="true" {
+                        svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" class="h-4 w-4" {
+                            path d="M22 12h-4l-3 9L9 3l-3 9H2" {}
+                        }
+                    }
+                    h3 class="text-sm font-semibold text-foreground" { "Every-minute HTTP probes" }
+                    p class="text-xs leading-relaxed text-muted-foreground" {
+                        "SSRF-safe checks with AES-256-GCM encrypted auth headers, 20-check uptime strips, latency sparklines, and timestamped HMAC heartbeats."
+                    }
+                }
+                article class="bc-bento-card" {
+                    span class="bc-bento-icon" aria-hidden="true" {
+                        svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" class="h-4 w-4" {
+                            path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" {}
+                            path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" {}
+                        }
+                    }
+                    h3 class="text-sm font-semibold text-foreground" { "Instant alerts & war rooms" }
+                    p class="text-xs leading-relaxed text-muted-foreground" {
+                        "Double opt-in email updates, signed one-click acknowledgements, delayed escalations, signed webhooks, and live WebSocket responder presence."
+                    }
+                }
+                article class="bc-bento-card" {
+                    span class="bc-bento-icon" aria-hidden="true" {
+                        svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" class="h-4 w-4" {
+                            rect width="18" height="18" x="3" y="3" rx="2" {}
+                            path d="m10 9-3 3 3 3" {}
+                            path d="m14 15 3-3-3-3" {}
+                        }
+                    }
+                    h3 class="text-sm font-semibold text-foreground" { "Own your entire stack" }
+                    p class="text-xs leading-relaxed text-muted-foreground" {
+                        "One 44 MB Rust + SQLite binary with Litestream backups, Light/Dark/System themes, and zero Node.js runtime or external brokers."
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Render the closing subscribe & sign-up conversion band shown only to logged-out visitors.
+#[must_use]
+pub fn render_subscribe_cta() -> Markup {
+    maud! {
+        section id="subscribe" class="bc-cta-band" {
+            div class="space-y-1.5 max-w-md" {
+                h2 class="text-base font-semibold tracking-[-0.015em] text-foreground" {
+                    "Never miss an outage"
+                }
+                p class="text-xs leading-relaxed text-muted-foreground" {
+                    "Subscribe for instant incident emails, or "
+                    a href=(format!("{}#create-account", crate::routes::auth::show_login())) class="font-medium text-foreground underline underline-offset-4 hover:opacity-80" {
+                        "create an operator account"
+                    }
+                    " to add your own monitors and get subscribed automatically."
+                }
+            }
+            div id="subscribe-slot" class="w-full sm:w-auto sm:min-w-[340px]" {
+                form
+                    method="post"
+                    action=(crate::routes::subscribers::subscribe())
+                    hx-post=(crate::routes::subscribers::subscribe())
+                    hx-target="#subscribe-slot"
+                    hx-swap="innerHTML"
+                    class="flex items-center gap-2 w-full"
+                {
+                    label for="subscriber-email" class="sr-only" { "Email address" }
+                    input
+                        id="subscriber-email"
+                        type="email"
+                        name="email"
+                        autocomplete="email"
+                        spellcheck="false"
+                        required
+                        placeholder="you@company.com"
+                        class="input flex-1 min-w-0";
+                    button type="submit" class="btn" { "Subscribe" }
                 }
             }
         }

@@ -1,0 +1,140 @@
+use axum::{
+    extract::State,
+    http::HeaderMap,
+    response::{IntoResponse, Response},
+    Json,
+};
+use axum_extra::extract::CookieJar;
+use slabs::prelude::*;
+
+use crate::discovered_slabs::_layout::{
+    load_brand, render_marketing_bento, render_marketing_hero, resolve_theme, shell_themed,
+};
+use crate::discovered_slabs::status::_helpers::{load_or_build_snapshot, summarize_snapshot};
+
+pub fn slab() -> SlabDef {
+    SlabDef::get("/", handle)
+        .name("status.show_home")
+        .summary("Render the Beacon landing page or JSON status snapshot")
+        .public()
+}
+
+async fn handle(
+    State(ctx): State<AppCtx>,
+    headers: HeaderMap,
+    jar: CookieJar,
+) -> SlabResult<Response> {
+    if wants_json(&headers) {
+        let snapshot = load_or_build_snapshot(&ctx).await?;
+        return Ok((jar, Json(snapshot)).into_response());
+    }
+
+    let session = ctx.auth.optional_session(&jar).await?;
+    let (jar, flash) = htmx::take_flash(&ctx.auth, jar);
+    let theme = resolve_theme(&ctx, &jar);
+    let snapshot = load_or_build_snapshot(&ctx).await?;
+    let stats = summarize_snapshot(&snapshot);
+    let brand = load_brand(&ctx).await;
+
+    let page = shell_themed(
+        &ctx,
+        &brand,
+        session.as_ref(),
+        theme,
+        "",
+        flash.as_ref(),
+        maud! {
+            (render_marketing_hero(
+                &snapshot.overall_status,
+                &snapshot.overall_label,
+                stats.up_count,
+                stats.total_count,
+                stats.avg_latency,
+                session.is_some(),
+            ))
+            (render_marketing_bento())
+        },
+    );
+
+    Ok((jar, page).into_response())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::discovered_slabs::status::_helpers::StatusSnapshot;
+    use axum::{
+        body::Body,
+        http::{header, Method, Request},
+    };
+
+    async fn seed_monitor(app: &slabs::test::TestApp, status: &str) -> String {
+        let mon_id = id::new("mon");
+        let now = app.ctx.clock.now_rfc3339();
+        sqlx::query(
+            "INSERT INTO monitors (id, name, slug, url, position, status, last_status_code, last_latency_ms, last_checked_at, enabled, created_by, created_at, updated_at)
+             VALUES (?, 'Core API', 'core-api', 'https://api.example.com/health', 100.0, ?, 200, 42, ?, 1, 'usr_seed', ?, ?)",
+        )
+        .bind(&mon_id)
+        .bind(status)
+        .bind(&now)
+        .bind(&now)
+        .bind(&now)
+        .execute(app.ctx.db.writer())
+        .await
+        .unwrap();
+        mon_id
+    }
+
+    #[tokio::test]
+    async fn root_renders_marketing_landing_and_hides_login_when_signed_in() {
+        let app = crate::test_app().await;
+        let _mon_id = seed_monitor(&app, "up").await;
+
+        let html_res = app.get("/").await;
+        html_res
+            .assert_ok()
+            .assert_contains("data-theme=\"system\"")
+            .assert_contains("All systems operational")
+            .assert_contains("Monitor HTTP endpoints every 60 seconds.")
+            .assert_contains("How Beacon runs")
+            .assert_contains("https://github.com/sogamoso/slabs-reference-apps/tree/main/beacon")
+            .assert_contains("href=\"/status\"")
+            .assert_contains("href=\"/status#subscribe\"")
+            .assert_contains("Create an account")
+            .assert_contains("Sign in");
+
+        let anon_html = html_res.text();
+        assert!(!anon_html.contains("id=\"live-status\""));
+        assert!(!anon_html.contains("id=\"probe-terminal\""));
+        assert!(!anon_html.contains("id=\"subscriber-email\""));
+        assert!(!anon_html.to_ascii_lowercase().contains("sqlite"));
+
+        // Logged-in users can still view / with login/create-account buttons hidden
+        let authed_cookie = app.acting_as("usr_op", "member").await;
+        let authed_res = app.get_with_cookie("/", &authed_cookie).await;
+        authed_res
+            .assert_ok()
+            .assert_contains("Monitor HTTP endpoints every 60 seconds.")
+            .assert_contains("How Beacon runs")
+            .assert_contains("View live status");
+        let authed_html = authed_res.text();
+        assert!(!authed_html.contains(">Sign in<"));
+        assert!(!authed_html.contains("Create an account"));
+        assert!(!authed_html.contains("href=\"/login\""));
+        assert!(!authed_html.contains("id=\"live-status\""));
+
+        // JSON clients requesting / still receive the live status snapshot
+        let json_req = Request::builder()
+            .method(Method::GET)
+            .uri("/")
+            .header(header::ACCEPT, "application/json")
+            .body(Body::empty())
+            .unwrap();
+        let json_res = app.request(json_req).await;
+        json_res.assert_ok();
+        let snapshot: StatusSnapshot = json_res.json();
+        assert_eq!(snapshot.overall_status, "operational");
+        assert_eq!(snapshot.monitors.len(), 1);
+    }
+}

@@ -1,0 +1,169 @@
+use serde::{Deserialize, Serialize};
+use slabs::prelude::*;
+
+const STATUS_CACHE_KEY: &str = "beacon:status_summary";
+const STATUS_CACHE_TTL_SECS: i64 = 15;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MonitorSummary {
+    pub id: String,
+    pub name: String,
+    pub slug: String,
+    pub url: String,
+    pub status: String,
+    pub last_status_code: Option<i64>,
+    pub last_latency_ms: Option<i64>,
+    pub last_checked_at: Option<String>,
+    #[serde(default)]
+    pub recent_statuses: Vec<String>,
+}
+
+#[derive(Debug, sqlx::FromRow)]
+struct MonitorRow {
+    id: String,
+    name: String,
+    slug: String,
+    url: String,
+    status: String,
+    last_status_code: Option<i64>,
+    last_latency_ms: Option<i64>,
+    last_checked_at: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
+pub struct ActiveIncident {
+    pub id: String,
+    pub title: String,
+    pub slug: String,
+    pub severity: String,
+    pub status: String,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StatusSnapshot {
+    pub overall_status: String,
+    pub overall_label: String,
+    pub generated_at: String,
+    pub monitors: Vec<MonitorSummary>,
+    pub active_incidents: Vec<ActiveIncident>,
+}
+
+pub struct SnapshotStats {
+    pub up_count: usize,
+    pub total_count: usize,
+    pub avg_latency: Option<i64>,
+}
+
+pub fn summarize_snapshot(snapshot: &StatusSnapshot) -> SnapshotStats {
+    let up_count = snapshot
+        .monitors
+        .iter()
+        .filter(|m| m.status == "up")
+        .count();
+    let total_count = snapshot.monitors.len();
+    let latencies: Vec<i64> = snapshot
+        .monitors
+        .iter()
+        .filter_map(|m| m.last_latency_ms)
+        .collect();
+    let avg_latency = if latencies.is_empty() {
+        None
+    } else {
+        let sum: i64 = latencies.iter().copied().sum();
+        i64::try_from(latencies.len()).ok().map(|n| sum / n)
+    };
+    SnapshotStats {
+        up_count,
+        total_count,
+        avg_latency,
+    }
+}
+
+pub async fn load_or_build_snapshot(ctx: &AppCtx) -> SlabResult<StatusSnapshot> {
+    if let Some(cached) = ctx
+        .cache
+        .get_json::<StatusSnapshot>(STATUS_CACHE_KEY)
+        .await?
+    {
+        return Ok(cached);
+    }
+
+    let monitor_rows: Vec<MonitorRow> = sqlx::query_as(
+        "SELECT id, name, slug, url, status, last_status_code, last_latency_ms, last_checked_at
+         FROM monitors
+         WHERE enabled = 1
+         ORDER BY position ASC, id ASC",
+    )
+    .fetch_all(ctx.db.reader())
+    .await?;
+
+    let mut monitors = Vec::with_capacity(monitor_rows.len());
+    for row in monitor_rows {
+        let mut history: Vec<(String,)> = sqlx::query_as(
+            "SELECT status
+             FROM check_results
+             WHERE monitor_id = ?
+             ORDER BY id DESC
+             LIMIT 20",
+        )
+        .bind(&row.id)
+        .fetch_all(ctx.db.reader())
+        .await?;
+        history.reverse();
+        let recent_statuses = history.into_iter().map(|(s,)| s).collect();
+        monitors.push(MonitorSummary {
+            id: row.id,
+            name: row.name,
+            slug: row.slug,
+            url: row.url,
+            status: row.status,
+            last_status_code: row.last_status_code,
+            last_latency_ms: row.last_latency_ms,
+            last_checked_at: row.last_checked_at,
+            recent_statuses,
+        });
+    }
+
+    let active_incidents: Vec<ActiveIncident> = sqlx::query_as(
+        "SELECT id, title, slug, severity, status, created_at
+         FROM status_incidents
+         WHERE status IN ('investigating', 'identified', 'monitoring')
+         ORDER BY created_at DESC
+         LIMIT 10",
+    )
+    .fetch_all(ctx.db.reader())
+    .await?;
+
+    let has_outage = monitors.iter().any(|m| m.status == "down")
+        || active_incidents
+            .iter()
+            .any(|inc| inc.severity == "critical" || inc.severity == "major");
+    let has_degraded =
+        monitors.iter().any(|m| m.status == "degraded") || !active_incidents.is_empty();
+
+    let (overall_status, overall_label) = if has_outage {
+        ("major_outage".to_string(), "Major outage".to_string())
+    } else if has_degraded {
+        ("degraded".to_string(), "Degraded performance".to_string())
+    } else {
+        (
+            "operational".to_string(),
+            "All systems operational".to_string(),
+        )
+    };
+
+    let snapshot = StatusSnapshot {
+        overall_status,
+        overall_label,
+        generated_at: ctx.clock.now_rfc3339(),
+        monitors,
+        active_incidents,
+    };
+
+    ctx.cache
+        .set_json(STATUS_CACHE_KEY, &snapshot, STATUS_CACHE_TTL_SECS)
+        .await?;
+
+    Ok(snapshot)
+}

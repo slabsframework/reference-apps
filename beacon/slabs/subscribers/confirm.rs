@@ -111,7 +111,7 @@ mod tests {
         app.get(&tampered).await.assert_forbidden();
 
         // Valid signed URL confirms subscription
-        app.get(&signed).await.assert_redirect("/");
+        app.get(&signed).await.assert_redirect("/status");
 
         let (confirmed, confirmed_at): (i64, Option<String>) =
             sqlx::query_as("SELECT confirmed, confirmed_at FROM subscribers WHERE id = ?")

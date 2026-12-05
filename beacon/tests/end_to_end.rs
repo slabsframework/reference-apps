@@ -26,7 +26,7 @@ async fn beacon_end_to_end_monitoring_incidents_and_subscriptions_flow() {
             "name=Admin+Ops&email=admin%40beacon.test&password=super-secret-password",
         )
         .await;
-    signup.assert_redirect("/monitors");
+    signup.assert_redirect("/status");
     let admin_cookie = signup
         .session_cookie()
         .expect("signup must issue session cookie");
@@ -65,15 +65,20 @@ async fn beacon_end_to_end_monitoring_incidents_and_subscriptions_flow() {
     let created_json: Value = created.json();
     let monitor_id = created_json["id"].as_str().expect("monitor id").to_string();
 
-    // 3. Public status page serves both HTML (with Theme::System) and JSON including the monitor.
-    let status_html = app.get("/").await;
+    // 3. Public landing page (/) and status page (/status) serve HTML and JSON including the monitor.
+    let landing_html = app.get("/").await;
+    landing_html.assert_ok();
+    landing_html.assert_contains("data-theme=\"system\"");
+    landing_html.assert_contains("Monitor HTTP endpoints every 60 seconds.");
+
+    let status_html = app.get("/status").await;
     status_html.assert_ok();
     status_html.assert_contains("data-theme=\"system\"");
     status_html.assert_contains("Public API");
 
     let status_json_req = Request::builder()
         .method(Method::GET)
-        .uri("/")
+        .uri("/status")
         .header(header::ACCEPT, "application/json")
         .body(Body::empty())
         .expect("json status req");
@@ -168,7 +173,7 @@ async fn beacon_end_to_end_monitoring_incidents_and_subscriptions_flow() {
     let sub_res = app
         .post_plain_form("/subscribe", "email=watcher%40example.com")
         .await;
-    sub_res.assert_redirect("/");
+    sub_res.assert_redirect("/status");
 
     // Drain only send_alert_email (other delayed/check jobs may exist; run_job_now or drain).
     let enqueued = app.enqueued_jobs().await;
@@ -188,7 +193,7 @@ async fn beacon_end_to_end_monitoring_incidents_and_subscriptions_flow() {
     assert_eq!(sent[0].to_addr, "watcher@example.com");
 
     let confirm_res = app.get(&confirm_url).await;
-    confirm_res.assert_redirect("/");
+    confirm_res.assert_redirect("/status");
 
     // 6. Verify audit log captured signup, token creation, monitor creation, and incident actions.
     let audits = app.audit_entries(20).await;

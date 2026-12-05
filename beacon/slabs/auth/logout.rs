@@ -29,7 +29,7 @@ async fn handle(
     Ok(htmx::flash_redirect(
         &ctx.auth,
         jar,
-        crate::routes::status::show_status(),
+        crate::routes::status::show_home(),
         &Flash::info("Signed out."),
     ))
 }

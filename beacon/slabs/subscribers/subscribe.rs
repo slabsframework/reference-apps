@@ -210,7 +210,7 @@ mod tests {
         let res = app
             .post_plain_form("/subscribe", "email=alerts%40example.com")
             .await;
-        res.assert_redirect("/");
+        res.assert_redirect("/status");
 
         let processed = app.drain_jobs().await;
         assert_eq!(processed, 1);

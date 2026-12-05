@@ -1,8 +1,28 @@
+use axum::http::{header, HeaderMap, StatusCode};
+use axum::response::Response;
 use axum_extra::extract::cookie::{Cookie, SameSite};
 use axum_extra::extract::CookieJar;
 use slabs::prelude::*;
 
 const HEARTBEAT_SECRET_COOKIE_NAME: &str = "beacon_hb_secret";
+
+/// Redirect with a signed one-shot flash cookie, returning `200 OK` + `HX-Redirect` (without
+/// `303`/`Location`) for HTMX requests so browsers do not transparently follow the 303 inside XHR
+/// and swap the destination page into the form target.
+pub fn flash_redirect_for(
+    ctx: &AppCtx,
+    headers: &HeaderMap,
+    jar: CookieJar,
+    to: &str,
+    flash: &Flash,
+) -> Response {
+    let mut response = htmx::flash_redirect(&ctx.auth, jar, to, flash);
+    if htmx::is_htmx(headers) {
+        *response.status_mut() = StatusCode::OK;
+        response.headers_mut().remove(header::LOCATION);
+    }
+    response
+}
 
 pub fn resolve_theme(ctx: &AppCtx, jar: &CookieJar) -> Theme {
     read_theme_cookie(&ctx.auth, jar, ctx.config.default_theme)
@@ -96,6 +116,9 @@ pub async fn load_brand(ctx: &AppCtx) -> Brand {
     }
 }
 
+const BEACON_REPO_URL: &str =
+    "https://github.com/sogamoso/slabs-reference-apps/tree/main/beacon";
+
 pub fn status_badge(status: &str) -> Markup {
     let (label, pill_cls, dot_cls) = match status {
         "up" => (
@@ -105,8 +128,8 @@ pub fn status_badge(status: &str) -> Markup {
         ),
         "resolved" => (
             "Resolved",
-            "status-pill pill-up",
-            "beacon-dot beacon-dot-up",
+            "status-pill pill-resolved",
+            "beacon-dot beacon-dot-resolved",
         ),
         "degraded" => (
             "Degraded",
@@ -115,13 +138,13 @@ pub fn status_badge(status: &str) -> Markup {
         ),
         "monitoring" => (
             "Monitoring",
-            "status-pill pill-degraded",
-            "beacon-dot beacon-dot-degraded",
+            "status-pill pill-monitoring",
+            "beacon-dot beacon-dot-monitoring",
         ),
         "identified" => (
             "Identified",
-            "status-pill pill-degraded",
-            "beacon-dot beacon-dot-degraded",
+            "status-pill pill-identified",
+            "beacon-dot beacon-dot-identified",
         ),
         "down" => (
             "Outage",
@@ -153,14 +176,14 @@ pub fn status_badge(status: &str) -> Markup {
 }
 
 pub fn severity_badge(severity: &str) -> Markup {
-    let (label, pill_cls) = match severity {
-        "critical" => ("Critical", "status-pill pill-down"),
-        "major" => ("Major", "status-pill pill-degraded"),
-        "minor" => ("Minor", "status-pill pill-info"),
-        _ => (severity, "status-pill pill-pending"),
+    let (label, badge_cls) = match severity {
+        "critical" => ("Critical", "severity-badge severity-critical"),
+        "major" => ("Major", "severity-badge severity-major"),
+        "minor" => ("Minor", "severity-badge severity-minor"),
+        _ => (severity, "severity-badge severity-default"),
     };
     maud! {
-        span class=(pill_cls) { (label) }
+        span class=(badge_cls) { (label) }
     }
 }
 
@@ -304,7 +327,7 @@ pub fn shell_themed(
             div class="min-h-screen flex flex-col beacon-canvas" {
                 header class="bc-header" {
                     div class="mx-auto w-full max-w-4xl px-4 sm:px-6 min-h-14 py-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-2" {
-                        a href=(crate::routes::status::show_status()) class="flex items-center gap-2.5 font-semibold tracking-tight text-foreground shrink-0" {
+                        a href=(crate::routes::status::show_home()) class="flex items-center gap-2.5 font-semibold tracking-tight text-foreground shrink-0" {
                             @if let Some(ref blob_id) = brand.logo_blob_id {
                                 img src=(crate::routes::status::serve_logo(blob_id)) alt=(brand.site_name) width="32" height="32" class="h-8 w-8 rounded-lg object-cover border border-border";
                             } @else {
@@ -324,8 +347,8 @@ pub fn shell_themed(
                         nav aria-label="Primary" class="flex flex-wrap items-center gap-1 text-sm" {
                             a
                                 href=(crate::routes::status::show_status())
-                                class=(nav_pill(title.is_empty()))
-                                aria-current=[if title.is_empty() { Some("page") } else { None }]
+                                class=(nav_pill(title == "Status"))
+                                aria-current=[if title == "Status" { Some("page") } else { None }]
                             { "Status" }
                             a
                                 href=(crate::routes::incidents::list_incidents())
@@ -632,7 +655,7 @@ pub fn render_probe_terminal(seeded: &[SeedProbe<'_>]) -> Markup {
     }
 }
 
-/// Render the public logged-out marketing hero anchored with real live telemetry.
+/// Render the landing-page hero anchored with real live telemetry.
 #[must_use]
 pub fn render_marketing_hero(
     overall_status: &str,
@@ -640,6 +663,7 @@ pub fn render_marketing_hero(
     up_count: usize,
     total_count: usize,
     avg_latency: Option<i64>,
+    is_authenticated: bool,
 ) -> Markup {
     let pill_cls = match overall_status {
         "major_outage" => "status-pill pill-down",
@@ -655,7 +679,7 @@ pub fn render_marketing_hero(
     maud! {
         section class="bc-mkt-hero" data-overall-status=(overall_status) {
             div class="bc-mkt-hero-inner" {
-                a href="#live-status" class=(pill_cls) {
+                a href=(crate::routes::status::show_status()) class=(pill_cls) {
                     span class=(dot_cls) aria-hidden="true" {}
                     span { (overall_label) }
                     @if total_count > 0 {
@@ -671,41 +695,77 @@ pub fn render_marketing_hero(
                 h1 class="bc-mkt-headline" {
                     "Monitor HTTP endpoints every 60 seconds."
                     br;
-                    span class="bc-mkt-headline-muted" { "Publish live status from one Rust binary." }
+                    span class="bc-mkt-headline-muted" { "Publish live status, hosted or self-hosted." }
                 }
 
                 p class="bc-mkt-subhead" {
-                    "Beacon checks your URLs from SQLite, sends email and webhook alerts on failure, and streams probe results over Server-Sent Events. No external broker or JavaScript build step."
+                    "Beacon checks your URLs every 60 seconds and sends email or webhook alerts when a check fails. Use this hosted instance now, or "
+                    a
+                        href=(BEACON_REPO_URL)
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        class="font-medium text-foreground underline underline-offset-4 hover:opacity-80 transition-opacity"
+                    {
+                        "self-host your own"
+                    }
+                    "."
                 }
 
                 div class="bc-mkt-actions" {
-                    a href=(format!("{}#create-account", crate::routes::auth::show_login())) class="btn btn-lg" {
-                        "Create an account"
-                        (icon_arrow_right("h-4 w-4"))
-                    }
-                    a href="#subscribe" class="btn-outline btn-lg" {
-                        "Subscribe to alerts"
+                    @if !is_authenticated {
+                        a href=(format!("{}#create-account", crate::routes::auth::show_login())) class="btn btn-lg" {
+                            "Create an account"
+                            (icon_arrow_right("h-4 w-4"))
+                        }
+                        a href=(format!("{}#subscribe", crate::routes::status::show_status())) class="btn-outline btn-lg" {
+                            "Subscribe to alerts"
+                        }
+                    } @else {
+                        a href=(crate::routes::status::show_status()) class="btn btn-lg" {
+                            "View live status"
+                            (icon_arrow_right("h-4 w-4"))
+                        }
                     }
                 }
 
                 ul class="bc-mkt-proof" aria-label="Product highlights" {
                     li { "Checks every 60 seconds" }
                     li { "Email and webhook alerts" }
-                    li { "Self-hosted with SQLite" }
+                    li {
+                        "Hosted or "
+                        a
+                            href=(BEACON_REPO_URL)
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            class="underline underline-offset-4 hover:text-foreground transition-colors"
+                        {
+                            "self-hosted"
+                        }
+                    }
                 }
             }
         }
     }
 }
 
-/// Render the 3-card product feature bento grid shown only to logged-out visitors.
+/// Render the product feature and benefit cards shown on the landing page.
 #[must_use]
 pub fn render_marketing_bento() -> Markup {
     maud! {
         section class="space-y-3" aria-label="How Beacon runs" {
             div class="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1" {
                 h2 class="text-base font-semibold tracking-[-0.015em]" { "How Beacon runs" }
-                span class="text-xs text-muted-foreground" { "One binary, backed by SQLite" }
+                span class="text-xs text-muted-foreground" {
+                    "Hosted here, or "
+                    a
+                        href=(BEACON_REPO_URL)
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        class="underline underline-offset-4 hover:text-foreground transition-colors"
+                    {
+                        "self-hosted"
+                    }
+                }
             }
             div class="bc-bento-grid" {
                 article class="bc-bento-card" {
@@ -716,7 +776,7 @@ pub fn render_marketing_bento() -> Markup {
                     }
                     h3 class="text-sm font-semibold text-foreground" { "Scheduled HTTP checks" }
                     p class="text-xs leading-relaxed text-muted-foreground" {
-                        "Beacon probes each endpoint every 60 seconds and blocks private network targets. It encrypts authorization headers with AES-256-GCM and accepts signed HMAC heartbeats."
+                        "Beacon checks each URL every 60 seconds and blocks private network addresses. It encrypts saved access headers and accepts check-ins from background jobs."
                     }
                 }
                 article class="bc-bento-card" {
@@ -728,7 +788,7 @@ pub fn render_marketing_bento() -> Markup {
                     }
                     h3 class="text-sm font-semibold text-foreground" { "Email and webhook alerts" }
                     p class="text-xs leading-relaxed text-muted-foreground" {
-                        "Two failed checks open an incident and send signed webhook payloads. Subscribers confirm by email, and responders track active presence over WebSockets."
+                        "Two consecutive failed checks open an incident and notify your webhooks. Subscribers confirm by email. Responders see who is viewing the same incident live."
                     }
                 }
                 article class="bc-bento-card" {
@@ -739,9 +799,63 @@ pub fn render_marketing_bento() -> Markup {
                             path d="m14 15 3-3-3-3" {}
                         }
                     }
-                    h3 class="text-sm font-semibold text-foreground" { "Single-binary deployment" }
+                    h3 class="text-sm font-semibold text-foreground" { "Managed or self-hosted" }
                     p class="text-xs leading-relaxed text-muted-foreground" {
-                        "The server compiles to one 44 MB Rust binary with embedded SQLite and Litestream backups. It runs without Redis, Postgres, or a Node.js runtime."
+                        "Run your monitors on this hosted instance, or "
+                        a
+                            href=(BEACON_REPO_URL)
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            class="font-medium text-foreground underline underline-offset-4 hover:opacity-80 transition-opacity"
+                        {
+                            "self-host your own copy"
+                        }
+                        ". Beacon runs as a single server with automatic backups and no separate database or queue to manage."
+                    }
+                }
+            }
+        }
+
+        section class="space-y-3" aria-label="Status pages and incident tracking" {
+            div class="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1" {
+                h2 class="text-base font-semibold tracking-[-0.015em]" { "Status pages and incident tracking" }
+                span class="text-xs text-muted-foreground" { "Public uptime history and team coordination" }
+            }
+            div class="bc-bento-grid" {
+                article class="bc-bento-card" {
+                    span class="bc-bento-icon" aria-hidden="true" {
+                        svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" class="h-4 w-4" {
+                            circle cx="12" cy="12" r="9" {}
+                            path d="M12 7v5l3 2" {}
+                        }
+                    }
+                    h3 class="text-sm font-semibold text-foreground" { "Live status page and history" }
+                    p class="text-xs leading-relaxed text-muted-foreground" {
+                        "Publish a status page with the last 20 checks, response times, and a live check stream. New results appear as each check finishes."
+                    }
+                }
+                article class="bc-bento-card" {
+                    span class="bc-bento-icon" aria-hidden="true" {
+                        svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" class="h-4 w-4" {
+                            path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10" {}
+                            path d="m9 12 2 2 4-4" {}
+                        }
+                    }
+                    h3 class="text-sm font-semibold text-foreground" { "Coordinated incident workflow" }
+                    p class="text-xs leading-relaxed text-muted-foreground" {
+                        "Post incident updates and acknowledge alerts in one click. Beacon blocks conflicting edits from teammates and escalates unacknowledged outages after 15 minutes."
+                    }
+                }
+                article class="bc-bento-card" {
+                    span class="bc-bento-icon" aria-hidden="true" {
+                        svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" class="h-4 w-4" {
+                            path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" {}
+                            path d="M18.375 2.625a2.121 2.121 0 1 1 3 3L12 15l-4 1 1-4Z" {}
+                        }
+                    }
+                    h3 class="text-sm font-semibold text-foreground" { "Branded and scriptable" }
+                    p class="text-xs leading-relaxed text-muted-foreground" {
+                        "Upload your logo and tagline, with light and dark themes built in. Manage monitors through scripts with scoped API keys. Every change goes into an audit log."
                     }
                 }
             }
@@ -759,11 +873,11 @@ pub fn render_subscribe_cta() -> Markup {
                     "Subscribe to incident emails"
                 }
                 p class="text-xs leading-relaxed text-muted-foreground" {
-                    "Enter your email to get notified when an incident opens or resolves. You can also "
+                    "Enter your email to get notified when an incident opens or resolves, or "
                     a href=(format!("{}#create-account", crate::routes::auth::show_login())) class="font-medium text-foreground underline underline-offset-4 hover:opacity-80" {
                         "create an account"
                     }
-                    " to manage monitors and receive alerts right away."
+                    " to manage monitors."
                 }
             }
             div id="subscribe-slot" class="w-full sm:w-auto sm:min-w-[340px]" {

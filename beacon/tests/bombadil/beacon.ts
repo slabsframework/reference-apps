@@ -70,7 +70,7 @@ type ClickTarget = {
   point: { x: number; y: number };
 };
 
-const PUBLIC_ROUTES = new Set(["/", "/incidents", "/login"]);
+const PUBLIC_ROUTES = new Set(["/", "/status", "/incidents", "/login"]);
 
 const pageSnapshot = extract((state) => {
   const doc = state.document;
@@ -83,7 +83,7 @@ const pageSnapshot = extract((state) => {
 
   const nav = doc.querySelector('header nav[aria-label="Primary"]');
   const navRect = nav ? nav.getBoundingClientRect() : null;
-  const hasStatusLink = Boolean(nav?.querySelector('a[href="/"]'));
+  const hasStatusLink = Boolean(nav?.querySelector('a[href="/status"]'));
   const hasIncidentsLink = Boolean(nav?.querySelector('a[href="/incidents"]'));
   const hasLoginLink = Boolean(nav?.querySelector('a[href="/login"]'));
 
@@ -160,6 +160,7 @@ const pageSnapshot = extract((state) => {
 const excludedClickRects = extract((state): Rect[] => {
   const selectors = [
     'a[href^="/go/"]',
+    'a[target="_blank"]',
     'form[action="/signup"] button[type="submit"]',
     'form[action="/login"] button[type="submit"]',
     'form[action="/auth/magic-link"] button[type="submit"]',
@@ -197,7 +198,8 @@ function pointInExcludedRect({ x, y }: Point<Range>): boolean {
 // Bombadil's general DOM clicker.
 const keyControls = extract((state): ClickTarget[] => {
   const selectors = [
-    'header nav[aria-label="Primary"] a[href="/"]',
+    'header a[href="/"]',
+    'header nav[aria-label="Primary"] a[href="/status"]',
     'header nav[aria-label="Primary"] a[href="/incidents"]',
     'header nav[aria-label="Primary"] a[href="/login"]',
     "#theme-toggle",
@@ -292,8 +294,8 @@ export const noRawJsonLeaked = always(() => {
   return !LEAKED_JSON_PATTERNS.some((pat) => s.visibleText.includes(pat));
 });
 
-// 3. Public pages (`/`, `/incidents`, `/login`) always preserve primary
-// navigation, `#main-content`, and `#probe-terminal` on `/`.
+// 3. Public pages (`/`, `/status`, `/incidents`, `/login`) always preserve primary
+// navigation, `#main-content`, and `#probe-terminal` on `/status`.
 export const publicPagesPreserveCoreShell = always(() => {
   const s = pageSnapshot.current;
   if (!PUBLIC_ROUTES.has(s.pathname)) {
@@ -315,6 +317,10 @@ export const publicPagesPreserveCoreShell = always(() => {
   }
 
   if (s.pathname === "/") {
+    return !s.hasProbeTerminal;
+  }
+
+  if (s.pathname === "/status") {
     return (
       s.hasProbeTerminal &&
       s.probeTerminalVisible &&
@@ -376,7 +382,7 @@ const safeClicks = clicks.filter((action) => {
     return true;
   }
   const href = action.Click.fingerprint.href;
-  if (href && href.startsWith("/go/")) {
+  if (href && (href.startsWith("/go/") || href.startsWith("http://") || href.startsWith("https://"))) {
     return false;
   }
   return !pointInExcludedRect(action.Click.point);

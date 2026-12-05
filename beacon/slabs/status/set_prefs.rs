@@ -22,7 +22,7 @@ struct PrefsForm {
 
 fn safe_return_path(headers: &HeaderMap) -> String {
     let Some(raw) = headers.get(header::REFERER).and_then(|v| v.to_str().ok()) else {
-        return crate::routes::status::show_status().to_string();
+        return crate::routes::status::show_home().to_string();
     };
     let path_only = if let Some(rest) = raw
         .strip_prefix("https://")
@@ -40,7 +40,7 @@ fn safe_return_path(headers: &HeaderMap) -> String {
     {
         path_only.to_string()
     } else {
-        crate::routes::status::show_status().to_string()
+        crate::routes::status::show_home().to_string()
     }
 }
 

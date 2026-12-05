@@ -1,155 +1,21 @@
 use axum::{extract::State, http::HeaderMap};
 use axum_extra::extract::CookieJar;
-use serde::{Deserialize, Serialize};
 use slabs::prelude::*;
 
 use crate::discovered_slabs::_layout::{
     format_timestamp, icon_alert_triangle, icon_check, icon_chevron_down, icon_close, load_brand,
-    render_marketing_bento, render_marketing_hero, render_probe_terminal, render_subscribe_cta,
-    resolve_theme, shell_themed, status_badge, Brand, SeedProbe,
+    render_probe_terminal, render_subscribe_cta, resolve_theme, shell_themed, status_badge, Brand,
+    SeedProbe,
+};
+use crate::discovered_slabs::status::_helpers::{
+    load_or_build_snapshot, summarize_snapshot, MonitorSummary, StatusSnapshot,
 };
 
-const STATUS_CACHE_KEY: &str = "beacon:status_summary";
-const STATUS_CACHE_TTL_SECS: i64 = 15;
-
 pub fn slab() -> SlabDef {
-    SlabDef::get("/", handle)
+    SlabDef::get("/status", handle)
         .name("status.show_status")
         .summary("Render the public status page or JSON status snapshot")
         .public()
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct MonitorSummary {
-    pub id: String,
-    pub name: String,
-    pub slug: String,
-    pub url: String,
-    pub status: String,
-    pub last_status_code: Option<i64>,
-    pub last_latency_ms: Option<i64>,
-    pub last_checked_at: Option<String>,
-    #[serde(default)]
-    pub recent_statuses: Vec<String>,
-}
-
-#[derive(Debug, sqlx::FromRow)]
-struct MonitorRow {
-    id: String,
-    name: String,
-    slug: String,
-    url: String,
-    status: String,
-    last_status_code: Option<i64>,
-    last_latency_ms: Option<i64>,
-    last_checked_at: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
-pub struct ActiveIncident {
-    pub id: String,
-    pub title: String,
-    pub slug: String,
-    pub severity: String,
-    pub status: String,
-    pub created_at: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct StatusSnapshot {
-    pub overall_status: String,
-    pub overall_label: String,
-    pub generated_at: String,
-    pub monitors: Vec<MonitorSummary>,
-    pub active_incidents: Vec<ActiveIncident>,
-}
-
-async fn load_or_build_snapshot(ctx: &AppCtx) -> SlabResult<StatusSnapshot> {
-    if let Some(cached) = ctx
-        .cache
-        .get_json::<StatusSnapshot>(STATUS_CACHE_KEY)
-        .await?
-    {
-        return Ok(cached);
-    }
-
-    let monitor_rows: Vec<MonitorRow> = sqlx::query_as(
-        "SELECT id, name, slug, url, status, last_status_code, last_latency_ms, last_checked_at
-         FROM monitors
-         WHERE enabled = 1
-         ORDER BY position ASC, id ASC",
-    )
-    .fetch_all(ctx.db.reader())
-    .await?;
-
-    let mut monitors = Vec::with_capacity(monitor_rows.len());
-    for row in monitor_rows {
-        let mut history: Vec<(String,)> = sqlx::query_as(
-            "SELECT status
-             FROM check_results
-             WHERE monitor_id = ?
-             ORDER BY id DESC
-             LIMIT 20",
-        )
-        .bind(&row.id)
-        .fetch_all(ctx.db.reader())
-        .await?;
-        history.reverse();
-        let recent_statuses = history.into_iter().map(|(s,)| s).collect();
-        monitors.push(MonitorSummary {
-            id: row.id,
-            name: row.name,
-            slug: row.slug,
-            url: row.url,
-            status: row.status,
-            last_status_code: row.last_status_code,
-            last_latency_ms: row.last_latency_ms,
-            last_checked_at: row.last_checked_at,
-            recent_statuses,
-        });
-    }
-
-    let active_incidents: Vec<ActiveIncident> = sqlx::query_as(
-        "SELECT id, title, slug, severity, status, created_at
-         FROM status_incidents
-         WHERE status IN ('investigating', 'identified', 'monitoring')
-         ORDER BY created_at DESC
-         LIMIT 10",
-    )
-    .fetch_all(ctx.db.reader())
-    .await?;
-
-    let has_outage = monitors.iter().any(|m| m.status == "down")
-        || active_incidents
-            .iter()
-            .any(|inc| inc.severity == "critical" || inc.severity == "major");
-    let has_degraded =
-        monitors.iter().any(|m| m.status == "degraded") || !active_incidents.is_empty();
-
-    let (overall_status, overall_label) = if has_outage {
-        ("major_outage".to_string(), "Major outage".to_string())
-    } else if has_degraded {
-        ("degraded".to_string(), "Degraded performance".to_string())
-    } else {
-        (
-            "operational".to_string(),
-            "All systems operational".to_string(),
-        )
-    };
-
-    let snapshot = StatusSnapshot {
-        overall_status,
-        overall_label,
-        generated_at: ctx.clock.now_rfc3339(),
-        monitors,
-        active_incidents,
-    };
-
-    ctx.cache
-        .set_json(STATUS_CACHE_KEY, &snapshot, STATUS_CACHE_TTL_SECS)
-        .await?;
-
-    Ok(snapshot)
 }
 
 async fn handle(
@@ -250,24 +116,7 @@ fn render_status_page(
         ),
     };
 
-    let up_count = snapshot
-        .monitors
-        .iter()
-        .filter(|m| m.status == "up")
-        .count();
-    let total_count = snapshot.monitors.len();
-    let latencies: Vec<i64> = snapshot
-        .monitors
-        .iter()
-        .filter_map(|m| m.last_latency_ms)
-        .collect();
-    let avg_latency = if latencies.is_empty() {
-        None
-    } else {
-        let sum: i64 = latencies.iter().copied().sum();
-        i64::try_from(latencies.len()).ok().map(|n| sum / n)
-    };
-
+    let stats = summarize_snapshot(snapshot);
     let is_authenticated = session.is_some();
 
     shell_themed(
@@ -275,20 +124,12 @@ fn render_status_page(
         brand,
         session,
         theme,
-        "",
+        "Status",
         flash,
         maud! {
             (data_script)
 
-            @if !is_authenticated {
-                (render_marketing_hero(
-                    &snapshot.overall_status,
-                    &snapshot.overall_label,
-                    up_count,
-                    total_count,
-                    avg_latency,
-                ))
-            } @else {
+            @if is_authenticated {
                 section class=(hero_cls) data-overall-status=(snapshot.overall_status) {
                     div class="bc-hero-top flex flex-wrap items-start justify-between gap-4" {
                         div class="flex items-center gap-4" {
@@ -311,12 +152,12 @@ fn render_status_page(
                     div class="bc-metrics-bar" {
                         div class="bc-metric-cell" {
                             span class="bc-metric-label" { "Services healthy" }
-                            span class="bc-metric-value" { (up_count) " / " (total_count) }
+                            span class="bc-metric-value" { (stats.up_count) " / " (stats.total_count) }
                         }
                         div class="bc-metric-cell" {
                             span class="bc-metric-label" { "Average latency" }
                             span class="bc-metric-value" {
-                                @if let Some(ms) = avg_latency {
+                                @if let Some(ms) = stats.avg_latency {
                                     (ms) " ms"
                                 } @else {
                                     "N/A"
@@ -344,8 +185,10 @@ fn render_status_page(
             section id="live-status" class="space-y-3" {
                 div class="flex flex-wrap items-center justify-between gap-3" {
                     div class="flex items-center gap-2.5" {
-                        h2 class="text-base font-semibold tracking-[-0.015em]" { "Monitored services" }
-                        @if !is_authenticated {
+                        @if is_authenticated {
+                            h2 class="text-base font-semibold tracking-[-0.015em]" { "Monitored services" }
+                        } @else {
+                            h1 class="text-base font-semibold tracking-[-0.015em]" { "Monitored services" }
                             a
                                 href="#probe-terminal"
                                 class="status-pill pill-info hover:opacity-90 transition-opacity"
@@ -452,7 +295,6 @@ fn render_status_page(
             }
 
             @if !is_authenticated {
-                (render_marketing_bento())
                 (build_probe_terminal(snapshot))
                 (render_subscribe_cta())
             }
@@ -491,13 +333,12 @@ mod tests {
         let app = crate::test_app().await;
         let _mon_id = seed_monitor(&app, "up").await;
 
-        let html_res = app.get("/").await;
+        let html_res = app.get("/status").await;
         html_res
             .assert_ok()
             .assert_contains("data-theme=\"system\"")
             .assert_contains("id=\"beacon-status-data\"")
-            .assert_contains("All systems operational")
-            .assert_contains("Monitor HTTP endpoints every 60 seconds.")
+            .assert_contains("Monitored services")
             .assert_contains("id=\"subscriber-email\"")
             .assert_contains("Core API")
             .assert_contains("data-sse-url=\"/stream/status\"")
@@ -506,17 +347,19 @@ mod tests {
             .assert_contains("20 checks ago");
         let anon_html = html_res.text();
         assert!(!anon_html.contains("name=\"density\""));
+        assert!(!anon_html.contains("Monitor HTTP endpoints every 60 seconds."));
+        assert!(!anon_html.contains("How Beacon runs"));
         let services_pos = anon_html.find("id=\"live-status\"").unwrap();
-        let bento_pos = anon_html.find("How Beacon runs").unwrap();
         let terminal_pos = anon_html.find("id=\"probe-terminal\"").unwrap();
+        let subscribe_pos = anon_html.find("id=\"subscribe\"").unwrap();
         assert!(
-            services_pos < bento_pos && bento_pos < terminal_pos,
-            "marketing bento should sit between monitored services and probe terminal"
+            services_pos < terminal_pos && terminal_pos < subscribe_pos,
+            "status page should order monitored services, live probe stream, then subscribe CTA"
         );
 
         // Logged-in operators see the clean status dashboard with expandable compact rows and no marketing pitch, live probe stream widget, or subscribe form
         let authed_cookie = app.acting_as("usr_op", "member").await;
-        let authed_res = app.get_with_cookie("/", &authed_cookie).await;
+        let authed_res = app.get_with_cookie("/status", &authed_cookie).await;
         authed_res
             .assert_ok()
             .assert_contains("All systems operational")
@@ -535,7 +378,7 @@ mod tests {
 
         let json_req = Request::builder()
             .method(Method::GET)
-            .uri("/")
+            .uri("/status")
             .header(header::ACCEPT, "application/json")
             .body(Body::empty())
             .unwrap();
@@ -554,7 +397,7 @@ mod tests {
 
         let req = Request::builder()
             .method(Method::GET)
-            .uri("/")
+            .uri("/status")
             .header(header::ACCEPT, "application/json")
             .body(Body::empty())
             .unwrap();

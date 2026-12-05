@@ -83,7 +83,7 @@ async fn handle(
     Ok(htmx::flash_redirect(
         &ctx.auth,
         jar,
-        crate::routes::monitors::list_monitors(),
+        crate::routes::status::show_status(),
         &Flash::success("Signed in."),
     ))
 }
@@ -121,7 +121,7 @@ mod tests {
 
         let body = format!("email=magic@example.com&code={}", issued.code);
         let ok = app.post_form("/auth/magic-link/verify", &body).await;
-        ok.assert_redirect("/monitors");
+        ok.assert_redirect("/status");
         assert!(ok.session_cookie().is_some());
 
         let replay = app.post_form("/auth/magic-link/verify", &body).await;

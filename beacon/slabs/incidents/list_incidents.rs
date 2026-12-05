@@ -180,19 +180,15 @@ fn render_page(
 
         @if session.is_some() {
             details class="card bc-disclosure" {
-                summary class="cursor-pointer flex flex-wrap items-center justify-between gap-4" {
-                    div class="flex items-center gap-3.5 min-w-0 flex-1" {
-                        span class="bc-disclosure-icon" aria-hidden="true" {
-                            (icon_plus("h-4 w-4 bc-disclosure-open"))
-                            (icon_minus("h-4 w-4 bc-disclosure-close"))
-                        }
-                        div class="space-y-0.5 min-w-0" {
-                            p class="text-base font-semibold leading-snug tracking-[-0.015em] text-foreground" { "Declare incident" }
-                            p class="text-xs font-normal text-muted-foreground" { "Publish a status incident and alert subscribed webhooks." }
-                        }
+                summary class="cursor-pointer flex items-center gap-3.5" {
+                    span class="bc-disclosure-icon" aria-hidden="true" {
+                        (icon_plus("h-4 w-4 bc-disclosure-open"))
+                        (icon_minus("h-4 w-4 bc-disclosure-close"))
                     }
-                    span class="btn-outline btn-sm bc-disclosure-open shrink-0" { "Open form" }
-                    span class="btn-outline btn-sm bc-disclosure-close shrink-0" { "Close form" }
+                    div class="space-y-0.5 min-w-0" {
+                        p class="text-base font-semibold leading-snug tracking-[-0.015em] text-foreground" { "Declare incident" }
+                        p class="text-xs font-normal text-muted-foreground" { "Publish a status incident and alert subscribed webhooks." }
+                    }
                 }
                 section {
                     form method="post" action=(crate::routes::incidents::create_incident()) class="space-y-4" {
@@ -425,7 +421,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn authenticated_disclosure_card_renders_toggle_icons_and_outline_button() {
+    async fn authenticated_disclosure_card_renders_toggle_icons_without_form_button() {
         let app = crate::test_app().await;
         let cookie = app.acting_as("usr_1", "member").await;
 
@@ -434,9 +430,10 @@ mod tests {
             .assert_contains("bc-disclosure-icon")
             .assert_contains("h-4 w-4 bc-disclosure-open")
             .assert_contains("h-4 w-4 bc-disclosure-close")
-            .assert_contains("btn-outline btn-sm bc-disclosure-open")
-            .assert_contains("btn-outline btn-sm bc-disclosure-close")
             .assert_contains(">Declare incident</p>");
-        assert!(!resp.text().contains("+ Declare incident"));
+        let html = resp.text();
+        assert!(!html.contains("+ Declare incident"));
+        assert!(!html.contains("Open form"));
+        assert!(!html.contains("Close form"));
     }
 }

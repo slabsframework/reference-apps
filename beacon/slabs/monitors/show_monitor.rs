@@ -142,7 +142,11 @@ async fn handle(
                 }
             }
             div class="flex flex-wrap items-center gap-2" {
-                a href=(crate::routes::status::visit_monitor(&monitor.slug)) class="btn-outline btn-sm" {
+                a href=(crate::routes::status::visit_monitor(&monitor.slug))
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    class="btn-outline btn-sm"
+                {
                     "Open endpoint"
                 }
                 (toggle_monitor_form(&monitor.id, monitor.enabled, Some("show")))
@@ -390,6 +394,9 @@ mod tests {
             .assert_contains("Encrypted at rest")
             .assert_contains(&format!("/webhooks/heartbeat/{monitor_id}"))
             .assert_contains(&format!("/monitors/{monitor_id}/toggle?from=show"))
+            .assert_contains(
+                "href=\"/go/checkout-api\" target=\"_blank\" rel=\"noopener noreferrer\"",
+            )
             .assert_contains(">Pause</button>")
             .assert_contains("42 ms");
         assert!(!resp.text().contains(secret_plain));

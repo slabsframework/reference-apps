@@ -287,7 +287,11 @@ fn render_page(
                                             span class="bc-meta-chip" { "HTTP " (code) }
                                         }
                                         span class="bc-meta-chip" { "Every " (m.interval_secs) "s" }
-                                        a href=(crate::routes::status::visit_monitor(&m.slug)) class="bc-meta-chip hover:text-foreground transition-colors" { "Visit" }
+                                        a href=(crate::routes::status::visit_monitor(&m.slug))
+                                            target="_blank"
+                                            rel="noopener noreferrer"
+                                            class="bc-meta-chip hover:text-foreground transition-colors"
+                                        { "Visit" }
                                     }
                                 }
                             }
@@ -375,6 +379,7 @@ mod tests {
             .assert_contains("<!DOCTYPE html>")
             .assert_contains("Core API")
             .assert_contains("monitor-form-errors")
+            .assert_contains("href=\"/go/core-api\" target=\"_blank\" rel=\"noopener noreferrer\"")
             .assert_contains("/toggle?from=list")
             .assert_contains(">Pause</button>");
         assert!(!single_html.text().contains("data-drag-handle"));

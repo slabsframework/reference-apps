@@ -5,8 +5,8 @@ use slabs::prelude::*;
 
 use crate::discovered_slabs::_layout::{
     format_timestamp, load_brand, render_marketing_bento, render_marketing_hero,
-    render_probe_terminal, render_subscribe_cta, resolve_theme, severity_badge, shell_themed,
-    status_badge, Brand, SeedProbe,
+    render_probe_terminal, render_subscribe_cta, resolve_theme, shell_themed, status_badge, Brand,
+    SeedProbe,
 };
 
 const STATUS_CACHE_KEY: &str = "beacon:status_summary";
@@ -551,44 +551,6 @@ fn render_status_page(
             }
 
             (build_probe_terminal(snapshot))
-
-            section class="space-y-3" {
-                div class="flex items-center justify-between gap-2" {
-                    h2 class="text-base font-semibold tracking-[-0.015em]" { "Active Incidents" }
-                    a href=(crate::routes::incidents::list_incidents()) class="text-xs font-medium text-muted-foreground hover:text-foreground hover:underline" {
-                        "Incident history →"
-                    }
-                }
-
-                @if snapshot.active_incidents.is_empty() {
-                    div class="bc-panel px-5 py-4 flex items-center gap-3 text-sm text-muted-foreground" {
-                        span class="beacon-dot beacon-dot-up" aria-hidden="true" {}
-                        span { "All clear — no active incidents reported." }
-                    }
-                } @else {
-                    div class="bc-panel bc-service-list" {
-                        @for inc in &snapshot.active_incidents {
-                            article class="bc-service-row space-y-1.5" {
-                                div class="flex flex-wrap items-center justify-between gap-2" {
-                                    a href=(crate::routes::incidents::show_incident(&inc.id))
-                                        class="font-semibold text-foreground hover:underline"
-                                    {
-                                        (inc.title)
-                                    }
-                                    div class="flex items-center gap-2" {
-                                        (severity_badge(&inc.severity))
-                                        (status_badge(&inc.status))
-                                    }
-                                }
-                                p class="text-xs text-muted-foreground" {
-                                    "Opened "
-                                    (format_timestamp(&inc.created_at))
-                                }
-                            }
-                        }
-                    }
-                }
-            }
 
             @if !is_authenticated {
                 (render_marketing_bento())

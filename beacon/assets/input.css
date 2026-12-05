@@ -1657,7 +1657,68 @@ html.dark {
   display: none;
 }
 
-/* Collapsible disclosure toggle labels ("Open form" / "Close form") */
+/* Collapsible disclosure cards ("Declare incident", "Add monitor") */
+details.bc-disclosure {
+  display: block;
+  padding-block: 0;
+  gap: 0;
+}
+
+details.bc-disclosure > summary {
+  list-style: none;
+  padding: 1.15rem 1.5rem;
+  transition: background-color 140ms ease;
+}
+
+details.bc-disclosure > summary::-webkit-details-marker {
+  display: none;
+}
+
+details.bc-disclosure > summary::marker {
+  content: "";
+}
+
+details.bc-disclosure > summary:hover {
+  background-color: color-mix(in oklab, var(--bc-surface-subtle) 55%, transparent);
+}
+
+details.bc-disclosure > summary:focus-visible {
+  outline: 2px solid #10b981;
+  outline-offset: -2px;
+}
+
+details.bc-disclosure > section {
+  border-top: 1px solid var(--bc-hairline);
+  padding: 1.25rem 1.5rem 1.5rem;
+}
+
+@media (max-width: 640px) {
+  details.bc-disclosure > summary {
+    padding: 1rem;
+  }
+  details.bc-disclosure > section {
+    padding: 1rem 1rem 1.25rem;
+  }
+}
+
+details.bc-disclosure .bc-disclosure-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2rem;
+  height: 2rem;
+  border-radius: 0.5rem;
+  border: 1px solid var(--bc-hairline-strong);
+  background-color: var(--bc-surface-subtle);
+  color: var(--foreground);
+  flex-shrink: 0;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+details.bc-disclosure > summary:hover .bc-disclosure-icon {
+  background-color: var(--bc-surface);
+}
+
 details.bc-disclosure .bc-disclosure-close {
   display: none;
 }
@@ -1668,6 +1729,10 @@ details.bc-disclosure[open] .bc-disclosure-open {
 
 details.bc-disclosure[open] .bc-disclosure-close {
   display: inline-flex;
+}
+
+details.bc-disclosure[open] svg.bc-disclosure-close {
+  display: block;
 }
 
 /* 4-column metric bar variant (monitor detail KPI strip) */

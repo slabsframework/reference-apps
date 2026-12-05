@@ -282,6 +282,25 @@ pub fn icon_chevron_down(class: &str) -> Markup {
     }
 }
 
+#[must_use]
+pub fn icon_plus(class: &str) -> Markup {
+    maud! {
+        svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" class=(class) aria-hidden="true" {
+            path d="M5 12h14" {}
+            path d="M12 5v14" {}
+        }
+    }
+}
+
+#[must_use]
+pub fn icon_minus(class: &str) -> Markup {
+    maud! {
+        svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" class=(class) aria-hidden="true" {
+            path d="M5 12h14" {}
+        }
+    }
+}
+
 pub fn format_timestamp(raw: &str) -> Markup {
     let display = chrono::DateTime::parse_from_rfc3339(raw)
         .map(|dt| {

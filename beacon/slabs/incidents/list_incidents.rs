@@ -5,7 +5,8 @@ use serde::{Deserialize, Serialize};
 use slabs::prelude::*;
 
 use crate::discovered_slabs::_layout::{
-    format_timestamp, load_brand, resolve_theme, severity_badge, shell_themed, status_badge, Brand,
+    format_timestamp, icon_minus, icon_plus, load_brand, resolve_theme, severity_badge,
+    shell_themed, status_badge, Brand,
 };
 
 pub fn slab() -> SlabDef {
@@ -179,15 +180,21 @@ fn render_page(
 
         @if session.is_some() {
             details class="card bc-disclosure" {
-                summary class="cursor-pointer list-none flex flex-wrap items-center justify-between gap-2 px-6 py-4 font-semibold" {
-                    div class="space-y-0.5" {
-                        span class="text-base font-semibold tracking-[-0.015em]" { "+ Declare incident" }
-                        p class="text-xs font-normal text-muted-foreground" { "Publish a status incident and alert subscribed webhooks." }
+                summary class="cursor-pointer flex flex-wrap items-center justify-between gap-4" {
+                    div class="flex items-center gap-3.5 min-w-0 flex-1" {
+                        span class="bc-disclosure-icon" aria-hidden="true" {
+                            (icon_plus("h-4 w-4 bc-disclosure-open"))
+                            (icon_minus("h-4 w-4 bc-disclosure-close"))
+                        }
+                        div class="space-y-0.5 min-w-0" {
+                            p class="text-base font-semibold leading-snug tracking-[-0.015em] text-foreground" { "Declare incident" }
+                            p class="text-xs font-normal text-muted-foreground" { "Publish a status incident and alert subscribed webhooks." }
+                        }
                     }
-                    span class="badge-outline text-xs bc-disclosure-open" { "Open form" }
-                    span class="badge-outline text-xs bc-disclosure-close" { "Close form" }
+                    span class="btn-outline btn-sm bc-disclosure-open shrink-0" { "Open form" }
+                    span class="btn-outline btn-sm bc-disclosure-close shrink-0" { "Close form" }
                 }
-                section class="pt-0" {
+                section {
                     form method="post" action=(crate::routes::incidents::create_incident()) class="space-y-4" {
                         div class="grid grid-cols-1 sm:grid-cols-3 gap-4" {
                             div class="sm:col-span-2 space-y-1.5" {
@@ -415,5 +422,21 @@ mod tests {
         assert!(open_html.contains("Active outage"));
         assert!(open_html.contains("Investigating"));
         assert!(open_html.contains("severity-badge severity-major"));
+    }
+
+    #[tokio::test]
+    async fn authenticated_disclosure_card_renders_toggle_icons_and_outline_button() {
+        let app = crate::test_app().await;
+        let cookie = app.acting_as("usr_1", "member").await;
+
+        let resp = app.get_with_cookie("/incidents", &cookie).await;
+        resp.assert_ok()
+            .assert_contains("bc-disclosure-icon")
+            .assert_contains("h-4 w-4 bc-disclosure-open")
+            .assert_contains("h-4 w-4 bc-disclosure-close")
+            .assert_contains("btn-outline btn-sm bc-disclosure-open")
+            .assert_contains("btn-outline btn-sm bc-disclosure-close")
+            .assert_contains(">Declare incident</p>");
+        assert!(!resp.text().contains("+ Declare incident"));
     }
 }

@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - "beacon/**"
+      - "campfire/**"
       - "fizzy/**"
       - "writebook/**"
   workflow_dispatch:
@@ -49,7 +50,7 @@ jobs:
             echo "beacon=$([ "$target" = "all" ] || [ "$target" = "beacon" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
             echo "fizzy=$([ "$target" = "all" ] || [ "$target" = "fizzy" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
             echo "writebook=$([ "$target" = "all" ] || [ "$target" = "writebook" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
-            echo "campfire=$([ "$target" = "campfire" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+            echo "campfire=$([ "$target" = "all" ] || [ "$target" = "campfire" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
@@ -62,8 +63,7 @@ jobs:
           echo "beacon=$(echo "$changed" | grep -q '^beacon/' && echo true || echo false)" >> "$GITHUB_OUTPUT"
           echo "fizzy=$(echo "$changed" | grep -q '^fizzy/' && echo true || echo false)" >> "$GITHUB_OUTPUT"
           echo "writebook=$(echo "$changed" | grep -q '^writebook/' && echo true || echo false)" >> "$GITHUB_OUTPUT"
-          # Campfire is manual-only until a 4th Fly.io Machine slot is enabled.
-          echo "campfire=false" >> "$GITHUB_OUTPUT"
+          echo "campfire=$(echo "$changed" | grep -q '^campfire/' && echo true || echo false)" >> "$GITHUB_OUTPUT"
 
   deploy-beacon:
     name: Deploy Beacon (slabs-beacon)

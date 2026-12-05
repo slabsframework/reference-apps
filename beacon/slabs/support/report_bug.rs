@@ -467,7 +467,11 @@ mod tests {
         let theme_cookie = app
             .ctx
             .auth
-            .sign_cookie("beacon_theme", "dark", std::time::Duration::from_secs(3600))
+            .sign_cookie(
+                slabs::THEME_COOKIE_NAME,
+                "dark",
+                std::time::Duration::from_secs(3600),
+            )
             .unwrap()
             .to_string();
         let theme_pair = theme_cookie.split(';').next().unwrap();

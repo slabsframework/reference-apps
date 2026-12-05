@@ -1,11 +1,4 @@
-use axum::{
-    body::Body,
-    http::{header, Method, Request, StatusCode},
-    middleware::{self, Next},
-    response::{IntoResponse, Response},
-    Json,
-};
-use serde_json::json;
+use axum::http::Method;
 use slabs::prelude::*;
 use slabs::SlabsApp;
 use sqlx::migrate::Migrator;
@@ -30,46 +23,19 @@ pub fn is_demo_mode() -> bool {
         .unwrap_or(false)
 }
 
+/// Build the read-only demo mode policy for public Writebook previews.
+#[must_use]
+pub fn demo_read_only_mode() -> ReadOnlyMode {
+    ReadOnlyMode::new()
+        .allow(Method::POST, "/web/demo-sign-in")
+        .allow(Method::DELETE, "/api/session")
+        .message("Read-only demo mode — mutations are disabled on this public preview.")
+}
+
 /// Returns `true` if `method` + `path` is permitted while running in locked read-only demo mode.
 #[must_use]
 pub fn demo_read_only_allows(method: &Method, path: &str) -> bool {
-    if matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS) {
-        return true;
-    }
-    (*method == Method::POST && path == "/web/demo-sign-in")
-        || (*method == Method::DELETE && path == "/api/session")
-}
-
-async fn demo_read_only_guard(req: Request<Body>, next: Next) -> Response {
-    if demo_read_only_allows(req.method(), req.uri().path()) {
-        return next.run(req).await;
-    }
-
-    let is_htmx = req.headers().contains_key("hx-request");
-    let wants_html = is_htmx
-        || req
-            .headers()
-            .get(header::ACCEPT)
-            .and_then(|v| v.to_str().ok())
-            .is_some_and(|a| a.contains("text/html"));
-
-    if wants_html {
-        let html = maud! {
-            div class="rounded-xl border border-amber-500/40 bg-amber-500/10 px-3.5 py-2.5 text-xs font-medium text-amber-800 dark:text-amber-300" role="alert" {
-                "Read-only demo mode — creating, editing, and deleting are locked on this public preview."
-            }
-        };
-        return (StatusCode::FORBIDDEN, html).into_response();
-    }
-
-    (
-        StatusCode::FORBIDDEN,
-        Json(json!({
-            "error": "demo_read_only",
-            "message": "Read-only demo mode — mutations are disabled on this public preview."
-        })),
-    )
-        .into_response()
+    demo_read_only_mode().allows(method, path)
 }
 
 /// Idempotently seed a showcase library and locked demo account when `DEMO_MODE=true`.
@@ -287,7 +253,7 @@ pub async fn boot(config: slabs::AppConfig) -> slabs::SlabResult<SlabsApp> {
     let mut app = SlabsApp::boot(config, &MIGRATOR, collect_slabs(), collect_jobs()).await?;
     if is_demo_mode() {
         seed_demo_data(&app.ctx).await?;
-        app.router = app.router.layer(middleware::from_fn(demo_read_only_guard));
+        app = app.with_read_only_mode(demo_read_only_mode());
     }
     Ok(app.with_schedules(collect_schedules()))
 }

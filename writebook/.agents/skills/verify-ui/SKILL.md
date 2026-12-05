@@ -7,9 +7,9 @@ description: Autonomous browser UI property-based testing with Bombadil against 
 
 Run autonomous browser exploration with [Bombadil](https://github.com/antithesishq/bombadil) against an isolated ephemeral instance of your Slabs app. No Node.js runtime is required; Bombadil ships as a standalone Rust binary.
 
-## 1. Scaffold a specification (once per app)
+## 1. Scaffold or customize your specification
 
-If your app does not yet have a spec under `tests/bombadil/`, scaffold one:
+`slabs new app` scaffolds `tests/bombadil/app.ts` automatically. For existing apps that do not yet have a spec under `tests/bombadil/`, scaffold one with:
 
 ```bash
 slabs verify init
@@ -21,9 +21,10 @@ This creates `tests/bombadil/app.ts` with universal Slabs UI invariants:
 - Zero server panic or 500 error pages.
 - Visible `<main>` content and non-empty document title on every page.
 - Zero horizontal layout overflow.
+- Consistent `data-theme` / `html.dark` theme state.
 - Zero raw JSON payloads leaked into visible DOM text.
 
-Edit `tests/bombadil/app.ts` to add app-specific invariants (for example: unauthenticated routes must never render admin controls, theme toggles must stay consistent with `html.dark` / `data-theme`, and live SSE containers must format events rather than dumping JSON).
+Edit `tests/bombadil/app.ts` to add app-specific invariants (for example: unauthenticated routes must never render admin controls, live SSE containers must format events rather than dumping JSON, and dialogs/popovers must stay navigable).
 
 ## 2. Run autonomous UI verification
 
@@ -33,10 +34,11 @@ slabs verify ui
 
 `slabs verify ui` automatically:
 
-1. Boots an isolated ephemeral instance of your app (temporary SQLite database, migrations, optional `seeds.sql`, and free loopback port).
-2. Waits for `GET /health/ready` to return HTTP 200.
-3. Runs headless Bombadil against `tests/bombadil/*.ts` for `--time-limit` (default `25s`).
-4. Cleans up the ephemeral process and temporary directory on exit.
+1. Compiles Tailwind CSS if `assets/input.css` is newer than `assets/styles/app.css` (or missing).
+2. Boots an isolated ephemeral instance of your app (temporary SQLite database, migrations, optional `seeds.sql`, and free loopback port).
+3. Waits for `GET /health/ready` to return HTTP 200.
+4. Runs headless Bombadil against `tests/bombadil/*.ts` for `--time-limit` (default `25s`).
+5. Cleans up the ephemeral process and temporary directory on exit.
 
 Useful flags:
 
@@ -46,6 +48,9 @@ slabs verify ui --time-limit 45s
 
 # Target a specific specification file
 slabs verify ui --spec tests/bombadil/beacon.ts
+
+# Pass extra environment variables to the ephemeral app (repeatable)
+slabs verify ui --env DEMO_MODE=true
 
 # Test an already-running local dev server instead of booting an ephemeral sandbox
 slabs verify ui --url http://127.0.0.1:3000

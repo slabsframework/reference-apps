@@ -44,3 +44,5 @@ Inspect every added or modified file in `slabs/` and `jobs/` against this checkl
 - Run `slabs manifest --diff origin/main --fail-on-auth-downgrade` (or `--diff HEAD --fail-on-auth-downgrade`) to review added, removed, and changed routes, tables, and jobs and fail automatically on any `[SECURITY]` auth guard downgrade or newly enabled `skip_csrf`.
 - Run `slabs fmt --check` (instead of `cargo fmt --check` alone, which skips `slabs/` and `jobs/`).
 - Run `slabs doctor` and `slabs check --no-docs --strict-explain` (add `--verbose` to expand all collapsed `[security]` warnings; runs `[security]` including `possible-idor`, `[sql]` schema + `?`/`.bind(...)` count + `[SCHEMA]` drift, SQLite `EXPLAIN QUERY PLAN` gate, Clippy `-D warnings`, and parallel tests).
+- When HTML pages, public routes, HTMX/SSE interactions, or `assets/behaviors/*.js` files changed, verify `tests/bombadil/*.ts` covers the new UI/security invariants and run `slabs verify ui`.
+- Confirm bundled framework skills are current with `slabs skills sync --check` (run `slabs skills sync` after upgrading `slabs-cli`).

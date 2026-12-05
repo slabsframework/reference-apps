@@ -66,4 +66,8 @@ slabs check --changed --explain
 
 # Full verification before opening a pull request
 slabs check --no-docs --explain
+
+# When adding or modifying HTML pages, public routes, HTMX/SSE flows, or `assets/behaviors/*.js`,
+# update `tests/bombadil/*.ts` with any new UI or security invariants and run:
+slabs verify ui
 ```

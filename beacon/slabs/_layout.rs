@@ -2,16 +2,10 @@ use axum_extra::extract::cookie::{Cookie, SameSite};
 use axum_extra::extract::CookieJar;
 use slabs::prelude::*;
 
-pub const THEME_COOKIE_NAME: &str = "beacon_theme";
 const HEARTBEAT_SECRET_COOKIE_NAME: &str = "beacon_hb_secret";
 
 pub fn resolve_theme(ctx: &AppCtx, jar: &CookieJar) -> Theme {
-    match ctx.auth.verify_cookie(jar, THEME_COOKIE_NAME).as_deref() {
-        Some("light") => Theme::Light,
-        Some("dark") => Theme::Dark,
-        Some("system") => Theme::System,
-        _ => ctx.config.default_theme,
-    }
+    read_theme_cookie(&ctx.auth, jar, ctx.config.default_theme)
 }
 
 /// Store a one-time encrypted heartbeat secret in a signed HttpOnly cookie scoped to `monitor_id`
@@ -412,7 +406,7 @@ pub fn shell_themed(
                             span class="beacon-dot beacon-dot-up" aria-hidden="true" {}
                             span { (brand.site_name) " · " (brand.tagline) }
                         }
-                        span class="font-mono" { "Powered by Slabs v0.15.0" }
+                        span class="font-mono" { "Powered by Slabs v0.15.1" }
                     }
                 }
             }

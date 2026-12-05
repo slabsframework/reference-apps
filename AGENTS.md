@@ -4,7 +4,7 @@ This repository contains four standalone full-stack reference applications built
 
 ## Framework parity rules
 
-1. **Always track the latest Slabs release.** On every new `sogamoso/slabs` release to crates.io, upgrade `slabs-framework` and `slabs-build` in `beacon/`, `campfire/`, `fizzy/`, and `writebook/`, sync `.agents/skills/` and `clippy.toml` guardrails, and update version references in each app's `README.md` and root `README.md`.
+1. **Always track the latest Slabs release.** On every new `sogamoso/slabs` release to crates.io, upgrade `slabs-framework` and `slabs-build` in `beacon/`, `campfire/`, `fizzy/`, and `writebook/`, sync `.agents/skills/` via `slabs skills sync` and `clippy.toml` guardrails, and update version references in each app's `README.md` and root `README.md`.
 2. **Adopt applicable new framework features.** Do not just bump `Cargo.toml` versions: review the release changelog and update each app's slabs, jobs, layouts, and tests to use applicable new framework capabilities and idioms.
 3. **Keep apps self-contained.** Never add a root Cargo workspace or shared crate across apps. Every directory must build, test, and deploy independently.
 4. **Verify every modified app before committing:**
@@ -14,6 +14,7 @@ cd <app>
 slabs doctor
 slabs fmt --check
 slabs check --no-docs --strict-explain
+slabs verify ui # pass --env DEMO_MODE=true for campfire, fizzy, writebook
 ```
 
 5. **Keep homepage counts in sync.** If slab or job counts change in any reference app, update the `#examples` section in `sogamoso/slabs` (`site/index.html`).

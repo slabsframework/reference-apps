@@ -19,7 +19,7 @@ Run `slabs docs list` or `slabs docs read <topic>` (or `slabs docs path`) to rea
 
 ## Skills
 
-Six procedural Slabs skills live in `.agents/skills/` (with `.claude/skills` symlinked to `../.agents/skills`): `add-slab`, `add-migration`, `review-slab`, `deploy-app`, `fix-incident`, and `verify-ui-bombadil`.
+Six procedural Slabs skills live in `.agents/skills/` (with `.claude/skills` symlinked to `../.agents/skills`): `add-slab`, `add-migration`, `review-slab`, `deploy-app`, `fix-incident`, and `verify-ui`. Refresh framework skills after upgrades with `slabs skills sync`.
 
 ## Verification commands
 
@@ -27,5 +27,5 @@ Six procedural Slabs skills live in `.agents/skills/` (with `.claude/skills` sym
 slabs doctor
 slabs fmt
 slabs check --no-docs --strict-explain
-./scripts/verify-bombadil.sh
+slabs verify ui
 ```

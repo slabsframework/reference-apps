@@ -6,10 +6,6 @@ use axum::{
 use axum_extra::extract::CookieJar;
 use serde::Deserialize;
 use slabs::prelude::*;
-use std::time::Duration;
-
-const THEME_COOKIE_NAME: &str = "beacon_theme";
-const PREFS_TTL_SECS: u64 = 30 * 86_400;
 
 pub fn slab() -> SlabDef {
     SlabDef::post("/prefs", handle)
@@ -72,10 +68,7 @@ async fn handle(
     v.finish()?;
 
     if let Some(t) = theme {
-        let cookie =
-            ctx.auth
-                .sign_cookie(THEME_COOKIE_NAME, t, Duration::from_secs(PREFS_TTL_SECS))?;
-        jar = jar.add(cookie);
+        jar = set_theme_cookie(&ctx.auth, jar, Theme::parse_theme(t))?;
     }
 
     let message = match theme {
@@ -110,8 +103,8 @@ mod tests {
             .iter()
             .filter_map(|v| v.to_str().ok())
             .filter_map(|raw| raw.split(';').next())
-            .find(|pair| pair.starts_with("beacon_theme="))
-            .expect("missing beacon_theme Set-Cookie")
+            .find(|pair| pair.starts_with("slabs_theme="))
+            .expect("missing slabs_theme Set-Cookie")
             .to_string();
 
         let dark_html = app.get_with_cookie("/", &dark_cookie).await;
@@ -125,8 +118,8 @@ mod tests {
             .iter()
             .filter_map(|v| v.to_str().ok())
             .filter_map(|raw| raw.split(';').next())
-            .find(|pair| pair.starts_with("beacon_theme="))
-            .expect("missing beacon_theme Set-Cookie")
+            .find(|pair| pair.starts_with("slabs_theme="))
+            .expect("missing slabs_theme Set-Cookie")
             .to_string();
 
         let light_html = app.get_with_cookie("/", &light_cookie).await;
@@ -134,7 +127,7 @@ mod tests {
         assert!(!light_html.text().contains("class=\"dark\""));
         assert!(!light_html.text().contains("data-theme=\"system\""));
 
-        app.get_with_cookie("/", "beacon_theme=dark.tampered")
+        app.get_with_cookie("/", "slabs_theme=dark.tampered")
             .await
             .assert_ok()
             .assert_contains("data-theme=\"system\"");

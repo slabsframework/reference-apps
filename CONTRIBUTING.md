@@ -14,7 +14,7 @@ Open an issue to propose a new reference application before writing code. A stro
 
 1. **Keep apps self-contained.** Do not add a root `Cargo.toml` workspace or shared crate across apps. Every app must build, test, and containerize cleanly when copied out of this repository on its own.
 2. **Follow the Slabs principles.** Put every HTTP endpoint in `slabs/<feature>/<action>.rs` and every background job in `jobs/<name>.rs`. Do not add `models/`, `controllers/`, `repositories/`, `services/`, or a central `routes.rs`.
-3. **Use current framework capabilities.** Use UTC-timestamped migrations (`slabs new migration <name>`), auto-discovered schedules (`pub fn schedule() -> ScheduleDef`), `ctx.db.reader()` for reads, `ctx.db.begin().await?` for multi-step writes, streaming blobs and `.max_body_bytes(...)` for file routes, and `Db::explain_query_plan` in read-query tests.
+3. **Track the latest Slabs release and adopt new features.** Keep all apps on the most recent published `slabs-framework` and `slabs-build` release, and update existing app code to use applicable new framework capabilities and guardrails (UTC-timestamped migrations via `slabs new migration <name>`, auto-discovered schedules `pub fn schedule() -> ScheduleDef`, `ctx.db.reader()` for reads, `ctx.db.begin().await?` for multi-step writes, streaming blobs and `.max_body_bytes(...)` for file routes, and `Db::explain_query_plan` in read-query tests).
 4. **Keep `schema.sql` in sync and `assets/styles/app.css` gitignored.** Refresh `schema.sql` with `slabs db migrate` or `slabs db dump-schema` after adding a migration. Never commit compiled Tailwind CSS.
 5. **Test every slab in isolation.** Every slab must carry co-located `#[cfg(test)] mod tests` using `crate::test_app().await`.
 

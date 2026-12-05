@@ -200,7 +200,7 @@ pub async fn seed_demo_data(ctx: &AppCtx) -> SlabResult<()> {
             column_id: Some(col_next),
             creator_id: elena_id,
             number: 3,
-            title: "Publish signed-cookie theme toggle guide in slabs-docs",
+            title: "Publish signed-cookie theme toggle guide in Slabs Docs",
             description: "Document how apps like Beacon opt into a zero-JS Light / Dark / System switcher.",
         },
         SeedCard {

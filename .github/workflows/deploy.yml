@@ -1,0 +1,202 @@
+name: Deploy to Fly.io
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "beacon/**"
+      - "fizzy/**"
+      - "writebook/**"
+  workflow_dispatch:
+    inputs:
+      app:
+        description: "Application to deploy"
+        required: true
+        default: "all"
+        type: choice
+        options:
+          - all
+          - beacon
+          - fizzy
+          - writebook
+          - campfire
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  detect:
+    name: Detect changed apps
+    runs-on: ubuntu-latest
+    outputs:
+      beacon: ${{ steps.changes.outputs.beacon }}
+      fizzy: ${{ steps.changes.outputs.fizzy }}
+      writebook: ${{ steps.changes.outputs.writebook }}
+      campfire: ${{ steps.changes.outputs.campfire }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - id: changes
+        name: Determine apps to deploy
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            target="${{ inputs.app }}"
+            echo "beacon=$([ "$target" = "all" ] || [ "$target" = "beacon" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+            echo "fizzy=$([ "$target" = "all" ] || [ "$target" = "fizzy" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+            echo "writebook=$([ "$target" = "all" ] || [ "$target" = "writebook" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+            echo "campfire=$([ "$target" = "campfire" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          before="${{ github.event.before }}"
+          if [ -z "$before" ] || [ "$before" = "0000000000000000000000000000000000000000" ]; then
+            changed="$(git diff --name-only HEAD~1 HEAD || true)"
+          else
+            changed="$(git diff --name-only "$before" "${{ github.sha }}" || true)"
+          fi
+          echo "beacon=$(echo "$changed" | grep -q '^beacon/' && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          echo "fizzy=$(echo "$changed" | grep -q '^fizzy/' && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          echo "writebook=$(echo "$changed" | grep -q '^writebook/' && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          # Campfire is manual-only until a 4th Fly.io Machine slot is enabled.
+          echo "campfire=false" >> "$GITHUB_OUTPUT"
+
+  deploy-beacon:
+    name: Deploy Beacon (slabs-beacon)
+    needs: detect
+    if: needs.detect.outputs.beacon == 'true'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: fly-deploy-slabs-beacon
+      cancel-in-progress: false
+    defaults:
+      run:
+        working-directory: beacon
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: beacon -> target
+      - uses: taiki-e/install-action@nextest
+      - name: Verify formatting, Clippy, and tests
+        run: |
+          cargo fmt -- --check
+          find slabs jobs -name '*.rs' -print0 | xargs -0 -r rustfmt --edition 2021 --check
+          cargo clippy --all-targets -- -D warnings
+          cargo nextest run
+      - uses: superfly/flyctl-actions/setup-flyctl@master
+      - name: Deploy slabs-beacon
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN_BEACON }}
+        run: flyctl deploy --app slabs-beacon --ha=false --strategy immediate --remote-only
+      - name: Verify /health/ready
+        run: curl -fsS https://slabs-beacon.fly.dev/health/ready
+
+  deploy-fizzy:
+    name: Deploy Fizzy (slabs-fizzy)
+    needs: detect
+    if: needs.detect.outputs.fizzy == 'true'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: fly-deploy-slabs-fizzy
+      cancel-in-progress: false
+    defaults:
+      run:
+        working-directory: fizzy
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: fizzy -> target
+      - uses: taiki-e/install-action@nextest
+      - name: Verify formatting, Clippy, and tests
+        run: |
+          cargo fmt -- --check
+          find slabs jobs -name '*.rs' -print0 | xargs -0 -r rustfmt --edition 2021 --check
+          cargo clippy --all-targets -- -D warnings
+          cargo nextest run
+      - uses: superfly/flyctl-actions/setup-flyctl@master
+      - name: Deploy slabs-fizzy
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN_FIZZY }}
+        run: flyctl deploy --app slabs-fizzy --ha=false --strategy immediate --remote-only
+      - name: Verify /health/ready
+        run: curl -fsS https://slabs-fizzy.fly.dev/health/ready
+
+  deploy-writebook:
+    name: Deploy Writebook (slabs-writebook)
+    needs: detect
+    if: needs.detect.outputs.writebook == 'true'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: fly-deploy-slabs-writebook
+      cancel-in-progress: false
+    defaults:
+      run:
+        working-directory: writebook
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: writebook -> target
+      - uses: taiki-e/install-action@nextest
+      - name: Verify formatting, Clippy, and tests
+        run: |
+          cargo fmt -- --check
+          find slabs jobs -name '*.rs' -print0 | xargs -0 -r rustfmt --edition 2021 --check
+          cargo clippy --all-targets -- -D warnings
+          cargo nextest run
+      - uses: superfly/flyctl-actions/setup-flyctl@master
+      - name: Deploy slabs-writebook
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN_WRITEBOOK }}
+        run: flyctl deploy --app slabs-writebook --ha=false --strategy immediate --remote-only
+      - name: Verify /health/ready
+        run: curl -fsS https://slabs-writebook.fly.dev/health/ready
+
+  deploy-campfire:
+    name: Deploy Campfire (slabs-campfire)
+    needs: detect
+    if: needs.detect.outputs.campfire == 'true'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: fly-deploy-slabs-campfire
+      cancel-in-progress: false
+    defaults:
+      run:
+        working-directory: campfire
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: campfire -> target
+      - uses: taiki-e/install-action@nextest
+      - name: Verify formatting, Clippy, and tests
+        run: |
+          cargo fmt -- --check
+          find slabs jobs -name '*.rs' -print0 | xargs -0 -r rustfmt --edition 2021 --check
+          cargo clippy --all-targets -- -D warnings
+          cargo nextest run
+      - uses: superfly/flyctl-actions/setup-flyctl@master
+      - name: Deploy slabs-campfire
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN_CAMPFIRE }}
+        run: flyctl deploy --app slabs-campfire --ha=false --strategy immediate --remote-only
+      - name: Verify /health/ready
+        run: curl -fsS https://slabs-campfire.fly.dev/health/ready

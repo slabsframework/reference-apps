@@ -236,7 +236,7 @@ async fn full_campfire_batteries_end_to_end() {
     let create_form = app
         .post_form_with_cookie("/web/rooms", &dhh_cookie, "name=Launch+Pad")
         .await;
-    assert_eq!(create_form.status, StatusCode::OK);
+    assert_eq!(create_form.status, StatusCode::SEE_OTHER);
     let redirect_path = create_form
         .headers
         .get("hx-redirect")

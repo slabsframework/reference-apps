@@ -44,7 +44,7 @@ async fn handle(
     jar: CookieJar,
     headers: HeaderMap,
     Path(board_id): Path<String>,
-    Json(input): Json<Input>,
+    SlabJson(input): SlabJson<Input>,
 ) -> SlabResult<(StatusCode, Json<Output>)> {
     let principal = ctx.auth.require_write_auth(&jar, &headers).await?;
     let name = input.name.trim();

@@ -3,8 +3,12 @@ use axum::{
     response::{IntoResponse, Redirect, Response},
 };
 use axum_extra::extract::CookieJar;
-use serde_json::json;
 use slabs::prelude::*;
+
+use crate::discovered_slabs::_board_ui::{
+    render_board_columns_stage, user_initials, CardSummary, ColInfo,
+};
+use crate::discovered_slabs::_icons as icons;
 
 pub fn slab() -> SlabDef {
     SlabDef::get("/boards/{board_id}", handle)
@@ -13,62 +17,10 @@ pub fn slab() -> SlabDef {
         .public()
 }
 
-fn column_theme_classes(color: &str) -> (&'static str, &'static str, &'static str) {
-    match color.trim().to_ascii_lowercase().as_str() {
-        "#2563eb" | "#3b82f6" | "#7aa2f7" => ("col-accent-blue", "col-header-blue", "col-dot-blue"),
-        "#d97706" | "#f59e0b" | "#e0af68" => {
-            ("col-accent-amber", "col-header-amber", "col-dot-amber")
-        }
-        "#7c3aed" | "#8b5cf6" | "#bb9af7" => {
-            ("col-accent-violet", "col-header-violet", "col-dot-violet")
-        }
-        "#059669" | "#10b981" | "#9ece6a" => (
-            "col-accent-emerald",
-            "col-header-emerald",
-            "col-dot-emerald",
-        ),
-        "#e11d48" | "#ef4444" | "#f7768e" => ("col-accent-rose", "col-header-rose", "col-dot-rose"),
-        _ => ("col-accent-slate", "col-header-slate", "col-dot-slate"),
-    }
-}
-
-fn user_initials(name: &str) -> String {
-    let out: String = name
-        .split_whitespace()
-        .filter_map(|word| word.chars().next())
-        .take(2)
-        .map(|ch| ch.to_ascii_uppercase())
-        .collect();
-    if out.is_empty() {
-        "?".to_string()
-    } else {
-        out
-    }
-}
-
 #[derive(sqlx::FromRow)]
 struct BoardLink {
     id: String,
     name: String,
-}
-
-#[derive(sqlx::FromRow)]
-struct ColRow {
-    id: String,
-    name: String,
-    color: String,
-}
-
-#[derive(sqlx::FromRow)]
-struct CardRow {
-    id: String,
-    column_id: Option<String>,
-    number: i64,
-    title: String,
-    is_golden: bool,
-    steps_total: i64,
-    steps_done: i64,
-    comments_count: i64,
 }
 
 async fn handle(
@@ -77,7 +29,7 @@ async fn handle(
     Path(board_id): Path<String>,
 ) -> SlabResult<Response> {
     let Some(session) = ctx.auth.optional_session(&jar).await? else {
-        return Ok(Redirect::to("/").into_response());
+        return Ok(Redirect::to(crate::routes::boards::show_home()).into_response());
     };
 
     let (user_name, user_handle): (String, String) =
@@ -102,123 +54,78 @@ async fn handle(
         .find(|b| b.id == board_id)
         .ok_or_else(|| SlabError::forbidden("board not found or no access"))?;
 
-    let columns: Vec<ColRow> = sqlx::query_as(
+    let columns: Vec<ColInfo> = sqlx::query_as(
         "SELECT id, name, color FROM columns WHERE board_id = ? ORDER BY position ASC, created_at ASC",
     )
     .bind(&board_id)
     .fetch_all(ctx.db.reader())
     .await?;
 
-    let cards: Vec<CardRow> = sqlx::query_as(
+    let all_cards: Vec<CardSummary> = sqlx::query_as(
         "SELECT c.id, c.column_id, c.number, c.title,
+                cu.name AS creator_name,
+                c.created_at, c.last_active_at,
+                COALESCE((SELECT GROUP_CONCAT(t.title, ', ') FROM taggings tg JOIN tags t ON t.id = tg.tag_id WHERE tg.card_id = c.id), '') AS tags_csv,
+                COALESCE((SELECT GROUP_CONCAT(au.name, ', ') FROM assignments asg JOIN users au ON au.id = asg.assignee_id WHERE asg.card_id = c.id), '') AS assignees_csv,
                 (g.id IS NOT NULL) AS is_golden,
+                (cl.id IS NOT NULL) AS is_closed,
+                cl.created_at AS closed_at,
+                clu.name AS closed_by_name,
+                (nn.id IS NOT NULL) AS is_postponed,
+                nn.created_at AS postponed_at,
+                nnu.name AS postponed_by_name,
                 (SELECT COUNT(*) FROM steps s WHERE s.card_id = c.id) AS steps_total,
                 (SELECT COUNT(*) FROM steps s WHERE s.card_id = c.id AND s.completed = 1) AS steps_done,
                 (SELECT COUNT(*) FROM comments cm WHERE cm.card_id = c.id AND cm.is_system = 0) AS comments_count
          FROM cards c
+         LEFT JOIN users cu ON cu.id = c.creator_id
          LEFT JOIN closures cl ON cl.card_id = c.id
+         LEFT JOIN users clu ON clu.id = cl.user_id
          LEFT JOIN card_not_nows nn ON nn.card_id = c.id
+         LEFT JOIN users nnu ON nnu.id = nn.user_id
          LEFT JOIN card_goldnesses g ON g.card_id = c.id
-         WHERE c.board_id = ? AND c.status = 'published' AND cl.id IS NULL AND nn.id IS NULL
+         WHERE c.board_id = ? AND c.status = 'published'
          ORDER BY c.last_active_at DESC, c.id DESC",
     )
     .bind(&board_id)
     .fetch_all(ctx.db.reader())
     .await?;
 
-    let initials = user_initials(&user_name);
-    let triage_count = cards.iter().filter(|c| c.column_id.is_none()).count();
+    let mut open_cards = Vec::new();
+    let mut not_now_cards = Vec::new();
+    let mut closed_cards = Vec::new();
 
-    let render_card = |c: &CardRow| -> Markup {
-        maud! {
-            article id=(format!("card-{}", c.id))
-                    class=(if c.is_golden {
-                        "fz-card fz-card-golden border-yellow-500/70"
-                    } else {
-                        "fz-card"
-                    }) {
-                div class="flex items-center justify-between gap-2" {
-                    span class="fz-stamp" { "#" (c.number) }
-                    @if c.is_golden {
-                        span class="fz-gold-pill" title="Golden Ticket" { "★ Golden" }
-                    }
-                }
-                div class="mt-2 text-[0.9375rem] font-medium leading-snug" {
-                    button type="button"
-                           class="text-left font-medium hover:underline cursor-pointer"
-                           hx-get=(format!("/web/cards/{}", c.id))
-                           hx-target="#card-dialog-body"
-                           hx-swap="morph:innerHTML"
-                           data-open-dialog="card-dialog" {
-                        (c.title)
-                    }
-                }
-                @if c.steps_total > 0 || c.comments_count > 0 {
-                    div class="mt-2.5 flex flex-wrap items-center gap-1.5" {
-                        @if c.steps_total > 0 {
-                            span class=(if c.steps_done == c.steps_total {
-                                "fz-meta-pill fz-meta-pill-done"
-                            } else {
-                                "fz-meta-pill"
-                            }) {
-                                "✓ " (c.steps_done) "/" (c.steps_total)
-                            }
-                        }
-                        @if c.comments_count > 0 {
-                            span class="fz-meta-pill" {
-                                "💬 " (c.comments_count)
-                            }
-                        }
-                    }
-                }
-                div class="fz-actions mt-3 flex flex-wrap items-center gap-1 border-t border-border/60 pt-2" {
-                    @for col in &columns {
-                        button type="button"
-                               class="fz-action-pill"
-                               hx-post=(format!("/web/cards/{}/triage", c.id))
-                               hx-vals=(json!({ "column_id": col.id }).to_string())
-                               hx-swap="none" {
-                            "→ " (col.name)
-                        }
-                    }
-                    button type="button"
-                           class=(if c.is_golden {
-                               "fz-action-pill fz-action-pill-gold-active"
-                           } else {
-                               "fz-action-pill fz-action-pill-gold"
-                           })
-                           title="Toggle Golden Ticket"
-                           hx-post=(format!("/web/cards/{}/goldness", c.id))
-                           hx-swap="none" { "★" }
-                    button type="button"
-                           class="fz-action-pill"
-                           hx-post=(format!("/web/cards/{}/not-now", c.id))
-                           hx-swap="none" { "Not Now" }
-                    button type="button"
-                           class="fz-action-pill fz-action-pill-done"
-                           hx-post=(format!("/web/cards/{}/closure", c.id))
-                           hx-swap="none" { "Done" }
-                }
-            }
+    for card in all_cards {
+        if card.is_closed {
+            closed_cards.push(card);
+        } else if card.is_postponed {
+            not_now_cards.push(card);
+        } else {
+            open_cards.push(card);
         }
-    };
+    }
+
+    let (jar, flash) = htmx::take_flash(&ctx.auth, jar);
+    let initials = user_initials(&user_name);
+    let icon_url = ctx.assets.url("icon.svg");
 
     let body = maud! {
         div class="fz-canvas min-h-screen flex flex-col"
             x-data="{}"
             "@keydown.window"="if ($event.key === 'c' && !['INPUT','TEXTAREA','SELECT'].includes($event.target.tagName)) { $event.preventDefault(); $refs.newCard.focus(); }"
             hx-ext="sse"
-            sse-connect=(format!("/boards/{board_id}/events")) {
+            sse-connect=(crate::routes::boards::board_sse(&board_id)) {
             // Hidden SSE sink applies standard HTMX hx-swap-oob updates for live multi-user Kanban sync
             div class="hidden" sse-swap="board-oob" hx-swap="none" {}
 
-            header class="fz-topbar flex flex-wrap items-center justify-between gap-3 px-5 py-3" {
-                div class="flex flex-wrap items-center gap-3" {
-                    a href=(format!("/boards/{board_id}")) class="flex items-center gap-2 font-bold tracking-tight text-base" {
-                        span class="text-lg leading-none" aria-hidden="true" { "🫧" }
+            header class="fz-topbar" {
+                div class="flex flex-wrap items-center gap-2.5" {
+                    a href=(crate::routes::boards::show_board(&board_id)) class="flex items-center gap-2 font-black tracking-tight text-base" {
+                        span class="fz-brand-mark" aria-hidden="true" {
+                            img src=(icon_url) alt="" class="w-full h-full";
+                        }
                         span { "Fizzy" }
                     }
-                    span class="h-4 w-px bg-border" aria-hidden="true" {}
                     nav class="flex flex-wrap items-center gap-1.5" aria-label="Boards" {
                         @for b in &boards {
                             a class=(if b.id == board_id {
@@ -226,124 +133,140 @@ async fn handle(
                             } else {
                                 "fz-board-pill"
                             })
-                              href=(format!("/boards/{}", b.id)) { (b.name) }
+                              href=(crate::routes::boards::show_board(&b.id)) {
+                                (icons::board("opacity-75"))
+                                span { (b.name) }
+                            }
                         }
                     }
                 }
-                div class="flex items-center gap-2 text-sm" {
+
+                div class="flex items-center gap-1.5 text-sm" {
                     @if ctx.config.env.is_dev_or_test() {
-                        a class="fz-board-pill text-xs" href="/_slabs/manifest" target="_blank" { "Manifest" }
-                        a class="fz-board-pill text-xs" href="/_slabs/mail" target="_blank" { "Dev Mail" }
+                        a class="fz-board-pill" href="/_slabs/manifest" target="_blank" { "Manifest" }
+                        a class="fz-board-pill" href="/_slabs/mail" target="_blank" { "Dev Mail" }
                     }
-                    button class="fz-board-pill text-xs cursor-pointer"
+                    button class="fz-board-pill"
                            type="button"
-                           popovertarget="fizzy-shortcuts-popover" { "? Keys" }
+                           title="Keyboard shortcuts"
+                           popovertarget="fizzy-shortcuts-popover" { "?" }
                     div class="fz-user-chip" title=(format!("{user_name} (@{user_handle})")) {
                         span class="fz-avatar" aria-hidden="true" { (initials) }
-                        span class="hidden sm:inline font-medium" { (user_name) }
+                        span class="hidden sm:inline" { (user_name) }
+                    }
+                    form method="post" action=(crate::routes::web::sign_out_form()) hx-post=(crate::routes::web::sign_out_form()) {
+                        button class="fz-board-pill" type="submit" title="Sign out" aria-label="Sign out" {
+                            (icons::logout(""))
+                        }
+                    }
+                }
+            }
+
+            // Signature Fizzy centered heavy board title flanked by fading hairlines
+            section class="fz-board-header" {
+                h1 class="fz-board-title fz-divider fz-divider-fade" {
+                    span { (active.name) }
+                }
+            }
+
+            // Centered pill filter bar + inline quick-add composer
+            section class="fz-filters-bar" aria-label="Filter and add cards" {
+                form id="board-filter-form"
+                     class="fz-filter-group"
+                     hx-get=(crate::routes::web::filter_board_fragment(&board_id))
+                     hx-trigger="change, input delay:200ms from:input"
+                     hx-target="#board-columns"
+                     hx-swap="morph:innerHTML" {
+                    label class="fz-search-wrap" {
+                        (icons::search("opacity-70"))
+                        input name="q"
+                              class="fz-search-input"
+                              placeholder="Search cards…";
+                    }
+                    select name="state" class="fz-pill-select" aria-label="Card status" {
+                        option value="open" { "Active Board" }
+                        option value="awaiting_triage" { "Maybe? (Triage)" }
+                        option value="not_now" { "Not Now" }
+                        option value="closed" { "Done" }
+                    }
+                    label class="fz-search-wrap" {
+                        (icons::tag_outline("opacity-70"))
+                        input name="tag"
+                              class="fz-search-input w-24"
+                              placeholder="Tag…";
+                    }
+                    button type="reset"
+                           class="fz-btn fz-btn-plain text-xs"
+                           hx-get=(format!("{}?state=open", crate::routes::web::filter_board_fragment(&board_id)))
+                           hx-target="#board-columns"
+                           hx-swap="morph:innerHTML" {
+                        "Clear"
+                    }
+                }
+
+                form class="fz-composer"
+                     method="post"
+                     action=(crate::routes::web::create_card_form(&board_id))
+                     hx-post=(crate::routes::web::create_card_form(&board_id))
+                     hx-swap="none"
+                     "hx-on::after-request"="this.reset()" {
+                    input class="fz-composer-input"
+                          name="title"
+                          placeholder="Add a card… (press c)"
+                          x-ref="newCard"
+                          required;
+                    button class="fz-btn fz-btn-link text-xs" type="submit" {
+                        (icons::add(""))
+                        span { "Add card" }
                     }
                 }
             }
 
             div id="fizzy-shortcuts-popover"
                 popover="auto"
-                class="fz-popover max-w-xs w-72 p-4 space-y-2.5" {
-                h3 class="text-sm font-bold tracking-tight" { "Keyboard Shortcuts" }
+                class="fz-popover space-y-2.5" {
+                h3 class="text-sm font-black tracking-tight" { "Keyboard Shortcuts" }
                 div class="flex items-center justify-between text-xs text-muted-foreground" {
                     span { "Add a new card" }
-                    kbd class="rounded-md border border-border bg-muted px-2 py-0.5 font-mono text-foreground" { "c" }
+                    kbd class="fz-kbd" { "c" }
                 }
                 div class="flex items-center justify-between text-xs text-muted-foreground" {
                     span { "Close modal / popover" }
-                    kbd class="rounded-md border border-border bg-muted px-2 py-0.5 font-mono text-foreground" { "Esc" }
+                    kbd class="fz-kbd" { "Esc" }
                 }
             }
 
             dialog id="card-dialog" class="fz-dialog" {
-                div id="card-dialog-body" class="p-6" {
-                    p class="text-sm text-muted-foreground" { "Loading card..." }
+                div id="card-dialog-body" {
+                    p class="p-6 text-sm text-muted-foreground" { "Loading card…" }
                 }
             }
 
-            div class="fz-toolbar flex flex-wrap items-center gap-2.5 px-5 py-3" {
-                form class="flex flex-wrap items-center gap-2"
-                     hx-get=(format!("/web/boards/{board_id}/cards"))
-                     hx-trigger="change, input delay:200ms from:input"
-                     hx-target="#board-columns"
-                     hx-swap="morph:innerHTML" {
-                    select name="state" class="fz-pill-select cursor-pointer" {
-                        option value="open" { "Active Board" }
-                        option value="awaiting_triage" { "Maybe? (Triage)" }
-                        option value="not_now" { "Not Now" }
-                        option value="closed" { "Done" }
-                    }
-                    input name="q" class="fz-pill-input w-52" placeholder="Search cards...";
-                    input name="tag" class="fz-pill-input w-36" placeholder="# Tag...";
-                }
-                form class="fz-composer ml-auto"
-                     hx-post=(format!("/web/boards/{board_id}/cards"))
-                     hx-swap="none"
-                     "hx-on::after-request"="this.reset()" {
-                    input class="fz-composer-input"
-                          name="title"
-                          placeholder="Add a card... (press c)"
-                          x-ref="newCard"
-                          required;
-                    button class="fz-btn-add" type="submit" { "+ Add a card" }
-                }
+            main id="board-columns" class="fz-board-stage flex-1" {
+                (render_board_columns_stage(
+                    &board_id,
+                    &active.name,
+                    &columns,
+                    &open_cards,
+                    &not_now_cards,
+                    &closed_cards,
+                ))
             }
-
-            main id="board-columns" class="fz-board flex-1" {
-                section class="fz-col fz-col-triage" {
-                    header class="fz-col-header fz-col-header-triage" {
-                        div class="flex items-center gap-2" {
-                            span class="font-bold text-sm tracking-tight" { "Maybe?" }
-                            span class="text-xs text-muted-foreground" { "Triage" }
-                        }
-                        span class="fz-count-pill" { (triage_count) }
-                    }
-                    div id="col-triage-cards" class="fz-col-body" {
-                        @for c in cards.iter().filter(|c| c.column_id.is_none()) {
-                            (render_card(c))
-                        }
-                    }
-                }
-                @for col in &columns {
-                    @let (accent_class, header_class, dot_class) = column_theme_classes(&col.color);
-                    @let col_count = cards.iter().filter(|c| c.column_id.as_deref() == Some(col.id.as_str())).count();
-                    @let is_done_col = col.name.eq_ignore_ascii_case("done");
-                    section class=(if is_done_col {
-                        format!("fz-col fz-col-done {accent_class}")
-                    } else {
-                        format!("fz-col {accent_class}")
-                    }) {
-                        header class=(format!("fz-col-header {header_class}")) {
-                            div class="flex items-center gap-2 min-w-0" {
-                                span class=(format!("col-dot {dot_class}")) aria-hidden="true" {}
-                                h2 class="text-sm font-bold tracking-tight truncate" { (col.name) }
-                            }
-                            span class="fz-count-pill" { (col_count) }
-                        }
-                        div id=(format!("col-{}-cards", col.id)) class="fz-col-body" {
-                            @for c in cards.iter().filter(|c| c.column_id.as_deref() == Some(col.id.as_str())) {
-                                (render_card(c))
-                            }
-                        }
-                    }
-                }
-            }
-
         }
     };
 
     let description = format!("Kanban board {} on Fizzy.", active.name);
-    Ok(crate::discovered_slabs::_layout::page(
-        &ctx,
-        &format!("{} · Fizzy", active.name),
-        Some(&description),
-        body,
+    Ok((
+        jar,
+        crate::discovered_slabs::_layout::page(
+            &ctx,
+            &format!("{} · Fizzy", active.name),
+            Some(&description),
+            flash.as_ref(),
+            body,
+        ),
     )
-    .into_response())
+        .into_response())
 }
 
 #[cfg(test)]

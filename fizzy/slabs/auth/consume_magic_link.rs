@@ -47,7 +47,7 @@ async fn handle(
     State(ctx): State<AppCtx>,
     ClientIp(ip): ClientIp,
     jar: CookieJar,
-    Json(input): Json<Input>,
+    SlabJson(input): SlabJson<Input>,
 ) -> SlabResult<(StatusCode, CookieJar, Json<Output>)> {
     let email = input.email.trim().to_lowercase();
     let code = input.code.trim();

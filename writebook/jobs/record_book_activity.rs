@@ -1,4 +1,3 @@
-use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use slabs::prelude::*;
@@ -53,7 +52,7 @@ async fn run(ctx: AppCtx, raw: Value) -> SlabResult<()> {
         total_edits,
         last_leaf_id: payload.leaf_id,
         last_action: payload.action,
-        updated_at: Utc::now().to_rfc3339(),
+        updated_at: ctx.clock.now_rfc3339(),
     };
 
     ctx.cache

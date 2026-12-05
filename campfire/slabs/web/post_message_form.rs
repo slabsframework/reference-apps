@@ -1,7 +1,4 @@
-use axum::{
-    extract::{Path, State},
-    Form,
-};
+use axum::extract::{Path, State};
 use axum_extra::extract::CookieJar;
 use serde::Deserialize;
 use serde_json::json;
@@ -24,7 +21,7 @@ async fn handle(
     State(ctx): State<AppCtx>,
     jar: CookieJar,
     Path(room_id): Path<String>,
-    Form(input): Form<Input>,
+    SlabForm(input): SlabForm<Input>,
 ) -> SlabResult<Markup> {
     let session = ctx.auth.require_session(&jar).await?;
     let body = input.body.trim();
@@ -89,12 +86,18 @@ async fn handle(
     tx.commit().await?;
 
     let markup = crate::discovered_slabs::_layout::render_message(
-        &message_id,
-        &author_name,
-        body,
-        &created_at,
-        None,
-        Some(&[]),
+        &crate::discovered_slabs::_layout::MessageView {
+            id: &message_id,
+            author_id: Some(&session.user_id),
+            author_name: &author_name,
+            body,
+            created_at: &created_at,
+            attachment_blob_id: None,
+            boosts: Some(&[]),
+            is_me: false,
+            is_threaded: false,
+            day_separator: None,
+        },
     );
 
     ctx.realtime.publish_html(

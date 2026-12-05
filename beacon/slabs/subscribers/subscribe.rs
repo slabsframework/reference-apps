@@ -10,7 +10,7 @@ use serde_json::json;
 use slabs::prelude::*;
 use std::time::Duration;
 
-use crate::discovered_slabs::_layout::flash_toast;
+use crate::discovered_slabs::_layout::{flash_toast, icon_check_circle};
 
 pub fn slab() -> SlabDef {
     SlabDef::post("/subscribe", handle)
@@ -125,11 +125,11 @@ async fn handle(
         .await?;
 
     let confirm_path = ctx.auth.sign_url(
-        &format!("/subscribe/confirm?id={sub_id}"),
+        &format!("{}?id={sub_id}", crate::routes::subscribers::confirm()),
         Duration::from_secs(48 * 3600),
     )?;
     let unsub_path = ctx.auth.sign_url(
-        &format!("/subscribe/unsubscribe?id={sub_id}"),
+        &format!("{}?id={sub_id}", crate::routes::subscribers::unsubscribe()),
         Duration::from_secs(365 * 86_400),
     )?;
     let base_url = resolve_public_base_url(&ctx, &headers);
@@ -173,9 +173,7 @@ async fn handle(
         let confirmation = maud! {
             div class="bc-sub-confirm" role="status" aria-live="polite" {
                 span class="bc-sub-confirm-icon" aria-hidden="true" {
-                    svg viewBox="0 0 20 20" fill="currentColor" class="h-4 w-4" {
-                        path fill-rule="evenodd" d="M10 18a8 8 0 1 0 0-16 8 8 0 0 0 0 16Zm3.857-9.809a.75.75 0 0 0-1.214-.882l-3.483 4.79-1.88-1.88a.75.75 0 1 0-1.06 1.061l2.5 2.5a.75.75 0 0 0 1.137-.089l4-5.5Z" clip-rule="evenodd" {}
-                    }
+                    (icon_check_circle("h-4 w-4"))
                 }
                 div class="space-y-1 min-w-0" {
                     p class="text-xs font-semibold text-foreground" {

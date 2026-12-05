@@ -1,11 +1,11 @@
-use axum::{
-    extract::State,
-    response::{IntoResponse, Response},
-    Form,
-};
+use axum::{extract::State, http::HeaderMap, response::Response};
 use axum_extra::extract::CookieJar;
 use serde::Deserialize;
+use serde_json::json;
 use slabs::prelude::*;
+use std::collections::BTreeMap;
+
+use crate::discovered_slabs::_layout;
 
 pub fn slab() -> SlabDef {
     SlabDef::post("/web/setup", handle)
@@ -16,18 +16,56 @@ pub fn slab() -> SlabDef {
 
 #[derive(Debug, Deserialize)]
 pub struct Input {
+    #[serde(default)]
     pub account_name: String,
+    #[serde(default)]
     pub admin_name: String,
+    #[serde(default)]
     pub admin_handle: String,
+    #[serde(default)]
     pub admin_email: String,
+    #[serde(default)]
     pub password: String,
+}
+
+fn render_setup_error(
+    ctx: &AppCtx,
+    headers: &HeaderMap,
+    errors: &BTreeMap<String, Vec<String>>,
+) -> Response {
+    let partial = maud! {
+        div class="space-y-1.5 text-left" {
+            (error_summary(errors))
+            (field_error(errors, "account_name"))
+            (field_error(errors, "admin_name"))
+            (field_error(errors, "admin_handle"))
+            (field_error(errors, "admin_email"))
+            (field_error(errors, "password"))
+        }
+    };
+    let full_page = _layout::auth(
+        ctx,
+        "Setup · Campfire",
+        None,
+        maud! {
+            section class="cf-panel cf-shadow space-y-4" {
+                h1 class="cf-auth-title" { "Fix workspace setup details" }
+                (partial)
+                div class="pt-2" {
+                    a class="cf-btn w-full" href=(crate::routes::rooms::show_home()) { "Back to setup" }
+                }
+            }
+        },
+    );
+    htmx::form_error_response(headers, partial, full_page)
 }
 
 async fn handle(
     State(ctx): State<AppCtx>,
     ClientIp(ip): ClientIp,
+    headers: HeaderMap,
     jar: CookieJar,
-    Form(input): Form<Input>,
+    SlabForm(input): SlabForm<Input>,
 ) -> SlabResult<Response> {
     ctx.rate_limit
         .check_pair(&format!("setup:ip:{ip}"), 10, "setup:global", 20, 60)?;
@@ -59,13 +97,7 @@ async fn handle(
         .email("admin_email", &admin_email)
         .min_len("password", &input.password, 8);
     if !v.is_empty() {
-        let msg = v
-            .errors()
-            .iter()
-            .map(|(field, errs)| format!("{field}: {}", errs.join(", ")))
-            .collect::<Vec<_>>()
-            .join(" · ");
-        return Ok(maud! { (msg) }.into_response());
+        return Ok(render_setup_error(&ctx, &headers, v.errors()));
     }
 
     // Pre-check account existence before expensive Argon2id hashing to prevent pre-auth CPU DoS.
@@ -73,7 +105,12 @@ async fn handle(
         .fetch_one(ctx.db.reader())
         .await?;
     if precheck_existing > 0 {
-        return Ok(htmx::redirect("/"));
+        return Ok(htmx::flash_redirect(
+            &ctx.auth,
+            jar,
+            crate::routes::rooms::show_home(),
+            &Flash::info("Workspace setup is already complete."),
+        ));
     }
 
     let password_hash = ctx.auth.hash_password(&input.password).await?;
@@ -83,7 +120,12 @@ async fn handle(
         .fetch_one(&mut *tx)
         .await?;
     if existing > 0 {
-        return Ok(htmx::redirect("/"));
+        return Ok(htmx::flash_redirect(
+            &ctx.auth,
+            jar,
+            crate::routes::rooms::show_home(),
+            &Flash::info("Workspace setup is already complete."),
+        ));
     }
 
     let account_id = id::new("acc");
@@ -133,18 +175,35 @@ async fn handle(
         .auth
         .rotate_session_in_tx(&mut tx, &jar, &admin_id, "admin", 30)
         .await?;
+
+    ctx.audit
+        .record_in_tx(
+            &mut tx,
+            Some(&admin_id),
+            "workspace.setup",
+            "account",
+            &account_id,
+            &json!({
+                "account_name": account_name,
+                "admin_handle": admin_handle,
+                "general_room_id": room_id,
+            }),
+        )
+        .await?;
+
     tx.commit().await?;
 
-    Ok((
+    Ok(htmx::flash_redirect(
+        &ctx.auth,
         jar.add(cookie),
-        htmx::redirect(&format!("/rooms/{room_id}")),
-    )
-        .into_response())
+        &crate::routes::rooms::show_room(&room_id),
+        &Flash::success(format!("Workspace {account_name} is ready.")),
+    ))
 }
 
 #[cfg(test)]
 mod tests {
-    use axum::http::StatusCode;
+    use axum::http::{header, StatusCode};
 
     #[tokio::test]
     async fn setup_form_validates_creates_workspace_and_redirects_on_repeat() {
@@ -156,9 +215,19 @@ mod tests {
                 "account_name=Acme&admin_name=Alice&admin_handle=alice&admin_email=bad-email&password=short",
             )
             .await;
-        assert_eq!(invalid.status, StatusCode::OK);
-        assert!(invalid.text().contains("password"));
+        assert_eq!(invalid.status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(invalid.text().contains("data-form-errors=\"true\""));
+        assert!(invalid.text().contains("data-field-error=\"password\""));
         assert!(invalid.session_cookie().is_none());
+
+        let invalid_plain = app
+            .post_plain_form(
+                "/web/setup",
+                "account_name=Acme&admin_name=Alice&admin_handle=alice&admin_email=bad-email&password=short",
+            )
+            .await;
+        assert_eq!(invalid_plain.status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(invalid_plain.text().contains("<!DOCTYPE html>"));
 
         let ok = app
             .post_form(
@@ -166,7 +235,7 @@ mod tests {
                 "account_name=Acme&admin_name=Alice&admin_handle=%40Alice&admin_email=alice%40example.com&password=password123",
             )
             .await;
-        assert_eq!(ok.status, StatusCode::OK);
+        assert_eq!(ok.status, StatusCode::SEE_OTHER);
         let cookie = ok.session_cookie().expect("expected session cookie");
         let redirect = ok
             .headers
@@ -174,6 +243,12 @@ mod tests {
             .and_then(|v| v.to_str().ok())
             .unwrap();
         assert!(redirect.starts_with("/rooms/rm_"));
+        assert_eq!(
+            ok.headers
+                .get(header::LOCATION)
+                .and_then(|v| v.to_str().ok()),
+            Some(redirect)
+        );
 
         let me = app.get_with_cookie("/api/auth/me", &cookie).await;
         assert_eq!(me.status, StatusCode::OK);
@@ -185,7 +260,7 @@ mod tests {
                 "account_name=Second&admin_name=Bob&admin_handle=bob&admin_email=bob%40example.com&password=password123",
             )
             .await;
-        assert_eq!(repeat.status, StatusCode::OK);
+        assert_eq!(repeat.status, StatusCode::SEE_OTHER);
         assert_eq!(
             repeat
                 .headers

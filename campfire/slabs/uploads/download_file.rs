@@ -1,5 +1,5 @@
 use axum::{
-    extract::{Path, Query, State},
+    extract::{Path, State},
     response::Response,
 };
 use axum_extra::extract::CookieJar;
@@ -23,7 +23,7 @@ async fn handle(
     State(ctx): State<AppCtx>,
     jar: CookieJar,
     Path(blob_id): Path<String>,
-    Query(params): Query<QueryParams>,
+    SlabQuery(params): SlabQuery<QueryParams>,
 ) -> SlabResult<Response> {
     if let Some(token) = params.token.as_deref() {
         let signed_blob_id: String = ctx.auth.verify_token("blob_download", token)?;

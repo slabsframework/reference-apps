@@ -530,7 +530,14 @@ async fn writebook_full_lifecycle_auth_access_markdown_pictures_concurrency_reor
         .await
         .json();
     let audit_entries = audit_res["entries"].as_array().unwrap();
-    assert_eq!(audit_entries.len(), 1);
-    assert_eq!(audit_entries[0]["action"], "book.published");
+    assert_eq!(audit_entries.len(), 4);
+    let audit_actions: Vec<&str> = audit_entries
+        .iter()
+        .map(|e| e["action"].as_str().unwrap())
+        .collect();
+    assert!(audit_actions.contains(&"book.created"));
+    assert!(audit_actions.contains(&"book.access_granted"));
+    assert!(audit_actions.contains(&"leaf.trashed"));
+    assert!(audit_actions.contains(&"book.published"));
     assert_eq!(audit_entries[0]["target_id"], book_id);
 }

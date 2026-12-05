@@ -1,20 +1,21 @@
-use axum::{
-    extract::State,
-    response::{IntoResponse, Response},
-    Form,
-};
+use axum::{extract::State, http::HeaderMap, response::Response};
 use axum_extra::extract::CookieJar;
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use slabs::prelude::*;
+use std::collections::BTreeMap;
+
+use crate::discovered_slabs::_layout;
 
 pub fn slab() -> SlabDef {
     SlabDef::post("/web/rooms", handle)
         .name("web.create_room_form")
-        .summary("HTMX form action creating a new room, setting a signed flash cookie, and redirecting via HX-Redirect")
+        .summary("HTMX form action creating a new room, setting a signed flash cookie, and redirecting via flash_redirect")
 }
 
 #[derive(Debug, Deserialize)]
 pub struct Input {
+    #[serde(default)]
     pub name: String,
 }
 
@@ -28,16 +29,47 @@ struct CreatedRoom {
     created_at: String,
 }
 
+fn render_create_room_error(
+    ctx: &AppCtx,
+    headers: &HeaderMap,
+    errors: &BTreeMap<String, Vec<String>>,
+) -> Response {
+    let partial = maud! {
+        div class="space-y-1.5 text-left" {
+            (error_summary(errors))
+            (field_error(errors, "name"))
+        }
+    };
+    let full_page = _layout::auth(
+        ctx,
+        "Create room · Campfire",
+        None,
+        maud! {
+            section class="cf-panel cf-shadow space-y-4" {
+                h1 class="cf-auth-title" { "Could not create room" }
+                (partial)
+                div class="pt-2" {
+                    a class="cf-btn w-full" href=(crate::routes::rooms::show_home()) { "Back to Campfire" }
+                }
+            }
+        },
+    );
+    htmx::form_error_response(headers, partial, full_page)
+}
+
 async fn handle(
     State(ctx): State<AppCtx>,
+    headers: HeaderMap,
     jar: CookieJar,
-    Form(input): Form<Input>,
+    SlabForm(input): SlabForm<Input>,
 ) -> SlabResult<Response> {
     let session = ctx.auth.require_session(&jar).await?;
     let name = input.name.trim();
     let mut v = Validate::new();
     v.required("name", name).max_len("name", name, 80);
-    v.finish()?;
+    if !v.is_empty() {
+        return Ok(render_create_room_error(&ctx, &headers, v.errors()));
+    }
 
     let mut tx = ctx.db.begin().await?;
     let (account_id,): (String,) = sqlx::query_as("SELECT account_id FROM users WHERE id = ?")
@@ -65,6 +97,17 @@ async fn handle(
     .execute(&mut *tx)
     .await?;
 
+    ctx.audit
+        .record_in_tx(
+            &mut tx,
+            Some(&session.user_id),
+            "room.created",
+            "room",
+            &room_id,
+            &json!({ "account_id": account_id, "name": name, "kind": "open" }),
+        )
+        .await?;
+
     let room: CreatedRoom = sqlx::query_as(
         "SELECT id, account_id, name, kind, creator_id, created_at FROM rooms WHERE id = ?",
     )
@@ -79,12 +122,12 @@ async fn handle(
     ctx.realtime
         .publish_json(&format!("account:{account_id}"), "room.created", &room);
 
-    let jar = htmx::set_flash(
+    Ok(htmx::flash_redirect(
         &ctx.auth,
         jar,
+        &crate::routes::rooms::show_room(&room_id),
         &Flash::success(format!("Created room #{name}.")),
-    );
-    Ok((jar, htmx::redirect(&format!("/rooms/{room_id}"))).into_response())
+    ))
 }
 
 #[cfg(test)]
@@ -119,6 +162,14 @@ mod tests {
             .post_form_with_cookie("/web/rooms", &cookie, "name=+++")
             .await;
         assert_eq!(blank.status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(blank.text().contains("data-form-errors=\"true\""));
+        assert!(blank.text().contains("data-field-error=\"name\""));
+
+        let blank_plain = app
+            .post_plain_form_with_cookie("/web/rooms", &cookie, "name=+++")
+            .await;
+        assert_eq!(blank_plain.status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(blank_plain.text().contains("<!DOCTYPE html>"));
 
         // Warm the cached room list and subscribe to account events before creation
         let before: Value = app.get_with_cookie("/api/rooms", &cookie).await.json();
@@ -128,13 +179,19 @@ mod tests {
         let ok = app
             .post_form_with_cookie("/web/rooms", &cookie, "name=Engineering")
             .await;
-        assert_eq!(ok.status, StatusCode::OK);
+        assert_eq!(ok.status, StatusCode::SEE_OTHER);
         let redirect = ok
             .headers
             .get("hx-redirect")
             .and_then(|v| v.to_str().ok())
             .unwrap();
         assert!(redirect.starts_with("/rooms/rm_"));
+        assert_eq!(
+            ok.headers
+                .get(header::LOCATION)
+                .and_then(|v| v.to_str().ok()),
+            Some(redirect)
+        );
         assert!(ok.headers.get(header::SET_COOKIE).is_some());
 
         let evt = rx.try_recv().expect("expected room.created event");

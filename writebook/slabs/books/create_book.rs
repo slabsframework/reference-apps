@@ -4,7 +4,6 @@ use axum::{
     Json,
 };
 use axum_extra::extract::CookieJar;
-use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use slabs::prelude::*;
@@ -79,7 +78,7 @@ async fn handle(
     State(ctx): State<AppCtx>,
     jar: CookieJar,
     headers: HeaderMap,
-    Json(input): Json<Input>,
+    SlabJson(input): SlabJson<Input>,
 ) -> SlabResult<(StatusCode, Json<Output>)> {
     let principal = ctx.auth.require_write_auth(&jar, &headers).await?;
 
@@ -102,7 +101,7 @@ async fn handle(
     let author = input.author.trim().to_string();
     let slug = slug::slugify(title);
     let book_id = id::new("bok");
-    let now = Utc::now().to_rfc3339();
+    let now = ctx.clock.now_rfc3339();
 
     let mut tx = ctx.db.begin().await?;
 
@@ -133,6 +132,22 @@ async fn handle(
     .bind(&now)
     .execute(&mut *tx)
     .await?;
+
+    ctx.audit
+        .record_in_tx(
+            &mut tx,
+            Some(&principal.user_id),
+            "book.created",
+            "book",
+            &book_id,
+            &json!({
+                "title": title,
+                "theme": theme,
+                "published": input.published,
+                "everyone_access": input.everyone_access,
+            }),
+        )
+        .await?;
 
     tx.commit().await?;
 
@@ -204,9 +219,19 @@ mod tests {
             .await;
         assert_eq!(res.status, StatusCode::CREATED);
         let body: Value = res.json();
-        assert!(body["id"].as_str().unwrap().starts_with("bok_"));
+        let book_id = body["id"].as_str().unwrap();
+        assert!(book_id.starts_with("bok_"));
         assert_eq!(body["slug"], "shape-up");
         assert_eq!(body["theme"], "green");
         assert_eq!(body["published"], true);
+
+        let audit_entries = app
+            .ctx
+            .audit
+            .list_for_target("book", book_id, 10)
+            .await
+            .unwrap();
+        assert_eq!(audit_entries.len(), 1);
+        assert_eq!(audit_entries[0].action, "book.created");
     }
 }

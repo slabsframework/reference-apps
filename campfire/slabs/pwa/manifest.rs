@@ -21,7 +21,7 @@ async fn handle(State(ctx): State<AppCtx>) -> impl IntoResponse {
         "start_url": "/",
         "display": "standalone",
         "background_color": "#ffffff",
-        "theme_color": "#236bf6",
+        "theme_color": "#ffffff",
         "icons": [
             {
                 "src": icon_url,
@@ -52,6 +52,9 @@ mod tests {
         let app = crate::test_app().await;
         let res = app.get("/manifest.webmanifest").await;
         assert_eq!(res.status, StatusCode::OK);
-        assert!(res.text().contains("\"display\":\"standalone\""));
+        let body = res.text();
+        assert!(body.contains("\"display\":\"standalone\""));
+        assert!(body.contains("\"theme_color\":\"#ffffff\""));
+        assert!(body.contains("\"background_color\":\"#ffffff\""));
     }
 }

@@ -4,7 +4,6 @@ use axum::{
     Json,
 };
 use axum_extra::extract::CookieJar;
-use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use slabs::prelude::*;
@@ -44,7 +43,7 @@ async fn handle(
     jar: CookieJar,
     headers: HeaderMap,
     Path(book_id): Path<String>,
-    Json(input): Json<Input>,
+    SlabJson(input): SlabJson<Input>,
 ) -> SlabResult<Json<BookRow>> {
     let principal = ctx.auth.require_write_auth(&jar, &headers).await?;
 
@@ -122,7 +121,7 @@ async fn handle(
     let published = input.published.unwrap_or(current.published);
     let everyone_access = input.everyone_access.unwrap_or(current.everyone_access);
     let slug = slug::slugify(&title);
-    let now = Utc::now().to_rfc3339();
+    let now = ctx.clock.now_rfc3339();
 
     sqlx::query(
         "UPDATE books

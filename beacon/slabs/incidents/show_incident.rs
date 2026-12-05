@@ -4,8 +4,7 @@ use slabs::prelude::*;
 use std::time::Duration;
 
 use crate::discovered_slabs::_layout::{
-    format_timestamp, load_brand, resolve_theme, severity_badge, shell_themed, status_accent_class,
-    status_badge,
+    format_timestamp, load_brand, resolve_theme, severity_badge, shell_themed, status_badge,
 };
 
 pub fn slab() -> SlabDef {
@@ -74,7 +73,7 @@ async fn handle(
             }
             div class="flex flex-wrap items-center justify-between gap-3" {
                 div class="flex flex-wrap items-center gap-2.5 min-w-0" {
-                    h1 class="text-2xl font-bold tracking-tight break-words" { (inc.title) }
+                    h1 class="text-2xl font-semibold tracking-[-0.025em] break-words" { (inc.title) }
                     (status_badge(&inc.status))
                     (severity_badge(&inc.severity))
                 }
@@ -103,39 +102,72 @@ async fn handle(
             }
         }
 
-        @let report_cls = format!("card {}", status_accent_class(&inc.status));
-        article class=(report_cls) {
+        article class="card" {
             header {
-                h2 { "Incident report" }
+                h2 class="text-base font-semibold tracking-[-0.015em]" { "Incident report" }
             }
             section class="prose prose-sm max-w-none space-y-3" {
                 (rendered_body)
             }
         }
 
-        section class="card accent-emerald" {
-            header {
-                h2 { "Active responders" }
-                p { "Operators viewing this incident over WebSockets." }
+        section class="card"
+            data-incident-warroom=[session.as_ref().map(|_| "")]
+            data-ws-url=[session.as_ref().map(|_| ws_endpoint.as_str())]
+        {
+            header class="flex flex-wrap items-start justify-between gap-3" {
+                div class="space-y-0.5" {
+                    h2 class="text-base font-semibold tracking-[-0.015em]" { "Active responders" }
+                    p { "Operators viewing this incident over WebSockets." }
+                }
+                @if session.is_some() {
+                    span class="status-pill pill-pending" data-warroom-status="" {
+                        span class="beacon-dot beacon-dot-pending" data-warroom-dot="" aria-hidden="true" {}
+                        span data-warroom-status-label="" { "Connecting…" }
+                    }
+                }
             }
-            section class="space-y-3 text-sm" {
-                @if responders.is_empty() {
-                    p class="text-muted-foreground" { "No responders currently connected." }
-                } @else {
-                    ul class="flex flex-wrap gap-2" {
-                        @for entry in &responders {
-                            li class="status-pill pill-up" {
-                                span class="beacon-dot beacon-dot-up" aria-hidden="true" {}
-                                span { (entry.key) }
+            section class="space-y-4 text-sm" {
+                div data-warroom-responders="" {
+                    @if responders.is_empty() {
+                        p class="text-muted-foreground" { "No responders currently connected." }
+                    } @else {
+                        ul class="flex flex-wrap gap-2" {
+                            @for entry in &responders {
+                                @let display = entry
+                                    .meta
+                                    .get("name")
+                                    .and_then(|v| v.as_str())
+                                    .unwrap_or(&entry.key);
+                                li class="status-pill pill-up" {
+                                    span class="beacon-dot beacon-dot-up" aria-hidden="true" {}
+                                    span { (display) }
+                                }
                             }
                         }
                     }
                 }
                 @if session.is_some() {
-                    div class="space-y-1 pt-2 border-t border-border" {
-                        p class="text-xs text-muted-foreground" { "Responder WebSocket endpoint" }
-                        code class="block rounded bg-muted px-3 py-2 text-xs font-mono break-all" {
-                            (ws_endpoint)
+                    div class="space-y-2.5 pt-3 border-t border-border" {
+                        div class="bc-warroom-notes empty:hidden" data-warroom-notes="" role="log" aria-live="polite" aria-label="Live responder notes" {}
+                        form class="flex flex-col sm:flex-row gap-2" data-warroom-form="" {
+                            label for="warroom-note-input" class="sr-only" { "Send a live responder note" }
+                            input
+                                id="warroom-note-input"
+                                type="text"
+                                name="note"
+                                maxlength="500"
+                                autocomplete="off"
+                                placeholder="Post a live war-room note to active responders…"
+                                class="input flex-1 min-w-0"
+                                data-warroom-input="";
+                            button type="submit" class="btn-outline btn-sm" data-warroom-send="" { "Send note" }
+                        }
+                        div class="flex flex-wrap items-center gap-2 text-xs text-muted-foreground" {
+                            span { "WebSocket" }
+                            code class="rounded bg-muted px-2 py-0.5 font-mono break-all" translate="no" {
+                                (ws_endpoint)
+                            }
                         }
                     }
                 }
@@ -143,9 +175,9 @@ async fn handle(
         }
 
         @if session.is_some() {
-            section class="card accent-blue" {
+            section class="card" {
                 header {
-                    h2 { "Post an update" }
+                    h2 class="text-base font-semibold tracking-[-0.015em]" { "Post an update" }
                     p { "Uses optimistic locking at version " (inc.version) "." }
                 }
                 section {

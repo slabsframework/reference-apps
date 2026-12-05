@@ -1,8 +1,7 @@
 use axum::{
     extract::State,
-    http::StatusCode,
+    http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
-    Form,
 };
 use axum_extra::extract::CookieJar;
 use serde::Deserialize;
@@ -11,13 +10,17 @@ use slabs::prelude::*;
 pub fn slab() -> SlabDef {
     SlabDef::post("/web/magic-link/consume", handle)
         .name("web.consume_magic_link_form")
-        .summary("HTMX form action verifying magic link code, rotating session, and redirecting via HX-Redirect")
+        .summary(
+            "HTMX form action verifying magic link code, rotating session, and redirecting with flash",
+        )
         .public()
 }
 
 #[derive(Debug, Deserialize)]
 pub struct Input {
+    #[serde(default)]
     pub email: String,
+    #[serde(default)]
     pub code: String,
     pub name: Option<String>,
     pub account_name: Option<String>,
@@ -38,34 +41,43 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
 async fn handle(
     State(ctx): State<AppCtx>,
     ClientIp(ip): ClientIp,
+    headers: HeaderMap,
     jar: CookieJar,
-    Form(input): Form<Input>,
+    SlabForm(input): SlabForm<Input>,
 ) -> SlabResult<Response> {
     let email = input.email.trim().to_lowercase();
     let code = input.code.trim();
-    if email.is_empty() || email.len() > 254 || !email.contains('@') || code.is_empty() {
-        return Ok((
-            StatusCode::BAD_REQUEST,
-            maud! { "Please provide your email address and 6-character code." },
-        )
-            .into_response());
-    }
-
+    let mut v = Validate::new();
+    v.email("email", &email)
+        .required("code", code)
+        .max_len("code", code, 32);
     if let Some(name) = input.name.as_deref() {
-        if name.trim().len() > 120 {
-            return Err(SlabError::validation(
-                "name",
-                "must be at most 120 characters",
-            ));
-        }
+        v.max_len("name", name.trim(), 120);
     }
     if let Some(acc_name) = input.account_name.as_deref() {
-        if acc_name.trim().len() > 120 {
-            return Err(SlabError::validation(
-                "account_name",
-                "must be at most 120 characters",
-            ));
-        }
+        v.max_len("account_name", acc_name.trim(), 120);
+    }
+    if !v.is_empty() {
+        let partial = maud! {
+            div class="space-y-1 text-destructive" {
+                (field_error(v.errors(), "email"))
+                (field_error(v.errors(), "code"))
+                (field_error(v.errors(), "name"))
+                (field_error(v.errors(), "account_name"))
+            }
+        };
+        let full_page = crate::discovered_slabs::_layout::auth(
+            &ctx,
+            "Sign in · Fizzy",
+            None,
+            maud! {
+                section class="fz-panel-centered space-y-4 text-center" {
+                    (error_summary(v.errors()))
+                    a class="fz-btn" href=(crate::routes::boards::show_home()) { "Back to sign in" }
+                }
+            },
+        );
+        return Ok(htmx::form_error_response(&headers, partial, full_page));
     }
 
     ctx.rate_limit.check_pair(
@@ -267,7 +279,12 @@ async fn handle(
         .await?;
     tx.commit().await?;
 
-    Ok((jar.add(cookie), htmx::redirect("/")).into_response())
+    Ok(htmx::flash_redirect(
+        &ctx.auth,
+        jar.add(cookie),
+        crate::routes::boards::show_home(),
+        &Flash::success("Signed in to Fizzy."),
+    ))
 }
 
 #[cfg(test)]
@@ -281,7 +298,9 @@ mod tests {
         let bad_input = app
             .post_form("/web/magic-link/consume", "email=bad&code=")
             .await;
-        assert_eq!(bad_input.status, StatusCode::BAD_REQUEST);
+        assert_eq!(bad_input.status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(bad_input.text().contains("data-field-error=\"email\""));
+        assert!(bad_input.text().contains("data-field-error=\"code\""));
 
         let wrong_code = app
             .post_form(
@@ -306,9 +325,31 @@ mod tests {
                 &format!("email=web%40example.com&code={code}&name=Web+Admin&account_name=Acme"),
             )
             .await;
-        assert_eq!(ok.status, StatusCode::OK);
-        assert!(ok.session_cookie().is_some());
-        assert_eq!(ok.headers.get("hx-redirect").unwrap(), "/");
+        ok.assert_redirect("/");
+        let session_cookie = ok.session_cookie().expect("session cookie");
+        let flash_cookie = ok
+            .headers
+            .get_all(axum::http::header::SET_COOKIE)
+            .iter()
+            .filter_map(|v| v.to_str().ok())
+            .find_map(|raw| {
+                let pair = raw.split(';').next()?;
+                pair.starts_with("slabs_flash=").then(|| pair.to_string())
+            })
+            .expect("flash cookie");
+        let combined = format!("{session_cookie}; {flash_cookie}");
+        let home_redirect = app.get_with_cookie("/", &combined).await;
+        assert_eq!(home_redirect.status, StatusCode::SEE_OTHER);
+        let board_url = home_redirect
+            .headers
+            .get(axum::http::header::LOCATION)
+            .and_then(|v| v.to_str().ok())
+            .expect("board redirect location")
+            .to_string();
+        let board_page = app.get_with_cookie(&board_url, &combined).await;
+        board_page
+            .assert_ok()
+            .assert_contains("Signed in to Fizzy.");
 
         // Second user without join_code is blocked with 403
         app.post_form("/web/magic-link", "email=stranger@example.com")

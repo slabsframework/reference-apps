@@ -54,7 +54,7 @@ pub struct Output {
 async fn handle(
     State(ctx): State<AppCtx>,
     jar: CookieJar,
-    Json(input): Json<Input>,
+    SlabJson(input): SlabJson<Input>,
 ) -> SlabResult<(StatusCode, Json<Output>)> {
     let session = ctx.auth.require_session(&jar).await?;
     let name = input.name.trim();
@@ -96,6 +96,17 @@ async fn handle(
     .bind(&session.user_id)
     .execute(&mut *tx)
     .await?;
+
+    ctx.audit
+        .record_in_tx(
+            &mut tx,
+            Some(&session.user_id),
+            "room.created",
+            "room",
+            &room_id,
+            &json!({ "account_id": account_id, "name": name, "kind": input.kind }),
+        )
+        .await?;
 
     let room: Output = sqlx::query_as(
         "SELECT id, account_id, name, kind, creator_id, created_at FROM rooms WHERE id = ?",
@@ -178,5 +189,11 @@ mod tests {
 
         let after: Value = app.get_with_cookie("/api/rooms", &cookie).await.json();
         assert_eq!(after["rooms"].as_array().unwrap().len(), 2);
+
+        let room_id = room["id"].as_str().unwrap();
+        let audits = app.audit_entries(10).await;
+        assert!(audits
+            .iter()
+            .any(|entry| entry.action == "room.created" && entry.target_id == room_id));
     }
 }

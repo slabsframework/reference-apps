@@ -4,9 +4,9 @@ use serde::{Deserialize, Serialize};
 use slabs::prelude::*;
 
 use crate::discovered_slabs::_layout::{
-    format_timestamp, load_brand, render_marketing_bento, render_marketing_hero,
-    render_probe_terminal, render_subscribe_cta, resolve_theme, shell_themed, status_badge, Brand,
-    SeedProbe,
+    format_timestamp, icon_alert_triangle, icon_check, icon_chevron_down, icon_close, load_brand,
+    render_marketing_bento, render_marketing_hero, render_probe_terminal, render_subscribe_cta,
+    resolve_theme, shell_themed, status_badge, Brand, SeedProbe,
 };
 
 const STATUS_CACHE_KEY: &str = "beacon:status_summary";
@@ -294,24 +294,9 @@ fn render_status_page(
                         div class="flex items-center gap-4" {
                             span class=(emblem_cls) aria-hidden="true" {
                                 @match snapshot.overall_status.as_str() {
-                                    "major_outage" => {
-                                        svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" class="h-5 w-5" {
-                                            path d="M18 6 6 18" {}
-                                            path d="m6 6 12 12" {}
-                                        }
-                                    }
-                                    "degraded" => {
-                                        svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" class="h-5 w-5" {
-                                            path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z" {}
-                                            path d="M12 9v4" {}
-                                            path d="M12 17h.01" {}
-                                        }
-                                    }
-                                    _ => {
-                                        svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" class="h-5 w-5" {
-                                            path d="M20 6 9 17l-5-5" {}
-                                        }
-                                    }
+                                    "major_outage" => { (icon_close("h-5 w-5")) }
+                                    "degraded" => { (icon_alert_triangle("h-5 w-5")) }
+                                    _ => { (icon_check("h-5 w-5")) }
                                 }
                             }
                             div class="space-y-0.5" {
@@ -324,7 +309,7 @@ fn render_status_page(
 
                         a
                             href="#probe-terminal"
-                            class="status-pill pill-info hover:opacity-90 transition-opacity"
+                            class="status-pill pill-up hover:opacity-90 transition-opacity"
                             data-live-badge=""
                         {
                             span class="beacon-dot beacon-dot-up" aria-hidden="true" {}
@@ -430,9 +415,7 @@ fn render_status_page(
                                             "Visit"
                                         }
                                         span class="bc-service-chevron" aria-hidden="true" {
-                                            svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="h-4 w-4" {
-                                                path d="m6 9 6 6 6-6" {}
-                                            }
+                                            (icon_chevron_down("h-4 w-4"))
                                         }
                                     }
                                 }

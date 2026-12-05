@@ -8,7 +8,7 @@ use slabs::prelude::*;
 pub fn slab() -> SlabDef {
     SlabDef::get("/b/{book_id}/{book_slug}/{leaf_id}/{leaf_slug}", handle)
         .name("web.show_leaf_page")
-        .summary("Distraction-free book reader page with editorial prose, gallery picture frames, edit/history drawers, and chapter navigation")
+        .summary("Distraction-free reading room with collapsible TOC sidebar, floating pill toolbar, inverted dark sections, blurred picture lightbox, and pill navigation")
         .public()
 }
 
@@ -17,7 +17,6 @@ struct BookRow {
     id: String,
     title: String,
     slug: String,
-    theme: String,
     published: bool,
     everyone_access: bool,
 }
@@ -32,12 +31,12 @@ struct LeafRow {
     blob_id: Option<String>,
     section_theme: Option<String>,
     fingerprint: String,
-    updated_at: String,
 }
 
 #[derive(sqlx::FromRow)]
 struct NavLeaf {
     id: String,
+    kind: String,
     title: String,
     slug: String,
 }
@@ -47,10 +46,12 @@ async fn handle(
     jar: CookieJar,
     Path((book_id, _book_slug, leaf_id, _leaf_slug)): Path<(String, String, String, String)>,
 ) -> SlabResult<Response> {
+    use crate::discovered_slabs::{_icons as icons, _layout as layout};
+
     let session = ctx.auth.optional_session(&jar).await?;
 
     let book: BookRow = sqlx::query_as(
-        "SELECT id, title, slug, theme,
+        "SELECT id, title, slug,
                 (published != 0) AS published,
                 (everyone_access != 0) AS everyone_access
          FROM books
@@ -82,7 +83,7 @@ async fn handle(
     }
 
     let leaf: LeafRow = sqlx::query_as(
-        "SELECT id, kind, title, body, caption, blob_id, section_theme, fingerprint, updated_at
+        "SELECT id, kind, title, body, caption, blob_id, section_theme, fingerprint
          FROM leaves
          WHERE id = ? AND book_id = ? AND status = 'active'",
     )
@@ -93,7 +94,7 @@ async fn handle(
     .ok_or_else(|| SlabError::not_found("leaf not found"))?;
 
     let nav_leaves: Vec<NavLeaf> = sqlx::query_as(
-        "SELECT id, title, slug
+        "SELECT id, kind, title, slug
          FROM leaves
          WHERE book_id = ? AND status = 'active'
          ORDER BY position_score ASC, id ASC",
@@ -113,82 +114,184 @@ async fn handle(
         .fetch_one(ctx.db.reader())
         .await?;
 
-    let section_cover_cls = crate::discovered_slabs::_layout::book_cover_class(
-        leaf.section_theme.as_deref().unwrap_or(&book.theme),
-        &book.slug,
-        &leaf.id,
-    );
-    let container_width = if leaf.kind == "picture" {
-        "max-w-4xl"
+    let is_inverted_section =
+        leaf.kind == "section" && matches!(leaf.section_theme.as_deref(), Some("black" | "dark"));
+
+    let shell_cls = if is_inverted_section {
+        "wb-reader-shell wb-section-inverted"
     } else {
-        "max-w-3xl"
+        "wb-reader-shell"
+    };
+
+    let main_cls = match leaf.kind.as_str() {
+        "section" => "wb-reader-main wb-reader-main--section",
+        "picture" => "wb-reader-main wb-reader-main--picture",
+        _ => "wb-reader-main",
+    };
+
+    let back_href = match prev_leaf {
+        Some(prev) => {
+            crate::routes::web::show_leaf_page(&book.id, &book.slug, &prev.id, &prev.slug)
+        }
+        None => crate::routes::web::show_book_page(&book.id, &book.slug),
+    };
+    let book_href = crate::routes::web::show_book_page(&book.id, &book.slug);
+    let edit_label = if edit_count == 1 {
+        "1 edit".to_string()
+    } else {
+        format!("{edit_count} edits")
     };
 
     let body = maud! {
-        div class="wb-page"
-            x-data="{ editing: false, showHistory: false, historyLoaded: false, edits: [], saveError: '', saving: false }" {
-            header class="wb-topbar" {
-                div class="mx-auto w-full max-w-4xl flex flex-wrap items-center justify-between gap-3 px-5 sm:px-8 py-3 text-sm" {
-                    nav class="flex items-center gap-2.5 text-muted-foreground min-w-0" {
-                        a href=(format!("/b/{}/{}", book.id, book.slug))
-                          class="wb-pill wb-pill-sm shrink-0" {
-                            "← Table of Contents"
-                        }
-                        span class="hidden sm:inline opacity-40" aria-hidden="true" { "/" }
-                        a href=(format!("/b/{}/{}", book.id, book.slug))
-                          class="hidden sm:inline wb-serif font-semibold text-foreground hover:underline truncate" {
+        div class=(shell_cls)
+            x-data="{ sidebarOpen: false, editing: false, showHistory: false, historyLoaded: false, edits: [], saveError: '', saving: false }" {
+            aside id="sidebar"
+                  class="wb-sidebar"
+                  aria-label="Table of Contents"
+                  x-show="sidebarOpen"
+                  x-cloak {
+                menu class="wb-sidebar-content" {
+                    header class="flex items-center justify-between gap-2 pb-3 mb-1 border-b border-border" {
+                        a href=(book_href) class="text-base font-extrabold tracking-tight hover:underline truncate" {
                             (book.title)
+                        }
+                        button type="button"
+                               class="wb-btn wb-btn-circle wb-btn-small wb-btn-borderless"
+                               aria-label="Close table of contents"
+                               "@click"="sidebarOpen = false" {
+                            (icons::remove())
                         }
                     }
 
-                    div class="flex items-center gap-2 shrink-0" {
-                        span class="text-xs text-muted-foreground tabular-nums px-1" {
-                            (edit_count) (if edit_count == 1 { " edit" } else { " edits" })
-                        }
-                        @if can_edit {
-                            @if leaf.kind == "page" {
-                                button type="button"
-                                       class="wb-pill wb-pill-sm"
-                                       "@click"="editing = !editing; showHistory = false" {
-                                    span x-text="editing ? 'Close editor' : 'Edit'" { "Edit" }
-                                }
-                            }
-                            button type="button"
-                                   class="wb-pill wb-pill-sm"
-                                   data-edits-url=(format!("/api/books/{}/leaves/{}/edits", book.id, leaf.id))
-                                   "@click"="showHistory = !showHistory; editing = false; if (showHistory && !historyLoaded) { fetch($el.dataset.editsUrl).then(r => r.json()).then(d => { edits = d.edits || []; historyLoaded = true; }); }" {
-                                "History"
+                    @for item in &nav_leaves {
+                        @let is_current = item.id == leaf.id;
+                        @let link_cls = match (item.kind == "section", is_current) {
+                            (true, true) => "wb-sidebar-link wb-sidebar-link--section wb-sidebar-link--active",
+                            (true, false) => "wb-sidebar-link wb-sidebar-link--section",
+                            (false, true) => "wb-sidebar-link wb-sidebar-link--active",
+                            (false, false) => "wb-sidebar-link",
+                        };
+                        li {
+                            a href=(crate::routes::web::show_leaf_page(&book.id, &book.slug, &item.id, &item.slug))
+                              class=(link_cls)
+                              aria-current=[is_current.then_some("page")] {
+                                span class="truncate" { (item.title) }
                             }
                         }
                     }
                 }
             }
 
-            main class=(format!("mx-auto w-full {container_width} flex-1 px-5 sm:px-8 py-12 sm:py-16 space-y-10")) {
-                @if can_edit && leaf.kind == "page" {
-                    section x-show="editing" x-cloak class="card rounded-2xl p-6 sm:p-8 space-y-4 shadow-xs" {
-                        div class="flex items-center justify-between border-b border-border pb-3" {
-                            h2 class="wb-serif text-lg font-bold tracking-tight" { "Edit Page" }
-                            button type="button" class="wb-pill wb-pill-sm" "@click"="editing = false" { "Cancel" }
+            header id="header" class="wb-reader-header" {
+                nav class="wb-header-nav" {
+                    button type="button"
+                           class="wb-btn wb-btn-circle wb-btn-small"
+                           ":class"="sidebarOpen ? 'wb-btn-active' : ''"
+                           aria-label="Toggle table of contents"
+                           title="Table of contents"
+                           "@click"="sidebarOpen = !sidebarOpen" {
+                        (icons::sidebar())
+                        span class="wb-sr-only" { "Table of contents" }
+                    }
+
+                    a href=(back_href)
+                      class="wb-btn wb-btn-circle wb-btn-small"
+                      aria-label="Previous"
+                      title="Go back" {
+                        (icons::arrow_left())
+                        span class="wb-sr-only" { "Previous" }
+                    }
+
+                    div class="wb-breadcrumbs" {
+                        a href=(crate::routes::web::show_bookshelf()) class="wb-btn wb-btn-plain" aria-label="All books" title="All books" {
+                            (icons::books())
+                            span class="wb-sr-only" { "All books" }
                         }
-                        form class="form space-y-4"
-                             data-patch-url=(format!("/api/books/{}/pages/{}", book.id, leaf.id))
+                        span class="wb-breadcrumbs-sep" aria-hidden="true" { "▸" }
+                        a href=(book_href) { (book.title) }
+                        span class="wb-breadcrumbs-sep" aria-hidden="true" { "▸" }
+                        strong { (leaf.title) }
+                    }
+
+                    button type="button"
+                           class="wb-btn wb-btn-circle wb-btn-small"
+                           aria-label="Toggle fullscreen"
+                           title="Fullscreen"
+                           "@click"="if (!document.fullscreenElement) { document.documentElement.requestFullscreen?.(); } else { document.exitFullscreen?.(); }" {
+                        (icons::expand())
+                        span class="wb-sr-only" { "Toggle fullscreen" }
+                    }
+                }
+            }
+
+            div id="toolbar" class="wb-reader-toolbar" {
+                @if can_edit {
+                    div class="wb-page-toolbar"
+                        ":class"="editing ? 'wb-fill-selected' : 'wb-fill-shade'" {
+                        @if leaf.kind == "page" {
+                            button type="button"
+                                   class="wb-btn wb-btn-small"
+                                   ":class"="editing ? 'wb-btn-active' : ''"
+                                   "@click"="editing = !editing; showHistory = false" {
+                                (icons::pencil())
+                                span x-text="editing ? 'Reading' : 'Edit'" { "Edit" }
+                            }
+                            button type="button"
+                                   class="wb-btn wb-btn-circle wb-btn-small wb-btn-positive"
+                                   x-show="editing"
+                                   x-cloak
+                                   ":disabled"="saving"
+                                   aria-label="Save changes"
+                                   title="Save changes"
+                                   "@click"="$refs.editForm.requestSubmit()" {
+                                (icons::check())
+                                span class="wb-sr-only" { "Save" }
+                            }
+                        }
+                        button type="button"
+                               class="wb-btn wb-btn-small"
+                               ":class"="showHistory ? 'wb-btn-active' : ''"
+                               data-edits-url=(crate::routes::leaves::list_edits(&book.id, &leaf.id))
+                               "@click"="showHistory = !showHistory; editing = false; if (showHistory && !historyLoaded) { fetch($el.dataset.editsUrl).then(r => r.json()).then(d => { edits = d.edits || []; historyLoaded = true; }); }" {
+                            (icons::history())
+                            span { (edit_label) }
+                        }
+                    }
+                } @else {
+                    div class="wb-page-toolbar wb-fill-shade text-xs font-medium text-muted-foreground" {
+                        (icons::history())
+                        span { (edit_label) }
+                    }
+                }
+            }
+
+            main id="main" class=(main_cls) {
+                @if can_edit && leaf.kind == "page" {
+                    section x-show="editing" x-cloak class="wb-panel wb-shadow w-full max-w-none mb-8 text-left" {
+                        div class="flex items-center justify-between pb-3 mb-4 border-b border-border" {
+                            h2 class="text-lg font-extrabold tracking-tight m-0" { "Edit Page" }
+                            button type="button" class="wb-btn wb-btn-small" "@click"="editing = false" { "Cancel" }
+                        }
+                        form class="flex flex-col gap-4"
+                             x-ref="editForm"
+                             data-patch-url=(crate::routes::leaves::update_page(&book.id, &leaf.id))
                              data-book-base=(format!("/b/{}/{}/{}", book.id, book.slug, leaf.id))
                              data-fingerprint=(leaf.fingerprint)
                              "@submit.prevent"="saving = true; saveError = ''; fetch($el.dataset.patchUrl, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title: $refs.editTitle.value, body: $refs.editBody.value, expected_fingerprint: $el.dataset.fingerprint }) }).then(async r => { saving = false; if (r.ok) { const u = await r.json(); window.location.href = $el.dataset.bookBase + '/' + u.slug; } else { const j = await r.json(); saveError = j.message || 'Could not save changes'; } })" {
-                            div class="space-y-1" {
-                                label class="text-xs font-medium text-muted-foreground" { "Page Title" }
-                                input class="input w-full" name="title" x-ref="editTitle" value=(leaf.title) required;
+                            div class="flex flex-col gap-1" {
+                                label class="text-xs font-semibold text-muted-foreground" { "Page Title" }
+                                input class="wb-input font-bold" name="title" x-ref="editTitle" value=(leaf.title) required;
                             }
-                            div class="space-y-1" {
-                                label class="text-xs font-medium text-muted-foreground" { "Markdown Body" }
-                                textarea class="textarea w-full min-h-64 font-mono text-sm leading-relaxed" name="body" x-ref="editBody" { (leaf.body) }
+                            div class="flex flex-col gap-1" {
+                                label class="text-xs font-semibold text-muted-foreground" { "Markdown Body" }
+                                textarea class="wb-input wb-textarea min-h-72 font-mono text-sm" name="body" x-ref="editBody" { (leaf.body) }
                             }
-                            p class="text-sm text-destructive" x-show="saveError" x-text="saveError" x-cloak {}
+                            p class="text-sm text-destructive m-0" x-show="saveError" x-text="saveError" x-cloak {}
                             div class="flex justify-end gap-2 pt-1" {
-                                button type="button" class="wb-pill" "@click"="editing = false" { "Cancel" }
-                                button type="submit" class="wb-pill wb-pill-primary" ":disabled"="saving" {
-                                    span x-text="saving ? 'Saving...' : 'Save changes'" { "Save changes" }
+                                button type="button" class="wb-btn" "@click"="editing = false" { "Cancel" }
+                                button type="submit" class="wb-btn wb-btn-positive" ":disabled"="saving" {
+                                    (icons::check())
+                                    span x-text="saving ? 'Saving...' : 'Save'" { "Save" }
                                 }
                             }
                         }
@@ -196,10 +299,10 @@ async fn handle(
                 }
 
                 @if can_edit {
-                    section x-show="showHistory" x-cloak class="card rounded-2xl p-6 space-y-4 shadow-xs" {
-                        div class="flex items-center justify-between border-b border-border pb-3" {
-                            h2 class="wb-serif text-lg font-bold tracking-tight" { "Revision History" }
-                            button type="button" class="wb-pill wb-pill-sm" "@click"="showHistory = false" { "Close" }
+                    section x-show="showHistory" x-cloak class="wb-panel wb-shadow w-full max-w-none mb-8 text-left" {
+                        div class="flex items-center justify-between pb-3 mb-3 border-b border-border" {
+                            h2 class="text-lg font-extrabold tracking-tight m-0" { "Revision History" }
+                            button type="button" class="wb-btn wb-btn-small" "@click"="showHistory = false" { "Close" }
                         }
                         template x-if="!historyLoaded" {
                             p class="text-sm text-muted-foreground" { "Loading revision history..." }
@@ -211,8 +314,8 @@ async fn handle(
                             template x-for="rev in edits" ":key"="rev.id" {
                                 li class="py-3 flex flex-wrap items-baseline justify-between gap-2 text-sm" {
                                     div class="space-y-0.5 min-w-0" {
-                                        p class="font-medium truncate" x-text="rev.title_snapshot" {}
-                                        p class="text-xs text-muted-foreground" x-text="(rev.editor_name || 'Author') + ' · ' + rev.action" {}
+                                        p class="font-bold truncate m-0" x-text="rev.title_snapshot" {}
+                                        p class="text-xs text-muted-foreground m-0" x-text="(rev.editor_name || 'Author') + ' · ' + rev.action" {}
                                     }
                                     span class="font-mono text-xs text-muted-foreground shrink-0" x-text="rev.created_at" {}
                                 }
@@ -223,103 +326,81 @@ async fn handle(
 
                 @match leaf.kind.as_str() {
                     "section" => {
-                        section class="space-y-8" {
-                            div class=(format!("rounded-2xl p-10 sm:p-14 text-center space-y-4 shadow-sm {section_cover_cls}")) {
-                                p class="text-xs font-semibold uppercase tracking-widest opacity-80" { "Section" }
-                                h1 class="wb-serif text-3xl sm:text-5xl font-bold tracking-tight leading-tight" {
-                                    (leaf.title)
-                                }
-                            }
+                        div class="wb-page-section" {
+                            h1 { (leaf.title) }
                             @if !leaf.body.trim().is_empty() {
-                                div class="wb-prose mx-auto pt-2" {
+                                div class="wb-prose mt-8 text-center" {
                                     (html::render_markdown(&leaf.body))
                                 }
                             }
                         }
                     }
                     "picture" => {
-                        article class="space-y-8" {
-                            header class="text-center space-y-2 max-w-2xl mx-auto" {
-                                p class="text-xs font-semibold uppercase tracking-widest text-muted-foreground" {
-                                    "Picture Page"
-                                }
-                                h1 class="wb-serif text-3xl sm:text-4xl font-bold tracking-tight" {
-                                    (leaf.title)
-                                }
-                            }
+                        figure class="wb-page-picture" {
                             @if let Some(blob_id) = &leaf.blob_id {
-                                figure class="space-y-4" {
-                                    div class="wb-picture-frame" {
-                                        img src=(format!("/uploads/{blob_id}"))
-                                            alt=(if leaf.caption.is_empty() { &leaf.title } else { &leaf.caption });
-                                    }
-                                    @if !leaf.caption.is_empty() {
-                                        figcaption class="wb-serif text-center text-base text-muted-foreground italic max-w-2xl mx-auto" {
-                                            (leaf.caption)
+                                button type="button"
+                                       class="wb-page-picture-trigger"
+                                       aria-label="Open full-size image"
+                                       "@click"="document.getElementById('picture-lightbox').showModal()" {
+                                    img src=(crate::routes::uploads::serve_blob(blob_id))
+                                        alt=(if leaf.caption.is_empty() { &leaf.title } else { &leaf.caption })
+                                        class="wb-page-picture-img";
+                                }
+                                dialog id="picture-lightbox"
+                                       class="wb-lightbox"
+                                       "@click"="if ($event.target === $el) { $el.close(); }" {
+                                    form method="dialog" class="wb-lightbox-btn" {
+                                        button type="submit" class="wb-btn wb-btn-circle wb-btn-reversed" aria-label="Close lightbox" {
+                                            (icons::remove())
                                         }
                                     }
+                                    img src=(crate::routes::uploads::serve_blob(blob_id))
+                                        alt=(if leaf.caption.is_empty() { &leaf.title } else { &leaf.caption })
+                                        class="wb-lightbox-image";
                                 }
+                            }
+                            @if !leaf.caption.is_empty() {
+                                figcaption { (leaf.caption) }
+                            } @else {
+                                figcaption class="font-bold" { (leaf.title) }
                             }
                         }
                     }
                     _ => {
-                        article class="mx-auto max-w-[65ch] space-y-8" {
-                            header class="space-y-3 border-b border-border pb-7" {
-                                h1 class="wb-serif text-3xl sm:text-4xl font-bold tracking-tight leading-tight" {
-                                    (leaf.title)
-                                }
-                                p class="text-xs text-muted-foreground" {
-                                    "Updated " (leaf.updated_at) " · " (edit_count) (if edit_count == 1 { " edit" } else { " edits" })
-                                }
-                            }
-                            div class="wb-prose" {
-                                (html::render_markdown(&leaf.body))
-                            }
+                        article class="wb-prose" {
+                            h1 { (leaf.title) }
+                            (html::render_markdown(&leaf.body))
                         }
                     }
                 }
+            }
 
-                // Tactile bottom Previous / Next chapter navigation cards
-                nav class="mx-auto max-w-[65ch] border-t border-border pt-10 space-y-5" aria-label="Chapter navigation" {
-                    div class="grid grid-cols-1 sm:grid-cols-2 gap-4" {
-                        @if let Some(prev) = prev_leaf {
-                            a href=(format!("/b/{}/{}/{}/{}", book.id, book.slug, prev.id, prev.slug))
-                              class="wb-nav-card text-left group" {
-                                span class="text-xs font-medium uppercase tracking-widest text-muted-foreground" {
-                                    "← Previous"
-                                }
-                                span class="wb-serif text-base font-bold group-hover:underline truncate" {
-                                    (prev.title)
-                                }
-                            }
-                        } @else {
-                            div class="hidden sm:block" {}
-                        }
-
-                        @if let Some(next) = next_leaf {
-                            a href=(format!("/b/{}/{}/{}/{}", book.id, book.slug, next.id, next.slug))
-                              class="wb-nav-card text-left sm:text-right group" {
-                                span class="text-xs font-medium uppercase tracking-widest text-muted-foreground" {
-                                    "Next →"
-                                }
-                                span class="wb-serif text-base font-bold group-hover:underline truncate" {
-                                    (next.title)
-                                }
-                            }
-                        } @else {
-                            div class="hidden sm:block" {}
+            footer id="footer" class="wb-reader-footer" {
+                nav class="wb-book-nav" aria-label="Chapter navigation" {
+                    @if let Some(prev) = prev_leaf {
+                        a href=(crate::routes::web::show_leaf_page(&book.id, &book.slug, &prev.id, &prev.slug))
+                          class="wb-btn wb-btn-small" {
+                            (icons::arrow_left())
+                            span class="truncate" { (prev.title) }
                         }
                     }
 
-                    div class="flex items-center justify-center gap-4 text-xs text-muted-foreground pt-1" {
-                        a href=(format!("/b/{}/{}", book.id, book.slug))
-                          class="hover:text-foreground hover:underline" {
-                            "Table of Contents"
+                    @if let Some(next) = next_leaf {
+                        a href=(crate::routes::web::show_leaf_page(&book.id, &book.slug, &next.id, &next.slug))
+                          class="wb-btn" {
+                            span class="truncate" {
+                                span class="font-normal opacity-75" { "Next: " }
+                                (next.title)
+                            }
+                            (icons::arrow_right())
                         }
-                        span aria-hidden="true" { "·" }
-                        a href="/"
-                          class="hover:text-foreground hover:underline" {
-                            "Bookshelf"
+                    } @else {
+                        a href=(book_href) class="wb-btn" {
+                            span class="truncate" {
+                                span class="font-normal opacity-75" { "Table of contents: " }
+                                (book.title)
+                            }
+                            (icons::arrow_reverse())
                         }
                     }
                 }
@@ -328,7 +409,7 @@ async fn handle(
     };
 
     let description = format!("{} — from {}.", leaf.title, book.title);
-    Ok(crate::discovered_slabs::_layout::page(
+    Ok(layout::page(
         &ctx,
         &format!("{} · {}", leaf.title, book.title),
         Some(&description),

@@ -5,6 +5,7 @@ use axum::{
 };
 use axum_extra::extract::CookieJar;
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use slabs::prelude::*;
 
 pub fn slab() -> SlabDef {
@@ -36,7 +37,7 @@ async fn handle(
     State(ctx): State<AppCtx>,
     jar: CookieJar,
     headers: HeaderMap,
-    Json(input): Json<Input>,
+    SlabJson(input): SlabJson<Input>,
 ) -> SlabResult<(StatusCode, Json<Output>)> {
     let principal = ctx.auth.require_write_auth(&jar, &headers).await?;
     let desc = input.description.trim();
@@ -51,6 +52,22 @@ async fn handle(
         .auth
         .issue_access_token(&principal.user_id, &principal.role, desc, &input.permission)
         .await?;
+
+    let mut tx = ctx.db.begin().await?;
+    ctx.audit
+        .record_in_tx(
+            &mut tx,
+            Some(&principal.user_id),
+            "user.token_created",
+            "access_token",
+            &issued.id,
+            &json!({
+                "permission": issued.permission,
+                "description": issued.description,
+            }),
+        )
+        .await?;
+    tx.commit().await?;
 
     Ok((
         StatusCode::CREATED,
@@ -112,7 +129,17 @@ mod tests {
         assert_eq!(res.status, StatusCode::CREATED);
         let body: Value = res.json();
         assert_eq!(body["permission"], "read");
+        let token_id = body["id"].as_str().unwrap();
         let token = body["token"].as_str().unwrap();
+
+        let audit_entries = app
+            .ctx
+            .audit
+            .list_for_target("access_token", token_id, 10)
+            .await
+            .unwrap();
+        assert_eq!(audit_entries.len(), 1);
+        assert_eq!(audit_entries[0].action, "user.token_created");
 
         // Read-only Bearer token cannot call write-authenticated endpoint -> 403
         let write_req = Request::builder()

@@ -4,7 +4,6 @@ use axum::{
     Json,
 };
 use axum_extra::extract::CookieJar;
-use chrono::Utc;
 use serde::Serialize;
 use serde_json::json;
 use slabs::prelude::*;
@@ -47,7 +46,7 @@ async fn handle(
         return Err(SlabError::not_found("card not found or no access"));
     };
 
-    let now_str = Utc::now().to_rfc3339();
+    let now_str = ctx.clock.now_rfc3339();
 
     sqlx::query("DELETE FROM card_not_nows WHERE card_id = ?")
         .bind(&card_id)

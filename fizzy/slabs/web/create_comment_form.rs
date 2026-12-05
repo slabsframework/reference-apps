@@ -1,11 +1,13 @@
 use axum::{
     extract::{Path, State},
-    Form,
+    http::HeaderMap,
+    response::{IntoResponse, Response},
 };
 use axum_extra::extract::CookieJar;
-use chrono::Utc;
 use serde::Deserialize;
 use slabs::prelude::*;
+
+use crate::discovered_slabs::_board_ui::render_card_dialog;
 
 pub fn slab() -> SlabDef {
     SlabDef::post("/web/cards/{card_id}/comments", handle)
@@ -17,23 +19,19 @@ pub fn slab() -> SlabDef {
 
 #[derive(Debug, Deserialize)]
 pub struct Input {
+    #[serde(default)]
     pub body: String,
 }
 
 async fn handle(
     State(ctx): State<AppCtx>,
     jar: CookieJar,
+    headers: HeaderMap,
     Path(card_id): Path<String>,
-    Form(input): Form<Input>,
-) -> SlabResult<Markup> {
+    SlabForm(input): SlabForm<Input>,
+) -> SlabResult<Response> {
     let session = ctx.auth.require_session(&jar).await?;
     let body = input.body.trim();
-    if !body.is_empty() && body.len() > 10_000 {
-        return Err(SlabError::validation(
-            "body",
-            "comment body must be at most 10000 characters",
-        ));
-    }
 
     let mut tx = ctx.db.begin().await?;
     let card: Option<(String,)> = sqlx::query_as(
@@ -52,211 +50,57 @@ async fn handle(
         return Err(SlabError::not_found("card not found"));
     };
 
-    if !body.is_empty() {
-        let now_str = Utc::now().to_rfc3339();
-        sqlx::query(
-            "INSERT INTO comments (id, account_id, card_id, creator_id, body, is_system, created_at)
-             VALUES (?, ?, ?, ?, ?, 0, ?)",
-        )
-        .bind(id::new("cmt"))
-        .bind(&account_id)
-        .bind(&card_id)
-        .bind(&session.user_id)
-        .bind(body)
+    let mut v = Validate::new();
+    v.required("body", body).max_len("body", body, 10_000);
+    if !v.is_empty() {
+        drop(tx);
+        let partial = maud! {
+            div class="text-xs font-semibold text-destructive" {
+                (field_error(v.errors(), "body"))
+            }
+        };
+        let full_page = crate::discovered_slabs::_layout::page(
+            &ctx,
+            "Add comment · Fizzy",
+            None,
+            None,
+            maud! {
+                main class="fz-canvas min-h-screen flex items-center justify-center px-4 py-12" {
+                    section class="fz-panel-centered space-y-4 text-center" {
+                        (error_summary(v.errors()))
+                        (field_error(v.errors(), "body"))
+                        a class="fz-btn" href=(crate::routes::boards::show_home()) { "Back to Fizzy" }
+                    }
+                }
+            },
+        );
+        return Ok(htmx::form_error_response(&headers, partial, full_page));
+    }
+
+    let now_str = ctx.clock.now_rfc3339();
+    sqlx::query(
+        "INSERT INTO comments (id, account_id, card_id, creator_id, body, is_system, created_at)
+         VALUES (?, ?, ?, ?, ?, 0, ?)",
+    )
+    .bind(id::new("cmt"))
+    .bind(&account_id)
+    .bind(&card_id)
+    .bind(&session.user_id)
+    .bind(body)
+    .bind(&now_str)
+    .execute(&mut *tx)
+    .await?;
+
+    sqlx::query("UPDATE cards SET last_active_at = ?, updated_at = ? WHERE id = ?")
         .bind(&now_str)
+        .bind(&now_str)
+        .bind(&card_id)
         .execute(&mut *tx)
         .await?;
-
-        sqlx::query("UPDATE cards SET last_active_at = ?, updated_at = ? WHERE id = ?")
-            .bind(&now_str)
-            .bind(&now_str)
-            .bind(&card_id)
-            .execute(&mut *tx)
-            .await?;
-    }
     tx.commit().await?;
 
     // Re-render authoritative card modal; Idiomorph morphs only the newly appended comment!
-    render_card_dialog(&ctx, &card_id).await
-}
-
-#[derive(sqlx::FromRow)]
-struct CardDetail {
-    id: String,
-    number: i64,
-    title: String,
-    description: String,
-    is_golden: bool,
-}
-
-#[derive(sqlx::FromRow)]
-struct StepRow {
-    id: String,
-    content: String,
-    completed: bool,
-}
-
-#[derive(sqlx::FromRow)]
-struct CommentRow {
-    id: String,
-    author_name: Option<String>,
-    body: String,
-    created_at: String,
-}
-
-fn author_initials(name: &str) -> String {
-    let out: String = name
-        .split_whitespace()
-        .filter_map(|word| word.chars().next())
-        .take(2)
-        .map(|ch| ch.to_ascii_uppercase())
-        .collect();
-    if out.is_empty() {
-        "?".to_string()
-    } else {
-        out
-    }
-}
-
-async fn render_card_dialog(ctx: &AppCtx, card_id: &str) -> SlabResult<Markup> {
-    let card: CardDetail = sqlx::query_as(
-        "SELECT c.id, c.number, c.title, c.description, (g.id IS NOT NULL) AS is_golden
-         FROM cards c LEFT JOIN card_goldnesses g ON g.card_id = c.id
-         WHERE c.id = ?",
-    )
-    .bind(card_id)
-    .fetch_one(ctx.db.reader())
-    .await?;
-
-    let steps: Vec<StepRow> = sqlx::query_as(
-        "SELECT id, content, completed FROM steps WHERE card_id = ? ORDER BY position ASC, created_at ASC",
-    )
-    .bind(card_id)
-    .fetch_all(ctx.db.reader())
-    .await?;
-
-    let comments: Vec<CommentRow> = sqlx::query_as(
-        "SELECT cm.id, u.name AS author_name, cm.body, cm.created_at
-         FROM comments cm LEFT JOIN users u ON u.id = cm.creator_id
-         WHERE cm.card_id = ? AND cm.is_system = 0
-         ORDER BY cm.created_at ASC",
-    )
-    .bind(card_id)
-    .fetch_all(ctx.db.reader())
-    .await?;
-
-    let steps_done = steps.iter().filter(|s| s.completed).count();
-
-    Ok(maud! {
-        div class="space-y-5"
-            x-data=(if card.is_golden { "{ golden: true }" } else { "{ golden: false }" }) {
-            header class="flex items-start justify-between gap-4 border-b border-border pb-4" {
-                div class="space-y-2 min-w-0" {
-                    div class="flex flex-wrap items-center gap-2" {
-                        span class="fz-stamp" { "#" (card.number) }
-                        button type="button"
-                               class="fz-action-pill fz-action-pill-gold"
-                               ":class"="golden ? 'fz-action-pill-gold-active' : ''"
-                               "@click"="golden = !golden"
-                               hx-post=(format!("/web/cards/{}/goldness", card.id))
-                               hx-swap="none" {
-                            span x-text="golden ? '★ Golden Ticket' : '☆ Mark Golden'" {
-                                (if card.is_golden { "★ Golden Ticket" } else { "☆ Mark Golden" })
-                            }
-                        }
-                    }
-                    h2 class="text-xl font-bold tracking-tight leading-snug" {
-                        (card.title)
-                    }
-                }
-                form method="dialog" {
-                    button type="submit"
-                           class="fz-board-pill h-8 w-8 justify-center p-0 cursor-pointer"
-                           aria-label="Close dialog" { "✕" }
-                }
-            }
-
-            @if !card.description.is_empty() {
-                div class="rounded-xl border border-border bg-muted/50 px-4 py-3 text-sm leading-relaxed text-foreground/90" {
-                    (card.description)
-                }
-            }
-
-            section class="space-y-2.5" {
-                div class="flex items-center justify-between" {
-                    h3 class="text-xs font-bold uppercase tracking-wider text-muted-foreground" { "Steps" }
-                    @if !steps.is_empty() {
-                        span class=(if steps_done == steps.len() {
-                            "fz-meta-pill fz-meta-pill-done"
-                        } else {
-                            "fz-meta-pill"
-                        }) {
-                            "✓ " (steps_done) "/" (steps.len())
-                        }
-                    }
-                }
-                @if steps.is_empty() {
-                    p class="text-xs text-muted-foreground" { "No steps yet." }
-                } @else {
-                    ul class="space-y-1" {
-                        @for s in &steps {
-                            li id=(format!("step-{}", s.id)) class="fz-step-item text-sm" {
-                                button type="button"
-                                       class="cursor-pointer leading-none pt-0.5 shrink-0"
-                                       hx-post=(format!("/web/cards/{}/steps/{}/toggle", card.id, s.id))
-                                       hx-target="#card-dialog-body"
-                                       hx-swap="morph:innerHTML" {
-                                    (if s.completed { "✅" } else { "⬜" })
-                                }
-                                span class=(if s.completed {
-                                    "line-through text-muted-foreground leading-snug"
-                                } else {
-                                    "leading-snug"
-                                }) {
-                                    (s.content)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            section class="space-y-3 border-t border-border pt-4" {
-                div class="flex items-center justify-between" {
-                    h3 class="text-xs font-bold uppercase tracking-wider text-muted-foreground" { "Comments" }
-                    span class="fz-count-pill" { (comments.len()) }
-                }
-                div id=(format!("card-comments-{}", card.id)) class="space-y-2.5 max-h-64 overflow-y-auto pr-1" {
-                    @if comments.is_empty() {
-                        p class="text-xs text-muted-foreground" { "No comments yet. Start the thread below." }
-                    } @else {
-                        @for cm in &comments {
-                            @let author = cm.author_name.as_deref().unwrap_or("Unknown");
-                            @let date_label = cm.created_at.split('T').next().unwrap_or(cm.created_at.as_str());
-                            div id=(format!("comment-{}", cm.id)) class="fz-comment-card space-y-1.5 text-sm" {
-                                div class="flex items-center justify-between gap-2" {
-                                    div class="flex items-center gap-2 min-w-0" {
-                                        span class="fz-avatar-sm" aria-hidden="true" { (author_initials(author)) }
-                                        strong class="text-xs font-semibold truncate" { (author) }
-                                    }
-                                    span class="font-mono text-[0.6875rem] text-muted-foreground shrink-0" { (date_label) }
-                                }
-                                p class="pl-8 leading-relaxed text-foreground/90" { (cm.body) }
-                            }
-                        }
-                    }
-                }
-                form class="flex items-center gap-2 pt-1"
-                     hx-post=(format!("/web/cards/{}/comments", card.id))
-                     hx-target="#card-dialog-body"
-                     hx-swap="morph:innerHTML"
-                     "hx-on::after-request"="this.reset()" {
-                    input class="fz-pill-input flex-1" name="body" placeholder="Write a comment..." required;
-                    button class="fz-btn-add" type="submit" { "Post" }
-                }
-            }
-        }
-    })
+    Ok(render_card_dialog(&ctx, &card_id).await?.into_response())
 }
 
 #[cfg(test)]
@@ -351,5 +195,16 @@ mod tests {
             .await;
         assert_eq!(idor.status, StatusCode::NOT_FOUND);
         assert!(!idor.text().contains("Top Secret Acquisition"));
+
+        // Owner posting an empty comment receives 422 with structured field_error markup
+        let empty = app
+            .post_form_with_cookie(
+                &format!("/web/cards/{priv_card_id}/comments"),
+                &owner_cookie,
+                "body=   ",
+            )
+            .await;
+        assert_eq!(empty.status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(empty.text().contains("data-field-error=\"body\""));
     }
 }

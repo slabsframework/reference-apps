@@ -4,7 +4,6 @@ use axum::{
     Json,
 };
 use axum_extra::extract::CookieJar;
-use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use slabs::prelude::*;
@@ -44,7 +43,7 @@ async fn handle(
     jar: CookieJar,
     headers: HeaderMap,
     Path(book_id): Path<String>,
-    Json(input): Json<Input>,
+    SlabJson(input): SlabJson<Input>,
 ) -> SlabResult<(StatusCode, Json<Output>)> {
     let principal = ctx.auth.require_write_auth(&jar, &headers).await?;
 
@@ -116,7 +115,7 @@ async fn handle(
     let leaf_id = id::new("lef");
     let slug = slug::slugify(title);
     let fp = fingerprint(&[title, &input.body]);
-    let now = Utc::now().to_rfc3339();
+    let now = ctx.clock.now_rfc3339();
 
     sqlx::query(
         "INSERT INTO leaves

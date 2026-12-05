@@ -1,12 +1,11 @@
-use axum::{
-    extract::State,
-    response::{IntoResponse, Response},
-    Form,
-};
+use axum::{extract::State, http::HeaderMap, response::Response};
 use axum_extra::extract::CookieJar;
 use serde::Deserialize;
 use serde_json::json;
 use slabs::prelude::*;
+use std::collections::BTreeMap;
+
+use crate::discovered_slabs::_layout;
 
 pub fn slab() -> SlabDef {
     SlabDef::post("/web/sign-up", handle)
@@ -17,18 +16,56 @@ pub fn slab() -> SlabDef {
 
 #[derive(Debug, Deserialize)]
 pub struct Input {
+    #[serde(default)]
     pub join_code: String,
+    #[serde(default)]
     pub name: String,
+    #[serde(default)]
     pub handle: String,
+    #[serde(default)]
     pub email: String,
+    #[serde(default)]
     pub password: String,
+}
+
+fn render_sign_up_error(
+    ctx: &AppCtx,
+    headers: &HeaderMap,
+    errors: &BTreeMap<String, Vec<String>>,
+) -> Response {
+    let partial = maud! {
+        div class="space-y-1.5 text-left" {
+            (error_summary(errors))
+            (field_error(errors, "join_code"))
+            (field_error(errors, "name"))
+            (field_error(errors, "handle"))
+            (field_error(errors, "email"))
+            (field_error(errors, "password"))
+        }
+    };
+    let full_page = _layout::auth(
+        ctx,
+        "Join workspace · Campfire",
+        None,
+        maud! {
+            section class="cf-panel cf-shadow space-y-4" {
+                h1 class="cf-auth-title" { "Could not create account" }
+                (partial)
+                div class="pt-2" {
+                    a class="cf-btn w-full" href=(crate::routes::rooms::show_home()) { "Back to sign up" }
+                }
+            }
+        },
+    );
+    htmx::form_error_response(headers, partial, full_page)
 }
 
 async fn handle(
     State(ctx): State<AppCtx>,
     ClientIp(ip): ClientIp,
+    headers: HeaderMap,
     jar: CookieJar,
-    Form(input): Form<Input>,
+    SlabForm(input): SlabForm<Input>,
 ) -> SlabResult<Response> {
     let join_code = input.join_code.trim();
     let name = input.name.trim();
@@ -60,13 +97,7 @@ async fn handle(
         .email("email", &email)
         .min_len("password", &input.password, 8);
     if !v.is_empty() {
-        let msg = v
-            .errors()
-            .iter()
-            .map(|(field, errs)| format!("{field}: {}", errs.join(", ")))
-            .collect::<Vec<_>>()
-            .join(" · ");
-        return Ok(maud! { (msg) }.into_response());
+        return Ok(render_sign_up_error(&ctx, &headers, v.errors()));
     }
 
     // Pre-validate join code before expensive Argon2id hashing to prevent pre-auth CPU DoS.
@@ -76,7 +107,9 @@ async fn handle(
             .fetch_optional(ctx.db.reader())
             .await?;
     if precheck_account.is_none() {
-        return Ok(maud! { "Invalid workspace join code." }.into_response());
+        let mut errs = Validate::new();
+        errs.push("join_code", "Invalid workspace join code.");
+        return Ok(render_sign_up_error(&ctx, &headers, errs.errors()));
     }
 
     let password_hash = ctx.auth.hash_password(&input.password).await?;
@@ -89,7 +122,9 @@ async fn handle(
             .await?;
 
     let Some((account_id, account_name)) = account else {
-        return Ok(maud! { "Invalid workspace join code." }.into_response());
+        let mut errs = Validate::new();
+        errs.push("join_code", "Invalid workspace join code.");
+        return Ok(render_sign_up_error(&ctx, &headers, errs.errors()));
     };
 
     let duplicate: Option<(String,)> =
@@ -99,7 +134,9 @@ async fn handle(
             .fetch_optional(&mut *tx)
             .await?;
     if duplicate.is_some() {
-        return Ok(maud! { "Email or handle is already taken." }.into_response());
+        let mut errs = Validate::new();
+        errs.push("email", "Email or handle is already taken.");
+        return Ok(render_sign_up_error(&ctx, &headers, errs.errors()));
     }
 
     let user_id = id::new("usr");
@@ -146,12 +183,17 @@ async fn handle(
         .await?;
     tx.commit().await?;
 
-    Ok((jar.add(cookie), htmx::redirect("/")).into_response())
+    Ok(htmx::flash_redirect(
+        &ctx.auth,
+        jar.add(cookie),
+        crate::routes::rooms::show_home(),
+        &Flash::success(format!("Welcome to {account_name}!")),
+    ))
 }
 
 #[cfg(test)]
 mod tests {
-    use axum::http::StatusCode;
+    use axum::http::{header, StatusCode};
     use serde_json::{json, Value};
 
     #[tokio::test]
@@ -179,8 +221,9 @@ mod tests {
                 "join_code=wrong&name=Bob&handle=bob&email=bob%40example.com&password=password123",
             )
             .await;
-        assert_eq!(bad_code.status, StatusCode::OK);
+        assert_eq!(bad_code.status, StatusCode::UNPROCESSABLE_ENTITY);
         assert!(bad_code.text().contains("Invalid workspace join code."));
+        assert!(bad_code.text().contains("data-field-error=\"join_code\""));
         assert!(bad_code.session_cookie().is_none());
 
         let ok = app
@@ -191,9 +234,15 @@ mod tests {
                 ),
             )
             .await;
-        assert_eq!(ok.status, StatusCode::OK);
+        assert_eq!(ok.status, StatusCode::SEE_OTHER);
         assert_eq!(
             ok.headers.get("hx-redirect").and_then(|v| v.to_str().ok()),
+            Some("/")
+        );
+        assert_eq!(
+            ok.headers
+                .get(header::LOCATION)
+                .and_then(|v| v.to_str().ok()),
             Some("/")
         );
         let bob_cookie = ok.session_cookie().expect("expected session cookie");
@@ -210,7 +259,8 @@ mod tests {
                 ),
             )
             .await;
-        assert_eq!(dup.status, StatusCode::OK);
+        assert_eq!(dup.status, StatusCode::UNPROCESSABLE_ENTITY);
         assert!(dup.text().contains("Email or handle is already taken."));
+        assert!(dup.text().contains("data-form-errors=\"true\""));
     }
 }

@@ -1,5 +1,5 @@
 use axum::{
-    extract::{Path, Query, State},
+    extract::{Path, State},
     Json,
 };
 use axum_extra::extract::CookieJar;
@@ -60,7 +60,7 @@ async fn handle(
     State(ctx): State<AppCtx>,
     jar: CookieJar,
     Path(room_id): Path<String>,
-    Query(page): Query<Pagination>,
+    SlabQuery(page): SlabQuery<Pagination>,
 ) -> SlabResult<Json<Output>> {
     let session = ctx.auth.require_session(&jar).await?;
     let limit = usize::try_from(page.clamped_limit(50, 200)).unwrap_or(50);

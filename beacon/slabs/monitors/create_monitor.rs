@@ -7,7 +7,9 @@ use serde::{Deserialize, Serialize};
 use slabs::prelude::*;
 use std::collections::BTreeMap;
 
-use crate::discovered_slabs::_layout::{load_brand, shell, Brand};
+use crate::discovered_slabs::_layout::{
+    load_brand, resolve_theme, set_one_time_heartbeat_secret, shell_themed, Brand,
+};
 
 pub fn slab() -> SlabDef {
     SlabDef::post("/monitors", handle)
@@ -93,12 +95,14 @@ async fn handle(
             return Err(SlabError::ValidationErrors(v.errors().clone()));
         }
         let session = ctx.auth.optional_session(&jar).await?;
+        let theme = resolve_theme(&ctx, &jar);
         let brand = load_brand(&ctx).await;
         let partial = render_error_partial(v.errors());
         let full_page = render_error_page(
             &ctx,
             &brand,
             session.as_ref(),
+            theme,
             v.errors(),
             &SubmittedFields {
                 name: &name,
@@ -206,13 +210,12 @@ async fn handle(
         return Ok((StatusCode::CREATED, Json(created)).into_response());
     }
 
+    let jar = set_one_time_heartbeat_secret(&ctx, jar, &monitor_id, &hb_secret);
     Ok(htmx::flash_redirect(
         &ctx.auth,
         jar,
         &crate::routes::monitors::show_monitor(&monitor_id),
-        &Flash::success(format!(
-            "Monitor created. Save your one-time heartbeat secret: {hb_secret}"
-        )),
+        &Flash::success("Monitor created."),
     ))
 }
 
@@ -241,13 +244,14 @@ fn render_error_page(
     ctx: &AppCtx,
     brand: &Brand,
     session: Option<&Session>,
+    theme: Theme,
     errors: &BTreeMap<String, Vec<String>>,
     fields: &SubmittedFields<'_>,
 ) -> Markup {
     let body = maud! {
         section class="card max-w-2xl" {
             header {
-                h1 { "Add Monitor" }
+                h1 class="text-xl font-semibold tracking-[-0.025em]" { "Add monitor" }
                 p { "Fix the highlighted fields and try again." }
             }
             section class="space-y-4" {
@@ -262,7 +266,7 @@ fn render_error_page(
                     }
                     div class="space-y-1.5" {
                         label for="url" class="label" { "URL" }
-                        input id="url" name="url" type="url" required value=(fields.url) class="input w-full";
+                        input id="url" name="url" type="url" spellcheck="false" required value=(fields.url) class="input w-full";
                         (field_error(errors, "url"))
                     }
                     div class="grid grid-cols-1 sm:grid-cols-3 gap-4" {
@@ -275,26 +279,26 @@ fn render_error_page(
                             (field_error(errors, "method"))
                         }
                         div class="space-y-1.5" {
-                            label for="expected_status" class="label" { "Expected Status" }
-                            input id="expected_status" name="expected_status" type="number" value=(fields.expected_status) class="input w-full";
+                            label for="expected_status" class="label" { "Expected HTTP status" }
+                            input id="expected_status" name="expected_status" type="number" inputmode="numeric" value=(fields.expected_status) class="input w-full";
                             (field_error(errors, "expected_status"))
                         }
                         div class="space-y-1.5" {
-                            label for="interval_secs" class="label" { "Interval (s)" }
-                            input id="interval_secs" name="interval_secs" type="number" value=(fields.interval_secs) class="input w-full";
+                            label for="interval_secs" class="label" { "Check interval in seconds" }
+                            input id="interval_secs" name="interval_secs" type="number" inputmode="numeric" value=(fields.interval_secs) class="input w-full";
                             (field_error(errors, "interval_secs"))
                         }
                     }
                     div class="flex items-center justify-between pt-2" {
                         a href=(crate::routes::monitors::list_monitors()) class="btn-outline btn-sm" { "Back to monitors" }
-                        button type="submit" class="btn" { "Create Monitor" }
+                        button type="submit" class="btn" { "Create monitor" }
                     }
                 }
             }
         }
     };
 
-    shell(ctx, brand, session, "Add Monitor", None, body)
+    shell_themed(ctx, brand, session, theme, "Add monitor", None, body)
 }
 
 #[cfg(test)]
@@ -400,5 +404,52 @@ mod tests {
             .assert_unprocessable()
             .assert_contains("<!DOCTYPE html>")
             .assert_contains("data-form-errors");
+    }
+
+    #[tokio::test]
+    async fn browser_create_sets_persistent_one_time_heartbeat_secret_cookie_cleared_on_view() {
+        let app = crate::test_app().await;
+        let cookie = app.acting_as("usr_1", "member").await;
+
+        let resp = app
+            .post_plain_form_with_cookie(
+                "/monitors",
+                &cookie,
+                "name=Heartbeat+Svc&url=https%3A%2F%2Fexample.com%2Fhb",
+            )
+            .await;
+        assert_eq!(resp.status, StatusCode::SEE_OTHER);
+        let location = resp
+            .headers
+            .get(header::LOCATION)
+            .and_then(|v| v.to_str().ok())
+            .expect("redirect location")
+            .to_string();
+        assert!(location.starts_with("/monitors/mon_"));
+
+        let hb_cookie = resp
+            .headers
+            .get_all(header::SET_COOKIE)
+            .iter()
+            .filter_map(|v| v.to_str().ok())
+            .find_map(|raw| {
+                let pair = raw.split(';').next()?;
+                pair.starts_with("beacon_hb_secret=")
+                    .then(|| pair.to_string())
+            })
+            .expect("beacon_hb_secret cookie should be set");
+
+        let combined_cookie = format!("{cookie}; {hb_cookie}");
+        let first_view = app.get_with_cookie(&location, &combined_cookie).await;
+        first_view
+            .assert_ok()
+            .assert_contains("one-time-heartbeat-secret")
+            .assert_contains("hbsec_")
+            .assert_contains("data-copy-text=");
+
+        // Visiting again without the consumed cookie must not expose any secret.
+        let second_view = app.get_with_cookie(&location, &cookie).await;
+        second_view.assert_ok();
+        assert!(!second_view.text().contains("one-time-heartbeat-secret"));
     }
 }

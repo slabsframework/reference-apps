@@ -9,12 +9,13 @@ A full-stack Kanban issue tracker example that rebuilds [`basecamp/fizzy`](https
 - **Passwordless and API authentication:** Request and consume single-use 6-character magic links (`slabs/auth/`) and mint SHA-256 Bearer access tokens for API clients.
 - **Boards, columns, and live SSE updates:** Create boards and custom columns, filter cards by state, column, tag, assignee, or FTS5 search (`cards_fts`), and broadcast board changes over Server-Sent Events (`slabs/boards/board_sse.rs`).
 - **Card workflows:** Triage cards into columns, mark cards gold, pin cards, postpone to "Not Now", close or reopen cards, manage checklist steps, assign users, tag cards, and comment inside native `<dialog>` modals updated with HTMX and Idiomorph.
-- **Activity log and signed webhooks:** Record card events, queue watcher notifications (`jobs/notify_card_watchers.rs`), and dispatch HMAC-SHA256 signed outbound webhooks with delivery tracking.
-- **Scheduled entropy sweep:** Run `jobs/auto_postpone_stale_cards.rs` on an hourly schedule via its auto-discovered `pub fn schedule() -> ScheduleDef` to postpone inactive cards automatically.
+- **Activity log, audit trail, and signed webhooks:** Cursor-paginated card event timeline (`slabs/events/list_events.rs`), transactional audit logging (`ctx.audit.record_in_tx`) for cards, boards, access tokens, and webhooks, responsive HTML watcher notifications (`jobs/notify_card_watchers.rs`), and HMAC-SHA256 signed outbound & inbound webhooks with delivery tracking.
+- **Scheduled entropy sweep:** Run `jobs/auto_postpone_stale_cards.rs` on an hourly schedule via its auto-discovered `pub fn schedule() -> ScheduleDef` using the injectable `ctx.clock` to postpone inactive cards automatically.
+- **PWA, bug reports, and typed Hypermedia UX:** Progressive web app manifest and service worker (`slabs/pwa/`), multipart bug reports (`slabs/support/report_bug.rs`), compile-time typed `crate::routes::*` URLs, `SlabForm`/`SlabJson`/`SlabQuery` extractors, progressive-enhancement validation (`Validate::new` + `htmx::form_error_response`), and signed flash notifications (`htmx::flash_redirect` / `htmx::take_flash`).
 
 ## Structure
 
-- **42 slabs** across `auth`, `boards`, `cards`, `events`, `pwa`, `support`, `web`, and `webhooks`, plus shared `html::Page` shells in [`slabs/_layout.rs`](slabs/_layout.rs).
+- **45 slabs** across `auth`, `boards`, `cards`, `events`, `pwa`, `support`, `web`, and `webhooks`, plus shared `html::Page` shells in [`slabs/_layout.rs`](slabs/_layout.rs).
 - **2 background jobs:** `jobs/auto_postpone_stale_cards.rs` and `jobs/notify_card_watchers.rs`.
 - **Schema snapshot:** [`schema.sql`](schema.sql) and [`migrations/`](migrations/).
 

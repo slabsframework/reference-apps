@@ -8,7 +8,7 @@ use slabs::prelude::*;
 pub fn slab() -> SlabDef {
     SlabDef::get("/b/{book_id}/{slug}", handle)
         .name("web.show_book_page")
-        .summary("Book overview spread and Table of Contents with sections, pages, pictures, Markdown export, and native <dialog> creators")
+        .summary("Book overview and Grid/List Table of Contents with page thumbnails, dotted leaders, publish switch, Markdown export, and native <dialog> creators")
         .public()
 }
 
@@ -31,8 +31,9 @@ struct LeafRow {
     kind: String,
     title: String,
     slug: String,
-    caption: String,
+    body: String,
     blob_id: Option<String>,
+    section_theme: Option<String>,
 }
 
 async fn handle(
@@ -40,6 +41,9 @@ async fn handle(
     jar: CookieJar,
     Path((book_id, _slug)): Path<(String, String)>,
 ) -> SlabResult<Response> {
+    use crate::discovered_slabs::{_icons as icons, _layout as layout};
+
+    let (jar, flash) = htmx::take_flash(&ctx.auth, jar);
     let session = ctx.auth.optional_session(&jar).await?;
 
     let book: BookRow = sqlx::query_as(
@@ -75,7 +79,7 @@ async fn handle(
     }
 
     let leaves: Vec<LeafRow> = sqlx::query_as(
-        "SELECT id, kind, title, slug, caption, blob_id
+        "SELECT id, kind, title, slug, body, blob_id, section_theme
          FROM leaves
          WHERE book_id = ? AND status = 'active'
          ORDER BY position_score ASC, id ASC",
@@ -84,227 +88,247 @@ async fn handle(
     .fetch_all(ctx.db.reader())
     .await?;
 
-    let cover_cls =
-        crate::discovered_slabs::_layout::book_cover_class(&book.theme, &book.slug, &book.id);
+    let theme_cls = layout::book_theme_class(&book.theme, &book.slug, &book.id);
     let first_leaf = leaves.first();
-
-    let mut page_number: usize = 0;
-    let numbered_leaves: Vec<(&LeafRow, Option<usize>)> = leaves
-        .iter()
-        .map(|leaf| {
-            if leaf.kind == "section" {
-                (leaf, None)
-            } else {
-                page_number += 1;
-                (leaf, Some(page_number))
-            }
-        })
-        .collect();
+    let published_js = if book.published { "true" } else { "false" };
 
     let body = maud! {
-        div class="wb-page" x-data {
-            header class="wb-topbar" {
-                div class="mx-auto w-full max-w-4xl flex flex-wrap items-center justify-between gap-3 px-5 sm:px-8 py-3.5" {
-                    a href="/" class="inline-flex items-center gap-2 text-sm font-medium text-muted-foreground hover:text-foreground transition-colors" {
-                        (crate::discovered_slabs::_layout::brand_mark())
-                        span { "← Bookshelf" }
+        div class="wb-page"
+            x-data=(format!("{{ published: {published_js}, q: '', hits: [], searched: false }}")) {
+            header class="wb-header" {
+                nav class="wb-header-nav" {
+                    a href=(crate::routes::web::show_bookshelf()) class="wb-btn wb-btn-circle" aria-label="Go back to library" title="Back to library" {
+                        (icons::arrow_left())
+                        span class="wb-sr-only" { "Go back" }
                     }
+
+                    div class="wb-breadcrumbs" {
+                        a href=(crate::routes::web::show_bookshelf()) class="wb-btn wb-btn-plain" aria-label="All books" title="All books" {
+                            (icons::books())
+                            span class="wb-sr-only" { "All books" }
+                        }
+                        span class="wb-breadcrumbs-sep" aria-hidden="true" { "▸" }
+                        strong { (book.title) }
+                    }
+
                     div class="flex items-center gap-2" {
-                        span class="text-xs font-medium uppercase tracking-widest text-muted-foreground" {
-                            @if book.published { "Published" } @else { "Private" }
+                        @if let Some(first) = first_leaf {
+                            a href=(crate::routes::web::show_leaf_page(&book.id, &book.slug, &first.id, &first.slug))
+                              class="wb-btn wb-btn-circle"
+                              aria-label="Start reading"
+                              title="Start reading" {
+                                (icons::arrow_right())
+                                span class="wb-sr-only" { "Start reading" }
+                            }
+                        }
+                        button type="button"
+                               class="wb-btn wb-btn-circle"
+                               aria-label="Search this book"
+                               title="Search this book"
+                               "@click"="document.getElementById('book-search-dialog').showModal()" {
+                            (icons::search())
+                            span class="wb-sr-only" { "Search this book" }
                         }
                     }
                 }
             }
 
-            main class="mx-auto w-full max-w-4xl flex-1 px-5 sm:px-8 py-10 sm:py-14 space-y-12" {
-                // Classic Writebook split spread: physical cover on left, editorial metadata & tactile pills on right
-                section class="flex flex-col sm:flex-row items-center sm:items-start gap-8 sm:gap-11" {
-                    div class="w-44 sm:w-52 shrink-0" {
-                        div class=(format!("wb-book {cover_cls}")) {
-                            @if let Some(blob_id) = &book.cover_blob_id {
-                                img src=(format!("/uploads/{blob_id}"))
-                                    alt=(book.title)
-                                    class="wb-book-cover-img";
-                                div class="wb-book-img-scrim" aria-hidden="true" {}
-                                div class="wb-book-content justify-end" {
-                                    div class="space-y-1" {
-                                        p class="wb-book-title text-lg line-clamp-3" { (book.title) }
-                                        @if !book.author.is_empty() {
-                                            p class="wb-book-author truncate" { (book.author) }
-                                        }
-                                    }
-                                }
-                            } @else {
-                                div class="wb-book-content" {
-                                    div class="space-y-2 pt-1" {
-                                        p class="wb-book-title text-lg sm:text-xl line-clamp-4" {
-                                            (book.title)
-                                        }
-                                        @if !book.subtitle.is_empty() {
-                                            p class="wb-book-subtitle line-clamp-3" {
-                                                (book.subtitle)
-                                            }
-                                        }
-                                    }
-                                    div class="wb-book-author truncate" {
-                                        @if book.author.is_empty() {
-                                            "Writebook Edition"
-                                        } @else {
-                                            (book.author)
-                                        }
-                                    }
-                                }
+            main class="wb-book-layout flex-1" {
+                aside class="wb-book-sidebar" {
+                    div class=(format!("wb-cover {theme_cls}")) {
+                        @if let Some(blob_id) = &book.cover_blob_id {
+                            img src=(crate::routes::uploads::serve_blob(blob_id))
+                                alt=(format!("Cover for {}", book.title))
+                                class="wb-cover-img";
+                        } @else {
+                            span class="wb-cover-title" aria-hidden="true" {
+                                (book.title)
                             }
                         }
                     }
 
-                    div class="flex-1 text-center sm:text-left space-y-5 pt-1" {
-                        div class="space-y-2.5" {
-                            p class="text-xs font-semibold uppercase tracking-widest text-muted-foreground" {
-                                @if book.published { "Published Book" } @else { "Private Book" }
-                                " · "
-                                (leaves.len()) (if leaves.len() == 1 { " entry" } else { " entries" })
-                            }
-                            h1 class="wb-serif text-3xl sm:text-4xl font-bold tracking-tight leading-tight" {
-                                (book.title)
-                            }
-                            @if !book.author.is_empty() {
-                                p class="text-base font-medium text-muted-foreground" {
-                                    "By " (book.author)
+                    div class="wb-pub-box"
+                        ":class"="published ? 'wb-fill-selected' : 'wb-fill-shade'" {
+                        @if can_edit {
+                            div class="flex items-center justify-center gap-3" {
+                                span class="opacity-80" title="Private" { (icons::lock()) }
+                                label class="wb-switch" {
+                                    input type="checkbox"
+                                          class="wb-switch-input"
+                                          ":checked"="published"
+                                          data-update-url=(crate::routes::books::update_book(&book.id))
+                                          "@change"="const next = $event.target.checked; fetch($el.dataset.updateUrl, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ published: next }) }).then(r => { if (r.ok) { published = next; } else { $event.target.checked = published; } })";
+                                    span class="wb-switch-btn" {}
+                                    span class="wb-sr-only" { "Publish this book" }
                                 }
+                                span class="opacity-80" title="Published" { (icons::world()) }
                             }
-                            @if !book.subtitle.is_empty() {
-                                p class="wb-serif text-base sm:text-lg leading-relaxed text-muted-foreground max-w-prose" {
-                                    (book.subtitle)
+                            span class="text-xs font-semibold" x-text="published ? 'Published on the web' : 'Private book'" {
+                                @if book.published { "Published on the web" } @else { "Private book" }
+                            }
+                        } @else {
+                            div class="flex items-center justify-center gap-2 text-xs font-semibold" {
+                                @if book.published {
+                                    (icons::world())
+                                    span { "Published book" }
+                                } @else {
+                                    (icons::lock())
+                                    span { "Private book" }
                                 }
                             }
                         }
 
-                        div class="flex flex-wrap items-center justify-center sm:justify-start gap-2.5 pt-1" {
-                            @if let Some(first) = first_leaf {
-                                a class="wb-pill wb-pill-primary"
-                                  href=(format!("/b/{}/{}/{}/{}", book.id, book.slug, first.id, first.slug)) {
-                                    "Start reading →"
-                                }
-                            }
-                            a class="wb-pill"
-                              href=(format!("/api/books/{}/markdown", book.id)) {
-                                "Export Markdown"
-                            }
-                            @if can_edit {
-                                button class="wb-pill"
-                                       type="button"
-                                       "@click"="document.getElementById('new-page-dialog').showModal()" {
-                                    "+ New page"
-                                }
-                                button class="wb-pill"
-                                       type="button"
-                                       "@click"="document.getElementById('new-section-dialog').showModal()" {
-                                    "+ New section"
-                                }
-                            }
+                        a class="wb-btn wb-btn-small"
+                          href=(crate::routes::books::export_markdown(&book.id)) {
+                            (icons::download())
+                            span { "Export Markdown" }
                         }
                     }
                 }
 
-                // Structured Table of Contents
-                section class="wb-toc-sheet space-y-5" {
-                    div class="flex items-baseline justify-between gap-4" {
-                        h2 class="wb-serif text-xl sm:text-2xl font-bold tracking-tight" {
+                section class="wb-toc-container"
+                        x-data="{ tocView: 'grid' }"
+                        ":class"="tocView === 'list' ? 'wb-toc-mode-list' : 'wb-toc-mode-grid'" {
+                    h1 class="wb-book-heading" {
+                        strong class="wb-book-heading-title" { (book.title) }
+                        @if !book.subtitle.is_empty() {
+                            span class="wb-book-heading-sub" { (book.subtitle) }
+                        }
+                        @if !book.author.is_empty() {
+                            span class="wb-book-heading-author" { (book.author) }
+                        }
+                    }
+
+                    div class="wb-book-toolbar" {
+                        label class="wb-btn wb-btn-circle wb-btn-small" title="List view" {
+                            input type="radio"
+                                  name="view"
+                                  id="toc-list"
+                                  value="list"
+                                  x-model="tocView";
+                            (icons::view_list())
+                            span class="wb-sr-only" { "List view" }
+                        }
+
+                        label class="wb-btn wb-btn-circle wb-btn-small" title="Page view" {
+                            input type="radio"
+                                  name="view"
+                                  id="toc-grid"
+                                  value="grid"
+                                  checked
+                                  x-model="tocView";
+                            (icons::view_grid())
+                            span class="wb-sr-only" { "Page view" }
+                        }
+
+                        span class="text-xs font-semibold uppercase tracking-wider text-muted-foreground ms-2 me-auto" {
                             "Table of Contents"
                         }
-                        span class="text-xs font-medium uppercase tracking-widest text-muted-foreground" {
-                            (leaves.len()) (if leaves.len() == 1 { " entry" } else { " entries" })
+
+                        @if can_edit {
+                            button type="button"
+                                   class="wb-btn wb-btn-circle wb-btn-small"
+                                   title="Add a new text page"
+                                   aria-label="Add a new text page"
+                                   "@click"="document.getElementById('new-page-dialog').showModal()" {
+                                (icons::page_text_add())
+                                span class="wb-sr-only" { "Add a new text page" }
+                            }
+                            button type="button"
+                                   class="wb-btn wb-btn-circle wb-btn-small"
+                                   title="Add a new picture page"
+                                   aria-label="Add a new picture page"
+                                   "@click"="document.getElementById('new-picture-dialog').showModal()" {
+                                (icons::page_picture_add())
+                                span class="wb-sr-only" { "Add a new picture page" }
+                            }
+                            button type="button"
+                                   class="wb-btn wb-btn-circle wb-btn-small"
+                                   title="Add a new section page"
+                                   aria-label="Add a new section page"
+                                   "@click"="document.getElementById('new-section-dialog').showModal()" {
+                                (icons::page_section_add())
+                                span class="wb-sr-only" { "Add a new section page" }
+                            }
                         }
                     }
 
                     @if leaves.is_empty() {
-                        div class="card rounded-2xl p-10 text-center space-y-2" {
-                            p class="wb-serif text-lg font-medium" { "This book has no pages yet." }
-                            p class="text-sm text-muted-foreground" {
+                        div class="py-12 text-center space-y-2 border border-dashed border-border rounded-xl" {
+                            p class="font-bold text-base m-0" { "This book has no pages yet." }
+                            p class="text-sm text-muted-foreground m-0" {
                                 @if can_edit {
-                                    "Add your first chapter or section divider using the actions above."
+                                    "Pick a page type from the toolbar above to get started."
                                 } @else {
-                                    "Check back soon as the author publishes new chapters."
+                                    "Check back soon as new chapters are published."
                                 }
                             }
                         }
                     }
 
-                    ul id="book-toc" class="space-y-1" {
-                        @for (leaf, num) in &numbered_leaves {
-                            @match leaf.kind.as_str() {
-                                "section" => {
-                                    li id=(format!("leaf-{}", leaf.id)) class="pt-6 first:pt-1 pb-1" {
-                                        a href=(format!("/b/{}/{}/{}/{}", book.id, book.slug, leaf.id, leaf.slug))
-                                          class="wb-toc-section" {
-                                            span { (leaf.title) }
-                                            span class="text-[11px] font-normal tracking-normal normal-case text-muted-foreground" {
-                                                "Section"
-                                            }
-                                        }
-                                    }
-                                }
-                                "picture" => {
-                                    li id=(format!("leaf-{}", leaf.id)) {
-                                        a href=(format!("/b/{}/{}/{}/{}", book.id, book.slug, leaf.id, leaf.slug))
-                                          class="wb-toc-row group" {
-                                            div class="flex items-center gap-3.5 min-w-0 flex-1" {
-                                                @if let Some(n) = num {
-                                                    span class="wb-toc-num shrink-0" { (format!("{n:02}")) }
-                                                }
-                                                @if let Some(blob_id) = &leaf.blob_id {
-                                                    img src=(format!("/uploads/{blob_id}"))
-                                                        alt=(leaf.title)
-                                                        class="h-10 w-10 rounded-md object-cover border border-border shrink-0";
-                                                }
-                                                div class="min-w-0 flex-1" {
-                                                    div class="wb-serif text-base font-semibold truncate group-hover:underline" {
-                                                        (leaf.title)
-                                                    }
-                                                    @if !leaf.caption.is_empty() {
-                                                        div class="text-xs text-muted-foreground truncate" { (leaf.caption) }
-                                                    }
-                                                }
-                                            }
-                                            span class="wb-photo-pill shrink-0" {
-                                                svg xmlns="http://www.w3.org/2000/svg"
-                                                    viewBox="0 0 24 24"
-                                                    fill="none"
-                                                    stroke="currentColor"
-                                                    stroke-width="2"
-                                                    stroke-linecap="round"
-                                                    stroke-linejoin="round"
-                                                    class="h-3 w-3"
-                                                    aria-hidden="true" {
-                                                    rect width="18" height="18" x="3" y="3" rx="2" ry="2" {}
-                                                    circle cx="9" cy="9" r="2" {}
-                                                    path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21" {}
-                                                }
-                                                span { "Photo" }
-                                            }
-                                        }
-                                    }
-                                }
-                                _ => {
-                                    li id=(format!("leaf-{}", leaf.id)) {
-                                        a href=(format!("/b/{}/{}/{}/{}", book.id, book.slug, leaf.id, leaf.slug))
-                                          class="wb-toc-row group" {
-                                            div class="flex items-baseline gap-3.5 min-w-0 flex-1" {
-                                                @if let Some(n) = num {
-                                                    span class="wb-toc-num shrink-0" { (format!("{n:02}")) }
-                                                }
-                                                span class="wb-serif text-base font-medium truncate group-hover:underline" {
-                                                    (leaf.title)
-                                                }
-                                            }
-                                            span class="text-xs text-muted-foreground group-hover:text-foreground transition-colors shrink-0" {
-                                                "→"
-                                            }
-                                        }
-                                    }
-                                }
+                    ul id="book-toc" class="wb-toc" {
+                        @for leaf in &leaves {
+                            (layout::render_toc_leaf_item(
+                                &book.id,
+                                &book.slug,
+                                &leaf.id,
+                                &leaf.kind,
+                                &leaf.title,
+                                &leaf.slug,
+                                &leaf.body,
+                                leaf.blob_id.as_deref(),
+                                leaf.section_theme.as_deref(),
+                            ))
+                        }
+                    }
+                }
+            }
+
+            footer class="py-8 text-center text-xs text-muted-foreground" {
+                a href=(crate::routes::web::show_bookshelf()) class="inline-flex items-center gap-2 hover:text-foreground" {
+                    (layout::brand_mark())
+                    span { "Made with Writebook" }
+                }
+            }
+
+            dialog id="book-search-dialog" class="wb-dialog wb-shadow" {
+                div class="flex flex-col gap-4" {
+                    div class="flex items-center justify-between gap-3" {
+                        h2 class="text-lg font-extrabold tracking-tight m-0" {
+                            "Search " (book.title)
+                        }
+                        form method="dialog" {
+                            button type="submit" class="wb-btn wb-btn-circle wb-btn-small wb-btn-borderless" aria-label="Close" {
+                                (icons::remove())
+                            }
+                        }
+                    }
+                    form class="flex items-center gap-2"
+                         data-book-id=(book.id)
+                         data-search-url=(crate::routes::search::search_books())
+                         "@submit.prevent"="if (q.trim()) { fetch($el.dataset.searchUrl + '?book_id=' + encodeURIComponent($el.dataset.bookId) + '&q=' + encodeURIComponent(q)).then(r => r.json()).then(d => { hits = d.results || []; searched = true; }); } else { searched = false; hits = []; }" {
+                        label class="wb-input-actor flex-1" {
+                            input class="wb-input"
+                                  type="search"
+                                  name="q"
+                                  x-model="q"
+                                  placeholder="Search pages in this book..."
+                                  aria-label="Search this book";
+                            (icons::search())
+                        }
+                        button class="wb-btn wb-btn-reversed" type="submit" { "Search" }
+                    }
+                    div x-show="searched" x-cloak class="flex flex-col gap-1 max-h-80 overflow-y-auto" {
+                        template x-if="hits.length === 0" {
+                            p class="text-sm text-muted-foreground py-2 text-center" {
+                                "No matching pages in this book."
+                            }
+                        }
+                        template x-for="hit in hits" ":key"="hit.leaf_id" {
+                            a class="wb-search-result"
+                              ":href"="'/b/' + hit.book_id + '/' + hit.book_slug + '/' + hit.leaf_id + '/' + hit.slug" {
+                                strong class="text-sm font-bold" x-text="hit.title" {}
+                                span class="text-xs text-muted-foreground" x-text="hit.snippet" {}
                             }
                         }
                     }
@@ -312,58 +336,119 @@ async fn handle(
             }
 
             @if can_edit {
-                dialog id="new-page-dialog" class="wb-dialog max-w-xl space-y-5" {
-                    header class="flex items-center justify-between" {
-                        h2 class="wb-serif text-xl font-bold tracking-tight" { "New Page" }
-                        form method="dialog" {
-                            button type="submit" class="wb-pill wb-pill-sm" aria-label="Close" { "✕" }
+                dialog id="new-page-dialog" class="wb-dialog wb-shadow" {
+                    div class="flex flex-col gap-5" {
+                        header class="flex items-center justify-between" {
+                            h2 class="text-xl font-extrabold tracking-tight m-0" { "New Page" }
+                            form method="dialog" {
+                                button type="submit" class="wb-btn wb-btn-circle wb-btn-small wb-btn-borderless" aria-label="Close" {
+                                    (icons::remove())
+                                }
+                            }
                         }
-                    }
-                    form id="close-new-page-dialog" method="dialog" {}
-                    form class="form space-y-3.5"
-                         hx-post=(format!("/b/{}/pages", book.id))
-                         hx-target="#book-toc"
-                         hx-swap="beforeend"
-                         "hx-on::after-request"="if (event.detail.successful) { this.reset(); document.getElementById('new-page-dialog').close(); }" {
-                        div class="space-y-1" {
-                            label class="text-xs font-medium text-muted-foreground" { "Page Title" }
-                            input class="input w-full" name="title" placeholder="Chapter 1: Getting Started" required;
-                        }
-                        div class="space-y-1" {
-                            label class="text-xs font-medium text-muted-foreground" { "Markdown Body" }
-                            textarea class="textarea w-full min-h-48 font-mono text-sm" name="body" placeholder="Write your chapter in GitHub-flavored Markdown..." {}
-                        }
-                        div class="flex justify-end gap-2 pt-2" {
-                            button type="submit" form="close-new-page-dialog" class="wb-pill" { "Cancel" }
-                            button type="submit" class="wb-pill wb-pill-primary" { "Add Page" }
+                        form id="close-new-page-dialog" method="dialog" {}
+                        form class="flex flex-col gap-3.5"
+                             method="post"
+                             action=(crate::routes::web::create_page_form(&book.id))
+                             hx-post=(crate::routes::web::create_page_form(&book.id))
+                             hx-target="#book-toc"
+                             hx-swap="beforeend"
+                             "hx-on::after-request"="if (event.detail.successful) { this.reset(); document.getElementById('new-page-dialog').close(); }" {
+                            div class="flex flex-col gap-1" {
+                                label class="text-xs font-semibold text-muted-foreground" { "Page Title" }
+                                input class="wb-input" name="title" placeholder="Chapter 1: Getting Started" required;
+                            }
+                            div class="flex flex-col gap-1" {
+                                label class="text-xs font-semibold text-muted-foreground" { "Markdown Body" }
+                                textarea class="wb-input wb-textarea font-mono text-sm" name="body" placeholder="Write your chapter in GitHub-flavored Markdown..." {}
+                            }
+                            div class="flex justify-end gap-2 pt-2" {
+                                button type="submit" form="close-new-page-dialog" class="wb-btn" { "Cancel" }
+                                button type="submit" class="wb-btn wb-btn-positive" { "Add Page" }
+                            }
                         }
                     }
                 }
 
-                dialog id="new-section-dialog" class="wb-dialog max-w-md space-y-5" {
-                    header class="flex items-center justify-between" {
-                        h2 class="wb-serif text-xl font-bold tracking-tight" { "New Section" }
-                        form method="dialog" {
-                            button type="submit" class="wb-pill wb-pill-sm" aria-label="Close" { "✕" }
+                dialog id="new-section-dialog" class="wb-dialog wb-shadow" {
+                    div class="flex flex-col gap-5" {
+                        header class="flex items-center justify-between" {
+                            h2 class="text-xl font-extrabold tracking-tight m-0" { "New Section" }
+                            form method="dialog" {
+                                button type="submit" class="wb-btn wb-btn-circle wb-btn-small wb-btn-borderless" aria-label="Close" {
+                                    (icons::remove())
+                                }
+                            }
+                        }
+                        form id="close-new-section-dialog" method="dialog" {}
+                        form class="flex flex-col gap-3.5"
+                             data-sections-url=(crate::routes::leaves::create_section(&book.id))
+                             x-data="{ title: '', body: '', section_theme: 'white', error: '' }"
+                             "@submit.prevent"="fetch($el.dataset.sectionsUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title, body, section_theme }) }).then(async r => { if (r.ok) { window.location.reload(); } else { const j = await r.json(); error = j.message || 'Could not create section'; } })" {
+                            div class="flex flex-col gap-1" {
+                                label class="text-xs font-semibold text-muted-foreground" { "Section Title" }
+                                input class="wb-input" name="title" x-model="title" placeholder="Part I: Foundations" required;
+                            }
+                            div class="flex flex-col gap-1" {
+                                label class="text-xs font-semibold text-muted-foreground" { "Optional Introduction" }
+                                textarea class="wb-input wb-textarea text-sm" name="body" x-model="body" placeholder="A short note introducing this section..." {}
+                            }
+                            div class="flex flex-col gap-1.5" {
+                                span class="text-xs font-semibold text-muted-foreground" { "Section Style" }
+                                div class="flex items-center gap-3 text-sm" {
+                                    label class="flex items-center gap-2 cursor-pointer" {
+                                        input type="radio" name="section_theme" value="white" x-model="section_theme";
+                                        span { "Light page" }
+                                    }
+                                    label class="flex items-center gap-2 cursor-pointer" {
+                                        input type="radio" name="section_theme" value="black" x-model="section_theme";
+                                        span { "Inverted dark page" }
+                                    }
+                                }
+                            }
+                            p class="text-sm text-destructive m-0" x-show="error" x-text="error" x-cloak {}
+                            div class="flex justify-end gap-2 pt-2" {
+                                button type="submit" form="close-new-section-dialog" class="wb-btn" { "Cancel" }
+                                button type="submit" class="wb-btn wb-btn-positive" { "Add Section" }
+                            }
                         }
                     }
-                    form id="close-new-section-dialog" method="dialog" {}
-                    form class="form space-y-3.5"
-                         data-sections-url=(format!("/api/books/{}/sections", book.id))
-                         x-data="{ title: '', body: '', error: '' }"
-                         "@submit.prevent"="fetch($el.dataset.sectionsUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title, body }) }).then(async r => { if (r.ok) { window.location.reload(); } else { const j = await r.json(); error = j.message || 'Could not create section'; } })" {
-                        div class="space-y-1" {
-                            label class="text-xs font-medium text-muted-foreground" { "Section Heading" }
-                            input class="input w-full" name="title" x-model="title" placeholder="Part I: Foundations" required;
+                }
+
+                dialog id="new-picture-dialog" class="wb-dialog wb-shadow" {
+                    div class="flex flex-col gap-5" {
+                        header class="flex items-center justify-between" {
+                            h2 class="text-xl font-extrabold tracking-tight m-0" { "New Picture" }
+                            form method="dialog" {
+                                button type="submit" class="wb-btn wb-btn-circle wb-btn-small wb-btn-borderless" aria-label="Close" {
+                                    (icons::remove())
+                                }
+                            }
                         }
-                        div class="space-y-1" {
-                            label class="text-xs font-medium text-muted-foreground" { "Optional Introduction" }
-                            textarea class="textarea w-full min-h-24 text-sm" name="body" x-model="body" placeholder="A short note introducing this part of the book..." {}
-                        }
-                        p class="text-sm text-destructive" x-show="error" x-text="error" x-cloak {}
-                        div class="flex justify-end gap-2 pt-2" {
-                            button type="submit" form="close-new-section-dialog" class="wb-pill" { "Cancel" }
-                            button type="submit" class="wb-pill wb-pill-primary" { "Add Section" }
+                        form id="close-new-picture-dialog" method="dialog" {}
+                        form class="flex flex-col gap-3.5"
+                             data-pictures-url=(crate::routes::leaves::create_picture(&book.id))
+                             x-data="{ uploading: false, error: '' }"
+                             "@submit.prevent"="uploading = true; error = ''; const fd = new FormData($el); fetch($el.dataset.picturesUrl, { method: 'POST', body: fd }).then(async r => { uploading = false; if (r.ok) { window.location.reload(); } else { const j = await r.json(); error = j.message || 'Could not upload picture'; } })" {
+                            div class="flex flex-col gap-1" {
+                                label class="text-xs font-semibold text-muted-foreground" { "Image (PNG, JPEG, WebP, GIF)" }
+                                input class="wb-input" type="file" name="file" accept="image/png,image/jpeg,image/webp,image/gif" required;
+                            }
+                            div class="flex flex-col gap-1" {
+                                label class="text-xs font-semibold text-muted-foreground" { "Title (optional)" }
+                                input class="wb-input" name="title" placeholder="Breadboard Sketch";
+                            }
+                            div class="flex flex-col gap-1" {
+                                label class="text-xs font-semibold text-muted-foreground" { "Caption" }
+                                textarea class="wb-input wb-textarea text-sm" name="caption" placeholder="Describe this picture..." {}
+                            }
+                            p class="text-sm text-destructive m-0" x-show="error" x-text="error" x-cloak {}
+                            div class="flex justify-end gap-2 pt-2" {
+                                button type="submit" form="close-new-picture-dialog" class="wb-btn" { "Cancel" }
+                                button type="submit" class="wb-btn wb-btn-positive" ":disabled"="uploading" {
+                                    span x-text="uploading ? 'Uploading...' : 'Add Picture'" { "Add Picture" }
+                                }
+                            }
                         }
                     }
                 }
@@ -376,13 +461,17 @@ async fn handle(
     } else {
         book.subtitle.clone()
     };
-    Ok(crate::discovered_slabs::_layout::page(
-        &ctx,
-        &format!("{} · Writebook", book.title),
-        Some(&description),
-        body,
+    Ok((
+        jar,
+        layout::page_with_flash(
+            &ctx,
+            &format!("{} · Writebook", book.title),
+            Some(&description),
+            flash.as_ref(),
+            body,
+        ),
     )
-    .into_response())
+        .into_response())
 }
 
 #[cfg(test)]

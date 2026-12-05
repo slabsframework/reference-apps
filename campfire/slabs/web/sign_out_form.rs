@@ -1,7 +1,4 @@
-use axum::{
-    extract::State,
-    response::{IntoResponse, Response},
-};
+use axum::{extract::State, response::Response};
 use axum_extra::extract::CookieJar;
 use slabs::prelude::*;
 
@@ -14,7 +11,12 @@ pub fn slab() -> SlabDef {
 
 async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<Response> {
     let removal = ctx.auth.destroy_session(&jar).await?;
-    Ok((jar.add(removal), htmx::redirect("/")).into_response())
+    Ok(htmx::flash_redirect(
+        &ctx.auth,
+        jar.add(removal),
+        crate::routes::rooms::show_home(),
+        &Flash::info("Signed out."),
+    ))
 }
 
 #[cfg(test)]
@@ -54,7 +56,7 @@ mod tests {
             .unwrap();
         assert_eq!(app.request(csrf_req).await.status, StatusCode::FORBIDDEN);
 
-        // Same-origin sign-out revokes the session and sets HX-Redirect: /
+        // Same-origin sign-out revokes the session and sets HX-Redirect + Location: /
         let ok_req = Request::builder()
             .method(Method::POST)
             .uri("/web/sign-out")
@@ -65,9 +67,15 @@ mod tests {
             .body(Body::empty())
             .unwrap();
         let res = app.request(ok_req).await;
-        assert_eq!(res.status, StatusCode::OK);
+        assert_eq!(res.status, StatusCode::SEE_OTHER);
         assert_eq!(
             res.headers.get("hx-redirect").and_then(|v| v.to_str().ok()),
+            Some("/")
+        );
+        assert_eq!(
+            res.headers
+                .get(header::LOCATION)
+                .and_then(|v| v.to_str().ok()),
             Some("/")
         );
 

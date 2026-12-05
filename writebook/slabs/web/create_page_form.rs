@@ -1,9 +1,11 @@
+use std::collections::BTreeMap;
+
 use axum::{
     extract::{Path, State},
-    Form,
+    http::{HeaderMap, StatusCode},
+    response::{IntoResponse, Response},
 };
 use axum_extra::extract::CookieJar;
-use chrono::Utc;
 use serde::Deserialize;
 use serde_json::json;
 use slabs::prelude::*;
@@ -11,34 +13,93 @@ use slabs::prelude::*;
 pub fn slab() -> SlabDef {
     SlabDef::post("/b/{book_id}/pages", handle)
         .name("web.create_page_form")
-        .summary("HTMX form handler: create a Markdown page and return the new TOC row fragment")
+        .summary(
+            "HTMX/browser form handler: create a Markdown page and return the new TOC item fragment or flash redirect",
+        )
 }
 
 #[derive(Debug, Deserialize)]
 pub struct Input {
+    #[serde(default)]
     pub title: String,
     #[serde(default)]
     pub body: String,
 }
 
+fn render_error_partial(errors: &BTreeMap<String, Vec<String>>) -> Markup {
+    maud! {
+        div class="space-y-2" {
+            (error_summary(errors))
+            (field_error(errors, "title"))
+            (field_error(errors, "body"))
+        }
+    }
+}
+
+fn render_error_page(
+    ctx: &AppCtx,
+    book_id: &str,
+    book_title: &str,
+    book_slug: &str,
+    errors: &BTreeMap<String, Vec<String>>,
+    title: &str,
+    body_text: &str,
+) -> Markup {
+    let book_href = crate::routes::web::show_book_page(book_id, book_slug);
+    let form_action = crate::routes::web::create_page_form(book_id);
+    let page_body = maud! {
+        div class="wb-page items-center justify-center px-4 py-12" {
+            main id="main" class="w-full max-w-2xl" {
+                section class="wb-panel wb-shadow flex flex-col gap-5" {
+                    header class="flex items-center justify-between gap-3" {
+                        h1 class="text-xl font-extrabold tracking-tight m-0" {
+                            "New Page · " (book_title)
+                        }
+                        a href=(book_href) class="wb-btn wb-btn-small" { "Back to book" }
+                    }
+                    (error_summary(errors))
+                    form method="post" action=(form_action) class="flex flex-col gap-3.5" {
+                        div class="flex flex-col gap-1" {
+                            label for="page-title" class="text-xs font-semibold text-muted-foreground" { "Page Title" }
+                            input id="page-title" class="wb-input" name="title" value=(title) placeholder="Chapter 1: Getting Started" required;
+                            (field_error(errors, "title"))
+                        }
+                        div class="flex flex-col gap-1" {
+                            label for="page-body" class="text-xs font-semibold text-muted-foreground" { "Markdown Body" }
+                            textarea id="page-body" class="wb-input wb-textarea font-mono text-sm" name="body" placeholder="Write your chapter in GitHub-flavored Markdown..." { (body_text) }
+                            (field_error(errors, "body"))
+                        }
+                        div class="flex justify-end gap-2 pt-2" {
+                            a href=(book_href) class="wb-btn" { "Cancel" }
+                            button type="submit" class="wb-btn wb-btn-positive" { "Add Page" }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    crate::discovered_slabs::_layout::page(
+        ctx,
+        &format!("New Page · {book_title}"),
+        Some("Fix the highlighted fields and resubmit."),
+        page_body,
+    )
+}
+
 async fn handle(
     State(ctx): State<AppCtx>,
     jar: CookieJar,
+    headers: HeaderMap,
     Path(book_id): Path<String>,
-    Form(input): Form<Input>,
-) -> SlabResult<Markup> {
+    SlabForm(input): SlabForm<Input>,
+) -> SlabResult<Response> {
     let session = ctx.auth.require_session(&jar).await?;
     let title = input.title.trim();
-    let mut v = Validate::new();
-    v.required("title", title)
-        .max_len("title", title, 200)
-        .max_len("body", &input.body, 200_000);
-    v.finish()?;
 
     let mut tx = ctx.db.begin().await?;
 
-    let book: Option<(String, bool, bool)> = sqlx::query_as(
-        "SELECT slug, (published != 0) AS published, (everyone_access != 0) AS everyone_access
+    let book: Option<(String, String, bool, bool)> = sqlx::query_as(
+        "SELECT title, slug, (published != 0) AS published, (everyone_access != 0) AS everyone_access
          FROM books
          WHERE id = ?",
     )
@@ -46,7 +107,7 @@ async fn handle(
     .fetch_optional(&mut *tx)
     .await?;
 
-    let Some((book_slug, published, everyone_access)) = book else {
+    let Some((book_title, book_slug, published, everyone_access)) = book else {
         return Err(SlabError::not_found("book not found"));
     };
 
@@ -71,6 +132,28 @@ async fn handle(
         return Err(SlabError::forbidden("editor permission required"));
     }
 
+    let mut v = Validate::new();
+    v.required("title", title)
+        .max_len("title", title, 200)
+        .max_len("body", &input.body, 200_000);
+    if !v.is_empty() {
+        drop(tx);
+        if htmx::wants_json(&headers) {
+            return Err(SlabError::ValidationErrors(v.errors().clone()));
+        }
+        let partial = render_error_partial(v.errors());
+        let full_page = render_error_page(
+            &ctx,
+            &book_id,
+            &book_title,
+            &book_slug,
+            v.errors(),
+            title,
+            &input.body,
+        );
+        return Ok(htmx::form_error_response(&headers, partial, full_page));
+    }
+
     let (max_pos,): (Option<f64>,) = sqlx::query_as(
         "SELECT MAX(position_score) FROM leaves WHERE book_id = ? AND status = 'active'",
     )
@@ -82,7 +165,7 @@ async fn handle(
     let leaf_id = id::new("lef");
     let leaf_slug = slug::slugify(title);
     let fp = fingerprint(&[title, &input.body]);
-    let now = Utc::now().to_rfc3339();
+    let now = ctx.clock.now_rfc3339();
 
     sqlx::query(
         "INSERT INTO leaves
@@ -143,40 +226,41 @@ async fn handle(
         )
         .await?;
 
-    let (page_count,): (i64,) = sqlx::query_as(
-        "SELECT COUNT(*) FROM leaves WHERE book_id = ? AND status = 'active' AND kind != 'section'",
-    )
-    .bind(&book_id)
-    .fetch_one(&mut *tx)
-    .await?;
-
     tx.commit().await?;
 
-    Ok(maud! {
-        li id=(format!("leaf-{leaf_id}")) {
-            a href=(format!("/b/{book_id}/{book_slug}/{leaf_id}/{leaf_slug}"))
-              class="wb-toc-row group" {
-                div class="flex items-baseline gap-3.5 min-w-0 flex-1" {
-                    span class="wb-toc-num shrink-0" { (format!("{page_count:02}")) }
-                    span class="wb-serif text-base font-medium truncate group-hover:underline" {
-                        (title)
-                    }
-                }
-                span class="text-xs text-muted-foreground group-hover:text-foreground transition-colors shrink-0" {
-                    "→"
-                }
-            }
-        }
-    })
+    if htmx::is_htmx(&headers) {
+        return Ok((
+            StatusCode::OK,
+            crate::discovered_slabs::_layout::render_toc_leaf_item(
+                &book_id,
+                &book_slug,
+                &leaf_id,
+                "page",
+                title,
+                &leaf_slug,
+                &input.body,
+                None,
+                None,
+            ),
+        )
+            .into_response());
+    }
+
+    Ok(htmx::flash_redirect(
+        &ctx.auth,
+        jar,
+        &crate::routes::web::show_book_page(&book_id, &book_slug),
+        &Flash::success("Page added."),
+    ))
 }
 
 #[cfg(test)]
 mod tests {
-    use axum::http::StatusCode;
+    use axum::http::{header, StatusCode};
     use serde_json::{json, Value};
 
     #[tokio::test]
-    async fn htmx_create_page_form_returns_toc_row_fragment() {
+    async fn htmx_create_page_form_returns_toc_row_fragment_and_progressive_errors() {
         let app = crate::test_app().await;
 
         app.post_form("/b/bk_missing/pages", "title=Unauthorized&body=Nope")
@@ -205,18 +289,71 @@ mod tests {
             .await
             .json();
         let book_id = book["id"].as_str().unwrap();
+        let form_url = format!("/b/{book_id}/pages");
 
-        let res = app
-            .post_form_with_cookie(
-                &format!("/b/{book_id}/pages"),
-                &cookie,
-                "title=Chapter+One&body=Hello+Markdown",
-            )
+        // HTMX validation error returns 422 partial with field_error
+        let htmx_err = app
+            .post_form_with_cookie(&form_url, &cookie, "title=+++&body=Draft")
             .await;
+        htmx_err
+            .assert_unprocessable()
+            .assert_contains("data-field-error=\"title\"")
+            .assert_contains("data-form-errors=\"true\"");
+        assert!(!htmx_err.text().contains("<!DOCTYPE html>"));
 
+        // Plain browser validation error returns 422 full HTML page
+        let plain_err = app
+            .post_plain_form_with_cookie(&form_url, &cookie, "title=&body=Draft")
+            .await;
+        plain_err
+            .assert_unprocessable()
+            .assert_contains("<!DOCTYPE html>")
+            .assert_contains("data-field-error=\"title\"")
+            .assert_contains("data-form-errors=\"true\"");
+
+        // HTMX valid submission returns 200 TOC row fragment
+        let res = app
+            .post_form_with_cookie(&form_url, &cookie, "title=Chapter+One&body=Hello+Markdown")
+            .await;
         assert_eq!(res.status, StatusCode::OK);
         let html = res.text();
         assert!(html.contains("Chapter One"));
         assert!(html.contains(&format!("/b/{book_id}/field-guide/")));
+
+        // Plain browser valid submission returns 303 flash redirect and book page renders flash once
+        let plain_ok = app
+            .post_plain_form_with_cookie(
+                &form_url,
+                &cookie,
+                "title=Chapter+Two&body=Second+chapter",
+            )
+            .await;
+        assert_eq!(plain_ok.status, StatusCode::SEE_OTHER);
+        assert_eq!(
+            plain_ok
+                .headers
+                .get(header::LOCATION)
+                .and_then(|v| v.to_str().ok()),
+            Some(format!("/b/{book_id}/field-guide").as_str())
+        );
+        let flash_cookie = plain_ok
+            .headers
+            .get_all(header::SET_COOKIE)
+            .iter()
+            .filter_map(|v| v.to_str().ok())
+            .find_map(|s| {
+                s.split(';')
+                    .next()
+                    .filter(|p| p.starts_with("slabs_flash="))
+            })
+            .expect("flash cookie");
+        let combined_cookie = format!("{cookie}; {flash_cookie}");
+        let book_page = app
+            .get_with_cookie(&format!("/b/{book_id}/field-guide"), &combined_cookie)
+            .await;
+        assert_eq!(book_page.status, StatusCode::OK);
+        book_page
+            .assert_contains("Page added.")
+            .assert_contains("Chapter Two");
     }
 }

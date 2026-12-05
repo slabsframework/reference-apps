@@ -5,6 +5,7 @@ use slabs::prelude::*;
 
 use crate::discovered_slabs::_layout::{
     format_timestamp, load_brand, resolve_theme, shell_themed, status_badge,
+    take_one_time_heartbeat_secret,
 };
 
 pub fn slab() -> SlabDef {
@@ -105,6 +106,7 @@ async fn handle(
     let latency_script = json_script("monitor-latency-data", &latency_points)?;
 
     let (jar, flash) = htmx::take_flash(&ctx.auth, jar);
+    let (jar, one_time_hb_secret) = take_one_time_heartbeat_secret(&ctx, jar, &monitor.id);
     let theme = resolve_theme(&ctx, &jar);
     let brand = load_brand(&ctx).await;
     let heartbeat_path = crate::routes::webhooks::receive_heartbeat(&monitor.id);
@@ -121,11 +123,6 @@ async fn handle(
         .max()
         .unwrap_or(1)
         .max(1);
-    let fail_accent = if monitor.consecutive_failures > 0 {
-        "card accent-rose"
-    } else {
-        "card accent-emerald"
-    };
 
     let body = maud! {
         div class="flex flex-wrap items-start justify-between gap-4" {
@@ -135,10 +132,10 @@ async fn handle(
                         "Monitors"
                     }
                     span class="text-muted-foreground" { "/" }
-                    h1 class="text-2xl font-semibold tracking-tight break-words" { (monitor.name) }
-                    (status_badge(&monitor.status))
+                    h1 class="text-2xl font-semibold tracking-[-0.025em] break-words" { (monitor.name) }
+                    span id="monitor-status-badge" { (status_badge(&monitor.status)) }
                     @if monitor.enabled == 0 {
-                        span class="badge" data-variant="outline" { "Paused" }
+                        span class="status-pill pill-pending" { "Paused" }
                     }
                 }
                 p class="text-sm font-mono text-muted-foreground break-all" {
@@ -158,44 +155,60 @@ async fn handle(
             }
         }
 
-        div id="latest-check-result" role="status" aria-live="polite" class="empty:hidden" {}
-
-        section class="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4" {
-            div class="card accent-blue" {
-                section class="space-y-1" {
-                    p class="text-xs text-muted-foreground" { "Expected status" }
-                    p class="text-xl font-bold font-mono" { (monitor.expected_status) }
-                }
-            }
-            div class="card accent-emerald" {
-                section class="space-y-1" {
-                    p class="text-xs text-muted-foreground" { "Last latency" }
-                    p class="text-xl font-bold font-mono" {
-                        @if let Some(ms) = monitor.last_latency_ms {
-                            (ms) " ms"
-                        } @else {
-                            "N/A"
-                        }
+        @if let Some(ref hb_secret) = one_time_hb_secret {
+            section id="one-time-heartbeat-secret" class="bc-secret-banner space-y-2.5" role="status" aria-live="polite" {
+                div class="flex flex-wrap items-center justify-between gap-2" {
+                    p class="text-sm font-semibold text-foreground" {
+                        "Save your one-time heartbeat secret"
                     }
+                    span class="status-pill pill-up" { "Shown once" }
                 }
-            }
-            div class="card accent-violet" {
-                section class="space-y-1" {
-                    p class="text-xs text-muted-foreground" { "Check interval" }
-                    p class="text-xl font-bold font-mono" { (monitor.interval_secs) "s" }
+                p class="text-xs text-muted-foreground" {
+                    "Use this secret to sign inbound heartbeat requests to "
+                    code class="font-mono" translate="no" { "POST " (heartbeat_path) }
+                    ". It will not be shown again after you leave or refresh this page."
                 }
-            }
-            div class=(fail_accent) {
-                section class="space-y-1" {
-                    p class="text-xs text-muted-foreground" { "Consecutive failures" }
-                    p class="text-xl font-bold font-mono" { (monitor.consecutive_failures) }
+                div class="flex flex-wrap items-center gap-2" {
+                    code class="flex-1 min-w-0 rounded-md bg-background border border-border px-2.5 py-1.5 text-xs font-mono break-all select-all" translate="no" {
+                        (hb_secret)
+                    }
+                    button type="button" class="btn-outline btn-sm" data-copy-text=(hb_secret) {
+                        "Copy secret"
+                    }
                 }
             }
         }
 
-        section class="card accent-violet" {
+        div id="latest-check-result" role="status" aria-live="polite" class="empty:hidden" {}
+
+        section class="bc-metrics-bar-4" aria-label="Monitor telemetry" {
+            div class="bc-metric-cell" {
+                p class="bc-metric-label" { "Expected status" }
+                p class="bc-metric-value" { "HTTP " (monitor.expected_status) }
+            }
+            div class="bc-metric-cell" {
+                p class="bc-metric-label" { "Last latency" }
+                p id="monitor-last-latency" class="bc-metric-value" {
+                    @if let Some(ms) = monitor.last_latency_ms {
+                        (ms) " ms"
+                    } @else {
+                        "N/A"
+                    }
+                }
+            }
+            div class="bc-metric-cell" {
+                p class="bc-metric-label" { "Check interval" }
+                p class="bc-metric-value" { (monitor.interval_secs) "s" }
+            }
+            div class="bc-metric-cell" {
+                p class="bc-metric-label" { "Consecutive failures" }
+                p id="monitor-failures" class="bc-metric-value" { (monitor.consecutive_failures) }
+            }
+        }
+
+        section class="card" {
             header {
-                h2 { "Authentication and heartbeat push" }
+                h2 class="text-base font-semibold tracking-[-0.015em]" { "Authentication and heartbeat push" }
             }
             section class="space-y-3 text-sm" {
                 div class="flex flex-wrap items-center justify-between gap-2" {
@@ -212,8 +225,8 @@ async fn handle(
                         "POST " (heartbeat_path)
                     }
                 }
-                @if let Some(ref checked) = monitor.last_checked_at {
-                    p class="text-xs text-muted-foreground" {
+                p id="monitor-last-checked" class="text-xs text-muted-foreground empty:hidden" {
+                    @if let Some(ref checked) = monitor.last_checked_at {
                         "Last checked "
                         (format_timestamp(checked))
                         @if let Some(code) = monitor.last_status_code {
@@ -224,9 +237,9 @@ async fn handle(
             }
         }
 
-        section class="card accent-blue" {
+        section class="card" {
             header {
-                h2 { "Latency and check history" }
+                h2 class="text-base font-semibold tracking-[-0.015em]" { "Latency and check history" }
                 p { "Recent check results for this monitor." }
             }
             section class="space-y-4" {
@@ -263,38 +276,35 @@ async fn handle(
                 }
                 (latency_script)
 
-                @if page.items.is_empty() {
-                    p class="text-sm text-muted-foreground py-4 text-center" {
-                        "No checks recorded yet. Click \"Run check now\" to run one now."
-                    }
-                } @else {
-                    div class="overflow-x-auto" {
-                        table class="table w-full text-sm" {
-                            thead {
-                                tr {
-                                    th { "Checked at" }
-                                    th { "Status" }
-                                    th { "HTTP" }
-                                    th { "Latency" }
-                                    th { "Details" }
-                                }
+                p id="monitor-checks-empty" class=(if page.items.is_empty() { "text-sm text-muted-foreground py-4 text-center" } else { "text-sm text-muted-foreground py-4 text-center hidden" }) {
+                    "No checks recorded yet. Click \"Run check now\" to run one now."
+                }
+                div id="monitor-checks-wrap" class="overflow-x-auto" {
+                    table class="table w-full text-sm" {
+                        thead {
+                            tr {
+                                th { "Checked at" }
+                                th { "Status" }
+                                th { "HTTP" }
+                                th { "Latency" }
+                                th { "Details" }
                             }
-                            tbody {
-                                @for row in &page.items {
-                                    tr {
-                                        td class="font-mono text-xs whitespace-nowrap" { (row.checked_at) }
-                                        td { (status_badge(&row.status)) }
-                                        td class="font-mono" {
-                                            @if let Some(code) = row.status_code {
-                                                (code)
-                                            } @else {
-                                                "N/A"
-                                            }
+                        }
+                        tbody id="monitor-checks-tbody" {
+                            @for row in &page.items {
+                                tr {
+                                    td class="text-xs whitespace-nowrap" { (format_timestamp(&row.checked_at)) }
+                                    td { (status_badge(&row.status)) }
+                                    td class="font-mono" {
+                                        @if let Some(code) = row.status_code {
+                                            (code)
+                                        } @else {
+                                            "N/A"
                                         }
-                                        td class="font-mono whitespace-nowrap" { (row.latency_ms) " ms" }
-                                        td class="text-xs text-muted-foreground" {
-                                            (row.error_message.as_deref().unwrap_or("OK"))
-                                        }
+                                    }
+                                    td class="font-mono whitespace-nowrap" { (row.latency_ms) " ms" }
+                                    td class="text-xs text-muted-foreground" {
+                                        (row.error_message.as_deref().unwrap_or("OK"))
                                     }
                                 }
                             }

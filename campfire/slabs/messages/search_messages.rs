@@ -1,7 +1,4 @@
-use axum::{
-    extract::{Query, State},
-    Json,
-};
+use axum::{extract::State, Json};
 use axum_extra::extract::CookieJar;
 use serde::{Deserialize, Serialize};
 use slabs::prelude::*;
@@ -41,7 +38,7 @@ pub struct Output {
 async fn handle(
     State(ctx): State<AppCtx>,
     jar: CookieJar,
-    Query(params): Query<Params>,
+    SlabQuery(params): SlabQuery<Params>,
 ) -> SlabResult<Json<Output>> {
     let session = ctx.auth.require_session(&jar).await?;
     let raw_query = params.q.trim();

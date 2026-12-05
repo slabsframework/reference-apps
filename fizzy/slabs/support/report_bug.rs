@@ -50,7 +50,7 @@ pub fn bug_report_form(source_file: &str) -> Markup {
     maud! {
         form
             method="post"
-            action="/support/report_bug"
+            action=(crate::routes::support::report_bug())
             enctype="multipart/form-data"
             class="form grid gap-4"
         {
@@ -364,7 +364,9 @@ async fn handle(
             .into_response());
     }
 
-    let return_href = referer_path.as_deref().unwrap_or("/");
+    let return_href = referer_path
+        .as_deref()
+        .unwrap_or(crate::routes::boards::show_home());
     let confirmation = maud! {
         section class="mx-auto max-w-xl px-6 py-12 space-y-4" {
             h1 class="text-2xl font-semibold tracking-tight" { "Bug report submitted" }
@@ -385,6 +387,7 @@ async fn handle(
             &ctx,
             "Bug report submitted · Fizzy",
             Some("Your bug report has been logged for review."),
+            None,
             confirmation,
         ),
     )

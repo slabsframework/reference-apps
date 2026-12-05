@@ -4,8 +4,8 @@ use axum::{
     Json,
 };
 use axum_extra::extract::CookieJar;
-use chrono::Utc;
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use slabs::prelude::*;
 
 pub fn slab() -> SlabDef {
@@ -37,7 +37,7 @@ async fn handle(
     jar: CookieJar,
     headers: HeaderMap,
     Path(book_id): Path<String>,
-    Json(input): Json<Input>,
+    SlabJson(input): SlabJson<Input>,
 ) -> SlabResult<Json<Output>> {
     let principal = ctx.auth.require_write_auth(&jar, &headers).await?;
 
@@ -89,7 +89,7 @@ async fn handle(
         return Err(SlabError::not_found("user not found"));
     }
 
-    let now = Utc::now().to_rfc3339();
+    let now = ctx.clock.now_rfc3339();
     sqlx::query(
         "INSERT INTO accesses (user_id, book_id, level, created_at)
          VALUES (?, ?, ?, ?)
@@ -101,6 +101,20 @@ async fn handle(
     .bind(&now)
     .execute(&mut *tx)
     .await?;
+
+    ctx.audit
+        .record_in_tx(
+            &mut tx,
+            Some(&principal.user_id),
+            "book.access_granted",
+            "book",
+            &book_id,
+            &json!({
+                "user_id": input.user_id,
+                "level": level,
+            }),
+        )
+        .await?;
 
     tx.commit().await?;
 
@@ -213,5 +227,15 @@ mod tests {
             .await;
         assert_eq!(editor.status, StatusCode::OK);
         assert_eq!(editor.json::<Value>()["level"], "editor");
+
+        let audit_entries = app
+            .ctx
+            .audit
+            .list_for_target("book", book_id, 10)
+            .await
+            .unwrap();
+        assert!(audit_entries
+            .iter()
+            .any(|e| e.action == "book.access_granted"));
     }
 }

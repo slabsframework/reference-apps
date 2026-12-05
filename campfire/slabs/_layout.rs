@@ -1,5 +1,8 @@
+use chrono::NaiveDate;
 use serde_json::json;
 use slabs::prelude::*;
+
+use crate::discovered_slabs::_icons;
 
 const DEFAULT_DESCRIPTION: &str = "Real-time group chat built on Slabs Transaction Scripts.";
 
@@ -7,9 +10,9 @@ const DEFAULT_DESCRIPTION: &str = "Real-time group chat built on Slabs Transacti
 pub fn page(ctx: &AppCtx, title: &str, description: Option<&str>, body: Markup) -> Markup {
     let wrapped = if crate::is_demo_mode() {
         maud! {
-            div class="border-b border-amber-500/30 bg-amber-500/10 px-4 py-2 text-center text-xs font-medium text-amber-900 dark:text-amber-200" role="note" {
+            div class="cf-demo-banner" role="note" {
                 "Public read-only demo · Locked example account (posting & sign-ups disabled) · "
-                a class="underline underline-offset-2 font-semibold" href="https://github.com/sogamoso/slabs-reference-apps/tree/main/campfire" target="_blank" rel="noopener noreferrer" {
+                a class="cf-link font-semibold" href="https://github.com/sogamoso/slabs-reference-apps/tree/main/campfire" target="_blank" rel="noopener noreferrer" {
                     "Run your own copy"
                 }
             }
@@ -95,25 +98,11 @@ pub fn flash_toast(flash: Option<&Flash>) -> Markup {
             {
                 span class="flash-toast-icon" aria-hidden="true" {
                     @match flash.kind {
-                        FlashKind::Success => {
-                            svg viewBox="0 0 20 20" fill="currentColor" class="h-4 w-4" {
-                                path fill-rule="evenodd" d="M10 18a8 8 0 1 0 0-16 8 8 0 0 0 0 16Zm3.857-9.809a.75.75 0 0 0-1.214-.882l-3.483 4.79-1.88-1.88a.75.75 0 1 0-1.06 1.061l2.5 2.5a.75.75 0 0 0 1.137-.089l4-5.5Z" clip-rule="evenodd" {}
-                            }
+                        FlashKind::Success | FlashKind::Info => {
+                            (_icons::check("h-3.5 w-3.5"))
                         }
-                        FlashKind::Info => {
-                            svg viewBox="0 0 20 20" fill="currentColor" class="h-4 w-4" {
-                                path fill-rule="evenodd" d="M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0Zm-7-4a1 1 0 1 1-2 0 1 1 0 0 1 2 0ZM9 9a.75.75 0 0 0 0 1.5h.253a.25.25 0 0 1 .244.304l-.459 2.066A1.75 1.75 0 0 0 10.747 15H11a.75.75 0 0 0 0-1.5h-.253a.25.25 0 0 1-.244-.304l.459-2.066A1.75 1.75 0 0 0 9.253 9H9Z" clip-rule="evenodd" {}
-                            }
-                        }
-                        FlashKind::Warning => {
-                            svg viewBox="0 0 20 20" fill="currentColor" class="h-4 w-4" {
-                                path fill-rule="evenodd" d="M8.485 2.495c.673-1.167 2.357-1.167 3.03 0l6.28 10.875c.673 1.167-.17 2.625-1.516 2.625H3.72c-1.347 0-2.189-1.458-1.515-2.625L8.485 2.495ZM10 5a.75.75 0 0 1 .75.75v3.5a.75.75 0 0 1-1.5 0v-3.5A.75.75 0 0 1 10 5Zm0 9a1 1 0 1 0 0-2 1 1 0 0 0 0 2Z" clip-rule="evenodd" {}
-                            }
-                        }
-                        FlashKind::Error => {
-                            svg viewBox="0 0 20 20" fill="currentColor" class="h-4 w-4" {
-                                path fill-rule="evenodd" d="M10 18a8 8 0 1 0 0-16 8 8 0 0 0 0 16ZM8.28 7.22a.75.75 0 0 0-1.06 1.06L8.94 10l-1.72 1.72a.75.75 0 1 0 1.06 1.06L10 11.06l1.72 1.72a.75.75 0 1 0 1.06-1.06L11.06 10l1.72-1.72a.75.75 0 0 0-1.06-1.06L10 8.94 8.28 7.22Z" clip-rule="evenodd" {}
-                            }
+                        FlashKind::Warning | FlashKind::Error => {
+                            (_icons::alert("h-3.5 w-3.5"))
                         }
                     }
                 }
@@ -124,9 +113,7 @@ pub fn flash_toast(flash: Option<&Flash>) -> Markup {
                     aria-label="Dismiss notification"
                     data-toast-close=""
                 {
-                    svg viewBox="0 0 20 20" fill="currentColor" class="h-3.5 w-3.5" aria-hidden="true" {
-                        path d="M6.28 5.22a.75.75 0 0 0-1.06 1.06L8.94 10l-3.72 3.72a.75.75 0 1 0 1.06 1.06L10 11.06l3.72 3.72a.75.75 0 1 0 1.06-1.06L11.06 10l3.72-3.72a.75.75 0 0 0-1.06-1.06L10 8.94 6.28 5.22Z" {}
-                    }
+                    (_icons::remove("h-3 w-3"))
                 }
                 span class="flash-toast-progress" aria-hidden="true" {}
             }
@@ -183,6 +170,25 @@ pub fn initials(name: &str) -> String {
     }
 }
 
+/// Extract the `YYYY-MM-DD` day prefix from an ISO-8601 timestamp without slicing.
+#[must_use]
+pub fn day_key(iso: &str) -> Option<&str> {
+    let date_part = iso
+        .split_once('T')
+        .map(|(d, _)| d)
+        .or_else(|| iso.split_once(' ').map(|(d, _)| d))
+        .unwrap_or(iso);
+    (date_part.len() == 10).then_some(date_part)
+}
+
+/// Format a `YYYY-MM-DD` date key into a readable day divider label (e.g. `Dec 5, 2026`).
+#[must_use]
+pub fn format_day_label(day: &str) -> String {
+    NaiveDate::parse_from_str(day, "%Y-%m-%d")
+        .map(|d| d.format("%b %-d, %Y").to_string())
+        .unwrap_or_else(|_| day.to_string())
+}
+
 /// Format an ISO-8601 UTC timestamp (`YYYY-MM-DDTHH:MM:...`) into a compact `HH:MM` label.
 #[must_use]
 pub fn format_time(iso: &str) -> String {
@@ -195,7 +201,7 @@ pub fn format_time(iso: &str) -> String {
     iso.to_string()
 }
 
-/// Warm glowing ONCE Campfire flame emblem badge.
+/// Original geometric flame emblem badge for Slabs Campfire.
 #[must_use]
 pub fn flame_badge(large: bool) -> Markup {
     let cls = if large {
@@ -213,9 +219,10 @@ pub fn flame_badge(large: bool) -> Markup {
     }
 }
 
-/// Render a message's floating emoji boost pills (used identically for SSR, SSE `message-created`, and SSE `boost-updated`).
+/// Render a message's nested emoji boost pills (used identically for SSR, SSE `message-created`, and SSE `boost-updated`).
 #[must_use]
 pub fn render_boosts(message_id: &str, boosts: &[(String, i64)], oob: bool) -> Markup {
+    let boost_url = crate::routes::web::toggle_boost_form(message_id);
     maud! {
         div id=(format!("boosts-{message_id}"))
             hx-swap-oob=[oob.then_some("outerHTML")]
@@ -225,7 +232,7 @@ pub fn render_boosts(message_id: &str, boosts: &[(String, i64)], oob: bool) -> M
                     .unwrap_or_else(|_| "{}".to_string());
                 button class="cf-boost-pill cf-boost-active"
                        type="button"
-                       hx-post=(format!("/web/messages/{message_id}/boosts"))
+                       hx-post=(boost_url)
                        hx-vals=(hx_vals)
                        hx-swap="none" {
                     (emoji) " " (count)
@@ -233,13 +240,16 @@ pub fn render_boosts(message_id: &str, boosts: &[(String, i64)], oob: bool) -> M
             }
             button class="cf-boost-pill cf-boost-add"
                    type="button"
-                   hx-post=(format!("/web/messages/{message_id}/boosts"))
+                   hx-post=(boost_url)
                    hx-vals=r#"{"emoji":"🔥"}"#
                    hx-swap="none"
-                   title="Boost with fire" { "+ 🔥" }
+                   title="Boost with fire" {
+                (_icons::boost("h-3 w-3"))
+                span { "+ 🔥" }
+            }
             button class="cf-boost-pill cf-boost-add"
                    type="button"
-                   hx-post=(format!("/web/messages/{message_id}/boosts"))
+                   hx-post=(boost_url)
                    hx-vals=r#"{"emoji":"👍"}"#
                    hx-swap="none"
                    title="Boost with thumbs up" { "+ 👍" }
@@ -247,45 +257,70 @@ pub fn render_boosts(message_id: &str, boosts: &[(String, i64)], oob: bool) -> M
     }
 }
 
-/// Render a single ONCE Campfire conversational message row (shared by SSR, live SSE post, and FTS5 search).
+/// View model for rendering a Campfire message bubble.
+pub struct MessageView<'a> {
+    pub id: &'a str,
+    pub author_id: Option<&'a str>,
+    pub author_name: &'a str,
+    pub body: &'a str,
+    pub created_at: &'a str,
+    pub attachment_blob_id: Option<&'a str>,
+    pub boosts: Option<&'a [(String, i64)]>,
+    pub is_me: bool,
+    pub is_threaded: bool,
+    pub day_separator: Option<&'a str>,
+}
+
+/// Render a single ONCE Campfire message bubble with overlapping avatar, optional day separator, and nested boosts.
 #[must_use]
-pub fn render_message(
-    id: &str,
-    author_name: &str,
-    body: &str,
-    created_at: &str,
-    attachment_blob_id: Option<&str>,
-    boosts: Option<&[(String, i64)]>,
-) -> Markup {
-    let av_cls = format!("cf-avatar {}", avatar_class(author_name));
-    let av_text = initials(author_name);
-    let time_label = format_time(created_at);
+pub fn render_message(msg: &MessageView<'_>) -> Markup {
+    let av_cls = format!("cf-avatar cf-msg-avatar {}", avatar_class(msg.author_name));
+    let av_text = initials(msg.author_name);
+    let time_label = format_time(msg.created_at);
+    let msg_day = day_key(msg.created_at);
+
+    let mut article_cls = String::from("cf-msg");
+    if msg.is_me {
+        article_cls.push_str(" cf-msg-me");
+    }
+    if msg.is_threaded {
+        article_cls.push_str(" cf-msg-threaded");
+    }
 
     maud! {
-        article id=(format!("msg-{id}")) class="cf-msg" {
-            div class=(av_cls) aria-hidden="true" { (av_text) }
-            div class="min-w-0 flex-1" {
-                div class="cf-msg-meta" {
-                    strong class="cf-msg-author" { (author_name) }
-                    time class="cf-msg-time" datetime=(created_at) title=(created_at) { (time_label) }
+        article id=(format!("msg-{}", msg.id))
+                class=(article_cls)
+                data-author-id=[msg.author_id]
+                data-msg-day=[msg_day] {
+            @if let Some(day_label) = msg.day_separator {
+                h2 class="cf-day-sep" {
+                    span { (day_label) }
                 }
-                @if !body.is_empty() {
-                    p class="cf-msg-body" { (body) }
-                }
-                @if let Some(blob_id) = attachment_blob_id {
-                    @let short_id: String = blob_id.chars().take(12).collect();
-                    a class="cf-attachment-chip"
-                      href=(format!("/uploads/{blob_id}"))
-                      target="_blank"
-                      rel="noopener" {
-                        svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" {
-                            path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48" {}
-                        }
-                        span { "Attachment · " (short_id) }
+            }
+            figure class=(av_cls) aria-hidden="true" { (av_text) }
+            div class="cf-msg-body-wrap" {
+                div class="cf-msg-bubble" {
+                    div class="cf-msg-meta" {
+                        strong class="cf-msg-author" { (msg.author_name) }
+                        time class="cf-msg-time" datetime=(msg.created_at) title=(msg.created_at) { (time_label) }
                     }
-                }
-                @if let Some(msg_boosts) = boosts {
-                    (render_boosts(id, msg_boosts, false))
+                    @if !msg.body.is_empty() {
+                        p class="cf-msg-body" { (msg.body) }
+                    }
+                    @if let Some(blob_id) = msg.attachment_blob_id {
+                        @let short_id: String = blob_id.chars().take(12).collect();
+                        a class="cf-attachment-chip"
+                          href=(crate::routes::uploads::download_file(blob_id))
+                          target="_blank"
+                          rel="noopener" {
+                            (_icons::common_file_text("cf-icon-sm"))
+                            span { "Attachment · " (short_id) }
+                            (_icons::download("cf-icon-sm"))
+                        }
+                    }
+                    @if let Some(msg_boosts) = msg.boosts {
+                        (render_boosts(msg.id, msg_boosts, false))
+                    }
                 }
             }
         }

@@ -3,7 +3,8 @@ use axum_extra::extract::CookieJar;
 use serde::Deserialize;
 use slabs::prelude::*;
 
-use crate::discovered_slabs::_layout::{load_brand, shell};
+use super::_helpers::login_form;
+use crate::discovered_slabs::_layout::{load_brand, resolve_theme, shell_themed};
 
 const SESSION_TTL_DAYS: i64 = 30;
 
@@ -22,68 +23,28 @@ struct LoginInput {
     password: String,
 }
 
-fn login_form(email: &str, errors: &std::collections::BTreeMap<String, Vec<String>>) -> Markup {
-    maud! {
-        form
-            id="login-form"
-            method="post"
-            action=(crate::routes::auth::login())
-            hx-post=(crate::routes::auth::login())
-            hx-swap="outerHTML"
-            class="space-y-4"
-        {
-            (error_summary(errors))
-
-            div class="space-y-1.5" {
-                label for="login-email" class="label" { "Email" }
-                input
-                    id="login-email"
-                    type="email"
-                    name="email"
-                    value=(email)
-                    autocomplete="email"
-                    required
-                    placeholder="ops@example.com"
-                    class="input w-full";
-                (field_error(errors, "email"))
-            }
-
-            div class="space-y-1.5" {
-                label for="login-password" class="label" { "Password" }
-                input
-                    id="login-password"
-                    type="password"
-                    name="password"
-                    autocomplete="current-password"
-                    required
-                    class="input w-full";
-                (field_error(errors, "password"))
-            }
-
-            button type="submit" class="btn-primary w-full" { "Sign in" }
-        }
-    }
-}
-
 async fn render_login_error(
     ctx: &AppCtx,
     headers: &HeaderMap,
+    jar: &CookieJar,
     email: &str,
     errors: &std::collections::BTreeMap<String, Vec<String>>,
 ) -> Response {
     let partial = login_form(email, errors);
     let brand = load_brand(ctx).await;
-    let full_page = shell(
+    let theme = resolve_theme(ctx, jar);
+    let full_page = shell_themed(
         ctx,
         &brand,
         None,
+        theme,
         "Sign in",
         None,
         maud! {
             div class="mx-auto max-w-md" {
                 section class="card" {
                     header {
-                        h1 class="text-xl font-semibold" { "Sign in" }
+                        h1 class="text-xl font-semibold tracking-[-0.025em]" { "Sign in" }
                     }
                     section {
                         (login_form(email, errors))
@@ -108,7 +69,7 @@ async fn handle(
     v.email("email", &email);
     v.required("password", &input.password);
     if !v.is_empty() {
-        return Ok(render_login_error(&ctx, &headers, &email, v.errors()).await);
+        return Ok(render_login_error(&ctx, &headers, &jar, &email, v.errors()).await);
     }
 
     ctx.rate_limit.check_pair(
@@ -134,7 +95,7 @@ async fn handle(
     let Some((user_id, _hash, role)) = user.filter(|_| verified) else {
         let mut errs = Validate::new();
         errs.push("email", "Invalid email or password.");
-        return Ok(render_login_error(&ctx, &headers, &email, errs.errors()).await);
+        return Ok(render_login_error(&ctx, &headers, &jar, &email, errs.errors()).await);
     };
 
     let mut tx = ctx.db.begin().await?;

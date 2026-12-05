@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use slabs::prelude::*;
 use std::collections::BTreeMap;
 
-use crate::discovered_slabs::_layout::{load_brand, shell, Brand};
+use crate::discovered_slabs::_layout::{load_brand, resolve_theme, shell_themed, Brand};
 
 pub fn slab() -> SlabDef {
     SlabDef::post("/incidents", handle)
@@ -77,16 +77,20 @@ async fn handle(
             return Err(SlabError::ValidationErrors(v.errors().clone()));
         }
         let session = ctx.auth.optional_session(&jar).await?;
+        let theme = resolve_theme(&ctx, &jar);
         let brand = load_brand(&ctx).await;
         let partial = render_error_partial(v.errors());
         let full_page = render_error_page(
             &ctx,
             &brand,
             session.as_ref(),
+            theme,
             v.errors(),
-            &title,
-            &severity,
-            &body_md,
+            &SubmittedIncidentFields {
+                title: &title,
+                severity: &severity,
+                body_md: &body_md,
+            },
         );
         return Ok(htmx::form_error_response(&headers, partial, full_page));
     }
@@ -217,19 +221,24 @@ fn render_error_partial(errors: &BTreeMap<String, Vec<String>>) -> Markup {
     }
 }
 
+struct SubmittedIncidentFields<'a> {
+    title: &'a str,
+    severity: &'a str,
+    body_md: &'a str,
+}
+
 fn render_error_page(
     ctx: &AppCtx,
     brand: &Brand,
     session: Option<&Session>,
+    theme: Theme,
     errors: &BTreeMap<String, Vec<String>>,
-    title: &str,
-    severity: &str,
-    body_md: &str,
+    fields: &SubmittedIncidentFields<'_>,
 ) -> Markup {
     let body = maud! {
         section class="card max-w-2xl" {
             header {
-                h1 { "Declare Incident" }
+                h1 class="text-xl font-semibold tracking-[-0.025em]" { "Declare incident" }
                 p { "Fix the highlighted fields and resubmit." }
             }
             section class="space-y-4" {
@@ -237,33 +246,33 @@ fn render_error_page(
                 form method="post" action=(crate::routes::incidents::create_incident()) class="space-y-4" {
                     div class="space-y-1.5" {
                         label for="title" class="label" { "Title" }
-                        input id="title" name="title" type="text" required value=(title) class="input w-full";
+                        input id="title" name="title" type="text" required value=(fields.title) class="input w-full";
                         (field_error(errors, "title"))
                     }
                     div class="space-y-1.5" {
                         label for="severity" class="label" { "Severity" }
                         select id="severity" name="severity" class="select w-full" {
-                            option value="minor" selected[severity == "minor"] { "Minor" }
-                            option value="major" selected[severity == "major"] { "Major" }
-                            option value="critical" selected[severity == "critical"] { "Critical" }
+                            option value="minor" selected[fields.severity == "minor"] { "Minor" }
+                            option value="major" selected[fields.severity == "major"] { "Major" }
+                            option value="critical" selected[fields.severity == "critical"] { "Critical" }
                         }
                         (field_error(errors, "severity"))
                     }
                     div class="space-y-1.5" {
-                        label for="body_md" class="label" { "Details (Markdown)" }
-                        textarea id="body_md" name="body_md" rows="4" required class="textarea w-full" { (body_md) }
+                        label for="body_md" class="label" { "Initial update in Markdown" }
+                        textarea id="body_md" name="body_md" rows="4" required class="textarea w-full" { (fields.body_md) }
                         (field_error(errors, "body_md"))
                     }
                     div class="flex items-center justify-between pt-2" {
                         a href=(crate::routes::incidents::list_incidents()) class="btn-outline btn-sm" { "Back to incidents" }
-                        button type="submit" class="btn" { "Declare Incident" }
+                        button type="submit" class="btn" { "Declare incident" }
                     }
                 }
             }
         }
     };
 
-    shell(ctx, brand, session, "Declare Incident", None, body)
+    shell_themed(ctx, brand, session, theme, "Declare incident", None, body)
 }
 
 #[cfg(test)]

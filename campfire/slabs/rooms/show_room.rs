@@ -6,6 +6,8 @@ use axum_extra::extract::CookieJar;
 use slabs::prelude::*;
 use std::collections::HashMap;
 
+use crate::discovered_slabs::{_icons, _layout};
+
 pub fn slab() -> SlabDef {
     SlabDef::get("/rooms/{room_id}", handle)
         .name("rooms.show_room")
@@ -25,6 +27,7 @@ struct RoomLink {
 #[derive(sqlx::FromRow)]
 struct MessageRow {
     id: String,
+    user_id: Option<String>,
     author_name: String,
     body: String,
     attachment_blob_id: Option<String>,
@@ -44,7 +47,7 @@ async fn handle(
     Path(room_id): Path<String>,
 ) -> SlabResult<Response> {
     let Some(session) = ctx.auth.optional_session(&jar).await? else {
-        return Ok(Redirect::to("/").into_response());
+        return Ok(Redirect::to(crate::routes::rooms::show_home()).into_response());
     };
 
     let (account_name, raw_join_code, user_name, user_handle, user_role): (
@@ -89,7 +92,7 @@ async fn handle(
             .await?;
 
     let mut messages: Vec<MessageRow> = sqlx::query_as(
-        "SELECT id, author_name, body, attachment_blob_id, created_at
+        "SELECT id, user_id, author_name, body, attachment_blob_id, created_at
          FROM messages
          WHERE room_id = ?
          ORDER BY created_at DESC, id DESC
@@ -128,126 +131,192 @@ async fn handle(
     let direct_rooms: Vec<&RoomLink> = rooms.iter().filter(|r| r.kind == "direct").collect();
 
     let user_av_cls = format!(
-        "cf-avatar cf-avatar-sm {}",
-        crate::discovered_slabs::_layout::avatar_class(&user_name)
+        "cf-avatar cf-avatar-md {}",
+        _layout::avatar_class(&user_name)
     );
-    let user_initials = crate::discovered_slabs::_layout::initials(&user_name);
+    let user_initials = _layout::initials(&user_name);
     let member_label = if member_count == 1 {
         "1 member".to_string()
     } else {
         format!("{member_count} members")
     };
+    let room_kind_label = match active_room.kind.as_str() {
+        "closed" => "Private room",
+        "direct" => "Direct conversation",
+        _ => "Open room",
+    };
+
+    let mut rendered_messages: Vec<Markup> = Vec::with_capacity(messages.len());
+    let mut prev_day: Option<&str> = None;
+    let mut prev_author: Option<&str> = None;
+
+    for m in &messages {
+        let cur_day = _layout::day_key(&m.created_at);
+        let day_changed = cur_day.is_some() && cur_day != prev_day;
+        let day_label = day_changed
+            .then(|| cur_day.map(_layout::format_day_label))
+            .flatten();
+        let author_key = m.user_id.as_deref().unwrap_or(m.author_name.as_str());
+        let is_threaded = !day_changed && prev_author == Some(author_key);
+        let is_me = m.user_id.as_deref() == Some(session.user_id.as_str());
+        let msg_boosts = boosts_by_msg.get(&m.id).map(Vec::as_slice).unwrap_or(&[]);
+
+        rendered_messages.push(_layout::render_message(&_layout::MessageView {
+            id: &m.id,
+            author_id: m.user_id.as_deref(),
+            author_name: &m.author_name,
+            body: &m.body,
+            created_at: &m.created_at,
+            attachment_blob_id: m.attachment_blob_id.as_deref(),
+            boosts: Some(msg_boosts),
+            is_me,
+            is_threaded,
+            day_separator: day_label.as_deref(),
+        }));
+
+        if cur_day.is_some() {
+            prev_day = cur_day;
+        }
+        prev_author = Some(author_key);
+    }
 
     let (jar, flash) = htmx::take_flash(&ctx.auth, jar);
+    let room_topic = format!("room:{room_id}");
+    let online_presence = ctx.realtime.list_presence(&room_topic);
+    let online_count = online_presence.len();
 
     let body = maud! {
-        div class="cf-app" x-data="{ sidebarOpen: false }" {
-            main class="cf-main"
-                 hx-ext="sse"
-                 sse-connect=(format!("/rooms/{room_id}/events")) {
-                header class="cf-header" {
-                    div class="flex min-w-0 items-center gap-2.5" {
-                        span class="cf-room-icon" aria-hidden="true" {
-                            @if active_room.kind == "closed" {
-                                svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" {
-                                    rect width="18" height="11" x="3" y="11" rx="2" ry="2" {}
-                                    path d="M7 11V7a5 5 0 0 1 10 0v4" {}
-                                }
-                            } @else if active_room.kind == "direct" {
-                                svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" {
-                                    path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" {}
-                                }
-                            } @else {
-                                "#"
-                            }
+        div class="cf-app"
+            x-data="{ sidebarOpen: false }"
+            "@cf:open-sidebar.window"="sidebarOpen = true" {
+            nav id="nav" class="cf-nav" aria-label="Current room" {
+                span class="cf-btn cf-btn-reversed cf-btn-faux cf-room-current" {
+                    h1 class="cf-room-title" {
+                        @if active_room.kind == "closed" {
+                            (_icons::key("cf-icon-sm"))
                         }
-                        div class="min-w-0" {
-                            h1 class="truncate text-base font-bold tracking-tight" { (active_room.name) }
-                        }
+                        span class="truncate" { (active_room.name) }
                     }
-                    div class="flex items-center gap-2 shrink-0" {
-                        span class="cf-live-pill" {
-                            span class="cf-live-dot" aria-hidden="true" {}
+                }
+                div class="cf-nav-tools" {
+                    button class="cf-btn cf-btn-circle"
+                           type="button"
+                           popovertarget="campfire-room-info-popover"
+                           title="Room details"
+                           aria-label="Room details" {
+                        (_icons::menu_dots_horizontal("cf-icon"))
+                    }
+                    span class="cf-btn cf-btn-faux cf-live-pill"
+                         data-room-presence=(online_count) {
+                        span class="cf-live-dot" aria-hidden="true" {}
+                        @if online_count > 0 {
+                            span { (member_label) " · " (online_count) " online" }
+                        } @else {
                             span { (member_label) " · Live" }
-                        }
-                        button class="cf-icon-btn cf-mobile-only"
-                               type="button"
-                               title="Rooms & search"
-                               aria-label="Open sidebar"
-                               "@click"="sidebarOpen = !sidebarOpen" {
-                            svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" {
-                                line x1="4" x2="20" y1="7" y2="7" {}
-                                line x1="4" x2="20" y1="12" y2="12" {}
-                                line x1="4" x2="20" y1="17" y2="17" {}
-                            }
                         }
                     }
                 }
+                button class="cf-btn cf-btn-circle cf-mobile-toggle"
+                       type="button"
+                       title="Rooms & search"
+                       aria-label="Open sidebar"
+                       "@click"="sidebarOpen = !sidebarOpen" {
+                    (_icons::menu("cf-icon"))
+                }
+            }
 
+            a id="app-logo"
+              class="cf-app-logo"
+              href=(crate::routes::rooms::show_home())
+              title=(format!("{account_name} · Campfire"))
+              aria-label=(format!("{account_name} · Campfire")) {
+                (_layout::flame_badge(false))
+            }
+
+            main id="main-content"
+                 class="cf-main"
+                 hx-ext="sse"
+                 sse-connect=(crate::routes::realtime::room_sse(&room_id)) {
                 // Hidden listener receives HTMX OOB swaps for live boost updates
                 div class="hidden" sse-swap="boost-updated" hx-swap="none" {}
 
-                (crate::discovered_slabs::_layout::flash_toast(flash.as_ref()))
+                (_layout::flash_toast(flash.as_ref()))
 
                 section id="feed"
                         class="cf-feed"
+                        data-current-user-id=(session.user_id)
                         sse-swap="message-created"
-                        hx-swap="beforeend"
-                        x-init="$el.scrollTop = $el.scrollHeight"
-                        "@htmx:sse-after-message.window"="$el.scrollTop = $el.scrollHeight" {
+                        hx-swap="beforeend" {
                     div class="cf-room-intro" {
-                        div class="flex items-center gap-2 text-sm font-semibold" {
-                            span {
-                                (if active_room.kind == "closed" {
-                                    "Private room · "
-                                } else if active_room.kind == "direct" {
-                                    "Direct conversation · "
-                                } else {
-                                    "#"
-                                })
-                                (active_room.name)
-                            }
+                        p class="cf-room-intro-title" {
+                            (room_kind_label) " · " (active_room.name)
                         }
-                        p class="mt-1 text-xs text-muted-foreground" {
+                        p class="cf-room-intro-sub" {
                             "Messages stream live over SSE. Mention teammates with @handle or react with emoji boosts."
                         }
                     }
-                    @for m in &messages {
-                        @let msg_boosts = boosts_by_msg.get(&m.id).map(Vec::as_slice).unwrap_or(&[]);
-                        (crate::discovered_slabs::_layout::render_message(
-                            &m.id,
-                            &m.author_name,
-                            &m.body,
-                            &m.created_at,
-                            m.attachment_blob_id.as_deref(),
-                            Some(msg_boosts),
-                        ))
+                    @for msg_markup in &rendered_messages {
+                        (msg_markup)
                     }
                 }
 
-                div class="cf-composer-wrap" {
-                    form class="cf-composer"
-                         hx-post=(format!("/web/rooms/{room_id}/messages"))
-                         hx-swap="none"
-                         "hx-on::after-request"="this.reset()" {
-                        button class="cf-attach-chip"
+                footer id="footer" class="cf-footer" {
+                    div class="cf-composer-bar" {
+                        button class="cf-btn cf-btn-circle cf-composer-search-btn"
                                type="button"
-                               popovertarget="campfire-attach-popover"
-                               title="Attach a file"
-                               aria-label="Attach a file" {
-                            svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" {
-                                path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48" {}
+                               data-focus-search=""
+                               title="Search messages"
+                               aria-label="Search messages" {
+                            (_icons::search("cf-icon"))
+                        }
+                        form class="cf-composer"
+                             hx-post=(crate::routes::web::post_message_form(&room_id))
+                             hx-swap="none"
+                             "hx-on::after-request"="this.reset()" {
+                            (_icons::messages_outlined("cf-composer-hint"))
+                            input class="cf-composer-input"
+                                  name="body"
+                                  placeholder=(format!("Write a message in {} (mention @handle)...", active_room.name))
+                                  autocomplete="off"
+                                  required;
+                            button class="cf-btn cf-btn-borderless cf-btn-circle cf-composer-attach"
+                                   type="button"
+                                   popovertarget="campfire-attach-popover"
+                                   title="Attach a file"
+                                   aria-label="Attach a file" {
+                                (_icons::attachment("cf-icon"))
+                            }
+                            button class="cf-btn cf-btn-reversed cf-btn-circle cf-send-btn"
+                                   type="submit"
+                                   title="Send message"
+                                   aria-label="Send message" {
+                                (_icons::arrow_up("cf-icon-sm"))
                             }
                         }
-                        input class="cf-composer-input"
-                              name="body"
-                              placeholder=(format!("Write a message in #{} (mention @handle)...", active_room.name))
-                              autocomplete="off"
-                              required;
-                        button class="cf-send-btn"
-                               type="submit"
-                               title="Send message"
-                               aria-label="Send message" { "↑" }
+                    }
+                }
+
+                div id="campfire-room-info-popover"
+                    popover="auto"
+                    class="cf-popover space-y-2.5" {
+                    h3 class="text-sm font-bold" { (active_room.name) }
+                    p class="text-xs text-muted-foreground leading-relaxed" {
+                        (room_kind_label) " in " (account_name) " · " (member_label) " · Live SSE connected."
+                    }
+                    @if !online_presence.is_empty() {
+                        div class="space-y-1.5 pt-1" data-room-online-list="" {
+                            p class="text-xs font-semibold" { "Online now (" (online_count) ")" }
+                            ul class="flex flex-wrap gap-1.5" {
+                                @for entry in &online_presence {
+                                    @let display_name = entry
+                                        .meta
+                                        .get("name")
+                                        .and_then(|v| v.as_str())
+                                        .unwrap_or(&entry.key);
+                                    li class="cf-boost-pill" { (display_name) }
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -257,39 +326,10 @@ async fn handle(
                     h3 class="text-sm font-bold" { "File attachments" }
                     p class="text-xs text-muted-foreground leading-relaxed" {
                         "Upload files via multipart POST to "
-                        code class="font-mono" { "/api/uploads" }
+                        code class="font-mono" { (crate::routes::uploads::upload_file()) }
                         " and pass the returned blob ID in "
                         code class="font-mono" { "attachment_blob_id" }
                         ". Attachments render right inline as downloadable chips."
-                    }
-                }
-            }
-
-            div ":class"="sidebarOpen ? 'cf-sidebar-backdrop cf-backdrop-open' : 'cf-sidebar-backdrop'"
-                "@click"="sidebarOpen = false" {}
-
-            aside ":class"="sidebarOpen ? 'cf-sidebar cf-sidebar-open' : 'cf-sidebar'" {
-                div class="flex items-center justify-between gap-2" {
-                    div class="flex min-w-0 items-center gap-2.5" {
-                        (crate::discovered_slabs::_layout::flame_badge(false))
-                        div class="min-w-0" {
-                            strong class="block truncate text-sm font-bold tracking-tight" { (account_name) }
-                            span class="block text-[11px] text-muted-foreground" { "Campfire" }
-                        }
-                    }
-                    div class="flex items-center gap-1 shrink-0" {
-                        @if admin_join_code.is_some() {
-                            button class="cf-icon-btn"
-                                   type="button"
-                                   popovertarget="campfire-info-popover"
-                                   title="Workspace invite code"
-                                   aria-label="Workspace invite code" { "⋯" }
-                        }
-                        button class="cf-icon-btn cf-mobile-only"
-                               type="button"
-                               title="Close sidebar"
-                               aria-label="Close sidebar"
-                               "@click"="sidebarOpen = false" { "✕" }
                     }
                 }
 
@@ -298,108 +338,155 @@ async fn handle(
                         popover="auto"
                         class="cf-popover space-y-2.5" {
                         h3 class="text-sm font-bold" { "Workspace Invite" }
-                        p class="text-xs text-muted-foreground" { "Share this join code with teammates:" }
-                        code class="block rounded-lg bg-muted px-3 py-2 font-mono text-xs select-all" { (join_code) }
+                        p class="text-xs text-muted-foreground" {
+                            "Share this join code with teammates joining " (account_name) ":"
+                        }
+                        code class="cf-code-box" { (join_code) }
                     }
                 }
+            }
 
-                div class="cf-search-box" {
-                    svg class="cf-search-icon h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" {
-                        circle cx="11" cy="11" r="8" {}
-                        path d="m21 21-4.3-4.3" {}
+            div ":class"="sidebarOpen ? 'cf-sidebar-backdrop cf-backdrop-open' : 'cf-sidebar-backdrop'"
+                "@click"="sidebarOpen = false" {}
+
+            aside id="sidebar"
+                  ":class"="sidebarOpen ? 'cf-sidebar cf-sidebar-open' : 'cf-sidebar'" {
+                div class="cf-sidebar-scroll" {
+                    div class="cf-sidebar-mobile-bar" {
+                        div class="flex items-center gap-2 min-w-0" {
+                            (_layout::flame_badge(false))
+                            strong class="truncate text-sm font-bold" { (account_name) }
+                        }
+                        button class="cf-btn cf-btn-circle cf-btn-sm"
+                               type="button"
+                               title="Close sidebar"
+                               aria-label="Close sidebar"
+                               "@click"="sidebarOpen = false" {
+                            (_icons::remove("cf-icon-sm"))
+                        }
                     }
-                    input class="cf-search-input"
-                          name="q"
-                          placeholder="Search messages (FTS5)..."
-                          hx-get=(format!("/web/search?room_id={room_id}"))
-                          hx-trigger="input changed delay:200ms"
-                          hx-target="#feed"
-                          hx-swap="morph:innerHTML";
-                }
 
-                nav class="flex flex-1 flex-col gap-4 overflow-y-auto" aria-label="Rooms" {
-                    div class="space-y-1" {
-                        div class="cf-section-label" { "Rooms" }
-                        div class="flex flex-col gap-0.5" {
-                            @for r in &group_rooms {
-                                @let link_cls = if r.id == room_id {
-                                    "cf-room-link cf-room-active"
+                    @if !direct_rooms.is_empty() {
+                        div class="cf-directs" aria-label="Direct messages" {
+                            @for r in &direct_rooms {
+                                @let is_active = r.id == room_id;
+                                @let item_cls = if is_active {
+                                    "cf-direct-item cf-direct-active"
                                 } else {
-                                    "cf-room-link"
+                                    "cf-direct-item"
                                 };
-                                a class=(link_cls)
-                                  href=(format!("/rooms/{}", r.id)) {
-                                    span class="cf-room-prefix" aria-hidden="true" {
-                                        @if r.kind == "closed" {
-                                            svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" {
-                                                rect width="18" height="11" x="3" y="11" rx="2" ry="2" {}
-                                                path d="M7 11V7a5 5 0 0 1 10 0v4" {}
-                                            }
-                                        } @else {
-                                            "#"
-                                        }
-                                    }
-                                    span class="truncate" { (r.name) }
+                                @let av_cls = format!("cf-avatar cf-avatar-lg {}", _layout::avatar_class(&r.name));
+                                a class=(item_cls) href=(crate::routes::rooms::show_room(&r.id)) {
+                                    span class=(av_cls) aria-hidden="true" { (_layout::initials(&r.name)) }
+                                    span class="cf-direct-name" { (r.name) }
                                 }
                             }
                         }
                     }
 
-                    div class="space-y-1" {
-                        div class="cf-section-label" { "Direct" }
-                        @if direct_rooms.is_empty() {
-                            p class="px-2.5 py-1 text-xs text-muted-foreground" { "No direct rooms yet" }
-                        } @else {
-                            div class="flex flex-col gap-0.5" {
-                                @for r in &direct_rooms {
-                                    @let link_cls = if r.id == room_id {
-                                        "cf-room-link cf-room-active"
-                                    } else {
-                                        "cf-room-link"
-                                    };
-                                    a class=(link_cls)
-                                      href=(format!("/rooms/{}", r.id)) {
-                                        span class="cf-room-prefix" aria-hidden="true" { "@" }
-                                        span class="truncate" { (r.name) }
-                                    }
+                    div class="cf-search-wrap" {
+                        label class="cf-input-actor cf-search-pill" {
+                            (_icons::search("cf-input-actor-icon"))
+                            input id="cf-sidebar-search"
+                                  class="cf-input"
+                                  type="search"
+                                  name="q"
+                                  placeholder="Search messages..."
+                                  hx-get=(format!("{}?room_id={room_id}", crate::routes::web::search_messages_fragment()))
+                                  hx-trigger="input changed delay:200ms"
+                                  hx-target="#feed"
+                                  hx-swap="morph:innerHTML";
+                        }
+                    }
+
+                    nav class="cf-rooms" aria-label="Rooms" {
+                        @for r in &group_rooms {
+                            @let pill_cls = if r.id == room_id {
+                                "cf-btn cf-btn-reversed cf-room-pill"
+                            } else {
+                                "cf-btn cf-room-pill"
+                            };
+                            a class=(pill_cls) href=(crate::routes::rooms::show_room(&r.id)) {
+                                @if r.kind == "closed" {
+                                    (_icons::key("cf-icon-sm"))
                                 }
+                                span class="cf-room-pill-label" { (r.name) }
                             }
                         }
                     }
+
+                    div class="cf-new-room-wrap" x-data="{ addingRoom: false }" {
+                        button class="cf-btn cf-btn-circle cf-btn-sm"
+                               type="button"
+                               x-show="!addingRoom"
+                               "@click"="addingRoom = true; $nextTick(() => $refs.newRoomInput.focus())"
+                               title="New room"
+                               aria-label="New room" {
+                            (_icons::add("cf-icon-sm"))
+                        }
+                        form class="cf-new-room-form"
+                             x-show="addingRoom"
+                             x-cloak=""
+                             hx-post=(crate::routes::web::create_room_form())
+                             hx-swap="none"
+                             "@keydown.escape.prevent"="addingRoom = false" {
+                            input class="cf-input"
+                                  x-ref="newRoomInput"
+                                  name="name"
+                                  placeholder="New room name..."
+                                  required;
+                            button class="cf-btn cf-btn-reversed cf-btn-circle cf-btn-sm"
+                                   type="submit"
+                                   title="Create room"
+                                   aria-label="Create room" {
+                                (_icons::arrow_right("cf-icon-sm"))
+                            }
+                        }
+                    }
+
+                    @if let Some(ref join_code) = admin_join_code {
+                        div class="cf-join-chip" title=(join_code) { "Join: " (join_code) }
+                    }
                 }
 
-                form class="flex items-center gap-1.5" hx-post="/web/rooms" hx-swap="none" {
-                    input class="cf-new-room-input" name="name" placeholder="+ New room..." required;
-                    button class="cf-new-room-btn" type="submit" title="Create room" aria-label="Create room" { "+" }
-                }
-
-                @if let Some(ref join_code) = admin_join_code {
-                    div class="cf-join-chip font-mono truncate" title=(join_code) { "Join: " (join_code) }
-                }
-
-                div class="cf-user-footer" {
-                    div class="flex min-w-0 items-center gap-2" {
+                div class="cf-sidebar-tools" {
+                    div class="cf-user-chip" {
                         span class=(user_av_cls) aria-hidden="true" { (user_initials) }
                         div class="min-w-0" {
-                            div class="truncate text-xs font-semibold" { (user_name) }
-                            div class="truncate text-[11px] text-muted-foreground" { "@" (user_handle) " · " (user_role) }
+                            div class="cf-user-name" { (user_name) }
+                            div class="cf-user-handle" { "@" (user_handle) " · " (user_role) }
                         }
                     }
-                    button class="cf-signout-btn"
-                           type="button"
-                           hx-post="/web/sign-out"
-                           hx-swap="none" { "Sign out" }
+                    div class="cf-sidebar-tool-actions" {
+                        @if admin_join_code.is_some() {
+                            button class="cf-btn cf-btn-circle cf-btn-sm"
+                                   type="button"
+                                   popovertarget="campfire-info-popover"
+                                   title="Workspace invite code"
+                                   aria-label="Workspace invite code" {
+                                (_icons::settings("cf-icon-sm"))
+                            }
+                        }
+                        button class="cf-btn cf-btn-circle cf-btn-sm"
+                               type="button"
+                               hx-post=(crate::routes::web::sign_out_form())
+                               hx-swap="none"
+                               title="Sign out"
+                               aria-label="Sign out" {
+                            (_icons::logout("cf-icon-sm"))
+                        }
+                    }
                 }
             }
         }
     };
 
-    let description = format!("Live room #{} in {account_name}.", active_room.name);
+    let description = format!("Live room {} in {account_name}.", active_room.name);
     Ok((
         jar,
-        crate::discovered_slabs::_layout::page(
+        _layout::page(
             &ctx,
-            &format!("#{} · {}", active_room.name, account_name),
+            &format!("{} · {}", active_room.name, account_name),
             Some(&description),
             body,
         ),
@@ -494,11 +581,24 @@ mod tests {
         assert!(!html.contains("Toggle theme"));
         assert!(html.contains("cf-composer"));
         assert!(html.contains("cf-boost-pill"));
+        assert!(html.contains("cf-room-current"));
+        assert!(html.contains("cf-msg cf-msg-me"));
+        assert!(html.contains("cf-day-sep"));
+        assert!(html.contains("cf-room-pill"));
         assert!(
             html.contains(
                 r#"hx-vals="{&quot;emoji&quot;:&quot;x\&quot;,\&quot;a\&quot;:\&quot;b&quot;}""#
             ),
             "expected properly JSON-escaped hx-vals in room HTML, got: {html}"
         );
+
+        // Regular member sees Alice's message as another user's bubble (not cf-msg-me)
+        let member_after = app
+            .get_with_cookie(&format!("/rooms/{room_id}"), &member_cookie)
+            .await;
+        assert_eq!(member_after.status, StatusCode::OK);
+        let member_html = member_after.text();
+        assert!(member_html.contains("Testing boost serialization"));
+        assert!(!member_html.contains("cf-msg cf-msg-me"));
     }
 }

@@ -1,23 +1,15 @@
 use axum::extract::{Path, State};
 use axum_extra::extract::CookieJar;
-use serde_json::json;
 use slabs::prelude::*;
+
+use crate::discovered_slabs::_board_ui::{
+    column_color_class, fetch_card_summary, render_card_preview, ColInfo,
+};
 
 pub fn slab() -> SlabDef {
     SlabDef::post("/web/cards/{card_id}/goldness", handle)
         .name("web.toggle_gold_form")
         .summary("HTMX Transaction Script: toggle golden star and broadcast hx-swap-oob outerHTML over SSE")
-}
-
-#[derive(sqlx::FromRow)]
-struct CardMeta {
-    account_id: String,
-    board_id: String,
-    number: i64,
-    title: String,
-    steps_total: i64,
-    steps_done: i64,
-    comments_count: i64,
 }
 
 async fn handle(
@@ -28,11 +20,8 @@ async fn handle(
     let session = ctx.auth.require_session(&jar).await?;
     let mut tx = ctx.db.begin().await?;
 
-    let card: Option<CardMeta> = sqlx::query_as(
-        "SELECT c.account_id, c.board_id, c.number, c.title,
-                (SELECT COUNT(*) FROM steps s WHERE s.card_id = c.id) AS steps_total,
-                (SELECT COUNT(*) FROM steps s WHERE s.card_id = c.id AND s.completed = 1) AS steps_done,
-                (SELECT COUNT(*) FROM comments cm WHERE cm.card_id = c.id AND cm.is_system = 0) AS comments_count
+    let card: Option<(String, String)> = sqlx::query_as(
+        "SELECT c.account_id, c.board_id
          FROM cards c
          JOIN boards b ON b.id = c.board_id
          JOIN users u ON u.id = ?
@@ -44,7 +33,7 @@ async fn handle(
     .fetch_optional(&mut *tx)
     .await?;
 
-    let Some(card) = card else {
+    let Some((account_id, board_id)) = card else {
         return Err(SlabError::not_found("card not found"));
     };
 
@@ -54,109 +43,50 @@ async fn handle(
             .fetch_optional(&mut *tx)
             .await?;
 
-    let golden = if let Some((gid,)) = existing {
+    if let Some((gid,)) = existing {
         sqlx::query("DELETE FROM card_goldnesses WHERE id = ?")
             .bind(&gid)
             .execute(&mut *tx)
             .await?;
-        false
     } else {
         sqlx::query(
             "INSERT INTO card_goldnesses (id, account_id, card_id, user_id) VALUES (?, ?, ?, ?)",
         )
         .bind(id::new("gld"))
-        .bind(&card.account_id)
+        .bind(&account_id)
         .bind(&card_id)
         .bind(&session.user_id)
         .execute(&mut *tx)
         .await?;
-        true
-    };
+    }
 
-    let columns: Vec<(String, String)> = sqlx::query_as(
-        "SELECT id, name FROM columns WHERE board_id = ? ORDER BY position ASC, created_at ASC",
+    let columns: Vec<ColInfo> = sqlx::query_as(
+        "SELECT id, name, color FROM columns WHERE board_id = ? ORDER BY position ASC, created_at ASC",
     )
-    .bind(&card.board_id)
+    .bind(&board_id)
     .fetch_all(&mut *tx)
     .await?;
 
     tx.commit().await?;
 
-    let oob = maud! {
-        article id=(format!("card-{card_id}"))
-                hx-swap-oob="outerHTML"
-                class=(if golden {
-                    "fz-card fz-card-golden border-yellow-500/70"
-                } else {
-                    "fz-card"
-                }) {
-            div class="flex items-center justify-between gap-2" {
-                span class="fz-stamp" { "#" (card.number) }
-                @if golden {
-                    span class="fz-gold-pill" title="Golden Ticket" { "★ Golden" }
-                }
-            }
-            div class="mt-2 text-[0.9375rem] font-medium leading-snug" {
-                button type="button"
-                       class="text-left font-medium hover:underline cursor-pointer"
-                       hx-get=(format!("/web/cards/{card_id}"))
-                       hx-target="#card-dialog-body"
-                       hx-swap="morph:innerHTML"
-                       data-open-dialog="card-dialog" {
-                    (card.title)
-                }
-            }
-            @if card.steps_total > 0 || card.comments_count > 0 {
-                div class="mt-2.5 flex flex-wrap items-center gap-1.5" {
-                    @if card.steps_total > 0 {
-                        span class=(if card.steps_done == card.steps_total {
-                            "fz-meta-pill fz-meta-pill-done"
-                        } else {
-                            "fz-meta-pill"
-                        }) {
-                            "✓ " (card.steps_done) "/" (card.steps_total)
-                        }
-                    }
-                    @if card.comments_count > 0 {
-                        span class="fz-meta-pill" {
-                            "💬 " (card.comments_count)
-                        }
-                    }
-                }
-            }
-            div class="fz-actions mt-3 flex flex-wrap items-center gap-1 border-t border-border/60 pt-2" {
-                @for (cid, cname) in &columns {
-                    button type="button"
-                           class="fz-action-pill"
-                           hx-post=(format!("/web/cards/{card_id}/triage"))
-                           hx-vals=(json!({ "column_id": cid }).to_string())
-                           hx-swap="none" {
-                        "→ " (cname)
-                    }
-                }
-                button type="button"
-                       class=(if golden {
-                           "fz-action-pill fz-action-pill-gold-active"
-                       } else {
-                           "fz-action-pill fz-action-pill-gold"
-                       })
-                       title="Toggle Golden Ticket"
-                       hx-post=(format!("/web/cards/{card_id}/goldness"))
-                       hx-swap="none" { "★" }
-                button type="button"
-                       class="fz-action-pill"
-                       hx-post=(format!("/web/cards/{card_id}/not-now"))
-                       hx-swap="none" { "Not Now" }
-                button type="button"
-                       class="fz-action-pill fz-action-pill-done"
-                       hx-post=(format!("/web/cards/{card_id}/closure"))
-                       hx-swap="none" { "Done" }
-            }
-        }
-    };
+    let (summary, board_name, col_color) = fetch_card_summary(&ctx, &card_id).await?;
+    let in_maybe = summary.column_id.is_none() && !summary.is_closed && !summary.is_postponed;
+    let color_cls = col_color
+        .as_deref()
+        .map_or("fz-color-maybe", column_color_class);
+
+    let oob = render_card_preview(
+        &summary,
+        &board_name,
+        &columns,
+        color_cls,
+        in_maybe,
+        false,
+        true,
+    );
 
     ctx.realtime.publish_html(
-        &format!("board:{}", card.board_id),
+        &format!("board:{board_id}"),
         "board-oob",
         oob.clone().into_string(),
     );

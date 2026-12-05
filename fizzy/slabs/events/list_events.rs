@@ -1,8 +1,4 @@
-use axum::{
-    extract::{Query, State},
-    http::HeaderMap,
-    Json,
-};
+use axum::{extract::State, http::HeaderMap, Json};
 use axum_extra::extract::CookieJar;
 use serde::{Deserialize, Serialize};
 use slabs::prelude::*;
@@ -10,18 +6,16 @@ use slabs::prelude::*;
 pub fn slab() -> SlabDef {
     SlabDef::get("/api/events", handle)
         .name("events.list_events")
-        .summary("List the chronological activity event timeline across accessible boards")
+        .summary(
+            "List the chronological activity event timeline across accessible boards with cursor pagination",
+        )
 }
 
 #[derive(Debug, Deserialize)]
 pub struct Params {
     pub board_id: Option<String>,
-    #[serde(default = "default_limit")]
-    pub limit: i64,
-}
-
-fn default_limit() -> i64 {
-    50
+    pub cursor: Option<String>,
+    pub limit: Option<u32>,
 }
 
 #[derive(Debug, Serialize, sqlx::FromRow)]
@@ -38,16 +32,24 @@ pub struct EventItem {
 #[derive(Debug, Serialize)]
 pub struct Output {
     pub events: Vec<EventItem>,
+    pub next_cursor: Option<String>,
+    pub has_more: bool,
 }
 
 async fn handle(
     State(ctx): State<AppCtx>,
     jar: CookieJar,
     headers: HeaderMap,
-    Query(params): Query<Params>,
+    SlabQuery(params): SlabQuery<Params>,
 ) -> SlabResult<Json<Output>> {
     let principal = ctx.auth.require_auth(&jar, &headers).await?;
-    let limit = params.limit.clamp(1, 200);
+    let pagination = Pagination {
+        cursor: params.cursor,
+        limit: params.limit,
+    };
+    let page_limit = pagination.clamped_limit(50, 200);
+    let fetch_limit = pagination.fetch_limit(50, 200);
+    let limit_usize = usize::try_from(page_limit).unwrap_or(50);
 
     let mut qb: QueryBuilder<'_, sqlx::Sqlite> = QueryBuilder::new(
         "SELECT e.id, e.board_id, e.card_id, u.name AS creator_name,
@@ -68,11 +70,31 @@ async fn handle(
         qb.push_bind(board_id);
     }
 
-    qb.push(" ORDER BY e.created_at DESC, e.id DESC LIMIT ");
-    qb.push_bind(limit);
+    if let Some(raw_cursor) = pagination.cursor.as_deref().filter(|s| !s.is_empty()) {
+        if let Some((cursor_ts, cursor_id)) = raw_cursor.split_once('|') {
+            qb.push(" AND (e.created_at < ");
+            qb.push_bind(cursor_ts);
+            qb.push(" OR (e.created_at = ");
+            qb.push_bind(cursor_ts);
+            qb.push(" AND e.id < ");
+            qb.push_bind(cursor_id);
+            qb.push("))");
+        } else {
+            qb.push(" AND e.id < ");
+            qb.push_bind(raw_cursor);
+        }
+    }
 
-    let events: Vec<EventItem> = qb.build_query_as().fetch_all(ctx.db.reader()).await?;
-    Ok(Json(Output { events }))
+    qb.push(" ORDER BY e.created_at DESC, e.id DESC LIMIT ");
+    qb.push_bind(fetch_limit);
+
+    let rows: Vec<EventItem> = qb.build_query_as().fetch_all(ctx.db.reader()).await?;
+    let page = CursorPage::from_rows(rows, limit_usize, |e| format!("{}|{}", e.created_at, e.id));
+    Ok(Json(Output {
+        events: page.items,
+        next_cursor: page.next_cursor,
+        has_more: page.has_more,
+    }))
 }
 
 #[cfg(test)]
@@ -189,5 +211,45 @@ mod tests {
             .json();
         assert_eq!(member_all["events"].as_array().unwrap().len(), 1);
         assert_eq!(member_all["events"][0]["board_id"], public_board_id);
+        assert_eq!(member_all["has_more"], false);
+        assert!(member_all["next_cursor"].is_null());
+
+        // Cursor pagination across multiple events on the public board
+        app.post_json_with_cookie(
+            &format!("/api/boards/{public_board_id}/cards"),
+            &owner_cookie,
+            &json!({ "title": "Second public card" }),
+        )
+        .await;
+        app.post_json_with_cookie(
+            &format!("/api/boards/{public_board_id}/cards"),
+            &owner_cookie,
+            &json!({ "title": "Third public card" }),
+        )
+        .await;
+
+        let page1: Value = app
+            .get_with_cookie(
+                &format!("/api/events?board_id={public_board_id}&limit=2"),
+                &owner_cookie,
+            )
+            .await
+            .json();
+        assert_eq!(page1["events"].as_array().unwrap().len(), 2);
+        assert_eq!(page1["has_more"], true);
+        let cursor = page1["next_cursor"].as_str().expect("next_cursor");
+
+        let page2: Value = app
+            .get_with_cookie(
+                &format!("/api/events?board_id={public_board_id}&limit=2&cursor={cursor}"),
+                &owner_cookie,
+            )
+            .await
+            .json();
+        assert_eq!(page2["events"].as_array().unwrap().len(), 1);
+        assert_eq!(page2["has_more"], false);
+        assert!(page2["next_cursor"].is_null());
+        assert_ne!(page2["events"][0]["id"], page1["events"][0]["id"]);
+        assert_ne!(page2["events"][0]["id"], page1["events"][1]["id"]);
     }
 }

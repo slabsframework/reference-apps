@@ -1,8 +1,10 @@
-use axum::extract::{Query, State};
+use axum::extract::State;
 use axum_extra::extract::CookieJar;
 use serde::Deserialize;
 use slabs::prelude::*;
 use std::collections::HashMap;
+
+use crate::discovered_slabs::_layout;
 
 pub fn slab() -> SlabDef {
     SlabDef::get("/web/search", handle)
@@ -19,6 +21,7 @@ pub struct Params {
 #[derive(sqlx::FromRow)]
 struct Row {
     id: String,
+    user_id: Option<String>,
     author_name: String,
     body: String,
     attachment_blob_id: Option<String>,
@@ -35,7 +38,7 @@ struct BoostRow {
 async fn handle(
     State(ctx): State<AppCtx>,
     jar: CookieJar,
-    Query(params): Query<Params>,
+    SlabQuery(params): SlabQuery<Params>,
 ) -> SlabResult<Markup> {
     let session = ctx.auth.require_session(&jar).await?;
     let q = params.q.as_deref().unwrap_or("").trim();
@@ -43,7 +46,7 @@ async fn handle(
     let rows: Vec<Row> = if let Some(fts) = slabs::db::fts5_query(q) {
         // slabs:allow-scan: FTS5 virtual table MATCH reports SCAN VIRTUAL TABLE INDEX in EXPLAIN QUERY PLAN
         sqlx::query_as(
-            "SELECT m.id, m.author_name, m.body, m.attachment_blob_id, m.created_at
+            "SELECT m.id, m.user_id, m.author_name, m.body, m.attachment_blob_id, m.created_at
              FROM messages_fts fts
              JOIN messages m ON m.id = fts.message_id
              JOIN rooms r ON r.id = m.room_id
@@ -78,7 +81,7 @@ async fn handle(
         }
 
         let mut r: Vec<Row> = sqlx::query_as(
-            "SELECT id, author_name, body, attachment_blob_id, created_at
+            "SELECT id, user_id, author_name, body, attachment_blob_id, created_at
              FROM messages
              WHERE room_id = ?
              ORDER BY created_at DESC, id DESC
@@ -115,28 +118,55 @@ async fn handle(
             .push((b.emoji, b.count));
     }
 
+    let mut rendered: Vec<Markup> = Vec::with_capacity(rows.len());
+    let mut prev_day: Option<&str> = None;
+    let mut prev_author: Option<&str> = None;
+    let is_search = !q.is_empty();
+
+    for m in &rows {
+        let cur_day = _layout::day_key(&m.created_at);
+        let day_changed = !is_search && cur_day.is_some() && cur_day != prev_day;
+        let day_label = day_changed
+            .then(|| cur_day.map(_layout::format_day_label))
+            .flatten();
+        let author_key = m.user_id.as_deref().unwrap_or(m.author_name.as_str());
+        let is_threaded = !is_search && !day_changed && prev_author == Some(author_key);
+        let is_me = m.user_id.as_deref() == Some(session.user_id.as_str());
+        let msg_boosts = boosts_by_msg.get(&m.id).map(Vec::as_slice).unwrap_or(&[]);
+
+        rendered.push(_layout::render_message(&_layout::MessageView {
+            id: &m.id,
+            author_id: m.user_id.as_deref(),
+            author_name: &m.author_name,
+            body: &m.body,
+            created_at: &m.created_at,
+            attachment_blob_id: m.attachment_blob_id.as_deref(),
+            boosts: Some(msg_boosts),
+            is_me,
+            is_threaded,
+            day_separator: day_label.as_deref(),
+        }));
+
+        if cur_day.is_some() {
+            prev_day = cur_day;
+        }
+        prev_author = Some(author_key);
+    }
+
     Ok(maud! {
-        @if !q.is_empty() {
+        @if is_search {
             div class="cf-search-banner" {
                 span { "Search results for \"" (q) "\"" }
                 span class="font-mono text-xs" { (rows.len()) " found" }
             }
         }
-        @if !q.is_empty() && rows.is_empty() {
+        @if is_search && rows.is_empty() {
             div class="py-8 text-center text-sm text-muted-foreground" {
                 "No messages matched \"" (q) "\"."
             }
         }
-        @for m in &rows {
-            @let msg_boosts = boosts_by_msg.get(&m.id).map(Vec::as_slice).unwrap_or(&[]);
-            (crate::discovered_slabs::_layout::render_message(
-                &m.id,
-                &m.author_name,
-                &m.body,
-                &m.created_at,
-                m.attachment_blob_id.as_deref(),
-                Some(msg_boosts),
-            ))
+        @for msg_markup in &rendered {
+            (msg_markup)
         }
     })
 }

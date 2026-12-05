@@ -1,6 +1,5 @@
 use axum::{extract::State, http::StatusCode, Json};
 use axum_extra::extract::CookieJar;
-use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use slabs::prelude::*;
@@ -35,7 +34,7 @@ async fn handle(
     State(ctx): State<AppCtx>,
     ClientIp(ip): ClientIp,
     jar: CookieJar,
-    Json(input): Json<Input>,
+    SlabJson(input): SlabJson<Input>,
 ) -> SlabResult<(StatusCode, CookieJar, Json<Output>)> {
     let account_name = input.account_name.trim();
     let admin_name = input.admin_name.trim();
@@ -69,7 +68,7 @@ async fn handle(
     }
 
     let password_hash = ctx.auth.hash_password(&input.password).await?;
-    let now = Utc::now().to_rfc3339();
+    let now = ctx.clock.now_rfc3339();
 
     let mut tx = ctx.db.begin().await?;
 

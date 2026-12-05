@@ -4,7 +4,6 @@ use axum::{
     Json,
 };
 use axum_extra::extract::CookieJar;
-use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use slabs::prelude::*;
@@ -66,7 +65,7 @@ async fn handle(
     jar: CookieJar,
     headers: HeaderMap,
     Path(board_id): Path<String>,
-    Json(input): Json<Input>,
+    SlabJson(input): SlabJson<Input>,
 ) -> SlabResult<(StatusCode, Json<Output>)> {
     let principal = ctx.auth.require_write_auth(&jar, &headers).await?;
     let title = input.title.trim();
@@ -120,7 +119,7 @@ async fn handle(
     .await?;
 
     let card_id = id::new("crd");
-    let now_str = Utc::now().to_rfc3339();
+    let now_str = ctx.clock.now_rfc3339();
 
     sqlx::query(
         "INSERT INTO cards

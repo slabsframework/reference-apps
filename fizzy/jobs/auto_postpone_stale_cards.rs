@@ -1,4 +1,4 @@
-use chrono::{Duration, Utc};
+use chrono::Duration;
 use serde_json::{json, Value};
 use slabs::prelude::*;
 
@@ -26,8 +26,8 @@ struct StaleCard {
 }
 
 async fn run(ctx: AppCtx, payload: Value) -> SlabResult<()> {
-    // Allow tests to override `as_of_days_ahead` or pass an explicit cutoff timestamp
-    let now = Utc::now();
+    let now = ctx.clock.now();
+    // Optional fallback for tests or manual dry-runs that pass `simulate_days_elapsed`
     let extra_days = payload
         .get("simulate_days_elapsed")
         .and_then(|v| v.as_i64())
@@ -100,4 +100,82 @@ async fn run(ctx: AppCtx, payload: Value) -> SlabResult<()> {
 
     tx.commit().await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{json, Value};
+
+    #[tokio::test]
+    async fn auto_postpones_stale_cards_when_clock_advances_past_entropy_window() {
+        let app = crate::test_app().await;
+
+        app.post_json(
+            "/api/auth/magic-link",
+            &json!({ "email": "entropy@example.com" }),
+        )
+        .await;
+        let code = app.sent_emails().await[0]
+            .subject
+            .rsplit(": ")
+            .next()
+            .unwrap()
+            .to_string();
+        let auth_res = app
+            .post_json(
+                "/api/auth/magic-link/consume",
+                &json!({ "email": "entropy@example.com", "code": code, "name": "Entropy" }),
+            )
+            .await;
+        let cookie = auth_res.session_cookie().unwrap();
+        let board_id = auth_res.json::<Value>()["default_board_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        let card: Value = app
+            .post_json_with_cookie(
+                &format!("/api/boards/{board_id}/cards"),
+                &cookie,
+                &json!({ "title": "Quiet card" }),
+            )
+            .await
+            .json();
+        let card_id = card["id"].as_str().unwrap();
+
+        // Still fresh: running sweep immediately should not postpone the card
+        app.run_job_now("auto_postpone_stale_cards", json!({}))
+            .await;
+        let (nn_before,): (i64,) =
+            sqlx::query_as("SELECT COUNT(*) FROM card_not_nows WHERE card_id = ?")
+                .bind(card_id)
+                .fetch_one(app.ctx.db.reader())
+                .await
+                .unwrap();
+        assert_eq!(nn_before, 0);
+
+        // Advance injectable clock by 35 days past the 30-day default entropy window
+        app.ctx
+            .clock
+            .advance(std::time::Duration::from_secs(35 * 86_400));
+        app.run_job_now("auto_postpone_stale_cards", json!({}))
+            .await;
+
+        let (nn_after,): (i64,) =
+            sqlx::query_as("SELECT COUNT(*) FROM card_not_nows WHERE card_id = ?")
+                .bind(card_id)
+                .fetch_one(app.ctx.db.reader())
+                .await
+                .unwrap();
+        assert_eq!(nn_after, 1);
+
+        let (evt_count,): (i64,) = sqlx::query_as(
+            "SELECT COUNT(*) FROM events WHERE card_id = ? AND action = 'card_auto_postponed'",
+        )
+        .bind(card_id)
+        .fetch_one(app.ctx.db.reader())
+        .await
+        .unwrap();
+        assert_eq!(evt_count, 1);
+    }
 }

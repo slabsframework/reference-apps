@@ -1,12 +1,12 @@
-use axum::{
-    extract::{Path, State},
-    Form,
-};
+use axum::extract::{Path, State};
 use axum_extra::extract::CookieJar;
-use chrono::Utc;
 use serde::Deserialize;
 use serde_json::json;
 use slabs::prelude::*;
+
+use crate::discovered_slabs::_board_ui::{
+    column_color_class, fetch_card_summary, render_card_preview, ColInfo,
+};
 
 pub fn slab() -> SlabDef {
     SlabDef::post("/web/cards/{card_id}/triage", handle)
@@ -19,38 +19,21 @@ pub struct Input {
     pub column_id: String,
 }
 
-#[derive(sqlx::FromRow)]
-struct CardMeta {
-    account_id: String,
-    board_id: String,
-    number: i64,
-    title: String,
-    is_golden: bool,
-    steps_total: i64,
-    steps_done: i64,
-    comments_count: i64,
-}
-
 async fn handle(
     State(ctx): State<AppCtx>,
     jar: CookieJar,
     Path(card_id): Path<String>,
-    Form(input): Form<Input>,
+    SlabForm(input): SlabForm<Input>,
 ) -> SlabResult<Markup> {
     let session = ctx.auth.require_session(&jar).await?;
     let mut tx = ctx.db.begin().await?;
 
-    let card: Option<CardMeta> = sqlx::query_as(
-        "SELECT c.account_id, c.board_id, c.number, c.title,
-                (g.id IS NOT NULL) AS is_golden,
-                (SELECT COUNT(*) FROM steps s WHERE s.card_id = c.id) AS steps_total,
-                (SELECT COUNT(*) FROM steps s WHERE s.card_id = c.id AND s.completed = 1) AS steps_done,
-                (SELECT COUNT(*) FROM comments cm WHERE cm.card_id = c.id AND cm.is_system = 0) AS comments_count
+    let card: Option<(String, String)> = sqlx::query_as(
+        "SELECT c.account_id, c.board_id
          FROM cards c
          JOIN boards b ON b.id = c.board_id
          JOIN users u ON u.id = ?
          LEFT JOIN accesses a ON a.board_id = b.id AND a.user_id = u.id
-         LEFT JOIN card_goldnesses g ON g.card_id = c.id
          WHERE c.id = ? AND b.account_id = u.account_id AND (b.all_access = 1 OR a.id IS NOT NULL)",
     )
     .bind(&session.user_id)
@@ -58,24 +41,24 @@ async fn handle(
     .fetch_optional(&mut *tx)
     .await?;
 
-    let Some(card) = card else {
+    let Some((account_id, board_id)) = card else {
         return Err(SlabError::not_found("card not found"));
     };
 
-    let col: Option<(String,)> =
-        sqlx::query_as("SELECT name FROM columns WHERE id = ? AND board_id = ?")
+    let col: Option<(String, String)> =
+        sqlx::query_as("SELECT name, color FROM columns WHERE id = ? AND board_id = ?")
             .bind(&input.column_id)
-            .bind(&card.board_id)
+            .bind(&board_id)
             .fetch_optional(&mut *tx)
             .await?;
-    let Some((col_name,)) = col else {
+    let Some((col_name, col_color)) = col else {
         return Err(SlabError::validation(
             "column_id",
             "invalid column for board",
         ));
     };
 
-    let now_str = Utc::now().to_rfc3339();
+    let now_str = ctx.clock.now_rfc3339();
     sqlx::query("DELETE FROM card_not_nows WHERE card_id = ?")
         .bind(&card_id)
         .execute(&mut *tx)
@@ -97,8 +80,8 @@ async fn handle(
          VALUES (?, ?, ?, ?, ?, 'card_triaged', ?, ?)",
     )
     .bind(id::new("evt"))
-    .bind(&card.account_id)
-    .bind(&card.board_id)
+    .bind(&account_id)
+    .bind(&board_id)
     .bind(&card_id)
     .bind(&session.user_id)
     .bind(json!({ "column": col_name }).to_string())
@@ -106,86 +89,26 @@ async fn handle(
     .execute(&mut *tx)
     .await?;
 
-    let columns: Vec<(String, String)> = sqlx::query_as(
-        "SELECT id, name FROM columns WHERE board_id = ? ORDER BY position ASC, created_at ASC",
+    let columns: Vec<ColInfo> = sqlx::query_as(
+        "SELECT id, name, color FROM columns WHERE board_id = ? ORDER BY position ASC, created_at ASC",
     )
-    .bind(&card.board_id)
+    .bind(&board_id)
     .fetch_all(&mut *tx)
     .await?;
 
     tx.commit().await?;
 
-    let card_html = maud! {
-        article id=(format!("card-{card_id}"))
-                class=(if card.is_golden {
-                    "fz-card fz-card-golden border-yellow-500/70"
-                } else {
-                    "fz-card"
-                }) {
-            div class="flex items-center justify-between gap-2" {
-                span class="fz-stamp" { "#" (card.number) }
-                @if card.is_golden {
-                    span class="fz-gold-pill" title="Golden Ticket" { "★ Golden" }
-                }
-            }
-            div class="mt-2 text-[0.9375rem] font-medium leading-snug" {
-                button type="button"
-                       class="text-left font-medium hover:underline cursor-pointer"
-                       hx-get=(format!("/web/cards/{card_id}"))
-                       hx-target="#card-dialog-body"
-                       hx-swap="morph:innerHTML"
-                       data-open-dialog="card-dialog" {
-                    (card.title)
-                }
-            }
-            @if card.steps_total > 0 || card.comments_count > 0 {
-                div class="mt-2.5 flex flex-wrap items-center gap-1.5" {
-                    @if card.steps_total > 0 {
-                        span class=(if card.steps_done == card.steps_total {
-                            "fz-meta-pill fz-meta-pill-done"
-                        } else {
-                            "fz-meta-pill"
-                        }) {
-                            "✓ " (card.steps_done) "/" (card.steps_total)
-                        }
-                    }
-                    @if card.comments_count > 0 {
-                        span class="fz-meta-pill" {
-                            "💬 " (card.comments_count)
-                        }
-                    }
-                }
-            }
-            div class="fz-actions mt-3 flex flex-wrap items-center gap-1 border-t border-border/60 pt-2" {
-                @for (cid, cname) in &columns {
-                    button type="button"
-                           class="fz-action-pill"
-                           hx-post=(format!("/web/cards/{card_id}/triage"))
-                           hx-vals=(json!({ "column_id": cid }).to_string())
-                           hx-swap="none" {
-                        "→ " (cname)
-                    }
-                }
-                button type="button"
-                       class=(if card.is_golden {
-                           "fz-action-pill fz-action-pill-gold-active"
-                       } else {
-                           "fz-action-pill fz-action-pill-gold"
-                       })
-                       title="Toggle Golden Ticket"
-                       hx-post=(format!("/web/cards/{card_id}/goldness"))
-                       hx-swap="none" { "★" }
-                button type="button"
-                       class="fz-action-pill"
-                       hx-post=(format!("/web/cards/{card_id}/not-now"))
-                       hx-swap="none" { "Not Now" }
-                button type="button"
-                       class="fz-action-pill fz-action-pill-done"
-                       hx-post=(format!("/web/cards/{card_id}/closure"))
-                       hx-swap="none" { "Done" }
-            }
-        }
-    };
+    let (summary, board_name, _) = fetch_card_summary(&ctx, &card_id).await?;
+    let color_cls = column_color_class(&col_color);
+    let card_html = render_card_preview(
+        &summary,
+        &board_name,
+        &columns,
+        color_cls,
+        false,
+        false,
+        false,
+    );
 
     let oob = maud! {
         (htmx::oob_delete(&format!("card-{card_id}")))
@@ -193,7 +116,7 @@ async fn handle(
     };
 
     ctx.realtime.publish_html(
-        &format!("board:{}", card.board_id),
+        &format!("board:{board_id}"),
         "board-oob",
         oob.clone().into_string(),
     );

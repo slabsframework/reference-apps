@@ -1,8 +1,4 @@
-use axum::{
-    extract::{Query, State},
-    http::HeaderMap,
-    Json,
-};
+use axum::{extract::State, http::HeaderMap, Json};
 use axum_extra::extract::CookieJar;
 use serde::{Deserialize, Serialize};
 use slabs::prelude::*;
@@ -48,7 +44,7 @@ async fn handle(
     State(ctx): State<AppCtx>,
     jar: CookieJar,
     headers: HeaderMap,
-    Query(params): Query<Params>,
+    SlabQuery(params): SlabQuery<Params>,
 ) -> SlabResult<Json<Output>> {
     let principal = ctx.auth.optional_auth(&jar, &headers).await?;
     let raw_query = params.q.trim();

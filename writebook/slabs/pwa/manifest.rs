@@ -18,10 +18,10 @@ async fn handle(State(ctx): State<AppCtx>) -> impl IntoResponse {
     let body = json!({
         "name": "Writebook",
         "short_name": "Writebook",
-        "start_url": "/",
+        "start_url": crate::routes::web::show_bookshelf(),
         "display": "standalone",
-        "background_color": "#fbfaf7",
-        "theme_color": "#fbfaf7",
+        "background_color": "#ffffff",
+        "theme_color": "#ffffff",
         "icons": [
             {
                 "src": icon_url,

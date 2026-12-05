@@ -5,6 +5,8 @@ use axum::{
 use axum_extra::extract::CookieJar;
 use slabs::prelude::*;
 
+use crate::discovered_slabs::{_icons, _layout};
+
 pub fn slab() -> SlabDef {
     SlabDef::get("/", handle)
         .name("rooms.show_home")
@@ -21,52 +23,70 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<Respons
     let Some((_account_id, account_name)) = account else {
         let (jar, flash) = htmx::take_flash(&ctx.auth, jar);
         let body = maud! {
-            section class="cf-auth-sheet space-y-6" {
-                header class="flex flex-col items-center text-center space-y-3" {
-                    (crate::discovered_slabs::_layout::flame_badge(true))
-                    div class="space-y-1.5" {
-                        h1 class="text-2xl font-bold tracking-tight" { "Set up Campfire on Slabs" }
-                        p class="text-sm text-muted-foreground leading-relaxed" {
-                            "Create your team's workspace, admin account, and #General room in a single SQLite transaction."
+            section class="cf-nametag" {
+                div class="cf-nametag-inner" {
+                    header class="cf-auth-header" {
+                        (_layout::flame_badge(true))
+                        h1 class="cf-auth-title" { "Set up Campfire on Slabs" }
+                        p class="cf-auth-subtitle" {
+                            "Create your team's workspace, admin account, and General room in a single SQLite transaction."
                         }
                     }
-                }
-                form class="space-y-3.5"
-                     hx-post="/web/setup"
-                     hx-target="#setup-error"
-                     hx-swap="innerHTML" {
-                    div {
-                        label class="cf-field-label" for="account_name" { "Workspace" }
-                        input id="account_name" class="cf-input" name="account_name" placeholder="Workspace name (e.g. 37signals)" required;
-                    }
-                    div class="grid grid-cols-1 sm:grid-cols-2 gap-3" {
+                    form class="space-y-3.5"
+                         hx-post=(crate::routes::web::setup_form())
+                         hx-target="#setup-error"
+                         hx-swap="innerHTML" {
                         div {
-                            label class="cf-field-label" for="admin_name" { "Your name" }
-                            input id="admin_name" class="cf-input" name="admin_name" placeholder="Your name" required;
+                            label class="cf-field-label" for="account_name" { "Workspace" }
+                            label class="cf-input-actor" {
+                                (_icons::messages_add("cf-input-actor-icon"))
+                                input id="account_name" class="cf-input" name="account_name" placeholder="Workspace name (e.g. 37signals)" required;
+                            }
+                        }
+                        div class="grid grid-cols-1 sm:grid-cols-2 gap-3" {
+                            div {
+                                label class="cf-field-label" for="admin_name" { "Your name" }
+                                label class="cf-input-actor" {
+                                    (_icons::person("cf-input-actor-icon"))
+                                    input id="admin_name" class="cf-input" name="admin_name" placeholder="Your name" required;
+                                }
+                            }
+                            div {
+                                label class="cf-field-label" for="admin_handle" { "Handle" }
+                                label class="cf-input-actor" {
+                                    (_icons::person("cf-input-actor-icon"))
+                                    input id="admin_handle" class="cf-input" name="admin_handle" placeholder="Handle (e.g. dhh)" required;
+                                }
+                            }
                         }
                         div {
-                            label class="cf-field-label" for="admin_handle" { "Handle" }
-                            input id="admin_handle" class="cf-input" name="admin_handle" placeholder="Handle (e.g. dhh)" required;
+                            label class="cf-field-label" for="admin_email" { "Email address" }
+                            label class="cf-input-actor" {
+                                (_icons::email("cf-input-actor-icon"))
+                                input id="admin_email" class="cf-input" name="admin_email" type="email" placeholder="you@company.com" required;
+                            }
                         }
+                        div {
+                            label class="cf-field-label" for="password" { "Password" }
+                            label class="cf-input-actor" {
+                                (_icons::password("cf-input-actor-icon"))
+                                input id="password" class="cf-input" name="password" type="password" placeholder="Password (min 8 chars)" required;
+                            }
+                        }
+                        div class="pt-2 flex justify-center" {
+                            button class="cf-btn cf-btn-reversed w-full" type="submit" {
+                                span { "Create Workspace" }
+                                (_icons::arrow_right("cf-icon-sm"))
+                            }
+                        }
+                        div id="setup-error" class="cf-auth-error" {}
                     }
-                    div {
-                        label class="cf-field-label" for="admin_email" { "Email address" }
-                        input id="admin_email" class="cf-input" name="admin_email" type="email" placeholder="you@company.com" required;
-                    }
-                    div {
-                        label class="cf-field-label" for="password" { "Password" }
-                        input id="password" class="cf-input" name="password" type="password" placeholder="Password (min 8 chars)" required;
-                    }
-                    div class="pt-1" {
-                        button class="cf-btn-primary" type="submit" { "Create Workspace" }
-                    }
-                    div id="setup-error" class="text-center text-sm font-medium text-destructive empty:hidden" {}
                 }
             }
         };
         return Ok((
             jar,
-            crate::discovered_slabs::_layout::auth(&ctx, "Setup · Campfire", flash.as_ref(), body),
+            _layout::auth(&ctx, "Setup · Campfire", flash.as_ref(), body),
         )
             .into_response());
     };
@@ -85,74 +105,102 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<Respons
         .await?;
 
         if let Some((room_id,)) = first_room {
-            return Ok(Redirect::to(&format!("/rooms/{room_id}")).into_response());
+            return Ok(Redirect::to(&crate::routes::rooms::show_room(&room_id)).into_response());
         }
     }
 
     let (jar, flash) = htmx::take_flash(&ctx.auth, jar);
     let body = maud! {
-        section class="cf-auth-sheet space-y-6" {
-            header class="flex flex-col items-center text-center space-y-3" {
-                (crate::discovered_slabs::_layout::flame_badge(true))
-                div class="space-y-1" {
-                    h1 class="text-2xl font-bold tracking-tight" { "Sign in to " (account_name) }
-                    p class="text-sm text-muted-foreground" {
-                        "Pick up right where your team left off."
-                    }
+        section class="cf-panel cf-shadow" {
+            header class="cf-auth-header" {
+                (_layout::flame_badge(true))
+                h1 class="cf-auth-title" { "Sign in to " (account_name) }
+                p class="cf-auth-subtitle" {
+                    "Pick up right where your team left off."
                 }
             }
             @if crate::is_demo_mode() {
-                div class="rounded-xl border border-amber-500/35 bg-amber-500/10 p-4 space-y-3 text-center" {
-                    p class="text-xs font-medium text-amber-900 dark:text-amber-200" {
+                div class="cf-demo-box space-y-3" {
+                    p class="text-xs font-medium text-muted-foreground" {
                         "Explore this live instance with the locked read-only demo account."
                     }
-                    form method="post" action="/web/demo-sign-in" {
-                        button class="cf-btn-primary" type="submit" { "Enter Read-Only Demo →" }
+                    form method="post" action=(crate::routes::auth::demo_sign_in()) {
+                        button class="cf-btn cf-btn-reversed w-full" type="submit" {
+                            span { "Enter Read-Only Demo" }
+                            (_icons::arrow_right("cf-icon-sm"))
+                        }
                     }
                 }
             }
             form class="space-y-3.5"
-                 hx-post="/web/sign-in"
+                 hx-post=(crate::routes::web::sign_in_form())
                  hx-target="#auth-error"
                  hx-swap="innerHTML" {
                 div {
                     label class="cf-field-label" for="signin_email" { "Email" }
-                    input id="signin_email" class="cf-input" name="email" type="email" placeholder="you@company.com" required;
+                    label class="cf-input-actor" {
+                        (_icons::email("cf-input-actor-icon"))
+                        input id="signin_email" class="cf-input" name="email" type="email" autocomplete="username" placeholder="you@company.com" required;
+                    }
                 }
                 div {
                     label class="cf-field-label" for="signin_password" { "Password" }
-                    input id="signin_password" class="cf-input" name="password" type="password" placeholder="Password" required;
+                    label class="cf-input-actor" {
+                        (_icons::password("cf-input-actor-icon"))
+                        input id="signin_password" class="cf-input" name="password" type="password" autocomplete="current-password" placeholder="Password" required;
+                    }
                 }
-                div class="pt-1" {
-                    button class="cf-btn-primary" type="submit" { "Sign In" }
+                div class="pt-2 flex justify-center" {
+                    button class="cf-btn cf-btn-reversed w-full" type="submit" {
+                        span { "Sign In" }
+                        (_icons::arrow_right("cf-icon-sm"))
+                    }
                 }
-                div id="auth-error" class="text-center text-sm font-medium text-destructive empty:hidden" {}
+                div id="auth-error" class="cf-auth-error" {}
             }
         }
-        section class="cf-auth-sheet cf-auth-sheet-compact space-y-4" {
+        section class="cf-panel cf-panel-compact space-y-4" {
             header class="space-y-0.5" {
                 h2 class="text-base font-bold tracking-tight" { "Join workspace" }
                 p class="text-xs text-muted-foreground" { "New here? Enter your invite code to join the conversation." }
             }
             form class="space-y-3"
-                 hx-post="/web/sign-up"
+                 hx-post=(crate::routes::web::sign_up_form())
                  hx-target="#auth-error"
                  hx-swap="innerHTML" {
-                input class="cf-input" name="join_code" placeholder="Ask your workspace admin for a join code" required;
-                div class="grid grid-cols-1 sm:grid-cols-2 gap-3" {
-                    input class="cf-input" name="name" placeholder="Name" required;
-                    input class="cf-input" name="handle" placeholder="Handle" required;
+                label class="cf-input-actor" {
+                    (_icons::key("cf-input-actor-icon"))
+                    input class="cf-input" name="join_code" placeholder="Ask your workspace admin for a join code" required;
                 }
-                input class="cf-input" name="email" type="email" placeholder="Email" required;
-                input class="cf-input" name="password" type="password" placeholder="Password (min 8 chars)" required;
-                button class="cf-btn-secondary" type="submit" { "Create Account" }
+                div class="grid grid-cols-1 sm:grid-cols-2 gap-3" {
+                    label class="cf-input-actor" {
+                        (_icons::person("cf-input-actor-icon"))
+                        input class="cf-input" name="name" placeholder="Name" required;
+                    }
+                    label class="cf-input-actor" {
+                        (_icons::person("cf-input-actor-icon"))
+                        input class="cf-input" name="handle" placeholder="Handle" required;
+                    }
+                }
+                label class="cf-input-actor" {
+                    (_icons::email("cf-input-actor-icon"))
+                    input class="cf-input" name="email" type="email" placeholder="Email" required;
+                }
+                label class="cf-input-actor" {
+                    (_icons::password("cf-input-actor-icon"))
+                    input class="cf-input" name="password" type="password" placeholder="Password (min 8 chars)" required;
+                }
+                button class="cf-btn w-full" type="submit" {
+                    span { "Create Account" }
+                    (_icons::arrow_right("cf-icon-sm"))
+                }
             }
         }
     };
 
     Ok((
         jar,
-        crate::discovered_slabs::_layout::auth(
+        _layout::auth(
             &ctx,
             &format!("Sign in · {account_name}"),
             flash.as_ref(),

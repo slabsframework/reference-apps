@@ -1,6 +1,5 @@
 use axum::extract::{Path, State};
 use axum_extra::extract::CookieJar;
-use chrono::Utc;
 use slabs::prelude::*;
 
 pub fn slab() -> SlabDef {
@@ -33,7 +32,7 @@ async fn handle(
         return Err(SlabError::not_found("card not found"));
     };
 
-    let now_str = Utc::now().to_rfc3339();
+    let now_str = ctx.clock.now_rfc3339();
     sqlx::query("DELETE FROM card_not_nows WHERE card_id = ?")
         .bind(&card_id)
         .execute(&mut *tx)

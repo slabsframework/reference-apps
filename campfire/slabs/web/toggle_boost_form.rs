@@ -1,7 +1,4 @@
-use axum::{
-    extract::{Path, State},
-    Form,
-};
+use axum::extract::{Path, State};
 use axum_extra::extract::CookieJar;
 use serde::Deserialize;
 use slabs::prelude::*;
@@ -21,7 +18,7 @@ async fn handle(
     State(ctx): State<AppCtx>,
     jar: CookieJar,
     Path(message_id): Path<String>,
-    Form(input): Form<Input>,
+    SlabForm(input): SlabForm<Input>,
 ) -> SlabResult<Markup> {
     let session = ctx.auth.require_session(&jar).await?;
     let emoji = input.emoji.trim();

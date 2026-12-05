@@ -4,7 +4,6 @@ use axum::{
     Json,
 };
 use axum_extra::extract::CookieJar;
-use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use slabs::prelude::*;
@@ -32,7 +31,7 @@ async fn handle(
     jar: CookieJar,
     headers: HeaderMap,
     Path(card_id): Path<String>,
-    Json(input): Json<Input>,
+    SlabJson(input): SlabJson<Input>,
 ) -> SlabResult<(StatusCode, Json<Output>)> {
     let principal = ctx.auth.require_write_auth(&jar, &headers).await?;
     let mut tx = ctx.db.begin().await?;
@@ -61,7 +60,7 @@ async fn handle(
             .fetch_optional(&mut *tx)
             .await?;
 
-    let now_str = Utc::now().to_rfc3339();
+    let now_str = ctx.clock.now_rfc3339();
     let (assigned, action) = if let Some((asg_id,)) = existing {
         sqlx::query("DELETE FROM assignments WHERE id = ?")
             .bind(&asg_id)

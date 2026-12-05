@@ -1,6 +1,7 @@
 use axum::{extract::State, http::StatusCode, Json};
 use axum_extra::extract::CookieJar;
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use slabs::prelude::*;
 
 pub fn slab() -> SlabDef {
@@ -24,7 +25,7 @@ pub struct Output {
 async fn handle(
     State(ctx): State<AppCtx>,
     jar: CookieJar,
-    Json(input): Json<Input>,
+    SlabJson(input): SlabJson<Input>,
 ) -> SlabResult<(StatusCode, Json<Output>)> {
     let admin = ctx.auth.require_admin(&jar).await?;
     let name = input.name.trim();
@@ -41,6 +42,7 @@ async fn handle(
     let raw_token = ctx.auth.generate_token();
     let token_hash = ctx.auth.hash_token(&raw_token);
 
+    let mut tx = ctx.db.begin().await?;
     sqlx::query(
         "INSERT INTO bots (id, account_id, name, token_hash, created_by_user_id)
          VALUES (?, ?, ?, ?, ?)",
@@ -50,8 +52,21 @@ async fn handle(
     .bind(name)
     .bind(&token_hash)
     .bind(&admin.user_id)
-    .execute(ctx.db.writer())
+    .execute(&mut *tx)
     .await?;
+
+    ctx.audit
+        .record_in_tx(
+            &mut tx,
+            Some(&admin.user_id),
+            "bot.created",
+            "bot",
+            &bot_id,
+            &json!({ "account_id": account_id, "name": name }),
+        )
+        .await?;
+
+    tx.commit().await?;
 
     Ok((
         StatusCode::CREATED,
@@ -134,5 +149,10 @@ mod tests {
             .await
             .unwrap();
         assert_ne!(stored_hash, raw_token);
+
+        let audits = app.audit_entries(10).await;
+        assert!(audits
+            .iter()
+            .any(|entry| entry.action == "bot.created" && entry.target_id == bot_id));
     }
 }

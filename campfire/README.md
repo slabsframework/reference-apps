@@ -4,15 +4,15 @@ A full-stack group chat example that rebuilds [`basecamp/once-campfire`](https:/
 
 ## Key features
 
-- **First-run setup and accounts:** Account creation with join codes, email/password sign-up and sign-in, cookie sessions, and a `send_welcome_email` background job.
-- **Rooms and memberships:** Open, closed, and direct rooms with per-room memberships and notification preferences (`everything`, `mentions`, `nothing`).
-- **Live messaging:** Post messages over JSON or HTMX forms, stream live updates over Server-Sent Events (`slabs/realtime/room_sse.rs`) and WebSockets (`slabs/realtime/room_ws.rs`), and parse `@mentions` in the `notify_mentions` background job.
-- **Emoji boosts and file uploads:** Toggle per-message emoji reactions and attach uploaded files backed by `slabs_blobs`.
+- **First-run setup and accounts:** Account creation with join codes, email/password sign-up and sign-in, cookie sessions, transactional audit logging (`slabs_audit_log`), and rich `email_layout` HTML emails via `send_welcome_email`.
+- **Rooms and memberships:** Open, closed, and direct rooms with per-room memberships, notification preferences (`everything`, `mentions`, `nothing`), and progressive-enhancement HTMX forms (`htmx::flash_redirect`, `htmx::form_error_response`, `error_summary`, `field_error`).
+- **Live messaging and presence:** Post messages over JSON or HTMX forms, stream live updates over Server-Sent Events (`slabs/realtime/room_sse.rs`) and WebSockets with live room presence (`slabs/realtime/room_ws.rs`), and parse `@mentions` in the `notify_mentions` background job.
+- **Emoji boosts, file uploads, and bug reports:** Toggle per-message emoji reactions, attach uploaded files backed by `slabs_blobs`, and file authenticated user bug reports (`slabs/support/report_bug.rs`) into `slabs_incidents` with isolated `bug_report` blob attachments.
 - **Full-text search and bots:** Search room history through SQLite FTS5 (`messages_fts`) and create token-authenticated webhook bots that post into rooms.
 
 ## Structure
 
-- **30 slabs** across `auth`, `bots`, `messages`, `pwa`, `realtime`, `rooms`, `setup`, `uploads`, and `web`, plus shared `html::Page` shells in [`slabs/_layout.rs`](slabs/_layout.rs).
+- **32 slabs** across `auth`, `bots`, `messages`, `pwa`, `realtime`, `rooms`, `setup`, `support`, `uploads`, and `web`, plus shared `html::Page` shells in [`slabs/_layout.rs`](slabs/_layout.rs) and compile-time typed `crate::routes::*` URL builders.
 - **2 background jobs:** `jobs/notify_mentions.rs` and `jobs/send_welcome_email.rs`.
 - **Schema snapshot:** [`schema.sql`](schema.sql) and [`migrations/`](migrations/).
 

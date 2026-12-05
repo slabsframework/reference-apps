@@ -1,11 +1,10 @@
-use axum::{
-    extract::State,
-    response::{IntoResponse, Response},
-    Form,
-};
+use axum::{extract::State, http::HeaderMap, response::Response};
 use axum_extra::extract::CookieJar;
 use serde::Deserialize;
 use slabs::prelude::*;
+use std::collections::BTreeMap;
+
+use crate::discovered_slabs::_layout;
 
 pub fn slab() -> SlabDef {
     SlabDef::post("/web/sign-in", handle)
@@ -16,15 +15,47 @@ pub fn slab() -> SlabDef {
 
 #[derive(Debug, Deserialize)]
 pub struct Input {
+    #[serde(default)]
     pub email: String,
+    #[serde(default)]
     pub password: String,
+}
+
+fn render_sign_in_error(
+    ctx: &AppCtx,
+    headers: &HeaderMap,
+    errors: &BTreeMap<String, Vec<String>>,
+) -> Response {
+    let partial = maud! {
+        div class="space-y-1.5 text-left" {
+            (error_summary(errors))
+            (field_error(errors, "email"))
+            (field_error(errors, "password"))
+        }
+    };
+    let full_page = _layout::auth(
+        ctx,
+        "Sign in · Campfire",
+        None,
+        maud! {
+            section class="cf-panel cf-shadow space-y-4" {
+                h1 class="cf-auth-title" { "Sign in failed" }
+                (partial)
+                div class="pt-2" {
+                    a class="cf-btn w-full" href=(crate::routes::rooms::show_home()) { "Back to sign in" }
+                }
+            }
+        },
+    );
+    htmx::form_error_response(headers, partial, full_page)
 }
 
 async fn handle(
     State(ctx): State<AppCtx>,
     ClientIp(ip): ClientIp,
+    headers: HeaderMap,
     jar: CookieJar,
-    Form(input): Form<Input>,
+    SlabForm(input): SlabForm<Input>,
 ) -> SlabResult<Response> {
     let email = input.email.trim().to_lowercase();
     ctx.rate_limit.check_pair(
@@ -34,6 +65,13 @@ async fn handle(
         10,
         60,
     )?;
+
+    let mut v = Validate::new();
+    v.email("email", &email)
+        .required("password", &input.password);
+    if !v.is_empty() {
+        return Ok(render_sign_in_error(&ctx, &headers, v.errors()));
+    }
 
     let user: Option<(String, String, String)> =
         sqlx::query_as("SELECT id, password_hash, role FROM users WHERE email = ?")
@@ -50,7 +88,9 @@ async fn handle(
         .await?;
 
     let Some((user_id, _password_hash, role)) = user.filter(|_| valid) else {
-        return Ok(maud! { "Invalid email or password." }.into_response());
+        let mut errs = Validate::new();
+        errs.push("email", "Invalid email or password.");
+        return Ok(render_sign_in_error(&ctx, &headers, errs.errors()));
     };
 
     let mut tx = ctx.db.begin().await?;
@@ -60,12 +100,17 @@ async fn handle(
         .await?;
     tx.commit().await?;
 
-    Ok((jar.add(cookie), htmx::redirect("/")).into_response())
+    Ok(htmx::flash_redirect(
+        &ctx.auth,
+        jar.add(cookie),
+        crate::routes::rooms::show_home(),
+        &Flash::success("Signed in."),
+    ))
 }
 
 #[cfg(test)]
 mod tests {
-    use axum::http::StatusCode;
+    use axum::http::{header, StatusCode};
     use serde_json::json;
 
     #[tokio::test]
@@ -92,9 +137,20 @@ mod tests {
                 "email=alice%40example.com&password=wrongpassword",
             )
             .await;
-        assert_eq!(bad.status, StatusCode::OK);
+        assert_eq!(bad.status, StatusCode::UNPROCESSABLE_ENTITY);
         assert!(bad.text().contains("Invalid email or password."));
+        assert!(bad.text().contains("data-form-errors=\"true\""));
+        assert!(bad.text().contains("data-field-error=\"email\""));
         assert!(bad.session_cookie().is_none());
+
+        let bad_plain = app
+            .post_plain_form(
+                "/web/sign-in",
+                "email=alice%40example.com&password=wrongpassword",
+            )
+            .await;
+        assert_eq!(bad_plain.status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(bad_plain.text().contains("<!DOCTYPE html>"));
 
         let ok = app
             .post_form_with_cookie(
@@ -103,9 +159,15 @@ mod tests {
                 "email=alice%40example.com&password=password123",
             )
             .await;
-        assert_eq!(ok.status, StatusCode::OK);
+        assert_eq!(ok.status, StatusCode::SEE_OTHER);
         assert_eq!(
             ok.headers.get("hx-redirect").and_then(|v| v.to_str().ok()),
+            Some("/")
+        );
+        assert_eq!(
+            ok.headers
+                .get(header::LOCATION)
+                .and_then(|v| v.to_str().ok()),
             Some("/")
         );
         let new_cookie = ok.session_cookie().expect("expected rotated cookie");

@@ -113,8 +113,13 @@ mod tests {
         assert_eq!(audit_res.status, StatusCode::OK);
         let body: Value = audit_res.json();
         let entries = body["entries"].as_array().unwrap();
-        assert_eq!(entries.len(), 1);
-        assert_eq!(entries[0]["action"], "book.published");
+        assert_eq!(entries.len(), 2);
+        let actions: Vec<&str> = entries
+            .iter()
+            .map(|e| e["action"].as_str().unwrap())
+            .collect();
+        assert!(actions.contains(&"book.published"));
+        assert!(actions.contains(&"book.created"));
         assert_eq!(entries[0]["target_id"], book_id);
     }
 

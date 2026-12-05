@@ -1,7 +1,9 @@
+use axum_extra::extract::cookie::{Cookie, SameSite};
 use axum_extra::extract::CookieJar;
 use slabs::prelude::*;
 
 pub const THEME_COOKIE_NAME: &str = "beacon_theme";
+const HEARTBEAT_SECRET_COOKIE_NAME: &str = "beacon_hb_secret";
 
 pub fn resolve_theme(ctx: &AppCtx, jar: &CookieJar) -> Theme {
     match ctx.auth.verify_cookie(jar, THEME_COOKIE_NAME).as_deref() {
@@ -10,6 +12,65 @@ pub fn resolve_theme(ctx: &AppCtx, jar: &CookieJar) -> Theme {
         Some("system") => Theme::System,
         _ => ctx.config.default_theme,
     }
+}
+
+/// Store a one-time encrypted heartbeat secret in a signed HttpOnly cookie scoped to `monitor_id`
+/// so the detail page can show a persistent copyable callout instead of a 4.5s toast.
+pub fn set_one_time_heartbeat_secret(
+    ctx: &AppCtx,
+    jar: CookieJar,
+    monitor_id: &str,
+    secret: &str,
+) -> CookieJar {
+    let payload = format!("{monitor_id}|{secret}");
+    let Ok(encrypted) = ctx.auth.encrypt_str("hb_flash_v1", &payload) else {
+        return jar;
+    };
+    let Ok(cookie) = ctx.auth.sign_cookie(
+        HEARTBEAT_SECRET_COOKIE_NAME,
+        &encrypted,
+        std::time::Duration::from_secs(180),
+    ) else {
+        return jar;
+    };
+    jar.add(cookie)
+}
+
+/// Read and clear the one-time encrypted heartbeat secret cookie if it matches `monitor_id`.
+pub fn take_one_time_heartbeat_secret(
+    ctx: &AppCtx,
+    jar: CookieJar,
+    monitor_id: &str,
+) -> (CookieJar, Option<String>) {
+    let Some(raw) = ctx.auth.verify_cookie(&jar, HEARTBEAT_SECRET_COOKIE_NAME) else {
+        return (jar, None);
+    };
+
+    let Ok(decrypted) = ctx.auth.decrypt_str("hb_flash_v1", &raw) else {
+        let removal = Cookie::build((HEARTBEAT_SECRET_COOKIE_NAME, ""))
+            .path("/")
+            .http_only(true)
+            .same_site(SameSite::Lax)
+            .secure(ctx.auth.cookie_secure())
+            .build();
+        return (jar.remove(removal), None);
+    };
+
+    let Some((stored_monitor_id, secret)) = decrypted.split_once('|') else {
+        return (jar, None);
+    };
+
+    if stored_monitor_id != monitor_id {
+        return (jar, None);
+    }
+
+    let removal = Cookie::build((HEARTBEAT_SECRET_COOKIE_NAME, ""))
+        .path("/")
+        .http_only(true)
+        .same_site(SameSite::Lax)
+        .secure(ctx.auth.cookie_secure())
+        .build();
+    (jar.remove(removal), Some(secret.to_string()))
 }
 
 #[derive(Debug, Clone, sqlx::FromRow)]
@@ -38,15 +99,6 @@ pub async fn load_brand(ctx: &AppCtx) -> Brand {
     {
         Ok(Some(brand)) => brand,
         _ => Brand::default(),
-    }
-}
-
-pub fn status_accent_class(status: &str) -> &'static str {
-    match status {
-        "up" | "resolved" | "operational" => "accent-emerald",
-        "degraded" | "monitoring" | "identified" => "accent-amber",
-        "down" | "investigating" | "critical" | "major" | "major_outage" => "accent-rose",
-        _ => "accent-slate",
     }
 }
 
@@ -118,6 +170,97 @@ pub fn severity_badge(severity: &str) -> Markup {
     }
 }
 
+/// Unified 24x24 Lucide-style stroke icons (`stroke-width="1.9"`).
+#[must_use]
+pub fn icon_check_circle(class: &str) -> Markup {
+    maud! {
+        svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" class=(class) aria-hidden="true" {
+            circle cx="12" cy="12" r="9.5" {}
+            path d="m8.5 12.2 2.4 2.4 4.8-5" {}
+        }
+    }
+}
+
+#[must_use]
+pub fn icon_info_circle(class: &str) -> Markup {
+    maud! {
+        svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" class=(class) aria-hidden="true" {
+            circle cx="12" cy="12" r="9.5" {}
+            path d="M12 16v-4" {}
+            path d="M12 8h.01" {}
+        }
+    }
+}
+
+#[must_use]
+pub fn icon_alert_triangle(class: &str) -> Markup {
+    maud! {
+        svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" class=(class) aria-hidden="true" {
+            path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z" {}
+            path d="M12 9v4" {}
+            path d="M12 17h.01" {}
+        }
+    }
+}
+
+#[must_use]
+pub fn icon_x_circle(class: &str) -> Markup {
+    maud! {
+        svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" class=(class) aria-hidden="true" {
+            circle cx="12" cy="12" r="9.5" {}
+            path d="m15 9-6 6" {}
+            path d="m9 9 6 6" {}
+        }
+    }
+}
+
+#[must_use]
+pub fn icon_close(class: &str) -> Markup {
+    maud! {
+        svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" class=(class) aria-hidden="true" {
+            path d="M18 6 6 18" {}
+            path d="m6 6 12 12" {}
+        }
+    }
+}
+
+#[must_use]
+pub fn icon_check(class: &str) -> Markup {
+    maud! {
+        svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" class=(class) aria-hidden="true" {
+            path d="M20 6 9 17l-5-5" {}
+        }
+    }
+}
+
+#[must_use]
+pub fn icon_arrow_right(class: &str) -> Markup {
+    maud! {
+        svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" class=(class) aria-hidden="true" {
+            path d="M5 12h14" {}
+            path d="m13 6 6 6-6 6" {}
+        }
+    }
+}
+
+#[must_use]
+pub fn icon_chevron_up(class: &str) -> Markup {
+    maud! {
+        svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" class=(class) aria-hidden="true" {
+            path d="m18 15-6-6-6 6" {}
+        }
+    }
+}
+
+#[must_use]
+pub fn icon_chevron_down(class: &str) -> Markup {
+    maud! {
+        svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" class=(class) aria-hidden="true" {
+            path d="m6 9 6 6 6-6" {}
+        }
+    }
+}
+
 pub fn format_timestamp(raw: &str) -> Markup {
     let display = chrono::DateTime::parse_from_rfc3339(raw)
         .map(|dt| {
@@ -129,25 +272,6 @@ pub fn format_timestamp(raw: &str) -> Markup {
     maud! {
         time datetime=(raw) title=(raw) class="font-mono" { (display) }
     }
-}
-
-pub fn shell(
-    ctx: &AppCtx,
-    brand: &Brand,
-    session: Option<&Session>,
-    title: &str,
-    flash: Option<&Flash>,
-    body: Markup,
-) -> Markup {
-    shell_themed(
-        ctx,
-        brand,
-        session,
-        ctx.config.default_theme,
-        title,
-        flash,
-        body,
-    )
 }
 
 pub fn shell_themed(
@@ -191,7 +315,7 @@ pub fn shell_themed(
                                 img src=(crate::routes::status::serve_logo(blob_id)) alt=(brand.site_name) width="32" height="32" class="h-8 w-8 rounded-lg object-cover border border-border";
                             } @else {
                                 span class="bc-brand-mark" aria-hidden="true" {
-                                    svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="h-4 w-4" {
+                                    svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" class="h-4 w-4" {
                                         circle cx="12" cy="12" r="2.5" fill="currentColor" stroke="none" {}
                                         path d="M16.24 7.76a6 6 0 0 1 0 8.49" {}
                                         path d="M7.76 16.24a6 6 0 0 1 0-8.49" {}
@@ -247,7 +371,7 @@ pub fn shell_themed(
                                         line x1="2.5" y1="13.5" x2="21.5" y2="13.5" {}
                                         path d="M9.5 17L8 21h8l-1.5-4" {}
                                     }
-                                    svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" {
+                                    svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" {
                                         circle cx="12" cy="12" r="4" {}
                                         path d="M12 2v2" {}
                                         path d="M12 20v2" {}
@@ -258,7 +382,7 @@ pub fn shell_themed(
                                         path d="m6.34 17.66-1.41 1.41" {}
                                         path d="m19.07 4.93-1.41 1.41" {}
                                     }
-                                    svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" {
+                                    svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" {
                                         path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" {}
                                     }
                                 }
@@ -351,26 +475,10 @@ pub fn flash_toast(flash: Option<&Flash>) -> Markup {
             {
                 span class="flash-toast-icon" aria-hidden="true" {
                     @match flash.kind {
-                        FlashKind::Success => {
-                            svg viewBox="0 0 20 20" fill="currentColor" class="h-4 w-4" {
-                                path fill-rule="evenodd" d="M10 18a8 8 0 1 0 0-16 8 8 0 0 0 0 16Zm3.857-9.809a.75.75 0 0 0-1.214-.882l-3.483 4.79-1.88-1.88a.75.75 0 1 0-1.06 1.061l2.5 2.5a.75.75 0 0 0 1.137-.089l4-5.5Z" clip-rule="evenodd" {}
-                            }
-                        }
-                        FlashKind::Info => {
-                            svg viewBox="0 0 20 20" fill="currentColor" class="h-4 w-4" {
-                                path fill-rule="evenodd" d="M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0Zm-7-4a1 1 0 1 1-2 0 1 1 0 0 1 2 0ZM9 9a.75.75 0 0 0 0 1.5h.253a.25.25 0 0 1 .244.304l-.459 2.066A1.75 1.75 0 0 0 10.747 15H11a.75.75 0 0 0 0-1.5h-.253a.25.25 0 0 1-.244-.304l.459-2.066A1.75 1.75 0 0 0 9.253 9H9Z" clip-rule="evenodd" {}
-                            }
-                        }
-                        FlashKind::Warning => {
-                            svg viewBox="0 0 20 20" fill="currentColor" class="h-4 w-4" {
-                                path fill-rule="evenodd" d="M8.485 2.495c.673-1.167 2.357-1.167 3.03 0l6.28 10.875c.673 1.167-.17 2.625-1.516 2.625H3.72c-1.347 0-2.189-1.458-1.515-2.625L8.485 2.495ZM10 5a.75.75 0 0 1 .75.75v3.5a.75.75 0 0 1-1.5 0v-3.5A.75.75 0 0 1 10 5Zm0 9a1 1 0 1 0 0-2 1 1 0 0 0 0 2Z" clip-rule="evenodd" {}
-                            }
-                        }
-                        FlashKind::Error => {
-                            svg viewBox="0 0 20 20" fill="currentColor" class="h-4 w-4" {
-                                path fill-rule="evenodd" d="M10 18a8 8 0 1 0 0-16 8 8 0 0 0 0 16ZM8.28 7.22a.75.75 0 0 0-1.06 1.06L8.94 10l-1.72 1.72a.75.75 0 1 0 1.06 1.06L10 11.06l1.72 1.72a.75.75 0 1 0 1.06-1.06L11.06 10l1.72-1.72a.75.75 0 0 0-1.06-1.06L10 8.94 8.28 7.22Z" clip-rule="evenodd" {}
-                            }
-                        }
+                        FlashKind::Success => { (icon_check_circle("h-4 w-4")) }
+                        FlashKind::Info => { (icon_info_circle("h-4 w-4")) }
+                        FlashKind::Warning => { (icon_alert_triangle("h-4 w-4")) }
+                        FlashKind::Error => { (icon_x_circle("h-4 w-4")) }
                     }
                 }
                 p class="flash-toast-message" { (flash.message) }
@@ -380,9 +488,7 @@ pub fn flash_toast(flash: Option<&Flash>) -> Markup {
                     aria-label="Dismiss notification"
                     data-toast-close=""
                 {
-                    svg viewBox="0 0 20 20" fill="currentColor" class="h-3.5 w-3.5" aria-hidden="true" {
-                        path d="M6.28 5.22a.75.75 0 0 0-1.06 1.06L8.94 10l-3.72 3.72a.75.75 0 1 0 1.06 1.06L10 11.06l3.72 3.72a.75.75 0 1 0 1.06-1.06L11.06 10l3.72-3.72a.75.75 0 0 0-1.06-1.06L10 8.94 6.28 5.22Z" {}
-                    }
+                    (icon_close("h-3.5 w-3.5"))
                 }
                 span class="flash-toast-progress" aria-hidden="true" {}
             }
@@ -581,9 +687,7 @@ pub fn render_marketing_hero(
                 div class="bc-mkt-actions" {
                     a href=(format!("{}#create-account", crate::routes::auth::show_login())) class="btn btn-lg" {
                         "Create an account"
-                        svg viewBox="0 0 20 20" fill="currentColor" class="h-4 w-4" aria-hidden="true" {
-                            path fill-rule="evenodd" d="M3 10a.75.75 0 0 1 .75-.75h10.638L10.23 5.29a.75.75 0 1 1 1.04-1.08l5.5 5.25a.75.75 0 0 1 0 1.08l-5.5 5.25a.75.75 0 1 1-1.04-1.08l4.158-3.96H3.75A.75.75 0 0 1 3 10Z" clip-rule="evenodd" {}
-                        }
+                        (icon_arrow_right("h-4 w-4"))
                     }
                     a href="#subscribe" class="btn-outline btn-lg" {
                         "Subscribe to alerts"
@@ -612,7 +716,7 @@ pub fn render_marketing_bento() -> Markup {
             div class="bc-bento-grid" {
                 article class="bc-bento-card" {
                     span class="bc-bento-icon" aria-hidden="true" {
-                        svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" class="h-4 w-4" {
+                        svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" class="h-4 w-4" {
                             path d="M22 12h-4l-3 9L9 3l-3 9H2" {}
                         }
                     }
@@ -623,7 +727,7 @@ pub fn render_marketing_bento() -> Markup {
                 }
                 article class="bc-bento-card" {
                     span class="bc-bento-icon" aria-hidden="true" {
-                        svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" class="h-4 w-4" {
+                        svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" class="h-4 w-4" {
                             path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" {}
                             path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" {}
                         }
@@ -635,7 +739,7 @@ pub fn render_marketing_bento() -> Markup {
                 }
                 article class="bc-bento-card" {
                     span class="bc-bento-icon" aria-hidden="true" {
-                        svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" class="h-4 w-4" {
+                        svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" class="h-4 w-4" {
                             rect width="18" height="18" x="3" y="3" rx="2" {}
                             path d="m10 9-3 3 3 3" {}
                             path d="m14 15 3-3-3-3" {}
@@ -690,6 +794,59 @@ pub fn render_subscribe_cta() -> Markup {
                     button type="submit" class="btn" { "Subscribe" }
                 }
             }
+        }
+    }
+}
+
+/// Render a zero-JS, responsive Basecoat bug-report form posting multipart data to `/support/report_bug`.
+pub fn bug_report_form(source_file: &str) -> Markup {
+    maud! {
+        form
+            method="post"
+            action=(crate::routes::support::report_bug())
+            enctype="multipart/form-data"
+            class="form grid gap-4 w-full max-w-2xl"
+        {
+            input type="hidden" name="source_file" value=(source_file);
+            div class="grid gap-1.5" {
+                label for="bug-report-title" class="label" { "Summary, optional" }
+                input
+                    id="bug-report-title"
+                    name="title"
+                    type="text"
+                    maxlength="200"
+                    placeholder="Short summary of what went wrong"
+                    class="input w-full";
+            }
+            div class="grid gap-1.5" {
+                label for="bug-report-description" class="label" { "What happened?" }
+                textarea
+                    id="bug-report-description"
+                    name="description"
+                    required
+                    minlength="3"
+                    maxlength="4000"
+                    rows="5"
+                    placeholder="Describe what you expected and what happened instead."
+                    class="textarea w-full" {}
+            }
+            div class="grid gap-1.5" {
+                label for="bug-report-attachments" class="label" {
+                    "Attachments, up to 3 files"
+                }
+                input
+                    id="bug-report-attachments"
+                    name="attachments"
+                    type="file"
+                    multiple
+                    accept="image/png,image/jpeg,image/webp,image/gif,video/mp4,video/webm,text/plain,.txt,.log"
+                    aria-describedby="bug-report-attachments-hint"
+                    class="input w-full";
+                p id="bug-report-attachments-hint" class="text-xs text-muted-foreground" {
+                    "Accepted formats: PNG, JPEG, WebP, GIF, MP4, WebM, TXT, and LOG."
+                }
+            }
+            button type="submit" class="btn w-full sm:w-auto justify-self-start" { "Submit bug report" }
         }
     }
 }

@@ -162,7 +162,7 @@ fn render_page(
     let body = maud! {
         div class="flex flex-wrap items-center justify-between gap-4" {
             div {
-                h1 class="text-2xl font-semibold tracking-tight" { "Incidents" }
+                h1 class="text-2xl font-semibold tracking-[-0.025em]" { "Incidents" }
                 p class="text-sm text-muted-foreground mt-1" {
                     "Open and resolved incident reports."
                 }
@@ -178,13 +178,14 @@ fn render_page(
         }
 
         @if session.is_some() {
-            details class="card" {
+            details class="card bc-disclosure" {
                 summary class="cursor-pointer list-none flex flex-wrap items-center justify-between gap-2 px-6 py-4 font-semibold" {
                     div class="space-y-0.5" {
-                        span class="text-sm font-semibold" { "+ Declare incident" }
+                        span class="text-base font-semibold tracking-[-0.015em]" { "+ Declare incident" }
                         p class="text-xs font-normal text-muted-foreground" { "Publish a status incident and alert subscribed webhooks." }
                     }
-                    span class="badge-outline text-xs" { "Open form" }
+                    span class="badge-outline text-xs bc-disclosure-open" { "Open form" }
+                    span class="badge-outline text-xs bc-disclosure-close" { "Close form" }
                 }
                 section class="pt-0" {
                     form method="post" action=(crate::routes::incidents::create_incident()) class="space-y-4" {

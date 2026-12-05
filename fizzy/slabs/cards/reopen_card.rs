@@ -4,7 +4,6 @@ use axum::{
     Json,
 };
 use axum_extra::extract::CookieJar;
-use chrono::Utc;
 use serde::Serialize;
 use serde_json::json;
 use slabs::prelude::*;
@@ -54,7 +53,7 @@ async fn handle(
         .rows_affected();
 
     if deleted > 0 {
-        let now_str = Utc::now().to_rfc3339();
+        let now_str = ctx.clock.now_rfc3339();
         sqlx::query("UPDATE cards SET last_active_at = ?, updated_at = ? WHERE id = ?")
             .bind(&now_str)
             .bind(&now_str)

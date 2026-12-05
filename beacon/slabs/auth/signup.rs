@@ -100,7 +100,7 @@ async fn handle(
 
     let (_session, cookie) = ctx
         .auth
-        .create_session_in_tx(&mut tx, &user_id, role, SESSION_TTL_DAYS)
+        .rotate_session_in_tx(&mut tx, &jar, &user_id, role, SESSION_TTL_DAYS)
         .await?;
 
     let _audit_id = ctx

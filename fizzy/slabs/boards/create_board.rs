@@ -5,6 +5,7 @@ use axum::{
 };
 use axum_extra::extract::CookieJar;
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use slabs::prelude::*;
 
 pub fn slab() -> SlabDef {
@@ -39,7 +40,7 @@ async fn handle(
     State(ctx): State<AppCtx>,
     jar: CookieJar,
     headers: HeaderMap,
-    Json(input): Json<Input>,
+    SlabJson(input): SlabJson<Input>,
 ) -> SlabResult<(StatusCode, Json<Output>)> {
     let principal = ctx.auth.require_write_auth(&jar, &headers).await?;
     let name = input.name.trim();
@@ -78,6 +79,21 @@ async fn handle(
     .bind(&principal.user_id)
     .execute(&mut *tx)
     .await?;
+
+    ctx.audit
+        .record_in_tx(
+            &mut tx,
+            Some(&principal.user_id),
+            "board.created",
+            "board",
+            &board_id,
+            &json!({
+                "name": name,
+                "all_access": input.all_access,
+                "auto_postpone_days": input.auto_postpone_days,
+            }),
+        )
+        .await?;
 
     let board: Output = sqlx::query_as(
         "SELECT id, account_id, name, all_access, auto_postpone_days, created_at
@@ -155,5 +171,10 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(access_count, 1);
+
+        let audits = app.audit_entries(10).await;
+        assert!(audits
+            .iter()
+            .any(|a| a.action == "board.created" && a.target_id == board_id));
     }
 }

@@ -6,7 +6,7 @@ A self-hosted uptime monitor and public status page built on [`sogamoso/slabs`](
 
 ## Key features
 
-- **Public status page & content negotiation:** Cached (`ctx.cache`) live status dashboard (`GET /`) serving responsive Maud HTML or JSON (`HtmlOrJson`), live Server-Sent Events (`slabs/realtime/status_sse.rs`), signed display-density preference cookies (`sign_cookie` / `verify_cookie`), safe external redirects (`redirect_external`), and embedded `json_script` payloads.
+- **Public status page & content negotiation:** Cached (`ctx.cache`) live status dashboard (`GET /`) serving responsive Maud HTML or JSON (`HtmlOrJson`), live Server-Sent Events (`slabs/realtime/status_sse.rs`), signed Light/Dark/System theme preference cookies (`Theme` + `sign_cookie` / `verify_cookie`), safe external redirects (`redirect_external`), and embedded `json_script` payloads.
 - **Monitors & SSRF-safe HTTP checks:** Create, reorder (`position::between`), inspect, and delete HTTP monitors via cookie sessions or Bearer Personal Access Tokens (`require_auth` / `require_write_auth`). Optional monitor `Authorization` headers and heartbeat webhook secrets are encrypted at rest with purpose-bound AES-256-GCM (`encrypt_str` / `decrypt_str`), and outbound probes run through `ctx.http_client()`.
 - **Incidents, optimistic locking & war rooms:** Full-text FTS5 incident search (`fts5_query`), sanitized Markdown bodies (`render_markdown`), optimistic offline locking (`WHERE id = ? AND version = ?` → `409 Conflict`), one-click signed acknowledgement links (`sign_url` / `verify_signed_url`), managed WebSocket responder presence (`ws_stream` + `presence` + `validate_ws_origin`), and delayed 15-minute escalation jobs (`enqueue_with_options_in_tx`).
 - **Subscribers, webhooks & branding:** Double opt-in email subscriptions with signed confirm/unsubscribe links, responsive HTML alert emails (`email_layout`) via Resend or SMTP, outgoing signed webhooks (`register` + `dispatch_in_tx`), incoming timestamped HMAC heartbeats with idempotency (`verify_signed_timestamped_webhook` + `claim_idempotency_in_tx`), resized PNG brand logos (`put_resized_image` + `get_scoped_stream`), and built-in bug reports (`slabs/support/report_bug.rs`).
@@ -49,6 +49,7 @@ Run every isolated slab test and the end-to-end suite in parallel:
 
 ```bash
 slabs check --no-docs --strict-explain
+./scripts/verify-bombadil.sh
 # or: mise exec -- cargo nextest run
 ```
 

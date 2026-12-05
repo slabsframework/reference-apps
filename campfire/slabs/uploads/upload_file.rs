@@ -97,7 +97,10 @@ async fn handle(
             let token =
                 ctx.auth
                     .sign_token("blob_download", &blob.id, Duration::from_secs(3600))?;
-            let signed_url = format!("/uploads/{}?token={token}", blob.id);
+            let signed_url = format!(
+                "{}?token={token}",
+                crate::routes::uploads::download_file(&blob.id)
+            );
             return Ok((StatusCode::CREATED, Json(Output { blob, signed_url })));
         }
     }

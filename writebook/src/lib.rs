@@ -74,8 +74,8 @@ async fn demo_read_only_guard(req: Request<Body>, next: Next) -> Response {
 
 /// Idempotently seed a showcase library and locked demo account when `DEMO_MODE=true`.
 pub async fn seed_demo_data(ctx: &AppCtx) -> SlabResult<()> {
-    // slabs:allow-scan: single-row check on accounts during demo boot
-    let existing: Option<(String,)> = sqlx::query_as("SELECT id FROM accounts LIMIT 1")
+    let existing: Option<(String,)> = sqlx::query_as("SELECT id FROM users WHERE id = ?")
+        .bind(DEMO_USER_ID)
         .fetch_optional(ctx.db.reader())
         .await?;
     if existing.is_some() {
@@ -90,14 +90,14 @@ pub async fn seed_demo_data(ctx: &AppCtx) -> SlabResult<()> {
     let mut tx = ctx.db.begin().await?;
 
     sqlx::query(
-        "INSERT INTO accounts (id, name, join_code, custom_styles)
+        "INSERT OR IGNORE INTO accounts (id, name, join_code, custom_styles)
          VALUES ('acc_demo_press', 'Slabs Press', 'DEMO-LOCKED', '')",
     )
     .execute(&mut *tx)
     .await?;
 
     sqlx::query(
-        "INSERT INTO users (id, name, email, password_hash, role, active)
+        "INSERT OR IGNORE INTO users (id, name, email, password_hash, role, active)
          VALUES (?, 'Demo Reader', 'demo@writebook.example', ?, 'member', 1)",
     )
     .bind(DEMO_USER_ID)
@@ -143,7 +143,7 @@ pub async fn seed_demo_data(ctx: &AppCtx) -> SlabResult<()> {
 
     for book in books {
         sqlx::query(
-            "INSERT INTO books (id, title, subtitle, author, slug, theme, published, everyone_access)
+            "INSERT OR IGNORE INTO books (id, title, subtitle, author, slug, theme, published, everyone_access)
              VALUES (?, ?, ?, ?, ?, ?, 1, 1)",
         )
         .bind(book.id)
@@ -155,11 +155,13 @@ pub async fn seed_demo_data(ctx: &AppCtx) -> SlabResult<()> {
         .execute(&mut *tx)
         .await?;
 
-        sqlx::query("INSERT INTO accesses (user_id, book_id, level) VALUES (?, ?, 'reader')")
-            .bind(DEMO_USER_ID)
-            .bind(book.id)
-            .execute(&mut *tx)
-            .await?;
+        sqlx::query(
+            "INSERT OR IGNORE INTO accesses (user_id, book_id, level) VALUES (?, ?, 'reader')",
+        )
+        .bind(DEMO_USER_ID)
+        .bind(book.id)
+        .execute(&mut *tx)
+        .await?;
     }
 
     struct SeedLeaf<'a> {

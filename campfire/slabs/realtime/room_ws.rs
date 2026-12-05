@@ -13,7 +13,9 @@ use slabs::prelude::*;
 pub fn slab() -> SlabDef {
     SlabDef::get("/rooms/{room_id}/ws", handle)
         .name("realtime.room_ws")
-        .summary("Bidirectional WebSocket stream for a room (live broadcasts + typing indicators)")
+        .summary(
+            "Bidirectional WebSocket stream for a room (live broadcasts, presence, and typing indicators)",
+        )
 }
 
 async fn handle(
@@ -54,6 +56,7 @@ async fn handle(
     Ok(ctx
         .realtime
         .ws_stream(ws, topic)
+        .presence(session.user_id.clone(), json!({ "name": &user_name }))
         .on_text(move |peer, text| {
             let user_name = user_name.clone();
             async move {
@@ -124,5 +127,63 @@ mod tests {
 
         let missing_res = app.request(missing_origin_req).await;
         assert_eq!(missing_res.status, StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
+    async fn room_presence_tracks_members_and_renders_online_indicator() {
+        let app = crate::test_app().await;
+
+        let setup_res = app
+            .post_json(
+                "/api/setup",
+                &json!({
+                    "account_name": "Presence HQ",
+                    "admin_name": "Alice",
+                    "admin_handle": "alice",
+                    "admin_email": "alice@example.com",
+                    "password": "password123"
+                }),
+            )
+            .await;
+        let cookie = setup_res.session_cookie().unwrap();
+        let setup: Value = setup_res.json();
+        let room_id = setup["general_room_id"].as_str().unwrap();
+        let admin_user_id = setup["admin_user_id"].as_str().unwrap();
+
+        // Same-origin non-upgrade request passes origin + auth + membership checks and reaches upgrade extractor
+        let non_upgrade = Request::builder()
+            .method(Method::GET)
+            .uri(format!("/rooms/{room_id}/ws"))
+            .header(header::HOST, "campfire.example.com")
+            .header(header::ORIGIN, "https://campfire.example.com")
+            .header(header::COOKIE, &cookie)
+            .body(Body::empty())
+            .unwrap();
+        let non_upgrade_res = app.request(non_upgrade).await;
+        assert_eq!(non_upgrade_res.status, StatusCode::BAD_REQUEST);
+
+        let topic = format!("room:{room_id}");
+        assert!(app.ctx.realtime.list_presence(&topic).is_empty());
+
+        let guard =
+            app.ctx
+                .realtime
+                .track_presence(&topic, admin_user_id, json!({ "name": "Alice" }));
+        let entries = app.ctx.realtime.list_presence(&topic);
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].key, admin_user_id);
+        assert_eq!(entries[0].meta["name"], "Alice");
+
+        let room_html = app
+            .get_with_cookie(&format!("/rooms/{room_id}"), &cookie)
+            .await;
+        assert_eq!(room_html.status, StatusCode::OK);
+        let body = room_html.text();
+        assert!(body.contains("data-room-presence=\"1\""));
+        assert!(body.contains("1 online"));
+        assert!(body.contains("Online now (1)"));
+
+        drop(guard);
+        assert!(app.ctx.realtime.list_presence(&topic).is_empty());
     }
 }

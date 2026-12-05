@@ -19,7 +19,7 @@ Run `slabs docs list` or `slabs docs read <topic>` (or `slabs docs path`) to rea
 
 ## Skills
 
-Five procedural Slabs skills live in `.agents/skills/` (with `.claude/skills` symlinked to `../.agents/skills`): `add-slab`, `add-migration`, `review-slab`, `deploy-app`, and `fix-incident`.
+Six procedural Slabs skills live in `.agents/skills/` (with `.claude/skills` symlinked to `../.agents/skills`): `add-slab`, `add-migration`, `review-slab`, `deploy-app`, `fix-incident`, and `verify-ui-bombadil`.
 
 ## Verification commands
 

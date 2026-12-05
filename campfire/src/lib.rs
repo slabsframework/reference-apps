@@ -79,8 +79,8 @@ async fn demo_read_only_guard(req: Request<Body>, next: Next) -> Response {
 
 /// Idempotently seed a showcase chat workspace and locked demo account when `DEMO_MODE=true`.
 pub async fn seed_demo_data(ctx: &AppCtx) -> SlabResult<()> {
-    // slabs:allow-scan: single-row check on accounts during demo boot
-    let existing: Option<(String,)> = sqlx::query_as("SELECT id FROM accounts LIMIT 1")
+    let existing: Option<(String,)> = sqlx::query_as("SELECT id FROM users WHERE id = ?")
+        .bind(DEMO_USER_ID)
         .fetch_optional(ctx.db.reader())
         .await?;
     if existing.is_some() {
@@ -98,7 +98,7 @@ pub async fn seed_demo_data(ctx: &AppCtx) -> SlabResult<()> {
     let marco_id = "usr_demo_marco";
 
     sqlx::query(
-        "INSERT INTO accounts (id, name, join_code)
+        "INSERT OR IGNORE INTO accounts (id, name, join_code)
          VALUES (?, 'Slabs Camp', 'DEMO-LOCKED')",
     )
     .bind(account_id)
@@ -106,7 +106,7 @@ pub async fn seed_demo_data(ctx: &AppCtx) -> SlabResult<()> {
     .await?;
 
     sqlx::query(
-        "INSERT INTO users (id, account_id, handle, name, email, password_hash, role) VALUES
+        "INSERT OR IGNORE INTO users (id, account_id, handle, name, email, password_hash, role) VALUES
          (?, ?, 'demo', 'Demo Visitor', 'demo@campfire.example', ?, 'member'),
          (?, ?, 'elena', 'Elena Vance', 'elena@campfire.example', ?, 'admin'),
          (?, ?, 'marco', 'Marco Diaz', 'marco@campfire.example', ?, 'member')",
@@ -127,7 +127,7 @@ pub async fn seed_demo_data(ctx: &AppCtx) -> SlabResult<()> {
     let rm_design = "rm_demo_design";
 
     sqlx::query(
-        "INSERT INTO rooms (id, account_id, name, kind, creator_id) VALUES
+        "INSERT OR IGNORE INTO rooms (id, account_id, name, kind, creator_id) VALUES
          (?, ?, 'General', 'open', ?),
          (?, ?, 'Shipping', 'open', ?),
          (?, ?, 'Design', 'open', ?)",
@@ -147,7 +147,7 @@ pub async fn seed_demo_data(ctx: &AppCtx) -> SlabResult<()> {
     for (idx, rid) in [DEMO_ROOM_ID, rm_shipping, rm_design].iter().enumerate() {
         for (uidx, uid) in [DEMO_USER_ID, elena_id, marco_id].iter().enumerate() {
             sqlx::query(
-                "INSERT INTO memberships (id, room_id, user_id, involvement)
+                "INSERT OR IGNORE INTO memberships (id, room_id, user_id, involvement)
                  VALUES (?, ?, ?, 'everything')",
             )
             .bind(format!("mem_demo_{idx}_{uidx}"))
@@ -159,7 +159,7 @@ pub async fn seed_demo_data(ctx: &AppCtx) -> SlabResult<()> {
     }
 
     sqlx::query(
-        "INSERT INTO messages (id, room_id, user_id, author_name, body) VALUES
+        "INSERT OR IGNORE INTO messages (id, room_id, user_id, author_name, body) VALUES
          ('msg_demo_1', ?, ?, 'Elena Vance', 'Welcome to Slabs Camp! Every room streams live over SSE and WebSockets straight from a single 43 MB Rust binary.'),
          ('msg_demo_2', ?, ?, 'Marco Diaz', 'And full-text search uses SQLite FTS5 — try searching for \"SQLite\" or \"binary\" in the top bar.'),
          ('msg_demo_3', ?, ?, 'Elena Vance', 'Slabs v0.14.1 is live on crates.io! Warm Fly.io deploys are down to ~60s with cargo-chef on Bookworm.'),
@@ -177,7 +177,7 @@ pub async fn seed_demo_data(ctx: &AppCtx) -> SlabResult<()> {
     .await?;
 
     sqlx::query(
-        "INSERT INTO boosts (id, message_id, user_id, emoji) VALUES
+        "INSERT OR IGNORE INTO boosts (id, message_id, user_id, emoji) VALUES
          ('bst_demo_1', 'msg_demo_1', ?, '🔥'),
          ('bst_demo_2', 'msg_demo_1', ?, '👍'),
          ('bst_demo_3', 'msg_demo_3', ?, '🚀')",

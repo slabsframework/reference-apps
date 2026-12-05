@@ -1,6 +1,7 @@
 use axum::{extract::State, http::StatusCode, Json};
 use axum_extra::extract::CookieJar;
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use slabs::prelude::*;
 
 pub fn slab() -> SlabDef {
@@ -32,7 +33,7 @@ async fn handle(
     State(ctx): State<AppCtx>,
     ClientIp(ip): ClientIp,
     jar: CookieJar,
-    Json(input): Json<Input>,
+    SlabJson(input): SlabJson<Input>,
 ) -> SlabResult<(StatusCode, CookieJar, Json<Output>)> {
     ctx.rate_limit
         .check_pair(&format!("setup:ip:{ip}"), 10, "setup:global", 20, 60)?;
@@ -139,6 +140,21 @@ async fn handle(
         .rotate_session_in_tx(&mut tx, &jar, &admin_id, "admin", 30)
         .await?;
 
+    ctx.audit
+        .record_in_tx(
+            &mut tx,
+            Some(&admin_id),
+            "workspace.setup",
+            "account",
+            &account_id,
+            &json!({
+                "account_name": account_name,
+                "admin_handle": admin_handle,
+                "general_room_id": room_id,
+            }),
+        )
+        .await?;
+
     tx.commit().await?;
 
     Ok((
@@ -181,6 +197,13 @@ mod tests {
         let body: Value = res.json();
         assert_eq!(body["account_name"], "37signals");
         assert!(body["general_room_id"].as_str().unwrap().starts_with("rm_"));
+
+        let audits = app.audit_entries(10).await;
+        assert!(audits.iter().any(|entry| {
+            entry.action == "workspace.setup"
+                && entry.target_type == "account"
+                && entry.target_id == body["account_id"].as_str().unwrap()
+        }));
 
         // Second setup attempt must fail with 409 Conflict
         let second = app

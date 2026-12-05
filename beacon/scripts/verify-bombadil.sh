@@ -24,7 +24,8 @@ else
   exit 1
 fi
 
-# Locate slabs CLI for `slabs dev --ephemeral`.
+# Locate slabs CLI for `slabs dev --ephemeral` (falls back to cargo run with an isolated SQLite DB).
+SLABS_CMD=""
 if [[ -n "${SLABS_BIN:-}" && -x "$SLABS_BIN" ]]; then
   SLABS_CMD="$SLABS_BIN"
 elif command -v slabs >/dev/null 2>&1; then
@@ -33,9 +34,6 @@ elif [[ -x "$ROOT_DIR/../slabs/target/debug/slabs" ]]; then
   SLABS_CMD="$ROOT_DIR/../slabs/target/debug/slabs"
 elif [[ -x "$ROOT_DIR/../slabs/target/release/slabs" ]]; then
   SLABS_CMD="$ROOT_DIR/../slabs/target/release/slabs"
-else
-  echo "error: slabs binary not found (checked SLABS_BIN, PATH, ../slabs/target/{debug,release}/slabs)" >&2
-  exit 1
 fi
 
 if [[ ! -f "$SPEC_FILE" ]]; then
@@ -79,16 +77,38 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 echo "[bombadil] starting ephemeral Beacon on ${ORIGIN}..."
-(
-  cd "$ROOT_DIR"
-  if command -v setsid >/dev/null 2>&1; then
-    exec setsid "$SLABS_CMD" dev --ephemeral --bind "127.0.0.1:${PORT}"
-  else
-    exec python3 -c 'import os, sys; os.setsid(); os.execvp(sys.argv[1], sys.argv[1:])' \
-      "$SLABS_CMD" dev --ephemeral --bind "127.0.0.1:${PORT}"
+if [[ -n "$SLABS_CMD" ]]; then
+  (
+    cd "$ROOT_DIR"
+    if command -v setsid >/dev/null 2>&1; then
+      exec setsid "$SLABS_CMD" dev --ephemeral --bind "127.0.0.1:${PORT}"
+    else
+      exec python3 -c 'import os, sys; os.setsid(); os.execvp(sys.argv[1], sys.argv[1:])' \
+        "$SLABS_CMD" dev --ephemeral --bind "127.0.0.1:${PORT}"
+    fi
+  ) >"$SERVER_LOG" 2>&1 &
+  SERVER_PID=$!
+else
+  if command -v tailwindcss >/dev/null 2>&1; then
+    mkdir -p "$ROOT_DIR/assets/styles"
+    tailwindcss -i "$ROOT_DIR/assets/input.css" -o "$ROOT_DIR/assets/styles/app.css" --minify >/dev/null 2>&1 || true
   fi
-) >"$SERVER_LOG" 2>&1 &
-SERVER_PID=$!
+  mkdir -p "$TMP_DIR/storage"
+  (
+    cd "$ROOT_DIR"
+    export SLABS_ENV=development
+    export SLABS_BIND="127.0.0.1:${PORT}"
+    export DATABASE_URL="sqlite://${TMP_DIR}/beacon.db?mode=rwc"
+    export SLABS_STORAGE_DIR="${TMP_DIR}/storage"
+    if command -v setsid >/dev/null 2>&1; then
+      exec setsid cargo run --quiet
+    else
+      exec python3 -c 'import os, sys; os.setsid(); os.execvp(sys.argv[1], sys.argv[1:])' \
+        cargo run --quiet
+    fi
+  ) >"$SERVER_LOG" 2>&1 &
+  SERVER_PID=$!
+fi
 
 # Wait for /health/ready (up to 60s to allow first-time compile if needed).
 READY=0

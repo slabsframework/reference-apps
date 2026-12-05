@@ -38,7 +38,7 @@ async fn handle(
         .await?;
     tx.commit().await?;
 
-    let target = format!("/boards/{}", crate::DEMO_BOARD_ID);
+    let target = crate::routes::boards::show_board(crate::DEMO_BOARD_ID);
     let jar = jar.add(cookie);
 
     if htmx::is_htmx(&headers) {

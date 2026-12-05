@@ -1,4 +1,8 @@
-use axum::{extract::State, Form};
+use axum::{
+    extract::State,
+    http::HeaderMap,
+    response::{IntoResponse, Response},
+};
 use serde::Deserialize;
 use slabs::prelude::*;
 
@@ -11,17 +15,38 @@ pub fn slab() -> SlabDef {
 
 #[derive(Debug, Deserialize)]
 pub struct Input {
+    #[serde(default)]
     pub email: String,
 }
 
 async fn handle(
     State(ctx): State<AppCtx>,
     ClientIp(ip): ClientIp,
-    Form(input): Form<Input>,
-) -> SlabResult<Markup> {
+    headers: HeaderMap,
+    SlabForm(input): SlabForm<Input>,
+) -> SlabResult<Response> {
     let email = input.email.trim().to_lowercase();
-    if email.is_empty() || email.len() > 254 || !email.contains('@') {
-        return Ok(maud! { span class="text-destructive" { "Please enter a valid email." } });
+    let mut v = Validate::new();
+    v.email("email", &email);
+    if !v.is_empty() {
+        let partial = maud! {
+            div class="text-destructive" {
+                (field_error(v.errors(), "email"))
+            }
+        };
+        let full_page = crate::discovered_slabs::_layout::auth(
+            &ctx,
+            "Sign in · Fizzy",
+            None,
+            maud! {
+                section class="fz-panel-centered space-y-4 text-center" {
+                    (error_summary(v.errors()))
+                    (field_error(v.errors(), "email"))
+                    a class="fz-btn" href=(crate::routes::boards::show_home()) { "Back to sign in" }
+                }
+            },
+        );
+        return Ok(htmx::form_error_response(&headers, partial, full_page));
     }
 
     ctx.rate_limit.check_pair(
@@ -44,13 +69,31 @@ async fn handle(
     };
 
     let issued = ctx.auth.issue_magic_link(&email, purpose, 15).await?;
+    let html_doc = html::email_layout(
+        "Your Fizzy sign-in code",
+        maud! {
+            h1 style="margin:0 0 12px;font-size:20px;line-height:1.3;color:#18181b;" {
+                "Sign in to Fizzy"
+            }
+            p style="margin:0 0 16px;color:#3f3f46;line-height:1.5;" {
+                "Enter this 6-character verification code to continue:"
+            }
+            p style="margin:0 0 16px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:28px;font-weight:800;letter-spacing:0.25em;color:#18181b;" {
+                (issued.code)
+            }
+            p style="margin:0;font-size:12px;color:#71717a;" {
+                "This code expires at " (issued.expires_at) "."
+            }
+        },
+    );
+
     ctx.mail
         .send(Email {
             from: ctx.mail.default_from().to_string(),
             to: issued.email.clone(),
             subject: format!("Your Fizzy sign-in code: {}", issued.code),
             text_body: format!("Enter this 6-character code: {}", issued.code),
-            html_body: None,
+            html_body: Some(html_doc.into_string()),
         })
         .await?;
 
@@ -61,7 +104,8 @@ async fn handle(
             a class="underline" href="/_slabs/mail" target="_blank" { "/_slabs/mail" }
             "."
         }
-    })
+    }
+    .into_response())
 }
 
 #[cfg(test)]
@@ -72,10 +116,18 @@ mod tests {
     async fn validates_email_and_sends_magic_link_email_via_form() {
         let app = crate::test_app().await;
 
-        let bad_res = app.post_form("/web/magic-link", "email=not-an-email").await;
-        assert_eq!(bad_res.status, StatusCode::OK);
-        assert!(bad_res.text().contains("Please enter a valid email."));
+        let bad_htmx = app.post_form("/web/magic-link", "email=not-an-email").await;
+        assert_eq!(bad_htmx.status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(bad_htmx.text().contains("data-field-error=\"email\""));
+        assert!(!bad_htmx.text().contains("<!DOCTYPE html>"));
         assert!(app.sent_emails().await.is_empty());
+
+        let bad_plain = app
+            .post_plain_form("/web/magic-link", "email=not-an-email")
+            .await;
+        assert_eq!(bad_plain.status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(bad_plain.text().contains("<!DOCTYPE html>"));
+        assert!(bad_plain.text().contains("data-field-error=\"email\""));
 
         let good_res = app
             .post_form("/web/magic-link", "email=magic%40example.com")
@@ -90,5 +142,11 @@ mod tests {
         assert_eq!(emails[0].to_addr, "magic@example.com");
         let code = emails[0].subject.rsplit(": ").next().unwrap();
         assert_eq!(code.len(), 6);
+        let html = emails[0]
+            .html_body
+            .as_deref()
+            .expect("magic link email should include html_body");
+        assert!(html.contains("<!DOCTYPE html>"));
+        assert!(html.contains(code));
     }
 }

@@ -22,7 +22,7 @@ pub struct Output {
 async fn handle(
     State(ctx): State<AppCtx>,
     ClientIp(ip): ClientIp,
-    Json(input): Json<Input>,
+    SlabJson(input): SlabJson<Input>,
 ) -> SlabResult<(StatusCode, Json<Output>)> {
     let email = input.email.trim().to_lowercase();
     let mut v = Validate::new();
@@ -50,6 +50,24 @@ async fn handle(
 
     let issued = ctx.auth.issue_magic_link(&email, purpose, 15).await?;
 
+    let html_doc = html::email_layout(
+        "Your Fizzy sign-in code",
+        maud! {
+            h1 style="margin:0 0 12px;font-size:20px;line-height:1.3;color:#18181b;" {
+                "Sign in to Fizzy"
+            }
+            p style="margin:0 0 16px;color:#3f3f46;line-height:1.5;" {
+                "Enter this 6-character verification code to continue:"
+            }
+            p style="margin:0 0 16px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:28px;font-weight:800;letter-spacing:0.25em;color:#18181b;" {
+                (issued.code)
+            }
+            p style="margin:0;font-size:12px;color:#71717a;" {
+                "This code expires at " (issued.expires_at) "."
+            }
+        },
+    );
+
     ctx.mail
         .send(Email {
             from: ctx.mail.default_from().to_string(),
@@ -59,7 +77,7 @@ async fn handle(
                 "Enter this 6-character code to continue in Fizzy:\n\n  {}\n\nExpires at {}.",
                 issued.code, issued.expires_at
             ),
-            html_body: None,
+            html_body: Some(html_doc.into_string()),
         })
         .await?;
 
@@ -85,12 +103,14 @@ mod tests {
         let new_body: Value = new_res.json();
         assert_eq!(new_body, json!({ "sent": true }));
 
-        let code = app.sent_emails().await[0]
-            .subject
-            .rsplit(": ")
-            .next()
-            .unwrap()
-            .to_string();
+        let sent = app.sent_emails().await;
+        let code = sent[0].subject.rsplit(": ").next().unwrap().to_string();
+        let html = sent[0]
+            .html_body
+            .as_deref()
+            .expect("magic link email should include HTML layout");
+        assert!(html.contains("<!DOCTYPE html>"));
+        assert!(html.contains(&code));
         let consume = app
             .post_json(
                 "/api/auth/magic-link/consume",

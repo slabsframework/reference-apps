@@ -1,8 +1,11 @@
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, State};
 use axum_extra::extract::CookieJar;
 use serde::Deserialize;
-use serde_json::json;
 use slabs::prelude::*;
+
+use crate::discovered_slabs::_board_ui::{
+    render_board_columns_stage, render_filtered_grid, CardSummary, ColInfo,
+};
 
 pub fn slab() -> SlabDef {
     SlabDef::get("/web/boards/{board_id}/cards", handle)
@@ -10,25 +13,6 @@ pub fn slab() -> SlabDef {
         .summary(
             "HTMX live Kanban filter (state, tag, FTS5 q) returning server-rendered columns HTML",
         )
-}
-
-fn column_theme_classes(color: &str) -> (&'static str, &'static str, &'static str) {
-    match color.trim().to_ascii_lowercase().as_str() {
-        "#2563eb" | "#3b82f6" | "#7aa2f7" => ("col-accent-blue", "col-header-blue", "col-dot-blue"),
-        "#d97706" | "#f59e0b" | "#e0af68" => {
-            ("col-accent-amber", "col-header-amber", "col-dot-amber")
-        }
-        "#7c3aed" | "#8b5cf6" | "#bb9af7" => {
-            ("col-accent-violet", "col-header-violet", "col-dot-violet")
-        }
-        "#059669" | "#10b981" | "#9ece6a" => (
-            "col-accent-emerald",
-            "col-header-emerald",
-            "col-dot-emerald",
-        ),
-        "#e11d48" | "#ef4444" | "#f7768e" => ("col-accent-rose", "col-header-rose", "col-dot-rose"),
-        _ => ("col-accent-slate", "col-header-slate", "col-dot-slate"),
-    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -43,36 +27,17 @@ fn default_state() -> String {
     "open".to_string()
 }
 
-#[derive(sqlx::FromRow)]
-struct ColRow {
-    id: String,
-    name: String,
-    color: String,
-}
-
-#[derive(sqlx::FromRow)]
-struct CardRow {
-    id: String,
-    column_id: Option<String>,
-    number: i64,
-    title: String,
-    is_golden: bool,
-    steps_total: i64,
-    steps_done: i64,
-    comments_count: i64,
-}
-
 async fn handle(
     State(ctx): State<AppCtx>,
     jar: CookieJar,
     Path(board_id): Path<String>,
-    Query(params): Query<Params>,
+    SlabQuery(params): SlabQuery<Params>,
 ) -> SlabResult<Markup> {
     let session = ctx.auth.require_session(&jar).await?;
 
     // Verify board access BEFORE querying columns or cards
-    let allowed: Option<(i64,)> = sqlx::query_as(
-        "SELECT 1 FROM boards b
+    let allowed: Option<(String,)> = sqlx::query_as(
+        "SELECT b.name FROM boards b
          JOIN users u ON u.id = ?
          LEFT JOIN accesses a ON a.board_id = b.id AND a.user_id = u.id
          WHERE b.id = ? AND b.account_id = u.account_id AND (b.all_access = 1 OR a.id IS NOT NULL)",
@@ -82,20 +47,92 @@ async fn handle(
     .fetch_optional(ctx.db.reader())
     .await?;
 
-    if allowed.is_none() {
+    let Some((board_name,)) = allowed else {
         return Err(SlabError::forbidden("board not found or no access"));
-    }
+    };
 
-    let columns: Vec<ColRow> = sqlx::query_as(
+    let columns: Vec<ColInfo> = sqlx::query_as(
         "SELECT id, name, color FROM columns WHERE board_id = ? ORDER BY position ASC, created_at ASC",
     )
     .bind(&board_id)
     .fetch_all(ctx.db.reader())
     .await?;
 
+    let tag_filter = params
+        .tag
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let fts_filter = params.q.as_deref().and_then(slabs::db::fts5_query);
+
+    // Unfiltered active board -> render full 3-zone Fizzy stage (Not Now | Maybe? | Columns | Done)
+    if params.state == "open" && tag_filter.is_none() && fts_filter.is_none() {
+        let all_cards: Vec<CardSummary> = sqlx::query_as(
+            "SELECT c.id, c.column_id, c.number, c.title,
+                    cu.name AS creator_name,
+                    c.created_at, c.last_active_at,
+                    COALESCE((SELECT GROUP_CONCAT(t.title, ', ') FROM taggings tg JOIN tags t ON t.id = tg.tag_id WHERE tg.card_id = c.id), '') AS tags_csv,
+                    COALESCE((SELECT GROUP_CONCAT(au.name, ', ') FROM assignments asg JOIN users au ON au.id = asg.assignee_id WHERE asg.card_id = c.id), '') AS assignees_csv,
+                    (g.id IS NOT NULL) AS is_golden,
+                    (cl.id IS NOT NULL) AS is_closed,
+                    cl.created_at AS closed_at,
+                    clu.name AS closed_by_name,
+                    (nn.id IS NOT NULL) AS is_postponed,
+                    nn.created_at AS postponed_at,
+                    nnu.name AS postponed_by_name,
+                    (SELECT COUNT(*) FROM steps s WHERE s.card_id = c.id) AS steps_total,
+                    (SELECT COUNT(*) FROM steps s WHERE s.card_id = c.id AND s.completed = 1) AS steps_done,
+                    (SELECT COUNT(*) FROM comments cm WHERE cm.card_id = c.id AND cm.is_system = 0) AS comments_count
+             FROM cards c
+             LEFT JOIN users cu ON cu.id = c.creator_id
+             LEFT JOIN closures cl ON cl.card_id = c.id
+             LEFT JOIN users clu ON clu.id = cl.user_id
+             LEFT JOIN card_not_nows nn ON nn.card_id = c.id
+             LEFT JOIN users nnu ON nnu.id = nn.user_id
+             LEFT JOIN card_goldnesses g ON g.card_id = c.id
+             WHERE c.board_id = ? AND c.status = 'published'
+             ORDER BY c.last_active_at DESC, c.id DESC",
+        )
+        .bind(&board_id)
+        .fetch_all(ctx.db.reader())
+        .await?;
+
+        let mut open_cards = Vec::new();
+        let mut not_now_cards = Vec::new();
+        let mut closed_cards = Vec::new();
+        for card in all_cards {
+            if card.is_closed {
+                closed_cards.push(card);
+            } else if card.is_postponed {
+                not_now_cards.push(card);
+            } else {
+                open_cards.push(card);
+            }
+        }
+
+        return Ok(render_board_columns_stage(
+            &board_id,
+            &board_name,
+            &columns,
+            &open_cards,
+            &not_now_cards,
+            &closed_cards,
+        ));
+    }
+
     let mut qb: QueryBuilder<'_, sqlx::Sqlite> = QueryBuilder::new(
         "SELECT c.id, c.column_id, c.number, c.title,
+                cu.name AS creator_name,
+                c.created_at, c.last_active_at,
+                COALESCE((SELECT GROUP_CONCAT(t.title, ', ') FROM taggings tg JOIN tags t ON t.id = tg.tag_id WHERE tg.card_id = c.id), '') AS tags_csv,
+                COALESCE((SELECT GROUP_CONCAT(au.name, ', ') FROM assignments asg JOIN users au ON au.id = asg.assignee_id WHERE asg.card_id = c.id), '') AS assignees_csv,
                 (g.id IS NOT NULL) AS is_golden,
+                (cl.id IS NOT NULL) AS is_closed,
+                cl.created_at AS closed_at,
+                clu.name AS closed_by_name,
+                (nn.id IS NOT NULL) AS is_postponed,
+                nn.created_at AS postponed_at,
+                nnu.name AS postponed_by_name,
                 (SELECT COUNT(*) FROM steps s WHERE s.card_id = c.id) AS steps_total,
                 (SELECT COUNT(*) FROM steps s WHERE s.card_id = c.id AND s.completed = 1) AS steps_done,
                 (SELECT COUNT(*) FROM comments cm WHERE cm.card_id = c.id AND cm.is_system = 0) AS comments_count
@@ -106,8 +143,11 @@ async fn handle(
     qb.push_bind(&session.user_id);
     qb.push(
         " LEFT JOIN accesses a ON a.board_id = b.id AND a.user_id = u.id
+          LEFT JOIN users cu ON cu.id = c.creator_id
           LEFT JOIN closures cl ON cl.card_id = c.id
+          LEFT JOIN users clu ON clu.id = cl.user_id
           LEFT JOIN card_not_nows nn ON nn.card_id = c.id
+          LEFT JOIN users nnu ON nnu.id = nn.user_id
           LEFT JOIN card_goldnesses g ON g.card_id = c.id
           WHERE c.board_id = ",
     );
@@ -116,21 +156,26 @@ async fn handle(
         " AND b.account_id = u.account_id AND c.status = 'published' AND (b.all_access = 1 OR a.id IS NOT NULL)",
     );
 
-    match params.state.as_str() {
-        "closed" => qb.push(" AND cl.id IS NOT NULL"),
-        "not_now" => qb.push(" AND cl.id IS NULL AND nn.id IS NOT NULL"),
-        "awaiting_triage" => {
-            qb.push(" AND cl.id IS NULL AND nn.id IS NULL AND c.column_id IS NULL")
+    let (heading, container_id) = match params.state.as_str() {
+        "closed" => {
+            qb.push(" AND cl.id IS NOT NULL");
+            ("Done", "col-done-cards")
         }
-        _ => qb.push(" AND cl.id IS NULL AND nn.id IS NULL"),
+        "not_now" => {
+            qb.push(" AND cl.id IS NULL AND nn.id IS NOT NULL");
+            ("Not Now", "col-not-now-cards")
+        }
+        "awaiting_triage" => {
+            qb.push(" AND cl.id IS NULL AND nn.id IS NULL AND c.column_id IS NULL");
+            ("Maybe? (Triage)", "col-triage-cards")
+        }
+        _ => {
+            qb.push(" AND cl.id IS NULL AND nn.id IS NULL");
+            ("Filtered Results", "col-filtered-cards")
+        }
     };
 
-    if let Some(tag) = params
-        .tag
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
+    if let Some(tag) = tag_filter {
         qb.push(
             " AND EXISTS (SELECT 1 FROM taggings tg JOIN tags t ON t.id = tg.tag_id
                           WHERE tg.card_id = c.id AND lower(t.title) = lower(",
@@ -139,178 +184,22 @@ async fn handle(
         qb.push("))");
     }
 
-    if let Some(q) = params.q.as_deref().and_then(slabs::db::fts5_query) {
+    if let Some(q) = fts_filter {
         qb.push(" AND c.id IN (SELECT card_id FROM cards_fts WHERE cards_fts MATCH ");
         qb.push_bind(q);
         qb.push(")");
     }
 
     qb.push(" ORDER BY c.last_active_at DESC, c.id DESC LIMIT 100");
-    let cards: Vec<CardRow> = qb.build_query_as().fetch_all(ctx.db.reader()).await?;
+    let cards: Vec<CardSummary> = qb.build_query_as().fetch_all(ctx.db.reader()).await?;
 
-    let render_card = |c: &CardRow| -> Markup {
-        maud! {
-            article id=(format!("card-{}", c.id))
-                    class=(if c.is_golden {
-                        "fz-card fz-card-golden border-yellow-500/70"
-                    } else {
-                        "fz-card"
-                    }) {
-                div class="flex items-center justify-between gap-2" {
-                    span class="fz-stamp" { "#" (c.number) }
-                    @if c.is_golden {
-                        span class="fz-gold-pill" title="Golden Ticket" { "★ Golden" }
-                    }
-                }
-                div class="mt-2 text-[0.9375rem] font-medium leading-snug" {
-                    button type="button"
-                           class="text-left font-medium hover:underline cursor-pointer"
-                           hx-get=(format!("/web/cards/{}", c.id))
-                           hx-target="#card-dialog-body"
-                           hx-swap="morph:innerHTML"
-                           data-open-dialog="card-dialog" {
-                        (c.title)
-                    }
-                }
-                @if c.steps_total > 0 || c.comments_count > 0 {
-                    div class="mt-2.5 flex flex-wrap items-center gap-1.5" {
-                        @if c.steps_total > 0 {
-                            span class=(if c.steps_done == c.steps_total {
-                                "fz-meta-pill fz-meta-pill-done"
-                            } else {
-                                "fz-meta-pill"
-                            }) {
-                                "✓ " (c.steps_done) "/" (c.steps_total)
-                            }
-                        }
-                        @if c.comments_count > 0 {
-                            span class="fz-meta-pill" {
-                                "💬 " (c.comments_count)
-                            }
-                        }
-                    }
-                }
-                div class="fz-actions mt-3 flex flex-wrap items-center gap-1 border-t border-border/60 pt-2" {
-                    @for col in &columns {
-                        button type="button"
-                               class="fz-action-pill"
-                               hx-post=(format!("/web/cards/{}/triage", c.id))
-                               hx-vals=(json!({ "column_id": col.id }).to_string())
-                               hx-swap="none" {
-                            "→ " (col.name)
-                        }
-                    }
-                    button type="button"
-                           class=(if c.is_golden {
-                               "fz-action-pill fz-action-pill-gold-active"
-                           } else {
-                               "fz-action-pill fz-action-pill-gold"
-                           })
-                           title="Toggle Golden Ticket"
-                           hx-post=(format!("/web/cards/{}/goldness", c.id))
-                           hx-swap="none" { "★" }
-                    button type="button"
-                           class="fz-action-pill"
-                           hx-post=(format!("/web/cards/{}/not-now", c.id))
-                           hx-swap="none" { "Not Now" }
-                    button type="button"
-                           class="fz-action-pill fz-action-pill-done"
-                           hx-post=(format!("/web/cards/{}/closure", c.id))
-                           hx-swap="none" { "Done" }
-                }
-            }
-        }
-    };
-
-    if params.state == "not_now" {
-        return Ok(maud! {
-            section class="fz-col fz-col-not-now" {
-                header class="fz-col-header fz-col-header-not-now" {
-                    div class="flex items-center gap-2" {
-                        h2 class="text-sm font-bold tracking-tight" { "Not Now" }
-                        span class="text-xs text-muted-foreground" { "Postponed" }
-                    }
-                    span class="fz-count-pill" { (cards.len()) }
-                }
-                div id="col-not-now-cards" class="fz-col-body" {
-                    @if cards.is_empty() {
-                        p class="px-1 py-4 text-center text-xs text-muted-foreground" { "No postponed cards." }
-                    } @else {
-                        @for c in &cards {
-                            (render_card(c))
-                        }
-                    }
-                }
-            }
-        });
-    }
-
-    if params.state == "closed" {
-        return Ok(maud! {
-            section class="fz-col fz-col-done col-accent-emerald" {
-                header class="fz-col-header fz-col-header-done" {
-                    div class="flex items-center gap-2" {
-                        span class="col-dot col-dot-emerald" aria-hidden="true" {}
-                        h2 class="text-sm font-bold tracking-tight" { "Done" }
-                    }
-                    span class="fz-count-pill" { (cards.len()) }
-                }
-                div id="col-done-cards" class="fz-col-body" {
-                    @if cards.is_empty() {
-                        p class="px-1 py-4 text-center text-xs text-muted-foreground" { "No completed cards yet." }
-                    } @else {
-                        @for c in &cards {
-                            (render_card(c))
-                        }
-                    }
-                }
-            }
-        });
-    }
-
-    let triage_count = cards.iter().filter(|c| c.column_id.is_none()).count();
-
-    Ok(maud! {
-        section class="fz-col fz-col-triage" {
-            header class="fz-col-header fz-col-header-triage" {
-                div class="flex items-center gap-2" {
-                    span class="font-bold text-sm tracking-tight" { "Maybe?" }
-                    span class="text-xs text-muted-foreground" { "Triage" }
-                }
-                span class="fz-count-pill" { (triage_count) }
-            }
-            div id="col-triage-cards" class="fz-col-body" {
-                @for c in cards.iter().filter(|c| c.column_id.is_none()) {
-                    (render_card(c))
-                }
-            }
-        }
-        @if params.state != "awaiting_triage" {
-            @for col in &columns {
-                @let (accent_class, header_class, dot_class) = column_theme_classes(&col.color);
-                @let col_count = cards.iter().filter(|c| c.column_id.as_deref() == Some(col.id.as_str())).count();
-                @let is_done_col = col.name.eq_ignore_ascii_case("done");
-                section class=(if is_done_col {
-                    format!("fz-col fz-col-done {accent_class}")
-                } else {
-                    format!("fz-col {accent_class}")
-                }) {
-                    header class=(format!("fz-col-header {header_class}")) {
-                        div class="flex items-center gap-2 min-w-0" {
-                            span class=(format!("col-dot {dot_class}")) aria-hidden="true" {}
-                            h2 class="text-sm font-bold tracking-tight truncate" { (col.name) }
-                        }
-                        span class="fz-count-pill" { (col_count) }
-                    }
-                    div id=(format!("col-{}-cards", col.id)) class="fz-col-body" {
-                        @for c in cards.iter().filter(|c| c.column_id.as_deref() == Some(col.id.as_str())) {
-                            (render_card(c))
-                        }
-                    }
-                }
-            }
-        }
-    })
+    Ok(render_filtered_grid(
+        &board_name,
+        &columns,
+        &cards,
+        heading,
+        container_id,
+    ))
 }
 
 #[cfg(test)]

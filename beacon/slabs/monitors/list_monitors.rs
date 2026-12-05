@@ -5,7 +5,8 @@ use serde::{Deserialize, Serialize};
 use slabs::prelude::*;
 
 use crate::discovered_slabs::_layout::{
-    load_brand, resolve_theme, shell_themed, status_accent_class, status_badge, Brand,
+    icon_chevron_down, icon_chevron_up, load_brand, resolve_theme, shell_themed, status_badge,
+    Brand,
 };
 
 pub fn slab() -> SlabDef {
@@ -156,28 +157,29 @@ fn render_page(
     let body = maud! {
         div class="flex flex-wrap items-center justify-between gap-4" {
             div {
-                h1 class="text-2xl font-semibold tracking-tight" { "Monitors" }
+                h1 class="text-2xl font-semibold tracking-[-0.025em]" { "Monitors" }
                 p class="text-sm text-muted-foreground mt-1" {
                     "HTTP endpoints and heartbeat URLs checked by Beacon."
                 }
             }
             div class="flex flex-wrap items-center gap-1.5 text-sm" {
                 a href=(crate::routes::monitors::list_monitors())
-                    class=(if query.enabled.is_none() { "badge" } else { "badge-outline hover:bg-accent" }) { "All" }
+                    class=(if query.enabled.is_none() { "bc-nav-link bc-nav-link-active" } else { "bc-nav-link" }) { "All" }
                 a href=(format!("{}?enabled=1", crate::routes::monitors::list_monitors()))
-                    class=(if query.enabled == Some(1) { "badge" } else { "badge-outline hover:bg-accent" }) { "Enabled" }
+                    class=(if query.enabled == Some(1) { "bc-nav-link bc-nav-link-active" } else { "bc-nav-link" }) { "Enabled" }
                 a href=(format!("{}?enabled=0", crate::routes::monitors::list_monitors()))
-                    class=(if query.enabled == Some(0) { "badge" } else { "badge-outline hover:bg-accent" }) { "Paused" }
+                    class=(if query.enabled == Some(0) { "bc-nav-link bc-nav-link-active" } else { "bc-nav-link" }) { "Paused" }
             }
         }
 
-        details class="card accent-blue" open[page.items.is_empty()] {
+        details class="card bc-disclosure" open[page.items.is_empty()] {
             summary class="cursor-pointer list-none flex flex-wrap items-center justify-between gap-2 px-6 py-4 font-semibold" {
                 div class="space-y-0.5" {
-                    span class="text-base font-semibold" { "+ Add monitor" }
+                    span class="text-base font-semibold tracking-[-0.015em]" { "+ Add monitor" }
                     p class="text-xs font-normal text-muted-foreground" { "Add an HTTP endpoint to check on a schedule." }
                 }
-                span class="badge-outline text-xs" { "Open form" }
+                span class="badge-outline text-xs bc-disclosure-open" { "Open form" }
+                span class="badge-outline text-xs bc-disclosure-close" { "Close form" }
             }
             section class="space-y-4 pt-0" {
                 div id="monitor-form-errors" role="status" aria-live="polite" {}
@@ -224,53 +226,70 @@ fn render_page(
 
         section class="space-y-3" {
             @if page.items.is_empty() {
-                div class="card accent-slate" {
-                    section class="text-center py-8 space-y-1.5" {
-                        p class="font-medium text-sm" { "No monitors yet" }
-                        p class="text-sm text-muted-foreground" {
-                            "Add an HTTP endpoint above to start 60-second checks."
-                        }
-                    }
+                div class="bc-panel px-6 py-10 text-center space-y-1.5 text-sm text-muted-foreground" {
+                    p class="font-semibold text-foreground" { "No monitors yet" }
+                    p { "Add an HTTP endpoint above to start 60-second checks." }
                 }
             } @else {
-                div class="grid grid-cols-1 gap-3" {
-                    @for m in &page.items {
-                        @let row_cls = format!("card beacon-card {}", status_accent_class(&m.status));
-                        article id=(format!("monitor-row-{}", m.id)) class=(row_cls) {
-                            section class="flex flex-wrap items-center justify-between gap-4" {
-                                div class="min-w-0 flex-1 space-y-1.5" {
-                                    div class="flex flex-wrap items-center gap-2" {
-                                        a href=(crate::routes::monitors::show_monitor(&m.id)) class="font-semibold hover:underline break-words" {
-                                            (m.name)
-                                        }
-                                        (status_badge(&m.status))
-                                        @if m.enabled == 0 {
-                                            span class="status-pill pill-pending" { "Paused" }
-                                        }
+                div class="bc-panel bc-service-list" data-monitor-list="" {
+                    @let total_items = page.items.len();
+                    @for (idx, m) in page.items.iter().enumerate() {
+                        article id=(format!("monitor-row-{}", m.id))
+                            class="bc-service-row flex flex-wrap items-center justify-between gap-4"
+                            data-monitor-row=""
+                            data-monitor-id=(m.id)
+                            data-reorder-url=(crate::routes::monitors::reorder_monitor(&m.id))
+                        {
+                            div class="min-w-0 flex-1 space-y-1.5" {
+                                div class="flex flex-wrap items-center gap-2" {
+                                    a href=(crate::routes::monitors::show_monitor(&m.id)) class="font-semibold text-foreground hover:underline break-words" {
+                                        (m.name)
                                     }
-                                    p class="text-xs text-muted-foreground font-mono break-all" {
-                                        (m.method) " " (m.url)
-                                    }
-                                    div class="flex flex-wrap items-center gap-2 text-xs text-muted-foreground" {
-                                        @if let Some(ms) = m.last_latency_ms {
-                                            span class="badge-outline font-mono" { (ms) " ms" }
-                                        }
-                                        @if let Some(code) = m.last_status_code {
-                                            span class="badge-outline font-mono" { "HTTP " (code) }
-                                        }
-                                        span class="badge-outline font-mono" { "Every " (m.interval_secs) "s" }
-                                        a href=(crate::routes::status::visit_monitor(&m.slug)) class="badge-outline hover:bg-accent" { "Visit" }
+                                    (status_badge(&m.status))
+                                    @if m.enabled == 0 {
+                                        span class="status-pill pill-pending" { "Paused" }
                                     }
                                 }
-                                div class="flex flex-wrap items-center gap-2" {
-                                    a href=(crate::routes::monitors::show_monitor(&m.id)) class="btn-outline btn-sm" { "Inspect" }
-                                    @if is_admin {
-                                        button type="button"
-                                            class="btn-destructive btn-sm"
-                                            hx-delete=(crate::routes::monitors::delete_monitor(&m.id))
-                                            hx-confirm=(format!("Delete monitor {}?", m.name))
-                                        { "Delete" }
+                                p class="text-xs text-muted-foreground font-mono break-all" {
+                                    (m.method) " " (m.url)
+                                }
+                                div class="flex flex-wrap items-center gap-1.5" {
+                                    @if let Some(ms) = m.last_latency_ms {
+                                        span class="bc-meta-chip" { (ms) " ms" }
                                     }
+                                    @if let Some(code) = m.last_status_code {
+                                        span class="bc-meta-chip" { "HTTP " (code) }
+                                    }
+                                    span class="bc-meta-chip" { "Every " (m.interval_secs) "s" }
+                                    a href=(crate::routes::status::visit_monitor(&m.slug)) class="bc-meta-chip hover:text-foreground transition-colors" { "Visit" }
+                                }
+                            }
+                            div class="flex flex-wrap items-center gap-2" {
+                                @if total_items > 1 {
+                                    div class="bc-reorder-group" role="group" aria-label=(format!("Reorder {}", m.name)) {
+                                        button type="button"
+                                            class="bc-reorder-btn"
+                                            data-reorder-btn="up"
+                                            disabled[idx == 0]
+                                            title="Move up"
+                                            aria-label=(format!("Move {} up", m.name))
+                                        { (icon_chevron_up("h-3.5 w-3.5")) }
+                                        button type="button"
+                                            class="bc-reorder-btn"
+                                            data-reorder-btn="down"
+                                            disabled[idx + 1 == total_items]
+                                            title="Move down"
+                                            aria-label=(format!("Move {} down", m.name))
+                                        { (icon_chevron_down("h-3.5 w-3.5")) }
+                                    }
+                                }
+                                a href=(crate::routes::monitors::show_monitor(&m.id)) class="btn-outline btn-sm" { "Inspect" }
+                                @if is_admin {
+                                    button type="button"
+                                        class="btn-destructive btn-sm"
+                                        hx-delete=(crate::routes::monitors::delete_monitor(&m.id))
+                                        hx-confirm=(format!("Delete monitor {}?", m.name))
+                                    { "Delete" }
                                 }
                             }
                         }

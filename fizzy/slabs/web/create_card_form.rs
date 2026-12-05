@@ -1,12 +1,14 @@
 use axum::{
     extract::{Path, State},
-    Form,
+    http::HeaderMap,
+    response::{IntoResponse, Response},
 };
 use axum_extra::extract::CookieJar;
-use chrono::Utc;
 use serde::Deserialize;
 use serde_json::json;
 use slabs::prelude::*;
+
+use crate::discovered_slabs::_board_ui::{fetch_card_summary, render_card_preview, ColInfo};
 
 pub fn slab() -> SlabDef {
     SlabDef::post("/web/boards/{board_id}/cards", handle)
@@ -16,25 +18,44 @@ pub fn slab() -> SlabDef {
 
 #[derive(Debug, Deserialize)]
 pub struct Input {
+    #[serde(default)]
     pub title: String,
 }
 
 async fn handle(
     State(ctx): State<AppCtx>,
     jar: CookieJar,
+    headers: HeaderMap,
     Path(board_id): Path<String>,
-    Form(input): Form<Input>,
-) -> SlabResult<Markup> {
+    SlabForm(input): SlabForm<Input>,
+) -> SlabResult<Response> {
     let session = ctx.auth.require_session(&jar).await?;
     let title = input.title.trim();
-    if title.is_empty() {
-        return Ok(maud! {});
-    }
-    if title.len() > 200 {
-        return Err(SlabError::validation(
-            "title",
-            "card title must be at most 200 characters",
-        ));
+
+    let mut v = Validate::new();
+    v.required("title", title).max_len("title", title, 200);
+    if !v.is_empty() {
+        let partial = maud! {
+            div class="text-xs font-semibold text-destructive" {
+                (field_error(v.errors(), "title"))
+            }
+        };
+        let full_page = crate::discovered_slabs::_layout::page(
+            &ctx,
+            "Add card · Fizzy",
+            None,
+            None,
+            maud! {
+                main class="fz-canvas min-h-screen flex items-center justify-center px-4 py-12" {
+                    section class="fz-panel-centered space-y-4 text-center" {
+                        (error_summary(v.errors()))
+                        (field_error(v.errors(), "title"))
+                        a class="fz-btn" href=(crate::routes::boards::show_board(&board_id)) { "Back to board" }
+                    }
+                }
+            },
+        );
+        return Ok(htmx::form_error_response(&headers, partial, full_page));
     }
 
     let mut tx = ctx.db.begin().await?;
@@ -61,7 +82,7 @@ async fn handle(
     .await?;
 
     let card_id = id::new("crd");
-    let now_str = Utc::now().to_rfc3339();
+    let now_str = ctx.clock.now_rfc3339();
     sqlx::query(
         "INSERT INTO cards
             (id, account_id, board_id, column_id, creator_id, number, status, title, description, last_active_at, created_at, updated_at)
@@ -93,8 +114,8 @@ async fn handle(
     .execute(&mut *tx)
     .await?;
 
-    let columns: Vec<(String, String)> = sqlx::query_as(
-        "SELECT id, name FROM columns WHERE board_id = ? ORDER BY position ASC, created_at ASC",
+    let columns: Vec<ColInfo> = sqlx::query_as(
+        "SELECT id, name, color FROM columns WHERE board_id = ? ORDER BY position ASC, created_at ASC",
     )
     .bind(&board_id)
     .fetch_all(&mut *tx)
@@ -102,47 +123,16 @@ async fn handle(
 
     tx.commit().await?;
 
-    let card_html = maud! {
-        article id=(format!("card-{card_id}")) class="fz-card" {
-            div class="flex items-center justify-between gap-2" {
-                span class="fz-stamp" { "#" (number) }
-            }
-            div class="mt-2 text-[0.9375rem] font-medium leading-snug" {
-                button type="button"
-                       class="text-left font-medium hover:underline cursor-pointer"
-                       hx-get=(format!("/web/cards/{card_id}"))
-                       hx-target="#card-dialog-body"
-                       hx-swap="morph:innerHTML"
-                       data-open-dialog="card-dialog" {
-                    (title)
-                }
-            }
-            div class="fz-actions mt-3 flex flex-wrap items-center gap-1 border-t border-border/60 pt-2" {
-                @for (col_id, col_name) in &columns {
-                    button type="button"
-                           class="fz-action-pill"
-                           hx-post=(format!("/web/cards/{card_id}/triage"))
-                           hx-vals=(json!({ "column_id": col_id }).to_string())
-                           hx-swap="none" {
-                        "→ " (col_name)
-                    }
-                }
-                button type="button"
-                       class="fz-action-pill fz-action-pill-gold"
-                       title="Toggle Golden Ticket"
-                       hx-post=(format!("/web/cards/{card_id}/goldness"))
-                       hx-swap="none" { "★" }
-                button type="button"
-                       class="fz-action-pill"
-                       hx-post=(format!("/web/cards/{card_id}/not-now"))
-                       hx-swap="none" { "Not Now" }
-                button type="button"
-                       class="fz-action-pill fz-action-pill-done"
-                       hx-post=(format!("/web/cards/{card_id}/closure"))
-                       hx-swap="none" { "Done" }
-            }
-        }
-    };
+    let (summary, board_name, _) = fetch_card_summary(&ctx, &card_id).await?;
+    let card_html = render_card_preview(
+        &summary,
+        &board_name,
+        &columns,
+        "fz-color-maybe",
+        true,
+        false,
+        false,
+    );
 
     let oob = htmx::oob("col-triage-cards", "afterbegin", card_html);
     ctx.realtime.publish_html(
@@ -151,7 +141,7 @@ async fn handle(
         oob.clone().into_string(),
     );
 
-    Ok(oob)
+    Ok(oob.into_response())
 }
 
 #[cfg(test)]
@@ -207,16 +197,15 @@ mod tests {
                 "title=+++",
             )
             .await;
-        assert_eq!(empty.status, StatusCode::OK);
-        assert!(empty.text().is_empty());
+        assert_eq!(empty.status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(empty.text().contains("data-field-error=\"title\""));
 
         let too_long = format!("title={}", "a".repeat(201));
-        assert_eq!(
-            app.post_form_with_cookie(&format!("/web/boards/{board_id}/cards"), &cookie, &too_long)
-                .await
-                .status,
-            StatusCode::UNPROCESSABLE_ENTITY
-        );
+        let long_res = app
+            .post_form_with_cookie(&format!("/web/boards/{board_id}/cards"), &cookie, &too_long)
+            .await;
+        assert_eq!(long_res.status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(long_res.text().contains("data-field-error=\"title\""));
 
         let mut rx = app.ctx.realtime.subscribe(&format!("board:{board_id}"));
         let res = app

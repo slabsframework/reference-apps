@@ -764,9 +764,9 @@ button.badge-outline:hover {
   border-color: var(--bc-hairline);
 }
 .pill-info {
-  background-color: rgba(16, 185, 129, 0.1);
-  color: #047857;
-  border-color: rgba(16, 185, 129, 0.28);
+  background-color: rgba(14, 165, 233, 0.12);
+  color: #0369a1;
+  border-color: rgba(14, 165, 233, 0.28);
 }
 .pill-violet {
   background-color: rgba(139, 92, 246, 0.12);
@@ -775,11 +775,15 @@ button.badge-outline:hover {
 }
 
 @media (prefers-color-scheme: dark) {
-  html[data-theme="system"] .pill-up,
-  html[data-theme="system"] .pill-info {
+  html[data-theme="system"] .pill-up {
     background-color: rgba(16, 185, 129, 0.15);
     color: #34d399;
     border-color: rgba(52, 211, 153, 0.3);
+  }
+  html[data-theme="system"] .pill-info {
+    background-color: rgba(56, 189, 248, 0.16);
+    color: #38bdf8;
+    border-color: rgba(56, 189, 248, 0.34);
   }
   html[data-theme="system"] .pill-degraded {
     background-color: rgba(245, 158, 11, 0.16);
@@ -798,11 +802,15 @@ button.badge-outline:hover {
   }
 }
 
-html.dark .pill-up,
-html.dark .pill-info {
+html.dark .pill-up {
   background-color: rgba(16, 185, 129, 0.15);
   color: #34d399;
   border-color: rgba(52, 211, 153, 0.3);
+}
+html.dark .pill-info {
+  background-color: rgba(56, 189, 248, 0.16);
+  color: #38bdf8;
+  border-color: rgba(56, 189, 248, 0.34);
 }
 html.dark .pill-degraded {
   background-color: rgba(245, 158, 11, 0.16);
@@ -1523,6 +1531,124 @@ html.dark {
 @keyframes probe-blink {
   0%, 49% { opacity: 1; }
   50%, 100% { opacity: 0; }
+}
+
+/* Auto-hide empty check history wrapper until the first row arrives via OOB */
+#monitor-checks-wrap:has(#monitor-checks-tbody:empty) {
+  display: none;
+}
+
+/* Collapsible disclosure toggle labels ("Open form" / "Close form") */
+details.bc-disclosure .bc-disclosure-close {
+  display: none;
+}
+
+details.bc-disclosure[open] .bc-disclosure-open {
+  display: none;
+}
+
+details.bc-disclosure[open] .bc-disclosure-close {
+  display: inline-flex;
+}
+
+/* 4-column metric bar variant (monitor detail KPI strip) */
+.bc-metrics-bar-4 {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  border-radius: 0.85rem;
+  border: 1px solid var(--bc-hairline);
+  background-color: var(--bc-surface);
+  box-shadow: var(--bc-shadow-sm);
+  overflow: hidden;
+}
+
+.bc-metrics-bar-4 .bc-metric-cell + .bc-metric-cell {
+  border-left: 1px solid var(--bc-hairline);
+}
+
+@media (max-width: 768px) {
+  .bc-metrics-bar-4 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .bc-metrics-bar-4 .bc-metric-cell:nth-child(3) {
+    border-left: 0;
+  }
+  .bc-metrics-bar-4 .bc-metric-cell:nth-child(n + 3) {
+    border-top: 1px solid var(--bc-hairline);
+  }
+}
+
+/* Persistent one-time secret callout (heartbeat secrets, tokens) */
+.bc-secret-banner {
+  border-radius: 0.85rem;
+  border: 1px solid rgba(16, 185, 129, 0.32);
+  background-color: var(--bc-surface);
+  background-image: radial-gradient(
+    420px 180px at 0% 0%,
+    rgba(16, 185, 129, 0.09),
+    transparent 70%
+  );
+  padding: 1rem 1.2rem;
+  box-shadow: var(--bc-shadow-sm);
+}
+
+/* Monitor reorder buttons */
+.bc-reorder-group {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--bc-hairline-strong);
+  border-radius: 0.45rem;
+  overflow: hidden;
+  background-color: var(--bc-surface);
+}
+
+.bc-reorder-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  border: 0;
+  background: transparent;
+  color: var(--muted-foreground);
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.bc-reorder-btn + .bc-reorder-btn {
+  border-left: 1px solid var(--bc-hairline);
+}
+
+.bc-reorder-btn:hover:not(:disabled) {
+  background-color: var(--bc-surface-subtle);
+  color: var(--foreground);
+}
+
+.bc-reorder-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+/* Live incident war room note feed */
+.bc-warroom-notes {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  max-height: 13rem;
+  overflow-y: auto;
+}
+
+.bc-warroom-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+  border-radius: 0.5rem;
+  border: 1px solid var(--bc-hairline);
+  background-color: var(--bc-surface-subtle);
+  padding: 0.45rem 0.7rem;
+  font-size: 0.8rem;
 }
 
 @media (prefers-reduced-motion: reduce) {

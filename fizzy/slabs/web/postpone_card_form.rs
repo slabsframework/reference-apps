@@ -1,6 +1,5 @@
 use axum::extract::{Path, State};
 use axum_extra::extract::CookieJar;
-use chrono::Utc;
 use slabs::prelude::*;
 
 pub fn slab() -> SlabDef {
@@ -33,7 +32,7 @@ async fn handle(
         return Err(SlabError::not_found("card not found"));
     };
 
-    let now_str = Utc::now().to_rfc3339();
+    let now_str = ctx.clock.now_rfc3339();
     sqlx::query("INSERT OR IGNORE INTO card_not_nows (id, account_id, card_id, user_id, created_at) VALUES (?, ?, ?, ?, ?)")
         .bind(id::new("nnw"))
         .bind(&account_id)

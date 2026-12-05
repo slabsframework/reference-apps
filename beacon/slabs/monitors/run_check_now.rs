@@ -5,7 +5,7 @@ use axum_extra::extract::CookieJar;
 use slabs::prelude::*;
 use std::time::{Duration, Instant};
 
-use crate::discovered_slabs::_layout::status_badge;
+use crate::discovered_slabs::_layout::{format_timestamp, status_badge};
 
 pub fn slab() -> SlabDef {
     SlabDef::post("/monitors/{monitor_id}/check", handle)
@@ -153,6 +153,23 @@ async fn handle(
         .publish_text("status:global", "status_update", event_payload);
 
     if htmx::is_htmx(&headers) {
+        let recent: Vec<(String, i64, String)> = sqlx::query_as(
+            "SELECT status, latency_ms, checked_at
+             FROM check_results
+             WHERE monitor_id = ?
+             ORDER BY id DESC
+             LIMIT 20",
+        )
+        .bind(&monitor.id)
+        .fetch_all(ctx.db.reader())
+        .await?;
+        let max_latency = recent
+            .iter()
+            .map(|(_, ms, _)| *ms)
+            .max()
+            .unwrap_or(1)
+            .max(1);
+
         let fragment = maud! {
             div class="alert" role="status" {
                 section class="flex flex-wrap items-center justify-between gap-3 text-sm" {
@@ -166,7 +183,72 @@ async fn handle(
                             span class="text-muted-foreground" { (err_msg) }
                         }
                     }
-                    span class="text-xs text-muted-foreground font-mono" { (now) }
+                    span class="text-xs text-muted-foreground" { (format_timestamp(&now)) }
+                }
+            }
+            span id="monitor-status-badge" hx-swap-oob="outerHTML" {
+                (status_badge(&status))
+            }
+            p id="monitor-last-latency" class="bc-metric-value" hx-swap-oob="outerHTML" {
+                (latency_ms) " ms"
+            }
+            p id="monitor-failures" class="bc-metric-value" hx-swap-oob="outerHTML" {
+                (consecutive_failures)
+            }
+            p id="monitor-last-checked" class="text-xs text-muted-foreground empty:hidden" hx-swap-oob="outerHTML" {
+                "Last checked "
+                (format_timestamp(&now))
+                @if let Some(code) = status_code {
+                    " (HTTP " (code) ")"
+                }
+            }
+            div id="monitor-latency-chart" class="rounded-lg border border-border bg-background/60 p-3 overflow-x-auto" hx-swap-oob="outerHTML" {
+                div class="sparkline-grid" aria-label="Latency sparkline" {
+                    @for (pt_status, pt_ms, pt_at) in recent.iter().rev() {
+                        @let pct = (((*pt_ms).max(0) * 100) / max_latency).clamp(12, 100);
+                        @let height_cls = match pct {
+                            0..=20 => "spark-h-1",
+                            21..=32 => "spark-h-2",
+                            33..=45 => "spark-h-3",
+                            46..=58 => "spark-h-4",
+                            59..=70 => "spark-h-5",
+                            71..=82 => "spark-h-6",
+                            83..=92 => "spark-h-7",
+                            _ => "spark-h-8",
+                        };
+                        @let tone_cls = match pt_status.as_str() {
+                            "up" => "uptime-bar-up",
+                            "degraded" => "uptime-bar-degraded",
+                            _ => "uptime-bar-down",
+                        };
+                        @let bar_cls = format!("sparkline-col {tone_cls} {height_cls}");
+                        div
+                            class=(bar_cls)
+                            title=(format!("{pt_at} · {pt_ms} ms ({pt_status})"))
+                        {}
+                    }
+                }
+            }
+            p id="monitor-checks-empty" class="text-sm text-muted-foreground py-4 text-center hidden" hx-swap-oob="outerHTML" {
+                "No checks recorded yet. Click \"Run check now\" to run one now."
+            }
+            table {
+                tbody hx-swap-oob="afterbegin:#monitor-checks-tbody" {
+                    tr {
+                        td class="text-xs whitespace-nowrap" { (format_timestamp(&now)) }
+                        td { (status_badge(&status)) }
+                        td class="font-mono" {
+                            @if let Some(code) = status_code {
+                                (code)
+                            } @else {
+                                "N/A"
+                            }
+                        }
+                        td class="font-mono whitespace-nowrap" { (latency_ms) " ms" }
+                        td class="text-xs text-muted-foreground" {
+                            (error_message.as_deref().unwrap_or("OK"))
+                        }
+                    }
                 }
             }
         };

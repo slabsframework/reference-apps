@@ -106,7 +106,8 @@ async fn handle(
                     } else {
                         &leaf.caption
                     };
-                    out.push_str(&format!("\n![{alt}](/uploads/{blob_id})\n"));
+                    let upload_url = crate::routes::uploads::serve_blob(blob_id);
+                    out.push_str(&format!("\n![{alt}]({upload_url})\n"));
                 }
                 if !leaf.caption.is_empty() {
                     out.push_str(&format!("\n_{}_\n", leaf.caption));

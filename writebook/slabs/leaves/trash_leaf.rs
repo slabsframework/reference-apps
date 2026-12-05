@@ -4,7 +4,6 @@ use axum::{
     Json,
 };
 use axum_extra::extract::CookieJar;
-use chrono::Utc;
 use serde::Serialize;
 use serde_json::json;
 use slabs::prelude::*;
@@ -78,7 +77,7 @@ async fn handle(
         return Err(SlabError::not_found("leaf not found"));
     };
 
-    let now = Utc::now().to_rfc3339();
+    let now = ctx.clock.now_rfc3339();
 
     sqlx::query("UPDATE leaves SET status = 'trashed', updated_at = ? WHERE id = ?")
         .bind(&now)
@@ -108,6 +107,20 @@ async fn handle(
         .bind(&now)
         .bind(&book_id)
         .execute(&mut *tx)
+        .await?;
+
+    ctx.audit
+        .record_in_tx(
+            &mut tx,
+            Some(&principal.user_id),
+            "leaf.trashed",
+            "book",
+            &book_id,
+            &json!({
+                "leaf_id": leaf_id,
+                "title": title,
+            }),
+        )
         .await?;
 
     ctx.jobs
@@ -215,5 +228,13 @@ mod tests {
             app.delete_with_cookie(&url, &admin_cookie).await.status,
             StatusCode::NOT_FOUND
         );
+
+        let audit_entries = app
+            .ctx
+            .audit
+            .list_for_target("book", book_id, 10)
+            .await
+            .unwrap();
+        assert!(audit_entries.iter().any(|e| e.action == "leaf.trashed"));
     }
 }

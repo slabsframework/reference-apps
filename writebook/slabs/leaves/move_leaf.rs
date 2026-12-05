@@ -4,7 +4,6 @@ use axum::{
     Json,
 };
 use axum_extra::extract::CookieJar;
-use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use slabs::prelude::*;
 
@@ -33,7 +32,7 @@ async fn handle(
     jar: CookieJar,
     headers: HeaderMap,
     Path(book_id): Path<String>,
-    Json(input): Json<Input>,
+    SlabJson(input): SlabJson<Input>,
 ) -> SlabResult<Json<Output>> {
     let principal = ctx.auth.require_write_auth(&jar, &headers).await?;
 
@@ -135,7 +134,7 @@ async fn handle(
     };
 
     let new_score = position::between(prev_score, next_score);
-    let now = Utc::now().to_rfc3339();
+    let now = ctx.clock.now_rfc3339();
 
     sqlx::query("UPDATE leaves SET position_score = ?, updated_at = ? WHERE id = ?")
         .bind(new_score)

@@ -10,6 +10,8 @@ use serde::Serialize;
 use serde_json::json;
 use slabs::prelude::*;
 
+use crate::discovered_slabs::_layout::{load_brand, resolve_theme, shell_themed};
+
 const MIN_DESCRIPTION_CHARS: usize = 3;
 const MAX_DESCRIPTION_CHARS: usize = 4_000;
 const MAX_TITLE_CHARS: usize = 200;
@@ -43,55 +45,6 @@ struct PendingAttachment {
     filename: String,
     content_type: &'static str,
     bytes: Bytes,
-}
-
-/// Render a zero-JS, responsive Basecoat bug-report form posting multipart data to `/support/report_bug`.
-pub fn bug_report_form(source_file: &str) -> Markup {
-    maud! {
-        form
-            method="post"
-            action="/support/report_bug"
-            enctype="multipart/form-data"
-            class="form grid gap-4 w-full max-w-2xl"
-        {
-            input type="hidden" name="source_file" value=(source_file);
-            div class="grid gap-1.5" {
-                label for="bug-report-title" class="label" { "Summary (optional)" }
-                input
-                    id="bug-report-title"
-                    name="title"
-                    type="text"
-                    maxlength="200"
-                    placeholder="Short summary of what went wrong"
-                    class="input w-full";
-            }
-            div class="grid gap-1.5" {
-                label for="bug-report-description" class="label" { "What happened?" }
-                textarea
-                    id="bug-report-description"
-                    name="description"
-                    required
-                    minlength="3"
-                    maxlength="4000"
-                    rows="5"
-                    placeholder="Describe what you expected and what happened instead."
-                    class="textarea w-full" {}
-            }
-            div class="grid gap-1.5" {
-                label for="bug-report-attachments" class="label" {
-                    "Attachments (up to 3 files: PNG, JPEG, WebP, GIF, MP4, WebM, TXT, LOG)"
-                }
-                input
-                    id="bug-report-attachments"
-                    name="attachments"
-                    type="file"
-                    multiple
-                    accept="image/png,image/jpeg,image/webp,image/gif,video/mp4,video/webm,text/plain,.txt,.log"
-                    class="input w-full";
-            }
-            button type="submit" class="btn w-full sm:w-auto justify-self-start" { "Submit bug report" }
-        }
-    }
 }
 
 fn resolve_attachment_content_type(
@@ -366,12 +319,20 @@ async fn handle(
 
     let return_href = referer_path.as_deref().unwrap_or("/");
     let confirmation = maud! {
-        section class="mx-auto w-full max-w-xl px-4 sm:px-6 py-10 sm:py-12 space-y-4" {
-            h1 class="text-xl sm:text-2xl font-semibold tracking-tight" { "Bug report submitted" }
-            p class="text-muted-foreground" {
-                "Reference ID: " code { (record.id) }
+        section class="card max-w-xl mx-auto" {
+            header {
+                h1 class="text-xl sm:text-2xl font-semibold tracking-[-0.025em]" { "Bug report submitted" }
+                p { "Your report and diagnostics were recorded in the Beacon incident inbox." }
             }
-            a href=(return_href) class="btn-outline" { "Back" }
+            section class="space-y-4 text-sm" {
+                p class="text-muted-foreground" {
+                    "Reference ID: "
+                    code class="rounded bg-muted px-2 py-0.5 text-xs font-mono text-foreground" translate="no" { (record.id) }
+                }
+                div {
+                    a href=(return_href) class="btn-outline btn-sm" { "Back" }
+                }
+            }
         }
     };
 
@@ -379,13 +340,19 @@ async fn handle(
         return Ok((StatusCode::CREATED, confirmation).into_response());
     }
 
+    let theme = resolve_theme(&ctx, &jar);
+    let brand = load_brand(&ctx).await;
     Ok((
         StatusCode::CREATED,
-        html::Page::new("Bug report submitted", confirmation)
-            .theme(ctx.config.default_theme)
-            .stylesheets(&ctx.assets.stylesheet_urls())
-            .scripts(&ctx.assets.behavior_urls())
-            .render(),
+        shell_themed(
+            &ctx,
+            &brand,
+            Some(&session),
+            theme,
+            "Bug report submitted",
+            None,
+            confirmation,
+        ),
     )
         .into_response())
 }
@@ -486,5 +453,49 @@ mod tests {
             .await
             .unwrap()
             .is_none());
+    }
+
+    #[tokio::test]
+    async fn browser_submission_renders_inside_themed_beacon_shell() {
+        let app = crate::test_app().await;
+        let (_session, cookie) = app
+            .ctx
+            .auth
+            .create_session("usr_reporter2", "member", 1)
+            .await
+            .unwrap();
+        let theme_cookie = app
+            .ctx
+            .auth
+            .sign_cookie("beacon_theme", "dark", std::time::Duration::from_secs(3600))
+            .unwrap()
+            .to_string();
+        let theme_pair = theme_cookie.split(';').next().unwrap();
+
+        let boundary = "SLABSTHEMEDBUG";
+        let body = format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"description\"\r\n\r\nDark mode check.\r\n--{boundary}--\r\n"
+        );
+        let req = Request::builder()
+            .method(Method::POST)
+            .uri("/support/report_bug")
+            .header(
+                header::COOKIE,
+                format!("{SESSION_COOKIE_NAME}={}; {theme_pair}", cookie.value()),
+            )
+            .header(header::ACCEPT, "text/html")
+            .header(
+                header::CONTENT_TYPE,
+                format!("multipart/form-data; boundary={boundary}"),
+            )
+            .body(Body::from(body))
+            .unwrap();
+
+        let res = app.request(req).await;
+        assert_eq!(res.status, StatusCode::CREATED);
+        let html = res.text();
+        assert!(html.contains("class=\"bc-header\""));
+        assert!(html.contains("class=\"dark\""));
+        assert!(html.contains("Bug report submitted"));
     }
 }

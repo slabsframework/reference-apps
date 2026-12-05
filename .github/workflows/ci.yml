@@ -45,3 +45,32 @@ jobs:
 
       - name: Test suite (cargo-nextest)
         run: cargo nextest run
+
+      - name: Build Tailwind CSS v4
+        run: |
+          mkdir -p "$HOME/.local/bin"
+          curl -fsSL -o "$HOME/.local/bin/tailwindcss" \
+            https://github.com/tailwindlabs/tailwindcss/releases/download/v4.1.4/tailwindcss-linux-x64
+          chmod +x "$HOME/.local/bin/tailwindcss"
+          mkdir -p assets/styles
+          "$HOME/.local/bin/tailwindcss" -i assets/input.css -o assets/styles/app.css --minify
+
+      - name: UI property-based tests (Bombadil)
+        env:
+          BOMBADIL_TIME_LIMIT: 20s
+          BOMBADIL_TRACE: ${{ runner.temp }}/bombadil-${{ matrix.app }}.trace
+        run: |
+          mkdir -p "$HOME/.local/bin"
+          curl -fsSL -o "$HOME/.local/bin/bombadil" \
+            https://github.com/antithesishq/bombadil/releases/download/v0.8.1/bombadil-x86_64-linux
+          chmod +x "$HOME/.local/bin/bombadil"
+          export PATH="$HOME/.local/bin:$PATH"
+          ./scripts/verify-bombadil.sh
+
+      - name: Upload Bombadil failure trace
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bombadil-trace-${{ matrix.app }}
+          path: ${{ runner.temp }}/bombadil-${{ matrix.app }}.trace
+          if-no-files-found: ignore

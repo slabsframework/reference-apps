@@ -51,7 +51,7 @@ async fn handle(
     ClientIp(ip): ClientIp,
     headers: HeaderMap,
     Path(room_id): Path<String>,
-    Json(input): Json<Input>,
+    SlabJson(input): SlabJson<Input>,
 ) -> SlabResult<(StatusCode, Json<Output>)> {
     let Some(token) = extract_bearer_token(&headers) else {
         ctx.rate_limit.check(&format!("bot_msg:ip:{ip}"), 60, 60)?;

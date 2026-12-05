@@ -4,7 +4,6 @@ use axum::{
     Json,
 };
 use axum_extra::extract::CookieJar;
-use chrono::Utc;
 use serde::Serialize;
 use serde_json::json;
 use slabs::prelude::*;
@@ -236,7 +235,7 @@ async fn handle(
     let slug = slug::slugify(&title);
     let leaf_id = id::new("lef");
     let fp = fingerprint(&[&title, &caption, &meta.id]);
-    let now = Utc::now().to_rfc3339();
+    let now = ctx.clock.now_rfc3339();
 
     let mut tx = ctx.db.begin().await?;
 
@@ -311,7 +310,7 @@ async fn handle(
 
     tx.commit().await?;
 
-    let image_url = format!("/uploads/{}", meta.id);
+    let image_url = crate::routes::uploads::serve_blob(&meta.id);
 
     Ok((
         StatusCode::CREATED,

@@ -77,8 +77,8 @@ async fn demo_read_only_guard(req: Request<Body>, next: Next) -> Response {
 
 /// Idempotently seed a rich showcase workspace and locked demo visitor account when `DEMO_MODE=true`.
 pub async fn seed_demo_data(ctx: &AppCtx) -> SlabResult<()> {
-    // slabs:allow-scan: single-row check on accounts during demo boot
-    let existing: Option<(String,)> = sqlx::query_as("SELECT id FROM accounts LIMIT 1")
+    let existing: Option<(String,)> = sqlx::query_as("SELECT id FROM users WHERE id = ?")
+        .bind(DEMO_USER_ID)
         .fetch_optional(ctx.db.reader())
         .await?;
     if existing.is_some() {
@@ -91,7 +91,7 @@ pub async fn seed_demo_data(ctx: &AppCtx) -> SlabResult<()> {
     let marco_id = "usr_demo_marco";
 
     sqlx::query(
-        "INSERT INTO accounts (id, name, cards_count, auto_postpone_days, join_code)
+        "INSERT OR IGNORE INTO accounts (id, name, cards_count, auto_postpone_days, join_code)
          VALUES (?, 'Slabs Demo Studio', 8, 30, 'DEMO-LOCKED')",
     )
     .bind(account_id)
@@ -99,7 +99,7 @@ pub async fn seed_demo_data(ctx: &AppCtx) -> SlabResult<()> {
     .await?;
 
     sqlx::query(
-        "INSERT INTO users (id, account_id, handle, name, email, role) VALUES
+        "INSERT OR IGNORE INTO users (id, account_id, handle, name, email, role) VALUES
          (?, ?, 'demo', 'Demo Visitor', 'demo@fizzy.example', 'member'),
          (?, ?, 'elena', 'Elena Vance', 'elena@fizzy.example', 'admin'),
          (?, ?, 'marco', 'Marco Diaz', 'marco@fizzy.example', 'member')",
@@ -114,7 +114,7 @@ pub async fn seed_demo_data(ctx: &AppCtx) -> SlabResult<()> {
     .await?;
 
     sqlx::query(
-        "INSERT INTO boards (id, account_id, creator_id, name, all_access)
+        "INSERT OR IGNORE INTO boards (id, account_id, creator_id, name, all_access)
          VALUES (?, ?, ?, 'Slabs v0.15 Launch', 1)",
     )
     .bind(DEMO_BOARD_ID)
@@ -128,7 +128,7 @@ pub async fn seed_demo_data(ctx: &AppCtx) -> SlabResult<()> {
     let col_review = "col_demo_review";
 
     sqlx::query(
-        "INSERT INTO columns (id, account_id, board_id, name, color, position) VALUES
+        "INSERT OR IGNORE INTO columns (id, account_id, board_id, name, color, position) VALUES
          (?, ?, ?, 'Up Next', '#3b82f6', 1),
          (?, ?, ?, 'In Progress', '#f59e0b', 2),
          (?, ?, ?, 'In Review', '#8b5cf6', 3)",
@@ -151,7 +151,7 @@ pub async fn seed_demo_data(ctx: &AppCtx) -> SlabResult<()> {
     let tag_ops = "tag_demo_ops";
 
     sqlx::query(
-        "INSERT INTO tags (id, account_id, title) VALUES
+        "INSERT OR IGNORE INTO tags (id, account_id, title) VALUES
          (?, ?, 'rust'),
          (?, ?, 'ui'),
          (?, ?, 'sqlite'),
@@ -247,7 +247,7 @@ pub async fn seed_demo_data(ctx: &AppCtx) -> SlabResult<()> {
 
     for card in cards {
         sqlx::query(
-            "INSERT INTO cards (id, account_id, board_id, column_id, creator_id, number, status, title, description)
+            "INSERT OR IGNORE INTO cards (id, account_id, board_id, column_id, creator_id, number, status, title, description)
              VALUES (?, ?, ?, ?, ?, ?, 'published', ?, ?)",
         )
         .bind(card.id)
@@ -264,7 +264,7 @@ pub async fn seed_demo_data(ctx: &AppCtx) -> SlabResult<()> {
 
     // Golden ticket on Card #4
     sqlx::query(
-        "INSERT INTO card_goldnesses (id, account_id, card_id, user_id)
+        "INSERT OR IGNORE INTO card_goldnesses (id, account_id, card_id, user_id)
          VALUES ('gld_demo_1', ?, 'crd_demo_4', ?)",
     )
     .bind(account_id)
@@ -274,7 +274,7 @@ pub async fn seed_demo_data(ctx: &AppCtx) -> SlabResult<()> {
 
     // Card #7 postponed in Not Now
     sqlx::query(
-        "INSERT INTO card_not_nows (id, account_id, card_id, user_id)
+        "INSERT OR IGNORE INTO card_not_nows (id, account_id, card_id, user_id)
          VALUES ('nnw_demo_1', ?, 'crd_demo_7', ?)",
     )
     .bind(account_id)
@@ -284,7 +284,7 @@ pub async fn seed_demo_data(ctx: &AppCtx) -> SlabResult<()> {
 
     // Card #8 closed in Done
     sqlx::query(
-        "INSERT INTO closures (id, account_id, card_id, user_id)
+        "INSERT OR IGNORE INTO closures (id, account_id, card_id, user_id)
          VALUES ('cls_demo_1', ?, 'crd_demo_8', ?)",
     )
     .bind(account_id)
@@ -294,7 +294,7 @@ pub async fn seed_demo_data(ctx: &AppCtx) -> SlabResult<()> {
 
     // Assignments
     sqlx::query(
-        "INSERT INTO assignments (id, account_id, card_id, assignee_id, assigner_id) VALUES
+        "INSERT OR IGNORE INTO assignments (id, account_id, card_id, assignee_id, assigner_id) VALUES
          ('asg_demo_1', ?, 'crd_demo_4', ?, ?),
          ('asg_demo_2', ?, 'crd_demo_5', ?, ?),
          ('asg_demo_3', ?, 'crd_demo_6', ?, ?)",
@@ -313,7 +313,7 @@ pub async fn seed_demo_data(ctx: &AppCtx) -> SlabResult<()> {
 
     // Taggings
     sqlx::query(
-        "INSERT INTO taggings (id, account_id, card_id, tag_id) VALUES
+        "INSERT OR IGNORE INTO taggings (id, account_id, card_id, tag_id) VALUES
          ('tgg_demo_1', ?, 'crd_demo_4', ?),
          ('tgg_demo_2', ?, 'crd_demo_4', ?),
          ('tgg_demo_3', ?, 'crd_demo_5', ?),
@@ -335,7 +335,7 @@ pub async fn seed_demo_data(ctx: &AppCtx) -> SlabResult<()> {
 
     // Checklist steps on Card #4
     sqlx::query(
-        "INSERT INTO steps (id, account_id, card_id, content, completed, position) VALUES
+        "INSERT OR IGNORE INTO steps (id, account_id, card_id, content, completed, position) VALUES
          ('stp_demo_1', ?, 'crd_demo_4', 'Model single-lease safety invariant', 1, 1),
          ('stp_demo_2', ?, 'crd_demo_4', 'Verify counterexample on broken lease timeout', 1, 2),
          ('stp_demo_3', ?, 'crd_demo_4', 'Record sync commit in project-local verify skill', 0, 3)",
@@ -348,7 +348,7 @@ pub async fn seed_demo_data(ctx: &AppCtx) -> SlabResult<()> {
 
     // Sample comments on Card #4
     sqlx::query(
-        "INSERT INTO comments (id, account_id, card_id, creator_id, body, is_system) VALUES
+        "INSERT OR IGNORE INTO comments (id, account_id, card_id, creator_id, body, is_system) VALUES
          ('cmt_demo_1', ?, 'crd_demo_4', ?, 'BEGIN IMMEDIATE keeps the SQLite writer pool serialized, so the model focuses on visibility timeout expiry and crash recovery.', 0),
          ('cmt_demo_2', ?, 'crd_demo_4', ?, 'Confirmed the broken-variant check catches duplicate leases in under a second.', 0)",
     )

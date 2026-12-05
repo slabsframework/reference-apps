@@ -5,6 +5,7 @@ use axum::{
 };
 use axum_extra::extract::CookieJar;
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use slabs::prelude::*;
 
 const MAX_WEBHOOKS_PER_BOARD: i64 = 20;
@@ -40,7 +41,7 @@ async fn handle(
     jar: CookieJar,
     headers: HeaderMap,
     Path(board_id): Path<String>,
-    Json(input): Json<Input>,
+    SlabJson(input): SlabJson<Input>,
 ) -> SlabResult<(StatusCode, Json<Output>)> {
     let principal = ctx.auth.require_write_auth(&jar, &headers).await?;
 
@@ -101,6 +102,24 @@ async fn handle(
         .webhooks
         .register(&board_id, name, &input.url, &input.subscribed_actions)
         .await?;
+
+    let mut tx = ctx.db.begin().await?;
+    ctx.audit
+        .record_in_tx(
+            &mut tx,
+            Some(&principal.user_id),
+            "webhook.created",
+            "webhook",
+            &hook.id,
+            &json!({
+                "board_id": board_id,
+                "name": hook.name,
+                "url": hook.url,
+                "subscribed_actions": input.subscribed_actions,
+            }),
+        )
+        .await?;
+    tx.commit().await?;
 
     Ok((
         StatusCode::CREATED,
@@ -188,9 +207,15 @@ mod tests {
             .await;
         assert_eq!(created.status, StatusCode::CREATED);
         let body: Value = created.json();
+        let hook_id = body["id"].as_str().unwrap();
         assert_eq!(body["active"], true);
         assert!(!body["signing_secret"].as_str().unwrap().is_empty());
         assert_eq!(body["events"], json!(["card_published", "card_closed"]));
+
+        let audits = app.audit_entries(10).await;
+        assert!(audits
+            .iter()
+            .any(|a| a.action == "webhook.created" && a.target_id == hook_id));
 
         // Regular member who is not the board creator must be forbidden from registering webhooks
         app.post_json(

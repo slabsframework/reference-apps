@@ -4,18 +4,39 @@ const DEFAULT_DESCRIPTION: &str = "Book publishing platform built on Slabs Trans
 
 /// Render a full Writebook HTML5 page with automatic OS light/dark theme and versioned assets.
 pub fn page(ctx: &AppCtx, title: &str, description: Option<&str>, body: Markup) -> Markup {
+    page_with_flash(ctx, title, description, None, body)
+}
+
+/// Render a full Writebook HTML5 page with an optional signed one-shot [`Flash`] banner.
+pub fn page_with_flash(
+    ctx: &AppCtx,
+    title: &str,
+    description: Option<&str>,
+    flash: Option<&Flash>,
+    body: Markup,
+) -> Markup {
+    let with_flash = match flash {
+        Some(f) => maud! {
+            div class="mx-auto w-full max-w-5xl px-4 pt-4" {
+                (html::flash_banner(Some(f)))
+            }
+            (body)
+        },
+        None => body,
+    };
+
     let wrapped = if crate::is_demo_mode() {
         maud! {
-            div class="border-b border-amber-500/30 bg-amber-500/10 px-4 py-2 text-center text-xs font-medium text-amber-900 dark:text-amber-200" role="note" {
+            div class="border-b border-border bg-muted px-4 py-2 text-center text-xs font-medium text-foreground" role="note" {
                 "Public read-only demo · Locked example account (edits & sign-ups disabled) · "
                 a class="underline underline-offset-2 font-semibold" href="https://github.com/sogamoso/slabs-reference-apps/tree/main/writebook" target="_blank" rel="noopener noreferrer" {
                     "Run your own copy"
                 }
             }
-            (body)
+            (with_flash)
         }
     } else {
-        body
+        with_flash
     };
 
     html::Page::new(title, wrapped)
@@ -33,8 +54,8 @@ pub fn setup(ctx: &AppCtx, title: &str, body: Markup) -> Markup {
         title,
         Some("Initialize your self-hosted Writebook library."),
         maud! {
-            div class="wb-page justify-center" {
-                main class="mx-auto w-full max-w-lg px-5 py-16" {
+            div class="wb-page items-center justify-center px-4 py-12" {
+                main class="w-full flex justify-center" {
                     (body)
                 }
             }
@@ -42,15 +63,15 @@ pub fn setup(ctx: &AppCtx, title: &str, body: Markup) -> Markup {
     )
 }
 
-/// Minimalist open-book emblem inspired by ONCE Writebook.
+/// Original minimalist open-book emblem (non-trademarked replacement for upstream brand art).
 pub fn brand_mark() -> Markup {
     maud! {
-        span class="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-border bg-card text-foreground shadow-xs shrink-0" aria-hidden="true" {
+        span class="inline-flex h-7 w-7 items-center justify-center rounded-md border border-border bg-background text-foreground shrink-0" aria-hidden="true" {
             svg xmlns="http://www.w3.org/2000/svg"
                 viewBox="0 0 24 24"
                 fill="none"
                 stroke="currentColor"
-                stroke-width="1.8"
+                stroke-width="2"
                 stroke-linecap="round"
                 stroke-linejoin="round"
                 class="h-4 w-4" {
@@ -61,16 +82,16 @@ pub fn brand_mark() -> Markup {
     }
 }
 
-/// Deterministic editorial book-cloth palette class from book theme, slug, and id.
-pub fn book_cover_class(theme: &str, slug: &str, id: &str) -> &'static str {
+/// Map a book's theme to its exact upstream vibrant OKLCH cover theme class.
+pub fn book_theme_class(theme: &str, slug: &str, id: &str) -> &'static str {
     match theme {
-        "green" => "wb-cover-forest",
-        "blue" => "wb-cover-navy",
-        "orange" => "wb-cover-terracotta",
-        "white" => "wb-cover-ochre",
-        "violet" => "wb-cover-plum",
-        "black" => "wb-cover-ink",
-        "magenta" => "wb-cover-teal",
+        "blue" => "wb-theme-blue",
+        "orange" => "wb-theme-orange",
+        "magenta" => "wb-theme-magenta",
+        "green" => "wb-theme-green",
+        "violet" => "wb-theme-violet",
+        "white" => "wb-theme-white",
+        "black" => "wb-theme-black",
         _ => {
             let mut hash: u64 = 14_695_981_039_346_656_037;
             for b in slug.bytes().chain(id.bytes()) {
@@ -78,13 +99,92 @@ pub fn book_cover_class(theme: &str, slug: &str, id: &str) -> &'static str {
                 hash = hash.wrapping_mul(1_099_511_628_211);
             }
             match hash % 7 {
-                0 => "wb-cover-forest",
-                1 => "wb-cover-navy",
-                2 => "wb-cover-terracotta",
-                3 => "wb-cover-ochre",
-                4 => "wb-cover-plum",
-                5 => "wb-cover-ink",
-                _ => "wb-cover-teal",
+                0 => "wb-theme-blue",
+                1 => "wb-theme-orange",
+                2 => "wb-theme-magenta",
+                3 => "wb-theme-green",
+                4 => "wb-theme-violet",
+                5 => "wb-theme-white",
+                _ => "wb-theme-black",
+            }
+        }
+    }
+}
+
+/// Count whitespace-delimited words for TOC word count badges.
+pub fn word_count(text: &str) -> usize {
+    text.split_whitespace().count()
+}
+
+/// Build a compact Markdown excerpt for miniature page thumbnail cards.
+pub fn preview_excerpt(markdown: &str) -> String {
+    markdown.chars().take(320).collect()
+}
+
+/// Render a single Table of Contents `<li>` item supporting both Grid thumbnails and List dotted leaders.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "renders self-contained TOC leaf item across full page and HTMX fragment"
+)]
+pub fn render_toc_leaf_item(
+    book_id: &str,
+    book_slug: &str,
+    leaf_id: &str,
+    leaf_kind: &str,
+    leaf_title: &str,
+    leaf_slug: &str,
+    leaf_body: &str,
+    leaf_blob_id: Option<&str>,
+    section_theme: Option<&str>,
+) -> Markup {
+    let href = crate::routes::web::show_leaf_page(book_id, book_slug, leaf_id, leaf_slug);
+    let kind_cls = match leaf_kind {
+        "section" => "wb-toc-leaf wb-toc-leaf--section",
+        "picture" => "wb-toc-leaf wb-toc-leaf--picture",
+        _ => "wb-toc-leaf wb-toc-leaf--page",
+    };
+    let is_dark_section = leaf_kind == "section" && matches!(section_theme, Some("black" | "dark"));
+    let thumb_cls = if is_dark_section {
+        "wb-toc-thumbnail wb-toc-thumbnail--dark"
+    } else {
+        "wb-toc-thumbnail"
+    };
+    let words = word_count(leaf_body);
+
+    maud! {
+        li id=(format!("leaf-{leaf_id}")) class=(kind_cls) {
+            a href=(href) class=(thumb_cls) tabindex="-1" aria-hidden="true" {
+                @match leaf_kind {
+                    "section" => {
+                        span { (leaf_title) }
+                    }
+                    "picture" => {
+                        @if let Some(blob_id) = leaf_blob_id {
+                            img src=(crate::routes::uploads::serve_blob(blob_id)) alt=(leaf_title) loading="lazy";
+                        } @else {
+                            span class="text-xs opacity-60 p-3 block text-center" { (leaf_title) }
+                        }
+                    }
+                    _ => {
+                        div class="wb-toc-thumbnail-preview" {
+                            @if leaf_body.trim().is_empty() {
+                                p class="opacity-45" { (leaf_title) }
+                            } @else {
+                                (html::render_markdown(&preview_excerpt(leaf_body)))
+                            }
+                        }
+                    }
+                }
+            }
+
+            a href=(href) class="wb-toc-title" {
+                span class="wb-toc-title-text" { (leaf_title) }
+            }
+
+            small class="wb-toc-wordcount" {
+                @if leaf_kind == "page" {
+                    (words) (if words == 1 { " word" } else { " words" })
+                }
             }
         }
     }

@@ -1009,22 +1009,27 @@ html.dark .severity-minor {
   100% { box-shadow: 0 0 0 0 rgba(244, 63, 94, 0); }
 }
 
-/* Sleek 20-bar uptime heartbeat strip (OpenStatus style) */
+/* Sleek 60-bar uptime heartbeat strip (OpenStatus style) */
 .uptime-strip {
   display: grid;
-  grid-template-columns: repeat(20, minmax(0, 1fr));
-  gap: 4px;
+  grid-template-columns: repeat(60, minmax(0, 1fr));
+  gap: 3px;
   height: 28px;
   align-items: stretch;
 }
-@media (max-width: 480px) {
+@media (max-width: 640px) {
   .uptime-strip {
     gap: 2px;
   }
 }
+@media (max-width: 480px) {
+  .uptime-strip {
+    gap: 1px;
+  }
+}
 .uptime-bar {
   height: 100%;
-  border-radius: 3px;
+  border-radius: 2px;
   transition: transform 120ms ease, filter 120ms ease;
 }
 .uptime-bar:hover {

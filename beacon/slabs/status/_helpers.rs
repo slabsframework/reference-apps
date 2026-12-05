@@ -3,6 +3,7 @@ use slabs::prelude::*;
 
 const STATUS_CACHE_KEY: &str = "beacon:status_summary";
 const STATUS_CACHE_TTL_SECS: i64 = 15;
+pub const RECENT_CHECKS_LIMIT: usize = 60;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MonitorSummary {
@@ -105,7 +106,7 @@ pub async fn load_or_build_snapshot(ctx: &AppCtx) -> SlabResult<StatusSnapshot> 
              FROM check_results
              WHERE monitor_id = ?
              ORDER BY id DESC
-             LIMIT 20",
+             LIMIT 60",
         )
         .bind(&row.id)
         .fetch_all(ctx.db.reader())

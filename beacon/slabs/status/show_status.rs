@@ -2,7 +2,9 @@ use axum::{extract::State, http::HeaderMap};
 use axum_extra::extract::CookieJar;
 use slabs::prelude::*;
 
-use super::_helpers::{load_or_build_snapshot, summarize_snapshot, MonitorSummary, StatusSnapshot};
+use super::_helpers::{
+    load_or_build_snapshot, summarize_snapshot, MonitorSummary, StatusSnapshot, RECENT_CHECKS_LIMIT,
+};
 use crate::discovered_slabs::_layout::{
     format_timestamp, icon_alert_triangle, icon_check, icon_chevron_down, icon_close, load_brand,
     render_probe_terminal, render_subscribe_cta, resolve_theme, shell_themed, status_badge, Brand,
@@ -50,13 +52,15 @@ async fn handle(
 }
 
 fn render_uptime_strip(recent: &[String]) -> Markup {
-    let empty_slots = 20usize.saturating_sub(recent.len());
+    let skip = recent.len().saturating_sub(RECENT_CHECKS_LIMIT);
+    let visible_len = recent.len().min(RECENT_CHECKS_LIMIT);
+    let empty_slots = RECENT_CHECKS_LIMIT.saturating_sub(visible_len);
     maud! {
         div class="uptime-strip" aria-label="Recent check history" {
             @for _ in 0..empty_slots {
                 span class="uptime-bar uptime-bar-empty" title="No check recorded" {}
             }
-            @for status in recent {
+            @for status in recent.iter().skip(skip) {
                 @let (cls, title) = match status.as_str() {
                     "up" => ("uptime-bar uptime-bar-up", "Operational"),
                     "degraded" => ("uptime-bar uptime-bar-degraded", "Degraded"),
@@ -257,7 +261,7 @@ fn render_status_page(
                                     div {
                                         (render_uptime_strip(&monitor.recent_statuses))
                                         div class="uptime-axis" {
-                                            span { "20 checks ago" }
+                                            span { (RECENT_CHECKS_LIMIT) " checks ago" }
                                             span { "Now" }
                                         }
                                     }
@@ -346,7 +350,7 @@ mod tests {
             .assert_contains("data-sse-url=\"/stream/status\"")
             .assert_contains("id=\"probe-terminal\"")
             .assert_contains("data-service-card=\"\"")
-            .assert_contains("20 checks ago");
+            .assert_contains("60 checks ago");
         let anon_html = html_res.text();
         assert!(!anon_html.contains("name=\"density\""));
         assert!(!anon_html.contains("Monitor HTTP endpoints every 60 seconds."));
@@ -410,5 +414,70 @@ mod tests {
         assert!(!scrubbed.contains(&mon_id));
         assert!(scrubbed.contains("mon_<ULID>"));
         assert!(scrubbed.contains("<TIMESTAMP>"));
+    }
+
+    #[tokio::test]
+    async fn status_strip_shows_up_to_60_most_recent_checks() {
+        let app = crate::test_app().await;
+        let mon_id = seed_monitor(&app, "up").await;
+        let now = app.ctx.clock.now_rfc3339();
+
+        // Seed 65 checks: oldest 5 are "down", newest 60 alternate with index 5 = "degraded" and rest "up"
+        for i in 0..65usize {
+            let chk_id = format!("chk_{i:04}");
+            let status = if i < 5 {
+                "down"
+            } else if i == 5 {
+                "degraded"
+            } else {
+                "up"
+            };
+            sqlx::query(
+                "INSERT INTO check_results (id, monitor_id, status, status_code, latency_ms, error_message, checked_at)
+                 VALUES (?, ?, ?, 200, 12, NULL, ?)",
+            )
+            .bind(&chk_id)
+            .bind(&mon_id)
+            .bind(status)
+            .bind(&now)
+            .execute(app.ctx.db.writer())
+            .await
+            .unwrap();
+        }
+
+        let json_req = Request::builder()
+            .method(Method::GET)
+            .uri("/dashboard")
+            .header(header::ACCEPT, "application/json")
+            .body(Body::empty())
+            .unwrap();
+        let json_res = app.request(json_req).await;
+        json_res.assert_ok();
+        let snapshot: StatusSnapshot = json_res.json();
+        assert_eq!(snapshot.monitors[0].recent_statuses.len(), 60);
+        assert_eq!(snapshot.monitors[0].recent_statuses[0], "degraded");
+        assert_eq!(snapshot.monitors[0].recent_statuses[59], "up");
+        assert!(!snapshot.monitors[0]
+            .recent_statuses
+            .iter()
+            .any(|s| s == "down"));
+
+        let html_res = app.get("/dashboard").await;
+        html_res.assert_ok().assert_contains("60 checks ago");
+        let html = html_res.text();
+        assert_eq!(
+            html.matches("class=\"uptime-bar uptime-bar-empty\"")
+                .count(),
+            0
+        );
+        assert_eq!(
+            html.matches("class=\"uptime-bar uptime-bar-degraded\"")
+                .count(),
+            1
+        );
+        assert_eq!(
+            html.matches("class=\"uptime-bar uptime-bar-up\"").count(),
+            59
+        );
     }
 }

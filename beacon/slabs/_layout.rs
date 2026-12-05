@@ -835,7 +835,7 @@ pub fn render_marketing_bento() -> Markup {
                     }
                     h3 class="text-sm font-semibold text-foreground" { "Live status page and history" }
                     p class="text-xs leading-relaxed text-muted-foreground" {
-                        "Publish a status page with the last 20 checks, response times, and a live check stream. New results appear as each check finishes."
+                        "Publish a status page with the last 60 checks, response times, and a live check stream. New results appear as each check finishes."
                     }
                 }
                 article class="bc-bento-card" {

@@ -6,7 +6,8 @@ use slabs::prelude::*;
 
 use super::_helpers::{paused_badge, toggle_monitor_form};
 use crate::discovered_slabs::_layout::{
-    icon_grip_vertical, load_brand, resolve_theme, shell_themed, status_badge, Brand,
+    icon_grip_vertical, icon_minus, icon_plus, load_brand, resolve_theme, shell_themed,
+    status_badge, Brand,
 };
 
 pub fn slab() -> SlabDef {
@@ -173,15 +174,21 @@ fn render_page(
         }
 
         details class="card bc-disclosure" open[page.items.is_empty() && query.enabled.is_none()] {
-            summary class="cursor-pointer list-none flex flex-wrap items-center justify-between gap-2 px-6 py-4 font-semibold" {
-                div class="space-y-0.5" {
-                    span class="text-base font-semibold tracking-[-0.015em]" { "+ Add monitor" }
-                    p class="text-xs font-normal text-muted-foreground" { "Add an HTTP endpoint to check on a schedule." }
+            summary class="cursor-pointer flex flex-wrap items-center justify-between gap-4" {
+                div class="flex items-center gap-3.5 min-w-0 flex-1" {
+                    span class="bc-disclosure-icon" aria-hidden="true" {
+                        (icon_plus("h-4 w-4 bc-disclosure-open"))
+                        (icon_minus("h-4 w-4 bc-disclosure-close"))
+                    }
+                    div class="space-y-0.5 min-w-0" {
+                        p class="text-base font-semibold leading-snug tracking-[-0.015em] text-foreground" { "Add monitor" }
+                        p class="text-xs font-normal text-muted-foreground" { "Add an HTTP endpoint to check on a schedule." }
+                    }
                 }
-                span class="badge-outline text-xs bc-disclosure-open" { "Open form" }
-                span class="badge-outline text-xs bc-disclosure-close" { "Close form" }
+                span class="btn-outline btn-sm bc-disclosure-open shrink-0" { "Open form" }
+                span class="btn-outline btn-sm bc-disclosure-close shrink-0" { "Close form" }
             }
-            section class="space-y-4 pt-0" {
+            section class="space-y-4" {
                 div id="monitor-form-errors" role="status" aria-live="polite" {}
                 form method="post"
                     action=(crate::routes::monitors::create_monitor())
@@ -430,5 +437,21 @@ mod tests {
         assert_eq!(p2.items[0].name, "Third");
         assert!(!p2.has_more);
         assert!(p2.next_cursor.is_none());
+    }
+
+    #[tokio::test]
+    async fn disclosure_card_renders_toggle_icons_and_outline_button() {
+        let app = crate::test_app().await;
+        let cookie = app.acting_as("usr_1", "member").await;
+
+        let resp = app.get_with_cookie("/monitors", &cookie).await;
+        resp.assert_ok()
+            .assert_contains("bc-disclosure-icon")
+            .assert_contains("h-4 w-4 bc-disclosure-open")
+            .assert_contains("h-4 w-4 bc-disclosure-close")
+            .assert_contains("btn-outline btn-sm bc-disclosure-open")
+            .assert_contains("btn-outline btn-sm bc-disclosure-close")
+            .assert_contains(">Add monitor</p>");
+        assert!(!resp.text().contains("+ Add monitor"));
     }
 }

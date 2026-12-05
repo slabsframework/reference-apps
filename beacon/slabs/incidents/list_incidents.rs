@@ -235,7 +235,9 @@ fn render_page(
                                     a href=(crate::routes::incidents::show_incident(&inc.id)) class="font-semibold text-foreground hover:underline break-words" {
                                         (inc.title)
                                     }
-                                    (status_badge(&inc.status))
+                                    @if inc.status != "resolved" {
+                                        (status_badge(&inc.status))
+                                    }
                                     (severity_badge(&inc.severity))
                                 }
                                 ul class="bc-incident-events" aria-label="Incident events" {
@@ -375,5 +377,43 @@ mod tests {
         assert_eq!(p2.items.len(), 1);
         assert_eq!(p2.items[0].id, "inc_001");
         assert!(!p2.has_more);
+    }
+
+    #[tokio::test]
+    async fn resolved_incidents_omit_redundant_status_pill_and_keep_severity_badge() {
+        let app = crate::test_app().await;
+        let now = app.ctx.clock.now_rfc3339();
+        let fp = fingerprint(&["incident", "global", "resolved-incident"]);
+        sqlx::query(
+            "INSERT INTO status_incidents (id, title, slug, severity, status, body_md, \
+             fingerprint, version, created_by, resolved_at, created_at, updated_at) \
+             VALUES ('inc_res', 'Resolved outage', 'resolved-outage', 'major', 'resolved', \
+             'Recovered.', ?, 2, 'usr_1', ?, ?, ?)",
+        )
+        .bind(&fp)
+        .bind(&now)
+        .bind(&now)
+        .bind(&now)
+        .execute(app.ctx.db.writer())
+        .await
+        .unwrap();
+
+        let resolved_html = app.get("/incidents?q=Resolved").await.assert_ok().text();
+        assert!(resolved_html.contains("Resolved outage"));
+        assert!(resolved_html.contains("severity-badge severity-major"));
+        assert!(resolved_html.contains("bc-event-dot-resolved"));
+        assert!(!resolved_html.contains("pill-resolved"));
+
+        seed_incident(
+            &app,
+            "inc_open",
+            "Active outage",
+            "Still investigating root cause.",
+        )
+        .await;
+        let open_html = app.get("/incidents?q=Active").await.assert_ok().text();
+        assert!(open_html.contains("Active outage"));
+        assert!(open_html.contains("Investigating"));
+        assert!(open_html.contains("severity-badge severity-major"));
     }
 }

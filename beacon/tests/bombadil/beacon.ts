@@ -122,6 +122,33 @@ const pageSnapshot = extract((state) => {
   ];
   const adminMatches = adminSelectors.filter((sel) => doc.querySelector(sel) !== null);
 
+  const externalLinksMissingNewTab: string[] = [];
+  doc.querySelectorAll("a[href]").forEach((el) => {
+    const rawHref = (el.getAttribute("href") || "").trim();
+    if (!rawHref) return;
+    let isExternal = rawHref.startsWith("/go/");
+    if (!isExternal && /^https?:\/\//i.test(rawHref)) {
+      try {
+        isExternal = new URL(rawHref, win.location.href).origin !== win.location.origin;
+      } catch {
+        isExternal = true;
+      }
+    }
+    if (!isExternal) return;
+    const target = el.getAttribute("target");
+    const relTokens = (el.getAttribute("rel") || "")
+      .toLowerCase()
+      .split(/\s+/)
+      .filter(Boolean);
+    if (
+      target !== "_blank" ||
+      !relTokens.includes("noopener") ||
+      !relTokens.includes("noreferrer")
+    ) {
+      externalLinksMissingNewTab.push(rawHref);
+    }
+  });
+
   return {
     pathname,
     title,
@@ -149,6 +176,7 @@ const pageSnapshot = extract((state) => {
     hasIncidentSearch: Boolean(doc.querySelector("#incident-search")),
     hasLoginForm: Boolean(doc.querySelector("#login-form")),
     adminMatches,
+    externalLinksMissingNewTab,
   };
 });
 
@@ -371,6 +399,11 @@ export const validThemeAndLayout = always(() => {
 // 5. Unauthenticated exploration never renders admin-only Settings controls.
 export const noAdminSettingsWhenUnauthenticated = always(() => {
   return pageSnapshot.current.adminMatches.length === 0;
+});
+
+// 6. Every link that opens an external website opens in a new tab with noopener noreferrer.
+export const externalLinksOpenInNewTab = always(() => {
+  return pageSnapshot.current.externalLinksMissingNewTab.length === 0;
 });
 
 // ---------------------------------------------------------------------------

@@ -3,7 +3,9 @@ use axum_extra::extract::CookieJar;
 use serde::Serialize;
 use slabs::prelude::*;
 
-use crate::discovered_slabs::_layout::{load_brand, shell, status_badge};
+use crate::discovered_slabs::_layout::{
+    format_timestamp, load_brand, resolve_theme, shell_themed, status_badge,
+};
 
 pub fn slab() -> SlabDef {
     SlabDef::get("/monitors/{monitor_id}", handle)
@@ -103,6 +105,7 @@ async fn handle(
     let latency_script = json_script("monitor-latency-data", &latency_points)?;
 
     let (jar, flash) = htmx::take_flash(&ctx.auth, jar);
+    let theme = resolve_theme(&ctx, &jar);
     let brand = load_brand(&ctx).await;
     let heartbeat_path = crate::routes::webhooks::receive_heartbeat(&monitor.id);
     let next_href = page.next_cursor.as_ref().map(|cur| {
@@ -155,7 +158,7 @@ async fn handle(
             }
         }
 
-        div id="latest-check-result" class="empty:hidden" {}
+        div id="latest-check-result" role="status" aria-live="polite" class="empty:hidden" {}
 
         section class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4" {
             div class="card accent-blue" {
@@ -205,13 +208,14 @@ async fn handle(
                 }
                 div class="space-y-1" {
                     p class="text-muted-foreground" { "Inbound Heartbeat Webhook Endpoint" }
-                    code class="block rounded bg-muted px-3 py-2 text-xs font-mono break-all" {
+                    code class="block rounded bg-muted px-3 py-2 text-xs font-mono break-all" translate="no" {
                         "POST " (heartbeat_path)
                     }
                 }
                 @if let Some(ref checked) = monitor.last_checked_at {
                     p class="text-xs text-muted-foreground" {
-                        "Last checked at " (checked)
+                        "Last checked "
+                        (format_timestamp(checked))
                         @if let Some(code) = monitor.last_status_code {
                             " (HTTP " (code) ")"
                         }
@@ -309,10 +313,11 @@ async fn handle(
 
     Ok((
         jar,
-        shell(
+        shell_themed(
             &ctx,
             &brand,
             Some(&session),
+            theme,
             &monitor.name,
             flash.as_ref(),
             body,

@@ -4,7 +4,8 @@ use serde::{Deserialize, Serialize};
 use slabs::prelude::*;
 
 use crate::discovered_slabs::_layout::{
-    load_brand, severity_badge, shell, status_accent_class, status_badge, Brand,
+    format_timestamp, load_brand, resolve_theme, severity_badge, shell_themed, status_accent_class,
+    status_badge, Brand,
 };
 
 const STATUS_CACHE_KEY: &str = "beacon:status_summary";
@@ -164,10 +165,16 @@ async fn handle(
         .verify_cookie(&jar, PREFS_COOKIE_NAME)
         .filter(|val| val == "compact" || val == "detailed")
         .unwrap_or_else(|| "detailed".to_string());
+    let theme = resolve_theme(&ctx, &jar);
 
     let snapshot = load_or_build_snapshot(&ctx).await?;
     let brand = load_brand(&ctx).await;
     let data_script = json_script("beacon-status-data", &snapshot)?;
+
+    let prefs = PagePrefs {
+        density: &density,
+        theme,
+    };
 
     let body = HtmlOrJson::negotiate(
         &headers,
@@ -177,7 +184,7 @@ async fn handle(
                 &brand,
                 session.as_ref(),
                 flash.as_ref(),
-                &density,
+                prefs,
                 &snapshot,
                 data_script,
             )
@@ -207,15 +214,23 @@ fn render_uptime_strip(recent: &[String]) -> Markup {
     }
 }
 
+#[derive(Clone, Copy)]
+struct PagePrefs<'a> {
+    density: &'a str,
+    theme: Theme,
+}
+
 fn render_status_page(
     ctx: &AppCtx,
     brand: &Brand,
     session: Option<&Session>,
     flash: Option<&Flash>,
-    density: &str,
+    prefs: PagePrefs<'_>,
     snapshot: &StatusSnapshot,
     data_script: Markup,
 ) -> Markup {
+    let density = prefs.density;
+    let theme = prefs.theme;
     let (hero_cls, hero_dot_cls) = match snapshot.overall_status.as_str() {
         "major_outage" => (
             "card hero-outage",
@@ -249,10 +264,11 @@ fn render_status_page(
         i64::try_from(latencies.len()).ok().map(|n| sum / n)
     };
 
-    shell(
+    shell_themed(
         ctx,
         brand,
         session,
+        theme,
         "",
         flash,
         maud! {
@@ -273,7 +289,7 @@ fn render_status_page(
                         hx-ext="sse"
                         sse-connect=(crate::routes::realtime::status_sse())
                     {
-                        span class="status-pill pill-info" sse-swap="status_update" {
+                        span class="status-pill pill-info" role="status" aria-live="polite" sse-swap="status_update" {
                             span class="beacon-dot beacon-dot-up" aria-hidden="true" {}
                             "Live"
                         }
@@ -302,7 +318,10 @@ fn render_status_page(
                 }
 
                 footer class="flex flex-wrap items-center justify-between gap-3 text-xs text-muted-foreground" {
-                    span class="font-mono" { "Updated " (snapshot.generated_at) }
+                    span {
+                        "Updated "
+                        (format_timestamp(&snapshot.generated_at))
+                    }
                     form method="post" action=(crate::routes::status::set_prefs()) class="flex items-center gap-1.5" {
                         span class="mr-1" { "View:" }
                         button
@@ -329,7 +348,8 @@ fn render_status_page(
                 div class="flex items-center justify-between" {
                     h2 class="text-lg font-semibold tracking-tight" { "Monitored Services" }
                     span class="status-pill pill-pending font-mono" {
-                        (snapshot.monitors.len()) " service(s)"
+                        (snapshot.monitors.len())
+                        @if snapshot.monitors.len() == 1 { " service" } @else { " services" }
                     }
                 }
 
@@ -397,7 +417,10 @@ fn render_status_page(
                                             }
                                         }
                                         @if let Some(ref ts) = monitor.last_checked_at {
-                                            span class="font-mono text-[11px]" { "Checked " (ts) }
+                                            span class="text-[11px]" {
+                                                "Checked "
+                                                (format_timestamp(ts))
+                                            }
                                         }
                                     }
                                 }
@@ -405,12 +428,14 @@ fn render_status_page(
                                     a href=(crate::routes::status::visit_monitor(&monitor.slug))
                                         class="badge-outline hover:bg-accent"
                                         rel="noopener noreferrer"
+                                        aria-label=(format!("Visit {}", monitor.name))
                                     {
                                         "Visit service ↗"
                                     }
                                     @if session.is_some() {
                                         a href=(crate::routes::monitors::show_monitor(&monitor.id))
                                             class="badge-outline hover:bg-accent"
+                                            aria-label=(format!("Inspect {}", monitor.name))
                                         {
                                             "Inspect →"
                                         }
@@ -453,8 +478,9 @@ fn render_status_page(
                                         (status_badge(&inc.status))
                                     }
                                 }
-                                footer class="text-xs font-mono text-muted-foreground" {
-                                    "Opened " (inc.created_at)
+                                footer class="text-xs text-muted-foreground" {
+                                    "Opened "
+                                    (format_timestamp(&inc.created_at))
                                 }
                             }
                         }
@@ -476,6 +502,8 @@ fn render_status_page(
                             id="subscriber-email"
                             type="email"
                             name="email"
+                            autocomplete="email"
+                            spellcheck="false"
                             required
                             placeholder="you@example.com"
                             class="input flex-1 min-w-[220px]";

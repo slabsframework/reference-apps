@@ -32,40 +32,97 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<Respons
     }
 
     let body = maud! {
-        section class="card p-6 space-y-5" {
-            header class="space-y-1" {
-                h1 class="text-xl font-semibold tracking-tight" { "🫧 Sign in to Fizzy" }
-                p class="text-sm text-muted-foreground" {
-                    "Passwordless 6-character magic link code"
-                    @if ctx.config.env.is_dev_or_test() {
-                        " (check dev mail at "
-                        a class="underline" href="/_slabs/mail" target="_blank" { "/_slabs/mail" }
-                        ")"
+        section class="fz-auth-card" {
+            div class="fz-rainbow-bar" {}
+            div class="p-7 sm:p-8 space-y-6" {
+                header class="text-center space-y-2.5" {
+                    div class="mx-auto fz-bubble-mark" aria-hidden="true" { "🫧" }
+                    div class="space-y-1" {
+                        h1 class="text-2xl font-bold tracking-tight" { "Sign in to Fizzy" }
+                        p class="text-sm text-muted-foreground" {
+                            "Passwordless 6-character magic code"
+                            @if ctx.config.env.is_dev_or_test() {
+                                " · "
+                                a class="font-medium underline underline-offset-4 hover:text-foreground"
+                                  href="/_slabs/mail"
+                                  target="_blank" { "Open Dev Mail" }
+                            }
+                        }
                     }
-                    "."
+                }
+
+                div class="space-y-3" {
+                    div class="flex items-center gap-2" {
+                        span class="fz-step-badge" { "Step 1" }
+                        span class="text-xs font-medium text-muted-foreground" { "Send a sign-in code to your inbox" }
+                    }
+                    form class="form space-y-2.5"
+                         hx-post="/web/magic-link"
+                         hx-target="#magic-status"
+                         hx-swap="innerHTML" {
+                        input class="input w-full rounded-xl"
+                              name="email"
+                              type="email"
+                              placeholder="you@example.com"
+                              autocomplete="email"
+                              required;
+                        button class="btn w-full rounded-full font-semibold cursor-pointer" type="submit" {
+                            "Send Magic Code"
+                        }
+                    }
+                    div id="magic-status" class="text-xs text-muted-foreground min-h-[1rem]" {}
+                }
+
+                div class="relative flex items-center" {
+                    div class="flex-1 border-t border-border" {}
+                    span class="px-3 text-[0.6875rem] font-semibold uppercase tracking-wider text-muted-foreground" {
+                        "Then enter your code"
+                    }
+                    div class="flex-1 border-t border-border" {}
+                }
+
+                div class="space-y-3" {
+                    div class="flex items-center gap-2" {
+                        span class="fz-step-badge" { "Step 2" }
+                        span class="text-xs font-medium text-muted-foreground" { "Verify your 6-character code" }
+                    }
+                    form class="form space-y-3"
+                         hx-post="/web/magic-link/consume"
+                         hx-target="#consume-error"
+                         hx-swap="innerHTML" {
+                        input class="input w-full rounded-xl"
+                              name="email"
+                              type="email"
+                              placeholder="you@example.com"
+                              autocomplete="email"
+                              required;
+                        input class="input w-full rounded-xl py-2.5 text-center font-mono text-lg font-semibold uppercase tracking-[0.35em]"
+                              name="code"
+                              placeholder="A1B2C3"
+                              maxlength="6"
+                              autocomplete="one-time-code"
+                              required;
+                        div class="rounded-xl border border-border bg-muted/50 p-3.5 space-y-2.5" {
+                            p class="text-[0.6875rem] font-semibold uppercase tracking-wider text-muted-foreground" {
+                                "First time here? Optional setup"
+                            }
+                            input class="input w-full rounded-lg text-sm"
+                                  name="name"
+                                  placeholder="Your name (first sign-up)";
+                            input class="input w-full rounded-lg text-sm"
+                                  name="account_name"
+                                  placeholder="Workspace name (first sign-up)";
+                            input class="input w-full rounded-lg text-sm font-mono"
+                                  name="join_code"
+                                  placeholder="Workspace join code (joining existing)";
+                        }
+                        button class="btn-outline w-full rounded-full font-semibold cursor-pointer" type="submit" {
+                            "Verify & Enter Fizzy"
+                        }
+                    }
+                    div id="consume-error" class="text-xs font-medium text-destructive" {}
                 }
             }
-            form class="form space-y-3"
-                 hx-post="/web/magic-link"
-                 hx-target="#magic-status"
-                 hx-swap="innerHTML" {
-                input class="input w-full" name="email" type="email" placeholder="you@example.com" required;
-                button class="btn w-full" type="submit" { "Send Magic Code" }
-            }
-            div id="magic-status" class="text-sm text-muted-foreground" {}
-            hr class="border-border";
-            form class="form space-y-3"
-                 hx-post="/web/magic-link/consume"
-                 hx-target="#consume-error"
-                 hx-swap="innerHTML" {
-                input class="input w-full" name="email" type="email" placeholder="you@example.com" required;
-                input class="input w-full font-mono uppercase tracking-widest" name="code" placeholder="6-character code" required;
-                input class="input w-full" name="name" placeholder="Your name (first sign-up)";
-                input class="input w-full" name="account_name" placeholder="Workspace name (first sign-up)";
-                input class="input w-full" name="join_code" placeholder="Workspace join code (joining existing workspace)";
-                button class="btn-outline w-full" type="submit" { "Verify & Enter" }
-            }
-            div id="consume-error" class="text-sm text-destructive" {}
         }
     };
 

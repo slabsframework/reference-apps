@@ -86,30 +86,71 @@ async fn handle(
         article id=(format!("card-{card_id}"))
                 hx-swap-oob="outerHTML"
                 class=(if golden {
-                    "rounded-lg border border-yellow-500/70 bg-background p-3 space-y-2 shadow-xs"
+                    "fz-card fz-card-golden border-yellow-500/70"
                 } else {
-                    "rounded-lg border border-border bg-background p-3 space-y-2 shadow-xs"
+                    "fz-card"
                 }) {
-            div class="text-sm leading-snug" {
-                span class="font-mono text-xs text-muted-foreground mr-1.5" { "#" (card.number) }
-                strong class="font-medium" { (card.title) }
-                @if golden { " ⭐" }
+            div class="flex items-center justify-between gap-2" {
+                span class="fz-stamp" { "#" (card.number) }
+                @if golden {
+                    span class="fz-gold-pill" title="Golden Ticket" { "★ Golden" }
+                }
             }
-            div class="text-xs text-muted-foreground" {
-                "Steps: " (card.steps_done) "/" (card.steps_total) " · Comments: " (card.comments_count)
+            div class="mt-2 text-[0.9375rem] font-medium leading-snug" {
+                button type="button"
+                       class="text-left font-medium hover:underline cursor-pointer"
+                       hx-get=(format!("/web/cards/{card_id}"))
+                       hx-target="#card-dialog-body"
+                       hx-swap="morph:innerHTML"
+                       data-open-dialog="card-dialog" {
+                    (card.title)
+                }
             }
-            div class="flex flex-wrap gap-1" {
+            @if card.steps_total > 0 || card.comments_count > 0 {
+                div class="mt-2.5 flex flex-wrap items-center gap-1.5" {
+                    @if card.steps_total > 0 {
+                        span class=(if card.steps_done == card.steps_total {
+                            "fz-meta-pill fz-meta-pill-done"
+                        } else {
+                            "fz-meta-pill"
+                        }) {
+                            "✓ " (card.steps_done) "/" (card.steps_total)
+                        }
+                    }
+                    @if card.comments_count > 0 {
+                        span class="fz-meta-pill" {
+                            "💬 " (card.comments_count)
+                        }
+                    }
+                }
+            }
+            div class="fz-actions mt-3 flex flex-wrap items-center gap-1 border-t border-border/60 pt-2" {
                 @for (cid, cname) in &columns {
-                    button class="badge-outline cursor-pointer hover:bg-accent"
+                    button type="button"
+                           class="fz-action-pill"
                            hx-post=(format!("/web/cards/{card_id}/triage"))
                            hx-vals=(json!({ "column_id": cid }).to_string())
                            hx-swap="none" {
                         "→ " (cname)
                     }
                 }
-                button class="badge-outline cursor-pointer hover:bg-accent" hx-post=(format!("/web/cards/{card_id}/goldness")) hx-swap="none" { "⭐" }
-                button class="badge-outline cursor-pointer hover:bg-accent" hx-post=(format!("/web/cards/{card_id}/not-now")) hx-swap="none" { "Not Now" }
-                button class="badge-outline cursor-pointer hover:bg-accent" hx-post=(format!("/web/cards/{card_id}/closure")) hx-swap="none" { "Done" }
+                button type="button"
+                       class=(if golden {
+                           "fz-action-pill fz-action-pill-gold-active"
+                       } else {
+                           "fz-action-pill fz-action-pill-gold"
+                       })
+                       title="Toggle Golden Ticket"
+                       hx-post=(format!("/web/cards/{card_id}/goldness"))
+                       hx-swap="none" { "★" }
+                button type="button"
+                       class="fz-action-pill"
+                       hx-post=(format!("/web/cards/{card_id}/not-now"))
+                       hx-swap="none" { "Not Now" }
+                button type="button"
+                       class="fz-action-pill fz-action-pill-done"
+                       hx-post=(format!("/web/cards/{card_id}/closure"))
+                       hx-swap="none" { "Done" }
             }
         }
     };

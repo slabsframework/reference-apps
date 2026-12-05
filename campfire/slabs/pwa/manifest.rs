@@ -20,8 +20,8 @@ async fn handle(State(ctx): State<AppCtx>) -> impl IntoResponse {
         "short_name": "Campfire",
         "start_url": "/",
         "display": "standalone",
-        "background_color": "#1a1b26",
-        "theme_color": "#1a1b26",
+        "background_color": "#ffffff",
+        "theme_color": "#236bf6",
         "icons": [
             {
                 "src": icon_url,

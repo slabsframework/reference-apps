@@ -104,6 +104,20 @@ struct CommentRow {
     created_at: String,
 }
 
+fn author_initials(name: &str) -> String {
+    let out: String = name
+        .split_whitespace()
+        .filter_map(|word| word.chars().next())
+        .take(2)
+        .map(|ch| ch.to_ascii_uppercase())
+        .collect();
+    if out.is_empty() {
+        "?".to_string()
+    } else {
+        out
+    }
+}
+
 async fn render_card_dialog(ctx: &AppCtx, card_id: &str) -> SlabResult<Markup> {
     let card: CardDetail = sqlx::query_as(
         "SELECT c.id, c.number, c.title, c.description, (g.id IS NOT NULL) AS is_golden
@@ -131,64 +145,114 @@ async fn render_card_dialog(ctx: &AppCtx, card_id: &str) -> SlabResult<Markup> {
     .fetch_all(ctx.db.reader())
     .await?;
 
+    let steps_done = steps.iter().filter(|s| s.completed).count();
+
     Ok(maud! {
-        div class="space-y-4" {
-            header class="flex items-start justify-between gap-3" {
-                div {
-                    div class="font-mono text-xs text-muted-foreground" { "#" (card.number) }
-                    h2 class="text-lg font-semibold leading-tight" {
+        div class="space-y-5"
+            x-data=(if card.is_golden { "{ golden: true }" } else { "{ golden: false }" }) {
+            header class="flex items-start justify-between gap-4 border-b border-border pb-4" {
+                div class="space-y-2 min-w-0" {
+                    div class="flex flex-wrap items-center gap-2" {
+                        span class="fz-stamp" { "#" (card.number) }
+                        button type="button"
+                               class="fz-action-pill fz-action-pill-gold"
+                               ":class"="golden ? 'fz-action-pill-gold-active' : ''"
+                               "@click"="golden = !golden"
+                               hx-post=(format!("/web/cards/{}/goldness", card.id))
+                               hx-swap="none" {
+                            span x-text="golden ? '★ Golden Ticket' : '☆ Mark Golden'" {
+                                (if card.is_golden { "★ Golden Ticket" } else { "☆ Mark Golden" })
+                            }
+                        }
+                    }
+                    h2 class="text-xl font-bold tracking-tight leading-snug" {
                         (card.title)
-                        @if card.is_golden { " ⭐" }
                     }
                 }
                 form method="dialog" {
-                    button type="submit" class="btn-sm-ghost" { "✕" }
+                    button type="submit"
+                           class="fz-board-pill h-8 w-8 justify-center p-0 cursor-pointer"
+                           aria-label="Close dialog" { "✕" }
                 }
             }
+
             @if !card.description.is_empty() {
-                p class="text-sm text-muted-foreground" { (card.description) }
+                div class="rounded-xl border border-border bg-muted/50 px-4 py-3 text-sm leading-relaxed text-foreground/90" {
+                    (card.description)
+                }
             }
-            section class="space-y-2" {
-                h3 class="text-xs font-semibold uppercase tracking-wider text-muted-foreground" { "Steps" }
+
+            section class="space-y-2.5" {
+                div class="flex items-center justify-between" {
+                    h3 class="text-xs font-bold uppercase tracking-wider text-muted-foreground" { "Steps" }
+                    @if !steps.is_empty() {
+                        span class=(if steps_done == steps.len() {
+                            "fz-meta-pill fz-meta-pill-done"
+                        } else {
+                            "fz-meta-pill"
+                        }) {
+                            "✓ " (steps_done) "/" (steps.len())
+                        }
+                    }
+                }
                 @if steps.is_empty() {
                     p class="text-xs text-muted-foreground" { "No steps yet." }
                 } @else {
-                    ul class="space-y-1.5" {
+                    ul class="space-y-1" {
                         @for s in &steps {
-                            li id=(format!("step-{}", s.id)) class="flex items-center gap-2 text-sm" {
+                            li id=(format!("step-{}", s.id)) class="fz-step-item text-sm" {
                                 button type="button"
-                                       class="cursor-pointer"
+                                       class="cursor-pointer leading-none pt-0.5 shrink-0"
                                        hx-post=(format!("/web/cards/{}/steps/{}/toggle", card.id, s.id))
                                        hx-target="#card-dialog-body"
                                        hx-swap="morph:innerHTML" {
                                     (if s.completed { "✅" } else { "⬜" })
                                 }
-                                span class=(if s.completed { "line-through text-muted-foreground" } else { "" }) { (s.content) }
+                                span class=(if s.completed {
+                                    "line-through text-muted-foreground leading-snug"
+                                } else {
+                                    "leading-snug"
+                                }) {
+                                    (s.content)
+                                }
                             }
                         }
                     }
                 }
             }
-            section class="space-y-2" {
-                h3 class="text-xs font-semibold uppercase tracking-wider text-muted-foreground" { "Comments" }
-                div id=(format!("card-comments-{}", card.id)) class="space-y-2 max-h-56 overflow-y-auto" {
-                    @for cm in &comments {
-                        div id=(format!("comment-{}", cm.id)) class="rounded-md border border-border bg-background p-2.5 text-sm space-y-1" {
-                            div class="flex justify-between text-xs text-muted-foreground" {
-                                strong class="text-foreground" { (cm.author_name.as_deref().unwrap_or("Unknown")) }
-                                span { (cm.created_at) }
+
+            section class="space-y-3 border-t border-border pt-4" {
+                div class="flex items-center justify-between" {
+                    h3 class="text-xs font-bold uppercase tracking-wider text-muted-foreground" { "Comments" }
+                    span class="fz-count-pill" { (comments.len()) }
+                }
+                div id=(format!("card-comments-{}", card.id)) class="space-y-2.5 max-h-64 overflow-y-auto pr-1" {
+                    @if comments.is_empty() {
+                        p class="text-xs text-muted-foreground" { "No comments yet. Start the thread below." }
+                    } @else {
+                        @for cm in &comments {
+                            @let author = cm.author_name.as_deref().unwrap_or("Unknown");
+                            @let date_label = cm.created_at.split('T').next().unwrap_or(cm.created_at.as_str());
+                            div id=(format!("comment-{}", cm.id)) class="fz-comment-card space-y-1.5 text-sm" {
+                                div class="flex items-center justify-between gap-2" {
+                                    div class="flex items-center gap-2 min-w-0" {
+                                        span class="fz-avatar-sm" aria-hidden="true" { (author_initials(author)) }
+                                        strong class="text-xs font-semibold truncate" { (author) }
+                                    }
+                                    span class="font-mono text-[0.6875rem] text-muted-foreground shrink-0" { (date_label) }
+                                }
+                                p class="pl-8 leading-relaxed text-foreground/90" { (cm.body) }
                             }
-                            p { (cm.body) }
                         }
                     }
                 }
-                form class="flex gap-2 pt-2"
+                form class="flex items-center gap-2 pt-1"
                      hx-post=(format!("/web/cards/{}/comments", card.id))
                      hx-target="#card-dialog-body"
                      hx-swap="morph:innerHTML"
                      "hx-on::after-request"="this.reset()" {
-                    input class="input flex-1 text-sm" name="body" placeholder="Add a comment..." required;
-                    button class="btn-sm" type="submit" { "Post" }
+                    input class="fz-pill-input flex-1" name="body" placeholder="Write a comment..." required;
+                    button class="fz-btn-add" type="submit" { "Post" }
                 }
             }
         }

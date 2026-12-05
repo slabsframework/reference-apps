@@ -13,14 +13,36 @@ pub fn slab() -> SlabDef {
         .public()
 }
 
-fn safe_column_accent_class(color: &str) -> &'static str {
+fn column_theme_classes(color: &str) -> (&'static str, &'static str, &'static str) {
     match color.trim().to_ascii_lowercase().as_str() {
-        "#3b82f6" | "#7aa2f7" => "col-accent-blue",
-        "#f59e0b" | "#e0af68" => "col-accent-amber",
-        "#8b5cf6" | "#bb9af7" => "col-accent-violet",
-        "#10b981" | "#9ece6a" => "col-accent-emerald",
-        "#ef4444" | "#f7768e" => "col-accent-rose",
-        _ => "col-accent-slate",
+        "#2563eb" | "#3b82f6" | "#7aa2f7" => ("col-accent-blue", "col-header-blue", "col-dot-blue"),
+        "#d97706" | "#f59e0b" | "#e0af68" => {
+            ("col-accent-amber", "col-header-amber", "col-dot-amber")
+        }
+        "#7c3aed" | "#8b5cf6" | "#bb9af7" => {
+            ("col-accent-violet", "col-header-violet", "col-dot-violet")
+        }
+        "#059669" | "#10b981" | "#9ece6a" => (
+            "col-accent-emerald",
+            "col-header-emerald",
+            "col-dot-emerald",
+        ),
+        "#e11d48" | "#ef4444" | "#f7768e" => ("col-accent-rose", "col-header-rose", "col-dot-rose"),
+        _ => ("col-accent-slate", "col-header-slate", "col-dot-slate"),
+    }
+}
+
+fn user_initials(name: &str) -> String {
+    let out: String = name
+        .split_whitespace()
+        .filter_map(|word| word.chars().next())
+        .take(2)
+        .map(|ch| ch.to_ascii_uppercase())
+        .collect();
+    if out.is_empty() {
+        "?".to_string()
+    } else {
+        out
     }
 }
 
@@ -104,16 +126,24 @@ async fn handle(
     .fetch_all(ctx.db.reader())
     .await?;
 
+    let initials = user_initials(&user_name);
+    let triage_count = cards.iter().filter(|c| c.column_id.is_none()).count();
+
     let render_card = |c: &CardRow| -> Markup {
         maud! {
             article id=(format!("card-{}", c.id))
                     class=(if c.is_golden {
-                        "rounded-lg border border-yellow-500/70 bg-background p-3 space-y-2 shadow-xs"
+                        "fz-card fz-card-golden border-yellow-500/70"
                     } else {
-                        "rounded-lg border border-border bg-background p-3 space-y-2 shadow-xs"
+                        "fz-card"
                     }) {
-                div class="text-sm leading-snug" {
-                    span class="font-mono text-xs text-muted-foreground mr-1.5" { "#" (c.number) }
+                div class="flex items-center justify-between gap-2" {
+                    span class="fz-stamp" { "#" (c.number) }
+                    @if c.is_golden {
+                        span class="fz-gold-pill" title="Golden Ticket" { "★ Golden" }
+                    }
+                }
+                div class="mt-2 text-[0.9375rem] font-medium leading-snug" {
                     button type="button"
                            class="text-left font-medium hover:underline cursor-pointer"
                            hx-get=(format!("/web/cards/{}", c.id))
@@ -122,27 +152,50 @@ async fn handle(
                            data-open-dialog="card-dialog" {
                         (c.title)
                     }
-                    @if c.is_golden { " ⭐" }
                 }
-                div class="text-xs text-muted-foreground" {
-                    "Steps: " (c.steps_done) "/" (c.steps_total) " · Comments: " (c.comments_count)
+                @if c.steps_total > 0 || c.comments_count > 0 {
+                    div class="mt-2.5 flex flex-wrap items-center gap-1.5" {
+                        @if c.steps_total > 0 {
+                            span class=(if c.steps_done == c.steps_total {
+                                "fz-meta-pill fz-meta-pill-done"
+                            } else {
+                                "fz-meta-pill"
+                            }) {
+                                "✓ " (c.steps_done) "/" (c.steps_total)
+                            }
+                        }
+                        @if c.comments_count > 0 {
+                            span class="fz-meta-pill" {
+                                "💬 " (c.comments_count)
+                            }
+                        }
+                    }
                 }
-                div class="flex flex-wrap gap-1" {
+                div class="fz-actions mt-3 flex flex-wrap items-center gap-1 border-t border-border/60 pt-2" {
                     @for col in &columns {
-                        button class="badge-outline cursor-pointer hover:bg-accent"
+                        button type="button"
+                               class="fz-action-pill"
                                hx-post=(format!("/web/cards/{}/triage", c.id))
                                hx-vals=(json!({ "column_id": col.id }).to_string())
                                hx-swap="none" {
                             "→ " (col.name)
                         }
                     }
-                    button class="badge-outline cursor-pointer hover:bg-accent"
+                    button type="button"
+                           class=(if c.is_golden {
+                               "fz-action-pill fz-action-pill-gold-active"
+                           } else {
+                               "fz-action-pill fz-action-pill-gold"
+                           })
+                           title="Toggle Golden Ticket"
                            hx-post=(format!("/web/cards/{}/goldness", c.id))
-                           hx-swap="none" { "⭐" }
-                    button class="badge-outline cursor-pointer hover:bg-accent"
+                           hx-swap="none" { "★" }
+                    button type="button"
+                           class="fz-action-pill"
                            hx-post=(format!("/web/cards/{}/not-now", c.id))
                            hx-swap="none" { "Not Now" }
-                    button class="badge-outline cursor-pointer hover:bg-accent"
+                    button type="button"
+                           class="fz-action-pill fz-action-pill-done"
                            hx-post=(format!("/web/cards/{}/closure", c.id))
                            hx-swap="none" { "Done" }
                 }
@@ -151,7 +204,7 @@ async fn handle(
     };
 
     let body = maud! {
-        div class="min-h-screen flex flex-col bg-background text-foreground"
+        div class="fz-canvas min-h-screen flex flex-col"
             x-data="{}"
             "@keydown.window"="if ($event.key === 'c' && !['INPUT','TEXTAREA','SELECT'].includes($event.target.tagName)) { $event.preventDefault(); $refs.newCard.focus(); }"
             hx-ext="sse"
@@ -159,88 +212,119 @@ async fn handle(
             // Hidden SSE sink applies standard HTMX hx-swap-oob updates for live multi-user Kanban sync
             div class="hidden" sse-swap="board-oob" hx-swap="none" {}
 
-            header class="flex items-center justify-between gap-4 border-b border-border bg-card px-5 py-3" {
-                div class="flex items-center gap-3" {
-                    strong class="text-base font-semibold tracking-tight" { "🫧 Fizzy on Slabs" }
-                    nav class="flex items-center gap-1.5" {
+            header class="fz-topbar flex flex-wrap items-center justify-between gap-3 px-5 py-3" {
+                div class="flex flex-wrap items-center gap-3" {
+                    a href=(format!("/boards/{board_id}")) class="flex items-center gap-2 font-bold tracking-tight text-base" {
+                        span class="text-lg leading-none" aria-hidden="true" { "🫧" }
+                        span { "Fizzy" }
+                    }
+                    span class="h-4 w-px bg-border" aria-hidden="true" {}
+                    nav class="flex flex-wrap items-center gap-1.5" aria-label="Boards" {
                         @for b in &boards {
-                            a class=(if b.id == board_id { "badge" } else { "badge-outline hover:bg-accent" })
+                            a class=(if b.id == board_id {
+                                "fz-board-pill fz-board-pill-active"
+                            } else {
+                                "fz-board-pill"
+                            })
                               href=(format!("/boards/{}", b.id)) { (b.name) }
                         }
                     }
                 }
                 div class="flex items-center gap-2 text-sm" {
-                    span class="text-muted-foreground" { (user_name) " (@" (user_handle) ")" }
-                    button class="badge-outline cursor-pointer hover:bg-accent"
+                    @if ctx.config.env.is_dev_or_test() {
+                        a class="fz-board-pill text-xs" href="/_slabs/manifest" target="_blank" { "Manifest" }
+                        a class="fz-board-pill text-xs" href="/_slabs/mail" target="_blank" { "Dev Mail" }
+                    }
+                    button class="fz-board-pill text-xs cursor-pointer"
                            type="button"
                            popovertarget="fizzy-shortcuts-popover" { "? Keys" }
-                    @if ctx.config.env.is_dev_or_test() {
-                        a class="badge-outline hover:bg-accent" href="/_slabs/manifest" target="_blank" { "Manifest" }
-                        a class="badge-outline hover:bg-accent" href="/_slabs/mail" target="_blank" { "Dev Mail" }
+                    div class="fz-user-chip" title=(format!("{user_name} (@{user_handle})")) {
+                        span class="fz-avatar" aria-hidden="true" { (initials) }
+                        span class="hidden sm:inline font-medium" { (user_name) }
                     }
-                    button class="btn-sm-ghost"
-                           type="button"
-                           "@click"="document.documentElement.classList.toggle('dark')" { "◐" }
                 }
             }
 
             div id="fizzy-shortcuts-popover"
                 popover="auto"
-                class="card m-auto max-w-xs p-4 space-y-2 shadow-lg" {
-                h3 class="text-sm font-semibold" { "Keyboard Shortcuts" }
-                div class="flex justify-between text-xs text-muted-foreground" {
-                    span { "New card" }
-                    kbd class="rounded border border-border px-1.5 py-0.5 font-mono" { "c" }
+                class="fz-popover max-w-xs w-72 p-4 space-y-2.5" {
+                h3 class="text-sm font-bold tracking-tight" { "Keyboard Shortcuts" }
+                div class="flex items-center justify-between text-xs text-muted-foreground" {
+                    span { "Add a new card" }
+                    kbd class="rounded-md border border-border bg-muted px-2 py-0.5 font-mono text-foreground" { "c" }
                 }
-                div class="flex justify-between text-xs text-muted-foreground" {
+                div class="flex items-center justify-between text-xs text-muted-foreground" {
                     span { "Close modal / popover" }
-                    kbd class="rounded border border-border px-1.5 py-0.5 font-mono" { "Esc" }
+                    kbd class="rounded-md border border-border bg-muted px-2 py-0.5 font-mono text-foreground" { "Esc" }
                 }
             }
 
-            dialog id="card-dialog" class="dialog max-w-lg w-full rounded-xl border border-border bg-card p-0 text-foreground backdrop:bg-black/60" {
+            dialog id="card-dialog" class="fz-dialog" {
                 div id="card-dialog-body" class="p-6" {
                     p class="text-sm text-muted-foreground" { "Loading card..." }
                 }
             }
 
-            div class="flex flex-wrap items-center gap-2 border-b border-border px-5 py-3" {
+            div class="fz-toolbar flex flex-wrap items-center gap-2.5 px-5 py-3" {
                 form class="flex flex-wrap items-center gap-2"
                      hx-get=(format!("/web/boards/{board_id}/cards"))
                      hx-trigger="change, input delay:200ms from:input"
                      hx-target="#board-columns"
                      hx-swap="morph:innerHTML" {
-                    select name="state" class="select w-auto text-sm" {
-                        option value="open" { "Active" }
-                        option value="awaiting_triage" { "Awaiting Triage" }
+                    select name="state" class="fz-pill-select cursor-pointer" {
+                        option value="open" { "Active Board" }
+                        option value="awaiting_triage" { "Maybe? (Triage)" }
                         option value="not_now" { "Not Now" }
-                        option value="closed" { "Closed" }
+                        option value="closed" { "Done" }
                     }
-                    input name="q" class="input w-56 text-sm" placeholder="FTS5 search...";
-                    input name="tag" class="input w-36 text-sm" placeholder="Tag...";
+                    input name="q" class="fz-pill-input w-52" placeholder="Search cards...";
+                    input name="tag" class="fz-pill-input w-36" placeholder="# Tag...";
                 }
-                form class="ml-auto flex items-center gap-2"
+                form class="fz-composer ml-auto"
                      hx-post=(format!("/web/boards/{board_id}/cards"))
                      hx-swap="none"
                      "hx-on::after-request"="this.reset()" {
-                    input class="input w-64 text-sm" name="title" placeholder="New card (press c)..." x-ref="newCard" required;
-                    button class="btn-sm" type="submit" { "+ Card" }
+                    input class="fz-composer-input"
+                          name="title"
+                          placeholder="Add a card... (press c)"
+                          x-ref="newCard"
+                          required;
+                    button class="fz-btn-add" type="submit" { "+ Add a card" }
                 }
             }
 
-            main id="board-columns" class="flex flex-1 items-start gap-4 overflow-x-auto p-5" {
-                section class="card w-80 shrink-0 p-3 space-y-3" {
-                    h2 class="text-sm font-semibold text-muted-foreground" { "Awaiting Triage" }
-                    div id="col-triage-cards" class="flex flex-col gap-2" {
+            main id="board-columns" class="fz-board flex-1" {
+                section class="fz-col fz-col-triage" {
+                    header class="fz-col-header fz-col-header-triage" {
+                        div class="flex items-center gap-2" {
+                            span class="font-bold text-sm tracking-tight" { "Maybe?" }
+                            span class="text-xs text-muted-foreground" { "Triage" }
+                        }
+                        span class="fz-count-pill" { (triage_count) }
+                    }
+                    div id="col-triage-cards" class="fz-col-body" {
                         @for c in cards.iter().filter(|c| c.column_id.is_none()) {
                             (render_card(c))
                         }
                     }
                 }
                 @for col in &columns {
-                    section class=(format!("card w-80 shrink-0 p-3 space-y-3 {}", safe_column_accent_class(&col.color))) {
-                        h2 class="text-sm font-semibold" { (col.name) }
-                        div id=(format!("col-{}-cards", col.id)) class="flex flex-col gap-2" {
+                    @let (accent_class, header_class, dot_class) = column_theme_classes(&col.color);
+                    @let col_count = cards.iter().filter(|c| c.column_id.as_deref() == Some(col.id.as_str())).count();
+                    @let is_done_col = col.name.eq_ignore_ascii_case("done");
+                    section class=(if is_done_col {
+                        format!("fz-col fz-col-done {accent_class}")
+                    } else {
+                        format!("fz-col {accent_class}")
+                    }) {
+                        header class=(format!("fz-col-header {header_class}")) {
+                            div class="flex items-center gap-2 min-w-0" {
+                                span class=(format!("col-dot {dot_class}")) aria-hidden="true" {}
+                                h2 class="text-sm font-bold tracking-tight truncate" { (col.name) }
+                            }
+                            span class="fz-count-pill" { (col_count) }
+                        }
+                        div id=(format!("col-{}-cards", col.id)) class="fz-col-body" {
                             @for c in cards.iter().filter(|c| c.column_id.as_deref() == Some(col.id.as_str())) {
                                 (render_card(c))
                             }

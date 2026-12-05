@@ -4,7 +4,8 @@ use slabs::prelude::*;
 use std::time::Duration;
 
 use crate::discovered_slabs::_layout::{
-    load_brand, severity_badge, shell, status_accent_class, status_badge,
+    format_timestamp, load_brand, resolve_theme, severity_badge, shell_themed, status_accent_class,
+    status_badge,
 };
 
 pub fn slab() -> SlabDef {
@@ -60,6 +61,7 @@ async fn handle(
     };
 
     let (jar, flash) = htmx::take_flash(&ctx.auth, jar);
+    let theme = resolve_theme(&ctx, &jar);
     let brand = load_brand(&ctx).await;
     let ws_endpoint = crate::routes::realtime::incident_ws(&inc.id);
 
@@ -81,16 +83,16 @@ async fn handle(
                 }
             }
             p class="text-xs text-muted-foreground" {
-                "Opened " (inc.created_at)
-                " · Updated " (inc.updated_at)
+                "Opened " (format_timestamp(&inc.created_at))
+                " · Updated " (format_timestamp(&inc.updated_at))
                 @if let Some(ref ack_at) = inc.acknowledged_at {
-                    " · Acknowledged " (ack_at)
+                    " · Acknowledged " (format_timestamp(ack_at))
                     @if let Some(ref ack_by) = inc.acknowledged_by {
                         " by " (ack_by)
                     }
                 }
                 @if let Some(ref res_at) = inc.resolved_at {
-                    " · Resolved " (res_at)
+                    " · Resolved " (format_timestamp(res_at))
                 }
             }
             @if let Some(ref mid) = inc.monitor_id {
@@ -183,10 +185,11 @@ async fn handle(
 
     Ok((
         jar,
-        shell(
+        shell_themed(
             &ctx,
             &brand,
             session.as_ref(),
+            theme,
             &inc.title,
             flash.as_ref(),
             body,

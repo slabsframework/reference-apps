@@ -20,8 +20,8 @@ async fn handle(State(ctx): State<AppCtx>) -> impl IntoResponse {
         "short_name": "Fizzy",
         "start_url": "/",
         "display": "standalone",
-        "background_color": "#1a1b26",
-        "theme_color": "#1a1b26",
+        "background_color": "#f8f7f4",
+        "theme_color": "#f8f7f4",
         "icons": [
             {
                 "src": icon_url,

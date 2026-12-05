@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use slabs::prelude::*;
 
 use crate::discovered_slabs::_layout::{
-    load_brand, shell, status_accent_class, status_badge, Brand,
+    load_brand, resolve_theme, shell_themed, status_accent_class, status_badge, Brand,
 };
 
 pub fn slab() -> SlabDef {
@@ -114,6 +114,7 @@ async fn handle(
 
     let session = ctx.auth.optional_session(&jar).await?;
     let (jar, flash) = htmx::take_flash(&ctx.auth, jar);
+    let theme = resolve_theme(&ctx, &jar);
     let brand = load_brand(&ctx).await;
 
     let response = HtmlOrJson::negotiate(
@@ -123,6 +124,7 @@ async fn handle(
                 &ctx,
                 &brand,
                 session.as_ref(),
+                theme,
                 flash.as_ref(),
                 &query,
                 &page,
@@ -137,6 +139,7 @@ fn render_page(
     ctx: &AppCtx,
     brand: &Brand,
     session: Option<&Session>,
+    theme: Theme,
     flash: Option<&Flash>,
     query: &ListQuery,
     page: &CursorPage<MonitorRow>,
@@ -168,13 +171,16 @@ fn render_page(
             }
         }
 
-        section class="card accent-blue" {
-            header {
-                h2 { "Add Monitor" }
-                p { "Configure a new HTTP probe with optional encrypted authorization header." }
+        details class="card accent-blue" open[page.items.is_empty()] {
+            summary class="cursor-pointer list-none flex flex-wrap items-center justify-between gap-2 px-6 py-4 font-semibold" {
+                div class="space-y-0.5" {
+                    span class="text-base font-semibold" { "+ Add monitor" }
+                    p class="text-xs font-normal text-muted-foreground" { "Configure a new HTTP probe with an optional encrypted authorization header." }
+                }
+                span class="badge-outline text-xs" { "Toggle form" }
             }
-            section class="space-y-4" {
-                div id="monitor-form-errors" {}
+            section class="space-y-4 pt-0" {
+                div id="monitor-form-errors" role="status" aria-live="polite" {}
                 form method="post"
                     action=(crate::routes::monitors::create_monitor())
                     hx-post=(crate::routes::monitors::create_monitor())
@@ -184,11 +190,11 @@ fn render_page(
                 {
                     div class="space-y-1.5" {
                         label for="name" class="label" { "Name" }
-                        input id="name" name="name" type="text" required placeholder="Primary API" class="input w-full";
+                        input id="name" name="name" type="text" autocomplete="off" required placeholder="Primary API" class="input w-full";
                     }
                     div class="space-y-1.5" {
                         label for="url" class="label" { "URL" }
-                        input id="url" name="url" type="url" required placeholder="https://api.example.com/health" class="input w-full";
+                        input id="url" name="url" type="url" autocomplete="off" spellcheck="false" required placeholder="https://api.example.com/health" class="input w-full";
                     }
                     div class="space-y-1.5" {
                         label for="method" class="label" { "Method" }
@@ -198,19 +204,19 @@ fn render_page(
                         }
                     }
                     div class="space-y-1.5" {
-                        label for="expected_status" class="label" { "Expected HTTP Status" }
-                        input id="expected_status" name="expected_status" type="number" value="200" min="100" max="599" class="input w-full";
+                        label for="expected_status" class="label" { "Expected HTTP status" }
+                        input id="expected_status" name="expected_status" type="number" inputmode="numeric" value="200" min="100" max="599" class="input w-full";
                     }
                     div class="space-y-1.5" {
-                        label for="interval_secs" class="label" { "Check Interval (seconds)" }
-                        input id="interval_secs" name="interval_secs" type="number" value="60" min="15" max="86400" class="input w-full";
+                        label for="interval_secs" class="label" { "Check interval (seconds)" }
+                        input id="interval_secs" name="interval_secs" type="number" inputmode="numeric" value="60" min="15" max="86400" class="input w-full";
                     }
                     div class="space-y-1.5" {
-                        label for="auth_header" class="label" { "Authorization Header (optional)" }
-                        input id="auth_header" name="auth_header" type="password" autocomplete="off" placeholder="Bearer ..." class="input w-full";
+                        label for="auth_header" class="label" { "Authorization header (optional)" }
+                        input id="auth_header" name="auth_header" type="password" autocomplete="new-password" spellcheck="false" placeholder="Bearer …" class="input w-full";
                     }
                     div class="sm:col-span-2 flex justify-end" {
-                        button type="submit" class="btn" { "Create Monitor" }
+                        button type="submit" class="btn" { "Create monitor" }
                     }
                 }
             }
@@ -218,9 +224,12 @@ fn render_page(
 
         section class="space-y-3" {
             @if page.items.is_empty() {
-                div class="card" {
-                    section class="text-center py-8 text-sm text-muted-foreground" {
-                        "No monitors configured yet."
+                div class="card accent-slate" {
+                    section class="text-center py-8 space-y-1.5" {
+                        p class="font-medium text-sm" { "No monitors yet" }
+                        p class="text-sm text-muted-foreground" {
+                            "Add your first HTTP endpoint above to begin 60-second uptime checks and status page reporting."
+                        }
                     }
                 }
             } @else {
@@ -277,7 +286,7 @@ fn render_page(
         }
     };
 
-    shell(ctx, brand, session, "Monitors", flash, body)
+    shell_themed(ctx, brand, session, theme, "Monitors", flash, body)
 }
 
 #[cfg(test)]

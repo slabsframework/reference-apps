@@ -5,7 +5,8 @@ use serde::{Deserialize, Serialize};
 use slabs::prelude::*;
 
 use crate::discovered_slabs::_layout::{
-    load_brand, severity_badge, shell, status_accent_class, status_badge, Brand,
+    format_timestamp, load_brand, resolve_theme, severity_badge, shell_themed, status_accent_class,
+    status_badge, Brand,
 };
 
 pub fn slab() -> SlabDef {
@@ -113,6 +114,7 @@ async fn handle(
     let page = CursorPage::from_rows(rows, limit_usize, |inc| inc.id.clone());
     let session = ctx.auth.optional_session(&jar).await?;
     let (jar, flash) = htmx::take_flash(&ctx.auth, jar);
+    let theme = resolve_theme(&ctx, &jar);
     let brand = load_brand(&ctx).await;
 
     let response = HtmlOrJson::negotiate(
@@ -122,6 +124,7 @@ async fn handle(
                 &ctx,
                 &brand,
                 session.as_ref(),
+                theme,
                 flash.as_ref(),
                 &query,
                 &page,
@@ -136,6 +139,7 @@ fn render_page(
     ctx: &AppCtx,
     brand: &Brand,
     session: Option<&Session>,
+    theme: Theme,
     flash: Option<&Flash>,
     query: &IncidentListQuery,
     page: &CursorPage<IncidentRow>,
@@ -164,19 +168,26 @@ fn render_page(
                     "Active outages, investigations, and historical incident reports."
                 }
             }
-            form method="get" action=(crate::routes::incidents::list_incidents()) class="flex items-center gap-2" {
-                input type="search" name="q" value=(search_val) placeholder="Search incidents..." class="input w-56 sm:w-64";
+            form method="get" action=(crate::routes::incidents::list_incidents()) class="flex items-center gap-2" role="search" {
+                label for="incident-search" class="sr-only" { "Search incidents" }
+                input id="incident-search" type="search" name="q" value=(search_val) placeholder="Search incidents…" class="input w-56 sm:w-64";
                 button type="submit" class="btn-outline btn-sm" { "Search" }
+                @if !search_val.trim().is_empty() {
+                    a href=(crate::routes::incidents::list_incidents()) class="badge-outline hover:bg-accent" { "Clear" }
+                }
             }
         }
 
         @if session.is_some() {
-            section class="card accent-rose" {
-                header {
-                    h2 { "Declare Incident" }
-                    p { "Publish a status incident and alert subscribed webhooks." }
+            details class="card accent-rose" {
+                summary class="cursor-pointer list-none flex flex-wrap items-center justify-between gap-2 px-6 py-4 font-semibold" {
+                    div class="space-y-0.5" {
+                        span class="text-base font-semibold" { "+ Declare incident" }
+                        p class="text-xs font-normal text-muted-foreground" { "Publish a status incident and alert subscribed webhooks." }
+                    }
+                    span class="badge-outline text-xs" { "Toggle form" }
                 }
-                section {
+                section class="pt-0" {
                     form method="post" action=(crate::routes::incidents::create_incident()) class="space-y-4" {
                         div class="grid grid-cols-1 sm:grid-cols-3 gap-4" {
                             div class="sm:col-span-2 space-y-1.5" {
@@ -193,11 +204,11 @@ fn render_page(
                             }
                         }
                         div class="space-y-1.5" {
-                            label for="body_md" class="label" { "Initial Update (Markdown)" }
-                            textarea id="body_md" name="body_md" rows="3" required placeholder="Investigating elevated 5xx error rates..." class="textarea w-full" {}
+                            label for="body_md" class="label" { "Initial update (Markdown)" }
+                            textarea id="body_md" name="body_md" rows="3" required placeholder="Investigating elevated 5xx error rates…" class="textarea w-full" {}
                         }
                         div class="flex justify-end" {
-                            button type="submit" class="btn" { "Declare Incident" }
+                            button type="submit" class="btn" { "Declare incident" }
                         }
                     }
                 }
@@ -206,12 +217,14 @@ fn render_page(
 
         section class="space-y-3" {
             @if page.items.is_empty() {
-                div class="card" {
-                    section class="text-center py-8 text-sm text-muted-foreground" {
+                div class="card accent-emerald" {
+                    section class="text-center py-8 space-y-2 text-sm text-muted-foreground" {
                         @if search_val.trim().is_empty() {
-                            "No incidents recorded."
+                            p class="font-medium text-foreground" { "No incidents recorded" }
+                            p { "All systems have been running smoothly with no posted incidents." }
                         } @else {
-                            "No incidents matched \"" (search_val.trim()) "\"."
+                            p { "No incidents matched “" (search_val.trim()) "”." }
+                            a href=(crate::routes::incidents::list_incidents()) class="btn-outline btn-sm mt-1" { "Clear search" }
                         }
                     }
                 }
@@ -228,13 +241,13 @@ fn render_page(
                                     (status_badge(&inc.status))
                                     (severity_badge(&inc.severity))
                                 }
-                                p class="text-xs font-mono text-muted-foreground" {
-                                    "Opened " (inc.created_at)
+                                p class="text-xs text-muted-foreground" {
+                                    "Opened " (format_timestamp(&inc.created_at))
                                     @if let Some(ref ack) = inc.acknowledged_at {
-                                        " · Acknowledged " (ack)
+                                        " · Acknowledged " (format_timestamp(ack))
                                     }
                                     @if let Some(ref resolved) = inc.resolved_at {
-                                        " · Resolved " (resolved)
+                                        " · Resolved " (format_timestamp(resolved))
                                     }
                                 }
                             }
@@ -254,7 +267,7 @@ fn render_page(
         }
     };
 
-    shell(ctx, brand, session, "Incidents", flash, body)
+    shell_themed(ctx, brand, session, theme, "Incidents", flash, body)
 }
 
 #[cfg(test)]

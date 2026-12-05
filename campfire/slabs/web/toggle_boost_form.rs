@@ -4,7 +4,6 @@ use axum::{
 };
 use axum_extra::extract::CookieJar;
 use serde::Deserialize;
-use serde_json::json;
 use slabs::prelude::*;
 
 pub fn slab() -> SlabDef {
@@ -78,30 +77,7 @@ async fn handle(
     .await?;
     tx.commit().await?;
 
-    let oob_markup = maud! {
-        div id=(format!("boosts-{message_id}"))
-            hx-swap-oob="outerHTML"
-            class="flex flex-wrap gap-1.5 pt-1" {
-            @for (e, count) in &boosts {
-                @let hx_vals = serde_json::to_string(&json!({ "emoji": e }))
-                    .unwrap_or_else(|_| "{}".to_string());
-                button class="badge-outline cursor-pointer hover:bg-accent"
-                       hx-post=(format!("/web/messages/{message_id}/boosts"))
-                       hx-vals=(hx_vals)
-                       hx-swap="none" {
-                    (e) " " (count)
-                }
-            }
-            button class="badge-outline cursor-pointer hover:bg-accent"
-                   hx-post=(format!("/web/messages/{message_id}/boosts"))
-                   hx-vals=r#"{"emoji":"🔥"}"#
-                   hx-swap="none" { "+ 🔥" }
-            button class="badge-outline cursor-pointer hover:bg-accent"
-                   hx-post=(format!("/web/messages/{message_id}/boosts"))
-                   hx-vals=r#"{"emoji":"👍"}"#
-                   hx-swap="none" { "+ 👍" }
-        }
-    };
+    let oob_markup = crate::discovered_slabs::_layout::render_boosts(&message_id, &boosts, true);
 
     ctx.realtime.publish_html(
         &format!("room:{room_id}"),

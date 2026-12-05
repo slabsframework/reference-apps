@@ -2,6 +2,7 @@ use axum::extract::{Query, State};
 use axum_extra::extract::CookieJar;
 use serde::Deserialize;
 use slabs::prelude::*;
+use std::collections::HashMap;
 
 pub fn slab() -> SlabDef {
     SlabDef::get("/web/search", handle)
@@ -20,7 +21,15 @@ struct Row {
     id: String,
     author_name: String,
     body: String,
+    attachment_blob_id: Option<String>,
     created_at: String,
+}
+
+#[derive(sqlx::FromRow)]
+struct BoostRow {
+    message_id: String,
+    emoji: String,
+    count: i64,
 }
 
 async fn handle(
@@ -34,7 +43,7 @@ async fn handle(
     let rows: Vec<Row> = if let Some(fts) = slabs::db::fts5_query(q) {
         // slabs:allow-scan: FTS5 virtual table MATCH reports SCAN VIRTUAL TABLE INDEX in EXPLAIN QUERY PLAN
         sqlx::query_as(
-            "SELECT m.id, m.author_name, m.body, m.created_at
+            "SELECT m.id, m.author_name, m.body, m.attachment_blob_id, m.created_at
              FROM messages_fts fts
              JOIN messages m ON m.id = fts.message_id
              JOIN rooms r ON r.id = m.room_id
@@ -69,7 +78,7 @@ async fn handle(
         }
 
         let mut r: Vec<Row> = sqlx::query_as(
-            "SELECT id, author_name, body, created_at
+            "SELECT id, author_name, body, attachment_blob_id, created_at
              FROM messages
              WHERE room_id = ?
              ORDER BY created_at DESC, id DESC
@@ -82,20 +91,52 @@ async fn handle(
         r
     };
 
+    let boost_rows: Vec<BoostRow> = if rows.is_empty() {
+        Vec::new()
+    } else {
+        let mut qb: QueryBuilder<'_, sqlx::Sqlite> = QueryBuilder::new(
+            "SELECT message_id, emoji, COUNT(*) AS count FROM boosts WHERE message_id IN (",
+        );
+        let mut separated = qb.separated(", ");
+        for msg in &rows {
+            separated.push_bind(&msg.id);
+        }
+        separated.push_unseparated(") GROUP BY message_id, emoji ORDER BY emoji ASC");
+        qb.build_query_as::<BoostRow>()
+            .fetch_all(ctx.db.reader())
+            .await?
+    };
+
+    let mut boosts_by_msg: HashMap<String, Vec<(String, i64)>> = HashMap::new();
+    for b in boost_rows {
+        boosts_by_msg
+            .entry(b.message_id)
+            .or_default()
+            .push((b.emoji, b.count));
+    }
+
     Ok(maud! {
         @if !q.is_empty() {
-            div class="text-xs text-muted-foreground" {
-                "Search results for \"" (q) "\" (" (rows.len()) ")"
+            div class="cf-search-banner" {
+                span { "Search results for \"" (q) "\"" }
+                span class="font-mono text-xs" { (rows.len()) " found" }
+            }
+        }
+        @if !q.is_empty() && rows.is_empty() {
+            div class="py-8 text-center text-sm text-muted-foreground" {
+                "No messages matched \"" (q) "\"."
             }
         }
         @for m in &rows {
-            article id=(format!("msg-{}", m.id)) class="card p-3.5 space-y-1.5" {
-                div class="flex items-baseline justify-between gap-2 text-xs" {
-                    strong class="text-sm font-medium text-foreground" { (m.author_name) }
-                    span class="text-muted-foreground" { (m.created_at) }
-                }
-                p class="text-sm leading-relaxed" { (m.body) }
-            }
+            @let msg_boosts = boosts_by_msg.get(&m.id).map(Vec::as_slice).unwrap_or(&[]);
+            (crate::discovered_slabs::_layout::render_message(
+                &m.id,
+                &m.author_name,
+                &m.body,
+                &m.created_at,
+                m.attachment_blob_id.as_deref(),
+                Some(msg_boosts),
+            ))
         }
     })
 }

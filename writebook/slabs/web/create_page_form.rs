@@ -143,14 +143,28 @@ async fn handle(
         )
         .await?;
 
+    let (page_count,): (i64,) = sqlx::query_as(
+        "SELECT COUNT(*) FROM leaves WHERE book_id = ? AND status = 'active' AND kind != 'section'",
+    )
+    .bind(&book_id)
+    .fetch_one(&mut *tx)
+    .await?;
+
     tx.commit().await?;
 
     Ok(maud! {
         li id=(format!("leaf-{leaf_id}")) {
             a href=(format!("/b/{book_id}/{book_slug}/{leaf_id}/{leaf_slug}"))
-              class="flex items-center justify-between rounded-lg border border-transparent px-3 py-2 hover:border-border hover:bg-accent/50" {
-                span class="font-medium" { (title) }
-                span class="text-xs text-muted-foreground" { "Read →" }
+              class="wb-toc-row group" {
+                div class="flex items-baseline gap-3.5 min-w-0 flex-1" {
+                    span class="wb-toc-num shrink-0" { (format!("{page_count:02}")) }
+                    span class="wb-serif text-base font-medium truncate group-hover:underline" {
+                        (title)
+                    }
+                }
+                span class="text-xs text-muted-foreground group-hover:text-foreground transition-colors shrink-0" {
+                    "→"
+                }
             }
         }
     })

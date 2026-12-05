@@ -88,25 +88,14 @@ async fn handle(
     }
     tx.commit().await?;
 
-    let markup = maud! {
-        article id=(format!("msg-{message_id}")) class="card p-3.5 space-y-1.5" {
-            div class="flex items-baseline justify-between gap-2 text-xs" {
-                strong class="text-sm font-medium text-foreground" { (author_name) }
-                span class="text-muted-foreground" { (created_at) }
-            }
-            p class="text-sm leading-relaxed" { (body) }
-            div id=(format!("boosts-{message_id}")) class="flex flex-wrap gap-1.5 pt-1" {
-                button class="badge-outline cursor-pointer hover:bg-accent"
-                       hx-post=(format!("/web/messages/{message_id}/boosts"))
-                       hx-vals=r#"{"emoji":"🔥"}"#
-                       hx-swap="none" { "+ 🔥" }
-                button class="badge-outline cursor-pointer hover:bg-accent"
-                       hx-post=(format!("/web/messages/{message_id}/boosts"))
-                       hx-vals=r#"{"emoji":"👍"}"#
-                       hx-swap="none" { "+ 👍" }
-            }
-        }
-    };
+    let markup = crate::discovered_slabs::_layout::render_message(
+        &message_id,
+        &author_name,
+        body,
+        &created_at,
+        None,
+        Some(&[]),
+    );
 
     ctx.realtime.publish_html(
         &format!("room:{room_id}"),

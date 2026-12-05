@@ -1,108 +1,664 @@
 @import "tailwindcss";
 @source "../slabs";
 
-/* Book reader typography for safe rendered Markdown */
-.prose {
-  font-family: Georgia, "Iowan Old Style", "Palatino Linotype", ui-serif, serif;
-  font-size: 1.0625rem;
-  line-height: 1.8;
-  color: var(--foreground);
+/* ==========================================================================
+   Writebook — Warm Editorial Paper & Physical Book Design System
+   Light mode is the default warm ivory ONCE Writebook reading surface.
+   System dark mode overrides are scoped to html[data-theme="system"].
+   ========================================================================== */
+
+:root {
+  --wb-paper: #fbfaf7;
+  --wb-surface: #ffffff;
+  --wb-surface-subtle: #f3f0e8;
+  --wb-ink: #18181b;
+  --wb-ink-muted: #66635c;
+  --wb-rule: #e7e2d7;
+  --wb-rule-strong: #d4cdbe;
+  --wb-accent: #1e3a5f;
+  --wb-accent-ink: #fbfaf7;
+  --wb-accent-soft: rgba(30, 58, 95, 0.08);
+  --wb-shadow-book:
+    0 1px 2px rgba(24, 24, 27, 0.08),
+    0 10px 22px -6px rgba(24, 24, 27, 0.22),
+    0 22px 38px -14px rgba(24, 24, 27, 0.16);
+  --wb-shadow-book-hover:
+    0 4px 10px rgba(24, 24, 27, 0.12),
+    0 18px 34px -8px rgba(24, 24, 27, 0.28),
+    0 30px 48px -16px rgba(24, 24, 27, 0.22);
+  --wb-shadow-frame:
+    0 1px 3px rgba(24, 24, 27, 0.06),
+    0 14px 34px -18px rgba(24, 24, 27, 0.24);
+
+  /* Align Basecoat semantic tokens to warm ONCE Writebook paper */
+  --background: var(--wb-paper);
+  --foreground: var(--wb-ink);
+  --card: var(--wb-surface);
+  --card-foreground: var(--wb-ink);
+  --popover: var(--wb-surface);
+  --popover-foreground: var(--wb-ink);
+  --muted: var(--wb-surface-subtle);
+  --muted-foreground: var(--wb-ink-muted);
+  --accent: var(--wb-surface-subtle);
+  --accent-foreground: var(--wb-ink);
+  --border: var(--wb-rule);
+  --input: var(--wb-rule-strong);
+  --primary: #18181b;
+  --primary-foreground: #fbfaf7;
 }
 
+@media (prefers-color-scheme: dark) {
+  html[data-theme="system"] {
+    --wb-paper: #141416;
+    --wb-surface: #1c1c1f;
+    --wb-surface-subtle: #252529;
+    --wb-ink: #f4f4f5;
+    --wb-ink-muted: #a1a1aa;
+    --wb-rule: rgba(255, 255, 255, 0.1);
+    --wb-rule-strong: rgba(255, 255, 255, 0.2);
+    --wb-accent: #93c5fd;
+    --wb-accent-ink: #141416;
+    --wb-accent-soft: rgba(147, 197, 253, 0.14);
+    --wb-shadow-book:
+      0 2px 6px rgba(0, 0, 0, 0.45),
+      0 14px 28px -8px rgba(0, 0, 0, 0.68),
+      0 24px 44px -16px rgba(0, 0, 0, 0.55);
+    --wb-shadow-book-hover:
+      0 6px 14px rgba(0, 0, 0, 0.55),
+      0 22px 42px -10px rgba(0, 0, 0, 0.78),
+      0 34px 56px -18px rgba(0, 0, 0, 0.65);
+    --wb-shadow-frame:
+      0 2px 8px rgba(0, 0, 0, 0.35),
+      0 18px 40px -18px rgba(0, 0, 0, 0.7);
+
+    --background: var(--wb-paper);
+    --foreground: var(--wb-ink);
+    --card: var(--wb-surface);
+    --card-foreground: var(--wb-ink);
+    --popover: var(--wb-surface);
+    --popover-foreground: var(--wb-ink);
+    --muted: var(--wb-surface-subtle);
+    --muted-foreground: var(--wb-ink-muted);
+    --accent: var(--wb-surface-subtle);
+    --accent-foreground: var(--wb-ink);
+    --border: var(--wb-rule);
+    --input: var(--wb-rule-strong);
+    --primary: #f4f4f5;
+    --primary-foreground: #141416;
+  }
+}
+
+[x-cloak] {
+  display: none !important;
+}
+
+.wb-page {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  background-color: var(--wb-paper);
+  color: var(--wb-ink);
+}
+
+.wb-topbar {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  border-bottom: 1px solid var(--wb-rule);
+  background-color: color-mix(in oklab, var(--wb-paper) 88%, transparent);
+  backdrop-filter: blur(12px);
+}
+
+.wb-serif {
+  font-family: Georgia, "Iowan Old Style", "Palatino Linotype", "Book Antiqua", ui-serif, serif;
+}
+
+/* --------------------------------------------------------------------------
+   Iconic Physical 3D-feel Book Covers (.wb-book)
+   -------------------------------------------------------------------------- */
+.wb-book {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  aspect-ratio: 2 / 3;
+  border-radius: 3px 10px 10px 3px;
+  overflow: hidden;
+  padding: 1.35rem 1.2rem 1.2rem 1.75rem;
+  box-shadow: var(--wb-shadow-book);
+  background-image: linear-gradient(
+    155deg,
+    rgba(255, 255, 255, 0.11) 0%,
+    rgba(255, 255, 255, 0) 44%,
+    rgba(0, 0, 0, 0.18) 100%
+  );
+  transition:
+    transform 210ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 210ms cubic-bezier(0.22, 1, 0.36, 1);
+  isolation: isolate;
+}
+
+/* Left book spine crease & vertical binding highlight */
+.wb-book::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 18px;
+  pointer-events: none;
+  z-index: 4;
+  background: linear-gradient(
+    90deg,
+    rgba(0, 0, 0, 0.32) 0%,
+    rgba(0, 0, 0, 0.1) 26%,
+    rgba(255, 255, 255, 0.24) 44%,
+    rgba(0, 0, 0, 0.28) 58%,
+    rgba(255, 255, 255, 0.1) 74%,
+    rgba(255, 255, 255, 0) 100%
+  );
+}
+
+/* Subtle inner debossed frame border */
+.wb-book::after {
+  content: "";
+  position: absolute;
+  inset: 10px 10px 10px 22px;
+  border: 1px solid rgba(251, 250, 247, 0.22);
+  border-radius: 2px 6px 6px 2px;
+  pointer-events: none;
+  z-index: 3;
+}
+
+a.wb-book:hover,
+button.wb-book:hover {
+  transform: translateY(-5px);
+  box-shadow: var(--wb-shadow-book-hover);
+}
+
+a.wb-book:focus-visible,
+button.wb-book:focus-visible {
+  outline: 2px solid var(--wb-accent);
+  outline-offset: 4px;
+}
+
+.wb-book-cover-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  z-index: 1;
+}
+
+.wb-book-img-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  background: linear-gradient(
+    180deg,
+    rgba(0, 0, 0, 0.08) 0%,
+    rgba(0, 0, 0, 0.04) 45%,
+    rgba(0, 0, 0, 0.62) 100%
+  );
+  pointer-events: none;
+}
+
+.wb-book-content {
+  position: relative;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  height: 100%;
+  gap: 0.75rem;
+}
+
+.wb-book-title {
+  font-family: Georgia, "Iowan Old Style", "Palatino Linotype", ui-serif, serif;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  line-height: 1.2;
+  color: #fbfaf7;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.22);
+}
+
+.wb-book-subtitle {
+  font-size: 0.75rem;
+  line-height: 1.4;
+  color: rgba(251, 250, 247, 0.82);
+}
+
+.wb-book-author {
+  font-size: 0.72rem;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: rgba(251, 250, 247, 0.86);
+  padding-top: 0.65rem;
+  border-top: 1px solid rgba(251, 250, 247, 0.22);
+}
+
+/* Rich deterministic editorial book-cloth palettes */
+.wb-cover-forest {
+  background-color: #1f4e3d;
+  color: #fbfaf7;
+}
+.wb-cover-navy {
+  background-color: #1e3a5f;
+  color: #fbfaf7;
+}
+.wb-cover-terracotta {
+  background-color: #b5452e;
+  color: #fbfaf7;
+}
+.wb-cover-ochre {
+  background-color: #a87118;
+  color: #fbfaf7;
+}
+.wb-cover-plum {
+  background-color: #5b2c6f;
+  color: #fbfaf7;
+}
+.wb-cover-ink {
+  background-color: #27272a;
+  color: #fbfaf7;
+}
+.wb-cover-teal {
+  background-color: #1a5c6b;
+  color: #fbfaf7;
+}
+
+/* Ghost "+ New book" slot on the bookshelf */
+.wb-book-ghost {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.65rem;
+  aspect-ratio: 2 / 3;
+  border-radius: 3px 10px 10px 3px;
+  border: 1.5px dashed var(--wb-rule-strong);
+  background-color: color-mix(in oklab, var(--wb-surface) 60%, transparent);
+  color: var(--wb-ink-muted);
+  cursor: pointer;
+  transition:
+    transform 210ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 180ms ease,
+    color 180ms ease,
+    background-color 180ms ease;
+}
+
+.wb-book-ghost:hover {
+  transform: translateY(-5px);
+  border-color: var(--wb-ink);
+  color: var(--wb-ink);
+  background-color: var(--wb-surface);
+}
+
+.wb-book-ghost-plus {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.5rem;
+  height: 2.5rem;
+  border-radius: 9999px;
+  border: 1px solid var(--wb-rule-strong);
+  font-size: 1.25rem;
+  line-height: 1;
+}
+
+/* --------------------------------------------------------------------------
+   Tactile Pill Actions & Subtle Editorial Badges
+   -------------------------------------------------------------------------- */
+.wb-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  border-radius: 9999px;
+  padding: 0.5rem 1rem;
+  font-size: 0.85rem;
+  font-weight: 500;
+  line-height: 1.2;
+  border: 1px solid var(--wb-rule-strong);
+  background-color: var(--wb-surface);
+  color: var(--wb-ink);
+  cursor: pointer;
+  transition:
+    background-color 150ms ease,
+    border-color 150ms ease,
+    transform 140ms ease,
+    box-shadow 150ms ease;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.wb-pill:hover {
+  background-color: var(--wb-surface-subtle);
+  border-color: var(--wb-ink-muted);
+  transform: translateY(-1px);
+}
+
+.wb-pill-primary {
+  background-color: var(--wb-ink);
+  color: var(--wb-paper);
+  border-color: var(--wb-ink);
+}
+
+.wb-pill-primary:hover {
+  background-color: color-mix(in oklab, var(--wb-ink) 88%, var(--wb-paper));
+  border-color: color-mix(in oklab, var(--wb-ink) 88%, var(--wb-paper));
+  color: var(--wb-paper);
+}
+
+.wb-pill-sm {
+  padding: 0.34rem 0.78rem;
+  font-size: 0.78rem;
+}
+
+.wb-search-input {
+  width: 100%;
+  border-radius: 9999px;
+  border: 1px solid var(--wb-rule-strong);
+  background-color: var(--wb-surface);
+  color: var(--wb-ink);
+  padding: 0.45rem 1rem;
+  font-size: 0.875rem;
+  transition: border-color 150ms ease, box-shadow 150ms ease;
+}
+
+.wb-search-input::placeholder {
+  color: var(--wb-ink-muted);
+}
+
+.wb-search-input:focus {
+  outline: none;
+  border-color: var(--wb-ink);
+  box-shadow: 0 0 0 3px var(--wb-accent-soft);
+}
+
+/* --------------------------------------------------------------------------
+   Table of Contents (Sections, Numbered Chapters, Picture Pages)
+   -------------------------------------------------------------------------- */
+.wb-toc-sheet {
+  border-top: 1px solid var(--wb-rule);
+  padding-top: 2rem;
+}
+
+.wb-toc-section {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.6rem 0.75rem 0.55rem;
+  border-bottom: 1px solid var(--wb-rule-strong);
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--wb-ink);
+  transition: color 140ms ease, border-color 140ms ease;
+}
+
+.wb-toc-section:hover {
+  color: var(--wb-accent);
+  border-color: var(--wb-ink-muted);
+}
+
+.wb-toc-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.72rem 0.75rem;
+  border-radius: 0.6rem;
+  color: var(--wb-ink);
+  transition: background-color 140ms ease, transform 140ms ease;
+}
+
+.wb-toc-row:hover {
+  background-color: var(--wb-surface-subtle);
+}
+
+.wb-toc-num {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.75rem;
+  color: var(--wb-ink-muted);
+  min-width: 1.75rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.wb-photo-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  border-radius: 9999px;
+  padding: 0.16rem 0.55rem;
+  font-size: 0.7rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  background-color: var(--wb-surface-subtle);
+  border: 1px solid var(--wb-rule-strong);
+  color: var(--wb-ink-muted);
+  white-space: nowrap;
+}
+
+/* --------------------------------------------------------------------------
+   Editorial Reading Room Prose (.wb-prose)
+   -------------------------------------------------------------------------- */
+.wb-prose,
+.prose {
+  max-width: 65ch;
+  font-family: Georgia, "Iowan Old Style", "Palatino Linotype", "Book Antiqua", ui-serif, serif;
+  font-size: 1.125rem;
+  line-height: 1.8;
+  color: var(--wb-ink);
+}
+
+.wb-prose h1,
+.wb-prose h2,
+.wb-prose h3,
+.wb-prose h4,
 .prose h1,
 .prose h2,
 .prose h3,
 .prose h4 {
-  font-family: ui-sans-serif, system-ui, -apple-system, sans-serif;
+  font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   font-weight: 700;
-  letter-spacing: -0.02em;
+  letter-spacing: -0.025em;
   line-height: 1.25;
-  margin-top: 2rem;
-  margin-bottom: 0.75rem;
+  color: var(--wb-ink);
+  margin-top: 2.25rem;
+  margin-bottom: 0.85rem;
 }
 
-.prose h1 { font-size: 1.875rem; }
-.prose h2 { font-size: 1.5rem; }
-.prose h3 { font-size: 1.25rem; }
+.wb-prose h1,
+.prose h1 {
+  font-size: 1.95rem;
+}
 
+.wb-prose h2,
+.prose h2 {
+  font-size: 1.5rem;
+  padding-bottom: 0.35rem;
+  border-bottom: 1px solid var(--wb-rule);
+}
+
+.wb-prose h3,
+.prose h3 {
+  font-size: 1.22rem;
+}
+
+.wb-prose p,
 .prose p {
-  margin-top: 1rem;
-  margin-bottom: 1rem;
+  margin-top: 1.15rem;
+  margin-bottom: 1.15rem;
 }
 
+.wb-prose a,
 .prose a {
+  color: var(--wb-accent);
   text-decoration: underline;
+  text-decoration-thickness: 1px;
   text-underline-offset: 3px;
 }
 
+.wb-prose a:hover,
+.prose a:hover {
+  text-decoration-thickness: 2px;
+}
+
+.wb-prose ul,
+.wb-prose ol,
 .prose ul,
 .prose ol {
-  margin-top: 1rem;
-  margin-bottom: 1rem;
-  padding-left: 1.5rem;
+  margin-top: 1.15rem;
+  margin-bottom: 1.15rem;
+  padding-left: 1.55rem;
 }
 
-.prose ul { list-style-type: disc; }
-.prose ol { list-style-type: decimal; }
-.prose li { margin-top: 0.35rem; margin-bottom: 0.35rem; }
+.wb-prose ul,
+.prose ul {
+  list-style-type: disc;
+}
 
+.wb-prose ol,
+.prose ol {
+  list-style-type: decimal;
+}
+
+.wb-prose li,
+.prose li {
+  margin-top: 0.4rem;
+  margin-bottom: 0.4rem;
+}
+
+.wb-prose blockquote,
 .prose blockquote {
-  margin: 1.5rem 0;
-  padding-left: 1rem;
-  border-left: 3px solid var(--border);
+  margin: 1.75rem 0;
+  padding: 0.25rem 0 0.25rem 1.25rem;
+  border-left: 3px solid var(--wb-rule-strong);
   font-style: italic;
-  opacity: 0.9;
+  color: var(--wb-ink-muted);
 }
 
+.wb-prose code,
 .prose code {
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: 0.875em;
-  padding: 0.15rem 0.35rem;
-  border-radius: 0.25rem;
-  background-color: var(--muted);
+  font-size: 0.84em;
+  padding: 0.14rem 0.38rem;
+  border-radius: 0.3rem;
+  background-color: var(--wb-surface-subtle);
+  border: 1px solid var(--wb-rule);
 }
 
+.wb-prose pre,
 .prose pre {
-  margin: 1.25rem 0;
-  padding: 1rem;
-  border-radius: 0.5rem;
-  background-color: var(--muted);
+  margin: 1.5rem 0;
+  padding: 1.1rem 1.25rem;
+  border-radius: 0.65rem;
+  background-color: var(--wb-surface-subtle);
+  border: 1px solid var(--wb-rule);
   overflow-x: auto;
+  line-height: 1.6;
 }
 
+.wb-prose pre code,
 .prose pre code {
   padding: 0;
+  border: 0;
   background-color: transparent;
 }
 
+.wb-prose table,
 .prose table {
   width: 100%;
   border-collapse: collapse;
-  margin: 1.5rem 0;
+  margin: 1.75rem 0;
   font-family: ui-sans-serif, system-ui, -apple-system, sans-serif;
   font-size: 0.925rem;
 }
 
+.wb-prose th,
+.wb-prose td,
 .prose th,
 .prose td {
-  border: 1px solid var(--border);
-  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--wb-rule);
+  padding: 0.55rem 0.85rem;
   text-align: left;
 }
 
+.wb-prose th,
 .prose th {
   font-weight: 600;
-  background-color: var(--muted);
+  background-color: var(--wb-surface-subtle);
 }
 
+.wb-prose hr,
 .prose hr {
-  margin: 2rem 0;
+  margin: 2.5rem auto;
+  width: 40%;
   border: 0;
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--wb-rule-strong);
 }
 
+.wb-prose img,
 .prose img {
   max-width: 100%;
   border-radius: 0.5rem;
-  margin: 1.5rem auto;
+  margin: 1.75rem auto;
+  box-shadow: var(--wb-shadow-frame);
+}
+
+/* Gallery-framed Picture Pages */
+.wb-picture-frame {
+  background-color: var(--wb-surface);
+  border: 1px solid var(--wb-rule);
+  border-radius: 0.75rem;
+  padding: 1rem;
+  box-shadow: var(--wb-shadow-frame);
+}
+
+.wb-picture-frame img {
+  width: 100%;
+  display: block;
+  border-radius: 0.45rem;
+}
+
+/* Tactile Previous / Next chapter navigation cards */
+.wb-nav-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  padding: 1rem 1.2rem;
+  border-radius: 0.75rem;
+  border: 1px solid var(--wb-rule);
+  background-color: var(--wb-surface);
+  color: var(--wb-ink);
+  transition:
+    transform 160ms ease,
+    border-color 160ms ease,
+    box-shadow 160ms ease;
+}
+
+.wb-nav-card:hover {
+  transform: translateY(-2px);
+  border-color: var(--wb-rule-strong);
+  box-shadow: 0 10px 24px -16px rgba(24, 24, 27, 0.24);
+}
+
+.wb-dialog {
+  margin: auto;
+  width: calc(100% - 2rem);
+  border-radius: 1rem;
+  border: 1px solid var(--wb-rule-strong);
+  background-color: var(--wb-surface);
+  color: var(--wb-ink);
+  padding: 1.5rem;
+  box-shadow: 0 24px 60px -20px rgba(0, 0, 0, 0.4);
+}
+
+.wb-dialog::backdrop {
+  background-color: rgba(20, 20, 22, 0.58);
+  backdrop-filter: blur(4px);
 }

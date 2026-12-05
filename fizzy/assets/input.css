@@ -1,9 +1,690 @@
 @import "tailwindcss";
 @source "../slabs";
 
-.col-accent-blue { border-top: 3px solid #3b82f6; }
-.col-accent-amber { border-top: 3px solid #f59e0b; }
-.col-accent-violet { border-top: 3px solid #8b5cf6; }
-.col-accent-emerald { border-top: 3px solid #10b981; }
-.col-accent-rose { border-top: 3px solid #ef4444; }
-.col-accent-slate { border-top: 3px solid #64748b; }
+/* ============================================================================
+   37signals Fizzy Design System — Bright Tactile Paper (Light) + System Dark
+   ============================================================================ */
+
+:root {
+  --fz-canvas: #f8f7f4;
+  --fz-dot: rgba(24, 28, 38, 0.085);
+  --fz-surface: #ffffff;
+  --fz-surface-subtle: #f3f1ec;
+  --fz-col-bg: rgba(255, 255, 255, 0.72);
+  --fz-col-triage-bg: rgba(247, 245, 239, 0.85);
+  --fz-col-not-now-bg: rgba(241, 240, 236, 0.78);
+  --fz-col-done-bg: rgba(236, 253, 245, 0.65);
+  --fz-topbar: rgba(255, 255, 255, 0.88);
+  --fz-toolbar: rgba(248, 247, 244, 0.86);
+  --fz-border: #e5e2da;
+  --fz-border-strong: #d0cabe;
+  --fz-ink: #17191f;
+  --fz-ink-muted: #5d6472;
+  --fz-brand-bg: #17191f;
+  --fz-brand-fg: #ffffff;
+  --fz-pill-bg: #ffffff;
+  --fz-pill-hover: #f1efe9;
+  --fz-pill-active-bg: #17191f;
+  --fz-pill-active-fg: #ffffff;
+  --fz-avatar-bg: #dbeafe;
+  --fz-avatar-fg: #1d4ed8;
+  --fz-avatar-border: #bfdbfe;
+  --fz-gold-bg: #fffdf2;
+  --fz-gold-border: #eab308;
+  --fz-gold-ink: #a16207;
+  --fz-gold-pill-bg: #fef3c7;
+  --fz-gold-pill-border: #fcd34d;
+  --fz-gold-glow: 0 8px 22px -8px rgba(234, 179, 8, 0.42), 0 1px 3px rgba(234, 179, 8, 0.2);
+  --fz-card-shadow: 0 1px 2px rgba(15, 23, 42, 0.05), 0 3px 8px -3px rgba(15, 23, 42, 0.06);
+  --fz-card-shadow-hover: 0 10px 24px -10px rgba(15, 23, 42, 0.16), 0 3px 8px -2px rgba(15, 23, 42, 0.08);
+  --fz-done-bg: #ecfdf5;
+  --fz-done-fg: #047857;
+  --fz-done-border: #a7f3d0;
+
+  /* Harmonize Basecoat tokens with Fizzy light paper */
+  --background: #f8f7f4;
+  --foreground: #17191f;
+  --card: #ffffff;
+  --card-foreground: #17191f;
+  --popover: #ffffff;
+  --popover-foreground: #17191f;
+  --primary: #17191f;
+  --primary-foreground: #ffffff;
+  --secondary: #f3f1ec;
+  --secondary-foreground: #17191f;
+  --muted: #f3f1ec;
+  --muted-foreground: #5d6472;
+  --accent: #efede7;
+  --accent-foreground: #17191f;
+  --border: #e5e2da;
+  --input: #dcd8ce;
+  --ring: #2563eb;
+
+  /* Column accent & soft header palettes (Light) */
+  --fz-blue: #2563eb;
+  --fz-blue-soft: #eff6ff;
+  --fz-blue-ink: #1d4ed8;
+  --fz-amber: #d97706;
+  --fz-amber-soft: #fffbeb;
+  --fz-amber-ink: #b45309;
+  --fz-violet: #7c3aed;
+  --fz-violet-soft: #f5f3ff;
+  --fz-violet-ink: #6d28d9;
+  --fz-emerald: #059669;
+  --fz-emerald-soft: #ecfdf5;
+  --fz-emerald-ink: #047857;
+  --fz-rose: #e11d48;
+  --fz-rose-soft: #fff1f2;
+  --fz-rose-ink: #be123c;
+  --fz-slate: #475569;
+  --fz-slate-soft: #f1f5f9;
+  --fz-slate-ink: #334155;
+}
+
+@media (prefers-color-scheme: dark) {
+  html[data-theme="system"] {
+    --fz-canvas: #12141a;
+    --fz-dot: rgba(241, 245, 249, 0.08);
+    --fz-surface: #1a1d26;
+    --fz-surface-subtle: #222634;
+    --fz-col-bg: rgba(26, 29, 38, 0.8);
+    --fz-col-triage-bg: rgba(22, 25, 33, 0.82);
+    --fz-col-not-now-bg: rgba(20, 22, 30, 0.82);
+    --fz-col-done-bg: rgba(12, 35, 28, 0.55);
+    --fz-topbar: rgba(18, 20, 26, 0.88);
+    --fz-toolbar: rgba(18, 20, 26, 0.84);
+    --fz-border: #2a2f3e;
+    --fz-border-strong: #3c4358;
+    --fz-ink: #f2f4f8;
+    --fz-ink-muted: #98a1b5;
+    --fz-brand-bg: #f2f4f8;
+    --fz-brand-fg: #12141a;
+    --fz-pill-bg: #1e222d;
+    --fz-pill-hover: #282d3c;
+    --fz-pill-active-bg: #f2f4f8;
+    --fz-pill-active-fg: #12141a;
+    --fz-avatar-bg: rgba(37, 99, 235, 0.24);
+    --fz-avatar-fg: #93c5fd;
+    --fz-avatar-border: rgba(59, 130, 246, 0.35);
+    --fz-gold-bg: #241f12;
+    --fz-gold-border: #eab308;
+    --fz-gold-ink: #fde047;
+    --fz-gold-pill-bg: rgba(234, 179, 8, 0.18);
+    --fz-gold-pill-border: rgba(250, 204, 21, 0.42);
+    --fz-gold-glow: 0 8px 24px -8px rgba(250, 204, 21, 0.28), 0 0 0 1px rgba(250, 204, 21, 0.22);
+    --fz-card-shadow: 0 1px 2px rgba(0, 0, 0, 0.35), 0 4px 10px -4px rgba(0, 0, 0, 0.35);
+    --fz-card-shadow-hover: 0 12px 28px -10px rgba(0, 0, 0, 0.6), 0 3px 8px -2px rgba(0, 0, 0, 0.4);
+    --fz-done-bg: rgba(5, 150, 105, 0.18);
+    --fz-done-fg: #6ee7b7;
+    --fz-done-border: rgba(16, 185, 129, 0.35);
+
+    --background: #12141a;
+    --foreground: #f2f4f8;
+    --card: #1a1d26;
+    --card-foreground: #f2f4f8;
+    --popover: #1a1d26;
+    --popover-foreground: #f2f4f8;
+    --primary: #f2f4f8;
+    --primary-foreground: #12141a;
+    --secondary: #222634;
+    --secondary-foreground: #f2f4f8;
+    --muted: #222634;
+    --muted-foreground: #98a1b5;
+    --accent: #282d3c;
+    --accent-foreground: #f2f4f8;
+    --border: #2a2f3e;
+    --input: #343b4d;
+    --ring: #60a5fa;
+
+    /* Column accent & soft header palettes (System Dark) */
+    --fz-blue: #3b82f6;
+    --fz-blue-soft: rgba(37, 99, 235, 0.16);
+    --fz-blue-ink: #93c5fd;
+    --fz-amber: #f59e0b;
+    --fz-amber-soft: rgba(217, 119, 6, 0.16);
+    --fz-amber-ink: #fcd34d;
+    --fz-violet: #8b5cf6;
+    --fz-violet-soft: rgba(124, 58, 237, 0.18);
+    --fz-violet-ink: #c4b5fd;
+    --fz-emerald: #10b981;
+    --fz-emerald-soft: rgba(5, 150, 105, 0.16);
+    --fz-emerald-ink: #6ee7b7;
+    --fz-rose: #f43f5e;
+    --fz-rose-soft: rgba(225, 29, 72, 0.18);
+    --fz-rose-ink: #fda4af;
+    --fz-slate: #64748b;
+    --fz-slate-soft: rgba(71, 85, 105, 0.22);
+    --fz-slate-ink: #cbd5e1;
+  }
+}
+
+/* ============================================================================
+   Playful Paper Canvas & Auth Shell
+   ============================================================================ */
+
+.fz-canvas {
+  background-color: var(--fz-canvas);
+  background-image: radial-gradient(var(--fz-dot) 1.25px, transparent 1.25px);
+  background-size: 20px 20px;
+  color: var(--fz-ink);
+}
+
+.fz-auth-card {
+  position: relative;
+  overflow: hidden;
+  background-color: var(--fz-surface);
+  border: 1px solid var(--fz-border);
+  border-radius: 1.25rem;
+  box-shadow: 0 20px 44px -24px rgba(15, 23, 42, 0.22), 0 2px 6px rgba(15, 23, 42, 0.05);
+}
+
+.fz-rainbow-bar {
+  height: 5px;
+  width: 100%;
+  background: linear-gradient(90deg, #2563eb 0%, #7c3aed 26%, #e11d48 52%, #d97706 76%, #059669 100%);
+}
+
+.fz-bubble-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 3rem;
+  height: 3rem;
+  border-radius: 9999px;
+  background: linear-gradient(135deg, rgba(37, 99, 235, 0.14), rgba(124, 58, 237, 0.14), rgba(225, 29, 72, 0.12));
+  border: 1px solid var(--fz-border);
+  font-size: 1.5rem;
+  line-height: 1;
+}
+
+.fz-step-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.6875rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  padding: 0.125rem 0.5rem;
+  border-radius: 9999px;
+  background-color: var(--fz-surface-subtle);
+  border: 1px solid var(--fz-border);
+  color: var(--fz-ink-muted);
+}
+
+/* ============================================================================
+   Minimalist Top Bar & Filter Toolbar
+   ============================================================================ */
+
+.fz-topbar {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  background-color: var(--fz-topbar);
+  backdrop-filter: blur(12px);
+  border-bottom: 1px solid var(--fz-border);
+}
+
+.fz-toolbar {
+  background-color: var(--fz-toolbar);
+  backdrop-filter: blur(8px);
+  border-bottom: 1px solid var(--fz-border);
+}
+
+.fz-board-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  padding: 0.35rem 0.85rem;
+  border-radius: 9999px;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: var(--fz-ink-muted);
+  background-color: var(--fz-pill-bg);
+  border: 1px solid var(--fz-border);
+  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease, transform 140ms ease;
+}
+
+.fz-board-pill:hover {
+  background-color: var(--fz-pill-hover);
+  color: var(--fz-ink);
+  border-color: var(--fz-border-strong);
+}
+
+.fz-board-pill-active {
+  background-color: var(--fz-pill-active-bg);
+  color: var(--fz-pill-active-fg);
+  border-color: var(--fz-pill-active-bg);
+  font-weight: 600;
+  box-shadow: 0 2px 8px -3px rgba(15, 23, 42, 0.35);
+}
+
+.fz-board-pill-active:hover {
+  background-color: var(--fz-pill-active-bg);
+  color: var(--fz-pill-active-fg);
+  border-color: var(--fz-pill-active-bg);
+}
+
+.fz-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  border-radius: 9999px;
+  font-size: 0.6875rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  background-color: var(--fz-avatar-bg);
+  color: var(--fz-avatar-fg);
+  border: 1px solid var(--fz-avatar-border);
+  flex-shrink: 0;
+}
+
+.fz-avatar-sm {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: 9999px;
+  font-size: 0.625rem;
+  font-weight: 700;
+  background-color: var(--fz-avatar-bg);
+  color: var(--fz-avatar-fg);
+  border: 1px solid var(--fz-avatar-border);
+  flex-shrink: 0;
+}
+
+.fz-user-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.2rem 0.7rem 0.2rem 0.25rem;
+  border-radius: 9999px;
+  background-color: var(--fz-pill-bg);
+  border: 1px solid var(--fz-border);
+  font-size: 0.8125rem;
+}
+
+.fz-pill-input {
+  border-radius: 9999px;
+  background-color: var(--fz-surface);
+  border: 1px solid var(--fz-border);
+  padding: 0.375rem 0.9rem;
+  font-size: 0.8125rem;
+  color: var(--fz-ink);
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.fz-pill-input:focus {
+  outline: none;
+  border-color: var(--fz-blue);
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.14);
+}
+
+.fz-pill-select {
+  border-radius: 9999px;
+  background-color: var(--fz-surface);
+  border: 1px solid var(--fz-border);
+  padding: 0.375rem 2rem 0.375rem 0.85rem;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: var(--fz-ink);
+}
+
+.fz-composer {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  padding: 0.25rem 0.25rem 0.25rem 0.85rem;
+  border-radius: 9999px;
+  background-color: var(--fz-surface);
+  border: 1px solid var(--fz-border-strong);
+  box-shadow: 0 2px 8px -4px rgba(15, 23, 42, 0.12);
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.fz-composer:focus-within {
+  border-color: var(--fz-blue);
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.14);
+}
+
+.fz-composer-input {
+  background: transparent;
+  border: none;
+  outline: none;
+  font-size: 0.8125rem;
+  color: var(--fz-ink);
+  width: 14rem;
+}
+
+.fz-composer-input::placeholder {
+  color: var(--fz-ink-muted);
+}
+
+.fz-btn-add {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.3rem;
+  padding: 0.375rem 0.9rem;
+  border-radius: 9999px;
+  background-color: var(--fz-brand-bg);
+  color: var(--fz-brand-fg);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: opacity 140ms ease, transform 140ms ease;
+}
+
+.fz-btn-add:hover {
+  opacity: 0.9;
+}
+
+.fz-btn-add:active {
+  transform: scale(0.98);
+}
+
+/* ============================================================================
+   Horizontal Kanban Board & Opinionated Column Rails
+   ============================================================================ */
+
+.fz-board {
+  display: flex;
+  align-items: flex-start;
+  gap: 1.125rem;
+  overflow-x: auto;
+  padding: 1.35rem 1.5rem 2.5rem;
+}
+
+.fz-col {
+  width: 20.5rem;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  border-radius: 1rem;
+  background-color: var(--fz-col-bg);
+  border: 1px solid var(--fz-border);
+  box-shadow: 0 2px 10px -6px rgba(15, 23, 42, 0.08);
+  overflow: hidden;
+}
+
+.fz-col-triage {
+  background-color: var(--fz-col-triage-bg);
+  border-style: dashed;
+  border-color: var(--fz-border-strong);
+}
+
+.fz-col-not-now {
+  background-color: var(--fz-col-not-now-bg);
+  border-style: dashed;
+  border-color: var(--fz-border-strong);
+  width: 24rem;
+}
+
+.fz-col-done {
+  background-color: var(--fz-col-done-bg);
+  border-color: var(--fz-done-border);
+}
+
+.fz-col-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.7rem 0.9rem;
+  border-bottom: 1px solid var(--fz-border);
+}
+
+.fz-col-header-triage {
+  background-color: var(--fz-surface-subtle);
+  color: var(--fz-ink);
+}
+
+.fz-col-header-not-now {
+  background-color: var(--fz-surface-subtle);
+  color: var(--fz-ink-muted);
+}
+
+.fz-col-header-done {
+  background-color: var(--fz-emerald-soft);
+  color: var(--fz-emerald-ink);
+}
+
+.fz-col-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  padding: 0.75rem;
+  min-height: 4.5rem;
+}
+
+.fz-count-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.45rem;
+  height: 1.35rem;
+  padding: 0 0.4rem;
+  border-radius: 9999px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.6875rem;
+  font-weight: 600;
+  background-color: var(--fz-surface);
+  border: 1px solid var(--fz-border);
+  color: var(--fz-ink-muted);
+}
+
+/* Vibrant Column Accents & Matching Soft Tinted Headers */
+.col-accent-blue { border-top: 3.5px solid var(--fz-blue); }
+.col-accent-amber { border-top: 3.5px solid var(--fz-amber); }
+.col-accent-violet { border-top: 3.5px solid var(--fz-violet); }
+.col-accent-emerald { border-top: 3.5px solid var(--fz-emerald); }
+.col-accent-rose { border-top: 3.5px solid var(--fz-rose); }
+.col-accent-slate { border-top: 3.5px solid var(--fz-slate); }
+
+.col-header-blue { background-color: var(--fz-blue-soft); color: var(--fz-blue-ink); }
+.col-header-amber { background-color: var(--fz-amber-soft); color: var(--fz-amber-ink); }
+.col-header-violet { background-color: var(--fz-violet-soft); color: var(--fz-violet-ink); }
+.col-header-emerald { background-color: var(--fz-emerald-soft); color: var(--fz-emerald-ink); }
+.col-header-rose { background-color: var(--fz-rose-soft); color: var(--fz-rose-ink); }
+.col-header-slate { background-color: var(--fz-slate-soft); color: var(--fz-slate-ink); }
+
+.col-dot {
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 9999px;
+  flex-shrink: 0;
+}
+
+.col-dot-blue { background-color: var(--fz-blue); }
+.col-dot-amber { background-color: var(--fz-amber); }
+.col-dot-violet { background-color: var(--fz-violet); }
+.col-dot-emerald { background-color: var(--fz-emerald); }
+.col-dot-rose { background-color: var(--fz-rose); }
+.col-dot-slate { background-color: var(--fz-slate); }
+
+/* ============================================================================
+   Fizzy Physical Index Cards, Golden Tickets & Stamps
+   ============================================================================ */
+
+.fz-card {
+  position: relative;
+  background-color: var(--fz-surface);
+  border: 1px solid var(--fz-border);
+  border-radius: 0.875rem;
+  padding: 0.85rem 0.9rem 0.75rem;
+  box-shadow: var(--fz-card-shadow);
+  transition: transform 160ms cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 160ms ease, border-color 160ms ease;
+}
+
+.fz-card:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--fz-card-shadow-hover);
+  border-color: var(--fz-border-strong);
+}
+
+.fz-card-golden {
+  background-color: var(--fz-gold-bg);
+  border-color: var(--fz-gold-border);
+  box-shadow: var(--fz-gold-glow);
+}
+
+.fz-card-golden:hover {
+  border-color: var(--fz-gold-border);
+  box-shadow: 0 12px 28px -8px rgba(234, 179, 8, 0.45), 0 2px 6px rgba(234, 179, 8, 0.22);
+}
+
+.fz-stamp {
+  display: inline-flex;
+  align-items: center;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.6875rem;
+  font-weight: 700;
+  line-height: 1;
+  padding: 0.2rem 0.45rem;
+  border-radius: 0.4rem;
+  background-color: var(--fz-surface-subtle);
+  border: 1px solid var(--fz-border);
+  color: var(--fz-ink-muted);
+}
+
+.fz-card-golden .fz-stamp {
+  background-color: var(--fz-gold-pill-bg);
+  border-color: var(--fz-gold-pill-border);
+  color: var(--fz-gold-ink);
+}
+
+.fz-gold-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+  font-size: 0.6875rem;
+  font-weight: 700;
+  line-height: 1;
+  padding: 0.2rem 0.5rem;
+  border-radius: 9999px;
+  background-color: var(--fz-gold-pill-bg);
+  border: 1px solid var(--fz-gold-pill-border);
+  color: var(--fz-gold-ink);
+}
+
+.fz-meta-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.6875rem;
+  font-weight: 600;
+  padding: 0.175rem 0.5rem;
+  border-radius: 9999px;
+  background-color: var(--fz-surface-subtle);
+  border: 1px solid var(--fz-border);
+  color: var(--fz-ink-muted);
+}
+
+.fz-meta-pill-done {
+  background-color: var(--fz-done-bg);
+  border-color: var(--fz-done-border);
+  color: var(--fz-done-fg);
+}
+
+.fz-actions {
+  opacity: 0.72;
+  transition: opacity 150ms ease;
+}
+
+.fz-card:hover .fz-actions,
+.fz-card:focus-within .fz-actions {
+  opacity: 1;
+}
+
+.fz-action-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+  padding: 0.175rem 0.5rem;
+  border-radius: 9999px;
+  font-size: 0.6875rem;
+  font-weight: 500;
+  line-height: 1.25;
+  color: var(--fz-ink-muted);
+  background-color: var(--fz-surface-subtle);
+  border: 1px solid var(--fz-border);
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.fz-action-pill:hover {
+  background-color: var(--fz-pill-hover);
+  color: var(--fz-ink);
+  border-color: var(--fz-border-strong);
+}
+
+.fz-action-pill-gold:hover,
+.fz-action-pill-gold-active {
+  background-color: var(--fz-gold-pill-bg);
+  border-color: var(--fz-gold-pill-border);
+  color: var(--fz-gold-ink);
+}
+
+.fz-action-pill-done:hover {
+  background-color: var(--fz-done-bg);
+  border-color: var(--fz-done-border);
+  color: var(--fz-done-fg);
+}
+
+/* ============================================================================
+   Fizzy Card Detail <dialog> Modal & Popover
+   ============================================================================ */
+
+.fz-dialog {
+  margin: auto;
+  max-width: 36rem;
+  width: calc(100% - 2rem);
+  border-radius: 1.25rem;
+  border: 1px solid var(--fz-border);
+  background-color: var(--fz-surface);
+  color: var(--fz-ink);
+  padding: 0;
+  box-shadow: 0 28px 64px -20px rgba(15, 23, 42, 0.35), 0 4px 14px rgba(15, 23, 42, 0.08);
+  overflow: hidden;
+}
+
+.fz-dialog::backdrop {
+  background-color: rgba(15, 23, 42, 0.52);
+  backdrop-filter: blur(4px);
+}
+
+.fz-step-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.625rem;
+  padding: 0.45rem 0.65rem;
+  border-radius: 0.65rem;
+  border: 1px solid transparent;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.fz-step-item:hover {
+  background-color: var(--fz-surface-subtle);
+  border-color: var(--fz-border);
+}
+
+.fz-comment-card {
+  border-radius: 0.85rem;
+  border: 1px solid var(--fz-border);
+  background-color: var(--fz-surface-subtle);
+  padding: 0.75rem 0.9rem;
+}
+
+.fz-popover {
+  margin: auto;
+  border-radius: 1rem;
+  border: 1px solid var(--fz-border);
+  background-color: var(--fz-surface);
+  color: var(--fz-ink);
+  box-shadow: 0 18px 40px -16px rgba(15, 23, 42, 0.28);
+}

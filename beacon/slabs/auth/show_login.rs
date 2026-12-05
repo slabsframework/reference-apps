@@ -3,7 +3,7 @@ use axum_extra::extract::CookieJar;
 use slabs::prelude::*;
 use std::collections::BTreeMap;
 
-use crate::discovered_slabs::_layout::{load_brand, shell};
+use crate::discovered_slabs::_layout::{load_brand, resolve_theme, shell_themed};
 
 pub fn slab() -> SlabDef {
     SlabDef::get("/login", handle)
@@ -32,6 +32,7 @@ pub fn login_form(email: &str, errors: &BTreeMap<String, Vec<String>>) -> Markup
                     name="email"
                     value=(email)
                     autocomplete="email"
+                    spellcheck="false"
                     required
                     placeholder="ops@example.com"
                     class="input w-full";
@@ -58,13 +59,15 @@ pub fn login_form(email: &str, errors: &BTreeMap<String, Vec<String>>) -> Markup
 async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(CookieJar, Markup)> {
     let session = ctx.auth.optional_session(&jar).await?;
     let (jar, flash) = htmx::take_flash(&ctx.auth, jar);
+    let theme = resolve_theme(&ctx, &jar);
     let brand = load_brand(&ctx).await;
     let empty_errors = BTreeMap::new();
 
-    let page = shell(
+    let page = shell_themed(
         &ctx,
         &brand,
         session.as_ref(),
+        theme,
         "Sign in",
         flash.as_ref(),
         maud! {
@@ -128,7 +131,11 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
                                         autocomplete="new-password"
                                         required
                                         minlength="8"
+                                        aria-describedby="signup-password-hint"
                                         class="input w-full";
+                                    p id="signup-password-hint" class="text-xs text-muted-foreground" {
+                                        "Use at least 8 characters."
+                                    }
                                 }
                                 button type="submit" class="btn-outline w-full" { "Create account" }
                             }

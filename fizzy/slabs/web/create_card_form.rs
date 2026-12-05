@@ -103,24 +103,43 @@ async fn handle(
     tx.commit().await?;
 
     let card_html = maud! {
-        article id=(format!("card-{card_id}")) class="rounded-lg border border-border bg-background p-3 space-y-2 shadow-xs" {
-            div class="text-sm leading-snug" {
-                span class="font-mono text-xs text-muted-foreground mr-1.5" { "#" (number) }
-                strong class="font-medium" { (title) }
+        article id=(format!("card-{card_id}")) class="fz-card" {
+            div class="flex items-center justify-between gap-2" {
+                span class="fz-stamp" { "#" (number) }
             }
-            div class="text-xs text-muted-foreground" { "Steps: 0/0 · Comments: 0" }
-            div class="flex flex-wrap gap-1" {
+            div class="mt-2 text-[0.9375rem] font-medium leading-snug" {
+                button type="button"
+                       class="text-left font-medium hover:underline cursor-pointer"
+                       hx-get=(format!("/web/cards/{card_id}"))
+                       hx-target="#card-dialog-body"
+                       hx-swap="morph:innerHTML"
+                       data-open-dialog="card-dialog" {
+                    (title)
+                }
+            }
+            div class="fz-actions mt-3 flex flex-wrap items-center gap-1 border-t border-border/60 pt-2" {
                 @for (col_id, col_name) in &columns {
-                    button class="badge-outline cursor-pointer hover:bg-accent"
+                    button type="button"
+                           class="fz-action-pill"
                            hx-post=(format!("/web/cards/{card_id}/triage"))
                            hx-vals=(json!({ "column_id": col_id }).to_string())
                            hx-swap="none" {
                         "→ " (col_name)
                     }
                 }
-                button class="badge-outline cursor-pointer hover:bg-accent" hx-post=(format!("/web/cards/{card_id}/goldness")) hx-swap="none" { "⭐" }
-                button class="badge-outline cursor-pointer hover:bg-accent" hx-post=(format!("/web/cards/{card_id}/not-now")) hx-swap="none" { "Not Now" }
-                button class="badge-outline cursor-pointer hover:bg-accent" hx-post=(format!("/web/cards/{card_id}/closure")) hx-swap="none" { "Done" }
+                button type="button"
+                       class="fz-action-pill fz-action-pill-gold"
+                       title="Toggle Golden Ticket"
+                       hx-post=(format!("/web/cards/{card_id}/goldness"))
+                       hx-swap="none" { "★" }
+                button type="button"
+                       class="fz-action-pill"
+                       hx-post=(format!("/web/cards/{card_id}/not-now"))
+                       hx-swap="none" { "Not Now" }
+                button type="button"
+                       class="fz-action-pill fz-action-pill-done"
+                       hx-post=(format!("/web/cards/{card_id}/closure"))
+                       hx-swap="none" { "Done" }
             }
         }
     };

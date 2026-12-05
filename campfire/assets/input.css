@@ -1,2 +1,861 @@
 @import "tailwindcss";
 @source "../slabs";
+
+/* ==========================================================================
+   37signals ONCE Campfire Design System
+   Crisp light-mode default + automatic OS dark mode (html[data-theme="system"])
+   ========================================================================== */
+
+:root {
+  --cf-canvas: #ffffff;
+  --cf-surface: #fafafa;
+  --cf-surface-elevated: #ffffff;
+  --cf-surface-hover: #f3f4f6;
+  --cf-surface-subtle: #f5f6f8;
+  --cf-ink: #111827;
+  --cf-ink-secondary: #374151;
+  --cf-ink-muted: #6b7280;
+  --cf-border: #e5e7eb;
+  --cf-border-strong: #d1d5db;
+  --cf-blue: #236bf6;
+  --cf-blue-hover: #1b58d6;
+  --cf-blue-soft: rgba(35, 107, 246, 0.10);
+  --cf-blue-soft-hover: rgba(35, 107, 246, 0.16);
+  --cf-blue-border: rgba(35, 107, 246, 0.28);
+  --cf-blue-ink: #1a56db;
+  --cf-green: #16a34a;
+  --cf-green-soft: rgba(22, 163, 74, 0.12);
+  --cf-flame-glow: rgba(255, 107, 53, 0.10);
+  --cf-composer-shadow: 0 2px 14px -3px rgba(17, 24, 39, 0.08), 0 1px 3px rgba(17, 24, 39, 0.04);
+  --cf-sheet-shadow: 0 14px 36px -14px rgba(17, 24, 39, 0.12), 0 2px 6px rgba(17, 24, 39, 0.04);
+}
+
+@media (prefers-color-scheme: dark) {
+  html[data-theme="system"] {
+    --cf-canvas: #111318;
+    --cf-surface: #181b22;
+    --cf-surface-elevated: #1e222b;
+    --cf-surface-hover: rgba(255, 255, 255, 0.055);
+    --cf-surface-subtle: rgba(255, 255, 255, 0.04);
+    --cf-ink: #f3f4f6;
+    --cf-ink-secondary: #d1d5db;
+    --cf-ink-muted: #94a3b8;
+    --cf-border: rgba(255, 255, 255, 0.10);
+    --cf-border-strong: rgba(255, 255, 255, 0.18);
+    --cf-blue: #3b82f6;
+    --cf-blue-hover: #2563eb;
+    --cf-blue-soft: rgba(59, 130, 246, 0.18);
+    --cf-blue-soft-hover: rgba(59, 130, 246, 0.26);
+    --cf-blue-border: rgba(96, 165, 250, 0.36);
+    --cf-blue-ink: #93c5fd;
+    --cf-green: #22c55e;
+    --cf-green-soft: rgba(34, 197, 94, 0.16);
+    --cf-flame-glow: rgba(255, 107, 53, 0.14);
+    --cf-composer-shadow: 0 6px 22px -6px rgba(0, 0, 0, 0.52), 0 1px 3px rgba(0, 0, 0, 0.32);
+    --cf-sheet-shadow: 0 18px 42px -14px rgba(0, 0, 0, 0.58);
+  }
+}
+
+html.dark {
+  --cf-canvas: #111318;
+  --cf-surface: #181b22;
+  --cf-surface-elevated: #1e222b;
+  --cf-surface-hover: rgba(255, 255, 255, 0.055);
+  --cf-surface-subtle: rgba(255, 255, 255, 0.04);
+  --cf-ink: #f3f4f6;
+  --cf-ink-secondary: #d1d5db;
+  --cf-ink-muted: #94a3b8;
+  --cf-border: rgba(255, 255, 255, 0.10);
+  --cf-border-strong: rgba(255, 255, 255, 0.18);
+  --cf-blue: #3b82f6;
+  --cf-blue-hover: #2563eb;
+  --cf-blue-soft: rgba(59, 130, 246, 0.18);
+  --cf-blue-soft-hover: rgba(59, 130, 246, 0.26);
+  --cf-blue-border: rgba(96, 165, 250, 0.36);
+  --cf-blue-ink: #93c5fd;
+  --cf-green: #22c55e;
+  --cf-green-soft: rgba(34, 197, 94, 0.16);
+  --cf-flame-glow: rgba(255, 107, 53, 0.14);
+  --cf-composer-shadow: 0 6px 22px -6px rgba(0, 0, 0, 0.52), 0 1px 3px rgba(0, 0, 0, 0.32);
+  --cf-sheet-shadow: 0 18px 42px -14px rgba(0, 0, 0, 0.58);
+}
+
+/* ==========================================================================
+   Warm Campfire Flame Badge
+   ========================================================================== */
+
+.cf-flame-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2rem;
+  height: 2rem;
+  border-radius: 10px;
+  background: linear-gradient(135deg, #ff6b35 0%, #f59e0b 100%);
+  color: #ffffff;
+  flex-shrink: 0;
+  box-shadow: 0 4px 12px -3px rgba(255, 107, 53, 0.48);
+}
+
+.cf-flame-badge-lg {
+  width: 3.5rem;
+  height: 3.5rem;
+  border-radius: 16px;
+  box-shadow: 0 10px 26px -6px rgba(255, 107, 53, 0.52);
+}
+
+/* ==========================================================================
+   Deterministic 6-Color Circular Initials Avatars
+   ========================================================================== */
+
+.cf-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  border-radius: 9999px;
+  color: #ffffff;
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  line-height: 1;
+  flex-shrink: 0;
+  user-select: none;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.18);
+}
+
+.cf-avatar-sm {
+  width: 1.875rem;
+  height: 1.875rem;
+  font-size: 0.6875rem;
+}
+
+.cf-av-0 { background: linear-gradient(135deg, #3b82f6 0%, #236bf6 100%); } /* cobalt */
+.cf-av-1 { background: linear-gradient(135deg, #10b981 0%, #059669 100%); } /* emerald */
+.cf-av-2 { background: linear-gradient(135deg, #ff6b35 0%, #ea580c 100%); } /* coral */
+.cf-av-3 { background: linear-gradient(135deg, #f59e0b 0%, #d97706 100%); } /* amber */
+.cf-av-4 { background: linear-gradient(135deg, #8b5cf6 0%, #7c3aed 100%); } /* violet */
+.cf-av-5 { background: linear-gradient(135deg, #14b8a6 0%, #0d9488 100%); } /* teal */
+
+/* ==========================================================================
+   Auth & First-Run Setup Shell (ONCE Sheet)
+   ========================================================================== */
+
+.cf-auth-shell {
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 2.5rem 1rem;
+  background-color: var(--cf-surface);
+  background-image: radial-gradient(560px circle at 50% 0%, var(--cf-flame-glow), transparent 65%);
+  color: var(--cf-ink);
+}
+
+.cf-auth-stack {
+  width: 100%;
+  max-width: 27rem;
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+}
+
+.cf-auth-sheet {
+  background-color: var(--cf-surface-elevated);
+  border: 1px solid var(--cf-border);
+  border-radius: 20px;
+  padding: 2rem;
+  box-shadow: var(--cf-sheet-shadow);
+}
+
+.cf-auth-sheet-compact {
+  padding: 1.5rem 2rem;
+}
+
+.cf-field-label {
+  display: block;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--cf-ink-secondary);
+  margin-bottom: 0.35rem;
+}
+
+.cf-input {
+  width: 100%;
+  height: 2.65rem;
+  padding: 0 0.875rem;
+  border-radius: 12px;
+  border: 1px solid var(--cf-border-strong);
+  background-color: var(--cf-canvas);
+  color: var(--cf-ink);
+  font-size: 0.92rem;
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.cf-input::placeholder {
+  color: var(--cf-ink-muted);
+}
+
+.cf-input:focus {
+  outline: none;
+  border-color: var(--cf-blue);
+  box-shadow: 0 0 0 3px var(--cf-blue-soft);
+}
+
+.cf-btn-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  width: 100%;
+  height: 2.75rem;
+  padding: 0 1.25rem;
+  border-radius: 9999px;
+  border: 0;
+  background-color: var(--cf-blue);
+  color: #ffffff;
+  font-size: 0.925rem;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  cursor: pointer;
+  transition: background-color 120ms ease, transform 100ms ease, box-shadow 140ms ease;
+  box-shadow: 0 4px 12px -4px rgba(35, 107, 246, 0.45);
+}
+
+.cf-btn-primary:hover {
+  background-color: var(--cf-blue-hover);
+}
+
+.cf-btn-primary:active {
+  transform: scale(0.99);
+}
+
+.cf-btn-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  width: 100%;
+  height: 2.6rem;
+  padding: 0 1.15rem;
+  border-radius: 9999px;
+  border: 1px solid var(--cf-border-strong);
+  background-color: var(--cf-surface-elevated);
+  color: var(--cf-ink);
+  font-size: 0.9rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.cf-btn-secondary:hover {
+  background-color: var(--cf-surface-hover);
+}
+
+/* ==========================================================================
+   Two-Column ONCE Campfire Chat Layout (1fr 290px Right-Hand Sidebar)
+   ========================================================================== */
+
+.cf-app {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 290px;
+  height: 100dvh;
+  overflow: hidden;
+  background-color: var(--cf-canvas);
+  color: var(--cf-ink);
+}
+
+.cf-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  height: 100dvh;
+  background-color: var(--cf-canvas);
+}
+
+/* Header Bar */
+.cf-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.85rem 1.5rem;
+  border-bottom: 1px solid var(--cf-border);
+  background-color: var(--cf-canvas);
+  flex-shrink: 0;
+}
+
+.cf-room-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  border-radius: 8px;
+  background-color: var(--cf-blue-soft);
+  color: var(--cf-blue-ink);
+  font-size: 0.95rem;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.cf-live-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.25rem 0.65rem;
+  border-radius: 9999px;
+  background-color: var(--cf-surface-subtle);
+  border: 1px solid var(--cf-border);
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: var(--cf-ink-muted);
+  white-space: nowrap;
+}
+
+.cf-live-dot {
+  width: 0.45rem;
+  height: 0.45rem;
+  border-radius: 9999px;
+  background-color: var(--cf-green);
+  box-shadow: 0 0 0 0 rgba(22, 163, 74, 0.5);
+  animation: cf-pulse 2.4s ease-out infinite;
+}
+
+@keyframes cf-pulse {
+  0% { box-shadow: 0 0 0 0 rgba(22, 163, 74, 0.45); }
+  70% { box-shadow: 0 0 0 6px rgba(22, 163, 74, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(22, 163, 74, 0); }
+}
+
+.cf-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2rem;
+  height: 2rem;
+  border-radius: 9999px;
+  border: 1px solid var(--cf-border);
+  background-color: var(--cf-surface-elevated);
+  color: var(--cf-ink-secondary);
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.cf-icon-btn:hover {
+  background-color: var(--cf-surface-hover);
+  color: var(--cf-ink);
+  border-color: var(--cf-border-strong);
+}
+
+.cf-mobile-only {
+  display: none;
+}
+
+/* Message Stream */
+.cf-feed {
+  flex: 1 1 0%;
+  overflow-y: auto;
+  padding: 1.25rem 1.5rem 1.5rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.cf-room-intro {
+  margin-bottom: 1rem;
+  padding: 1rem 0.75rem 1.25rem;
+  border-bottom: 1px solid var(--cf-border);
+}
+
+.cf-search-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.5rem 0.75rem;
+  margin-bottom: 0.5rem;
+  border-radius: 10px;
+  background-color: var(--cf-blue-soft);
+  border: 1px solid var(--cf-blue-border);
+  color: var(--cf-blue-ink);
+  font-size: 0.8rem;
+  font-weight: 500;
+}
+
+.cf-msg {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.8rem;
+  padding: 0.65rem 0.75rem;
+  border-radius: 12px;
+  transition: background-color 120ms ease;
+}
+
+.cf-msg:hover {
+  background-color: var(--cf-surface-hover);
+}
+
+.cf-msg-meta {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.cf-msg-author {
+  font-size: 0.92rem;
+  font-weight: 650;
+  color: var(--cf-ink);
+  letter-spacing: -0.01em;
+}
+
+.cf-msg-time {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.72rem;
+  color: var(--cf-ink-muted);
+}
+
+.cf-msg-body {
+  margin-top: 0.15rem;
+  font-size: 0.9375rem;
+  line-height: 1.55;
+  color: var(--cf-ink-secondary);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* Attachment Chip */
+.cf-attachment-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin-top: 0.45rem;
+  padding: 0.35rem 0.7rem;
+  border-radius: 10px;
+  border: 1px solid var(--cf-border);
+  background-color: var(--cf-surface);
+  color: var(--cf-ink-secondary);
+  font-size: 0.8rem;
+  font-weight: 500;
+  text-decoration: none;
+  transition: border-color 120ms ease, background-color 120ms ease, color 120ms ease;
+}
+
+.cf-attachment-chip:hover {
+  border-color: var(--cf-blue-border);
+  background-color: var(--cf-blue-soft);
+  color: var(--cf-blue-ink);
+}
+
+/* Floating Emoji Boost Pills */
+.cf-boosts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+  margin-top: 0.45rem;
+}
+
+.cf-boost-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  height: 1.65rem;
+  padding: 0 0.6rem;
+  border-radius: 9999px;
+  font-size: 0.76rem;
+  font-weight: 600;
+  line-height: 1;
+  border: 1px solid var(--cf-border);
+  background-color: var(--cf-surface-elevated);
+  color: var(--cf-ink-secondary);
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease, transform 100ms ease, opacity 120ms ease;
+}
+
+.cf-boost-pill:active {
+  transform: scale(0.95);
+}
+
+.cf-boost-active {
+  background-color: var(--cf-blue-soft);
+  border-color: var(--cf-blue-border);
+  color: var(--cf-blue-ink);
+}
+
+.cf-boost-active:hover {
+  background-color: var(--cf-blue-soft-hover);
+}
+
+.cf-boost-add {
+  background-color: transparent;
+  border-color: var(--cf-border);
+  color: var(--cf-ink-muted);
+  font-weight: 500;
+  opacity: 0.72;
+}
+
+.cf-msg:hover .cf-boost-add,
+.cf-boost-add:hover,
+.cf-boost-add:focus-visible {
+  opacity: 1;
+  background-color: var(--cf-surface-elevated);
+  border-color: var(--cf-border-strong);
+  color: var(--cf-ink);
+}
+
+/* Elevated Bottom Pill Composer */
+.cf-composer-wrap {
+  padding: 0.75rem 1.5rem 1.25rem;
+  background-color: var(--cf-canvas);
+  flex-shrink: 0;
+}
+
+.cf-composer {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.38rem 0.42rem 0.38rem 0.5rem;
+  border-radius: 9999px;
+  border: 1px solid var(--cf-border-strong);
+  background-color: var(--cf-surface-elevated);
+  box-shadow: var(--cf-composer-shadow);
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.cf-composer:focus-within {
+  border-color: var(--cf-blue);
+  box-shadow: 0 0 0 3px var(--cf-blue-soft), var(--cf-composer-shadow);
+}
+
+.cf-attach-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.15rem;
+  height: 2.15rem;
+  border-radius: 9999px;
+  border: 1px solid var(--cf-border);
+  background-color: var(--cf-surface);
+  color: var(--cf-ink-muted);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.cf-attach-chip:hover {
+  background-color: var(--cf-surface-hover);
+  color: var(--cf-ink);
+  border-color: var(--cf-border-strong);
+}
+
+.cf-composer-input {
+  flex: 1 1 0%;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  padding: 0.45rem 0.4rem;
+  font-size: 0.9375rem;
+  color: var(--cf-ink);
+  outline: none;
+}
+
+.cf-composer-input::placeholder {
+  color: var(--cf-ink-muted);
+}
+
+.cf-send-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  border-radius: 9999px;
+  border: 0;
+  background-color: var(--cf-blue);
+  color: #ffffff;
+  font-size: 1.05rem;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 120ms ease, transform 100ms ease;
+}
+
+.cf-send-btn:hover {
+  background-color: var(--cf-blue-hover);
+}
+
+.cf-send-btn:active {
+  transform: scale(0.94);
+}
+
+/* ==========================================================================
+   Right-Hand ONCE Sidebar
+   ========================================================================== */
+
+.cf-sidebar {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  background-color: var(--cf-surface);
+  border-left: 1px solid var(--cf-border);
+  padding: 1rem;
+  gap: 0.875rem;
+  overflow: hidden;
+}
+
+.cf-sidebar-backdrop {
+  display: none;
+}
+
+.cf-search-box {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.cf-search-icon {
+  position: absolute;
+  left: 0.75rem;
+  color: var(--cf-ink-muted);
+  pointer-events: none;
+}
+
+.cf-search-input {
+  width: 100%;
+  height: 2.25rem;
+  padding: 0 0.75rem 0 2.1rem;
+  border-radius: 9999px;
+  border: 1px solid var(--cf-border);
+  background-color: var(--cf-canvas);
+  color: var(--cf-ink);
+  font-size: 0.835rem;
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.cf-search-input::placeholder {
+  color: var(--cf-ink-muted);
+}
+
+.cf-search-input:focus {
+  outline: none;
+  border-color: var(--cf-blue);
+  box-shadow: 0 0 0 3px var(--cf-blue-soft);
+}
+
+.cf-section-label {
+  padding: 0 0.5rem;
+  font-size: 0.6875rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--cf-ink-muted);
+}
+
+.cf-room-link {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.45rem 0.65rem;
+  border-radius: 10px;
+  font-size: 0.875rem;
+  font-weight: 500;
+  color: var(--cf-ink-secondary);
+  text-decoration: none;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.cf-room-link:hover {
+  background-color: var(--cf-surface-hover);
+  color: var(--cf-ink);
+}
+
+.cf-room-active {
+  background-color: var(--cf-blue-soft);
+  color: var(--cf-blue-ink);
+  font-weight: 650;
+}
+
+.cf-room-active:hover {
+  background-color: var(--cf-blue-soft-hover);
+  color: var(--cf-blue-ink);
+}
+
+.cf-room-prefix {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.15rem;
+  font-size: 0.85rem;
+  font-weight: 700;
+  opacity: 0.75;
+  flex-shrink: 0;
+}
+
+.cf-new-room-input {
+  flex: 1 1 0%;
+  min-width: 0;
+  height: 2.15rem;
+  padding: 0 0.7rem;
+  border-radius: 10px;
+  border: 1px solid var(--cf-border);
+  background-color: var(--cf-canvas);
+  color: var(--cf-ink);
+  font-size: 0.83rem;
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.cf-new-room-input::placeholder {
+  color: var(--cf-ink-muted);
+}
+
+.cf-new-room-input:focus {
+  outline: none;
+  border-color: var(--cf-blue);
+  box-shadow: 0 0 0 3px var(--cf-blue-soft);
+}
+
+.cf-new-room-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.15rem;
+  height: 2.15rem;
+  border-radius: 10px;
+  border: 0;
+  background-color: var(--cf-blue);
+  color: #ffffff;
+  font-size: 1rem;
+  font-weight: 700;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 120ms ease;
+}
+
+.cf-new-room-btn:hover {
+  background-color: var(--cf-blue-hover);
+}
+
+.cf-join-chip {
+  padding: 0.55rem 0.7rem;
+  border-radius: 12px;
+  border: 1px dashed var(--cf-border-strong);
+  background-color: var(--cf-surface-subtle);
+  font-size: 0.75rem;
+  color: var(--cf-ink-muted);
+}
+
+.cf-user-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--cf-border);
+}
+
+.cf-signout-btn {
+  padding: 0.3rem 0.65rem;
+  border-radius: 9999px;
+  border: 1px solid var(--cf-border);
+  background-color: var(--cf-surface-elevated);
+  color: var(--cf-ink-secondary);
+  font-size: 0.75rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.cf-signout-btn:hover {
+  background-color: var(--cf-surface-hover);
+  color: var(--cf-ink);
+  border-color: var(--cf-border-strong);
+}
+
+/* Native Popover Sheet */
+.cf-popover {
+  margin: auto;
+  max-width: 22rem;
+  width: calc(100vw - 2rem);
+  padding: 1.25rem;
+  border-radius: 16px;
+  border: 1px solid var(--cf-border);
+  background-color: var(--cf-surface-elevated);
+  color: var(--cf-ink);
+  box-shadow: var(--cf-sheet-shadow);
+}
+
+.cf-popover::backdrop {
+  background: rgba(17, 24, 39, 0.35);
+  backdrop-filter: blur(2px);
+}
+
+/* ==========================================================================
+   Mobile Drawer Collapse (<= 900px)
+   ========================================================================== */
+
+@media (max-width: 900px) {
+  .cf-app {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .cf-header {
+    padding: 0.75rem 1rem;
+  }
+
+  .cf-feed {
+    padding: 1rem 0.75rem 1.25rem;
+  }
+
+  .cf-composer-wrap {
+    padding: 0.65rem 0.85rem 1rem;
+  }
+
+  .cf-mobile-only {
+    display: inline-flex;
+  }
+
+  .cf-sidebar {
+    position: fixed;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: min(300px, 88vw);
+    z-index: 40;
+    transform: translateX(100%);
+    transition: transform 180ms ease;
+    box-shadow: -12px 0 32px rgba(0, 0, 0, 0.16);
+  }
+
+  .cf-sidebar.cf-sidebar-open {
+    transform: translateX(0);
+  }
+
+  .cf-sidebar-backdrop.cf-backdrop-open {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 30;
+    background: rgba(17, 24, 39, 0.38);
+    backdrop-filter: blur(2px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cf-live-dot {
+    animation: none;
+  }
+
+  .cf-sidebar,
+  .cf-msg,
+  .cf-boost-pill,
+  .cf-btn-primary,
+  .cf-send-btn {
+    transition: none;
+  }
+}

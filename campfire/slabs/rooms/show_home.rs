@@ -21,24 +21,46 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<Respons
     let Some((_account_id, account_name)) = account else {
         let (jar, flash) = htmx::take_flash(&ctx.auth, jar);
         let body = maud! {
-            section class="card p-6 space-y-4" {
-                header class="space-y-1" {
-                    h1 class="text-xl font-semibold tracking-tight" { "🔥 Set up Campfire on Slabs" }
-                    p class="text-sm text-muted-foreground" {
-                        "First-run setup creates your workspace, admin account, and #General room in one SQLite transaction."
+            section class="cf-auth-sheet space-y-6" {
+                header class="flex flex-col items-center text-center space-y-3" {
+                    (crate::discovered_slabs::_layout::flame_badge(true))
+                    div class="space-y-1.5" {
+                        h1 class="text-2xl font-bold tracking-tight" { "Set up Campfire on Slabs" }
+                        p class="text-sm text-muted-foreground leading-relaxed" {
+                            "Create your team's workspace, admin account, and #General room in a single SQLite transaction."
+                        }
                     }
                 }
-                form class="form space-y-3"
+                form class="space-y-3.5"
                      hx-post="/web/setup"
                      hx-target="#setup-error"
                      hx-swap="innerHTML" {
-                    input class="input w-full" name="account_name" placeholder="Workspace name (e.g. 37signals)" required;
-                    input class="input w-full" name="admin_name" placeholder="Your name" required;
-                    input class="input w-full" name="admin_handle" placeholder="Handle (e.g. dhh)" required;
-                    input class="input w-full" name="admin_email" type="email" placeholder="Email" required;
-                    input class="input w-full" name="password" type="password" placeholder="Password (min 8 chars)" required;
-                    button class="btn w-full" type="submit" { "Create Workspace" }
-                    div id="setup-error" class="text-sm text-destructive" {}
+                    div {
+                        label class="cf-field-label" for="account_name" { "Workspace" }
+                        input id="account_name" class="cf-input" name="account_name" placeholder="Workspace name (e.g. 37signals)" required;
+                    }
+                    div class="grid grid-cols-1 sm:grid-cols-2 gap-3" {
+                        div {
+                            label class="cf-field-label" for="admin_name" { "Your name" }
+                            input id="admin_name" class="cf-input" name="admin_name" placeholder="Your name" required;
+                        }
+                        div {
+                            label class="cf-field-label" for="admin_handle" { "Handle" }
+                            input id="admin_handle" class="cf-input" name="admin_handle" placeholder="Handle (e.g. dhh)" required;
+                        }
+                    }
+                    div {
+                        label class="cf-field-label" for="admin_email" { "Email address" }
+                        input id="admin_email" class="cf-input" name="admin_email" type="email" placeholder="you@company.com" required;
+                    }
+                    div {
+                        label class="cf-field-label" for="password" { "Password" }
+                        input id="password" class="cf-input" name="password" type="password" placeholder="Password (min 8 chars)" required;
+                    }
+                    div class="pt-1" {
+                        button class="cf-btn-primary" type="submit" { "Create Workspace" }
+                    }
+                    div id="setup-error" class="text-center text-sm font-medium text-destructive empty:hidden" {}
                 }
             }
         };
@@ -69,30 +91,51 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<Respons
 
     let (jar, flash) = htmx::take_flash(&ctx.auth, jar);
     let body = maud! {
-        section class="card p-6 space-y-4" {
-            h1 class="text-xl font-semibold tracking-tight" { "🔥 Sign in to " (account_name) }
-            form class="form space-y-3"
+        section class="cf-auth-sheet space-y-6" {
+            header class="flex flex-col items-center text-center space-y-3" {
+                (crate::discovered_slabs::_layout::flame_badge(true))
+                div class="space-y-1" {
+                    h1 class="text-2xl font-bold tracking-tight" { "Sign in to " (account_name) }
+                    p class="text-sm text-muted-foreground" {
+                        "Pick up right where your team left off."
+                    }
+                }
+            }
+            form class="space-y-3.5"
                  hx-post="/web/sign-in"
                  hx-target="#auth-error"
                  hx-swap="innerHTML" {
-                input class="input w-full" name="email" type="email" placeholder="Email" required;
-                input class="input w-full" name="password" type="password" placeholder="Password" required;
-                button class="btn w-full" type="submit" { "Sign In" }
-                div id="auth-error" class="text-sm text-destructive" {}
+                div {
+                    label class="cf-field-label" for="signin_email" { "Email" }
+                    input id="signin_email" class="cf-input" name="email" type="email" placeholder="you@company.com" required;
+                }
+                div {
+                    label class="cf-field-label" for="signin_password" { "Password" }
+                    input id="signin_password" class="cf-input" name="password" type="password" placeholder="Password" required;
+                }
+                div class="pt-1" {
+                    button class="cf-btn-primary" type="submit" { "Sign In" }
+                }
+                div id="auth-error" class="text-center text-sm font-medium text-destructive empty:hidden" {}
             }
         }
-        section class="card p-6 space-y-4" {
-            h2 class="text-lg font-semibold tracking-tight" { "Join workspace" }
-            form class="form space-y-3"
+        section class="cf-auth-sheet cf-auth-sheet-compact space-y-4" {
+            header class="space-y-0.5" {
+                h2 class="text-base font-bold tracking-tight" { "Join workspace" }
+                p class="text-xs text-muted-foreground" { "New here? Enter your invite code to join the conversation." }
+            }
+            form class="space-y-3"
                  hx-post="/web/sign-up"
                  hx-target="#auth-error"
                  hx-swap="innerHTML" {
-                input class="input w-full" name="join_code" placeholder="Ask your workspace admin for a join code" required;
-                input class="input w-full" name="name" placeholder="Name" required;
-                input class="input w-full" name="handle" placeholder="Handle" required;
-                input class="input w-full" name="email" type="email" placeholder="Email" required;
-                input class="input w-full" name="password" type="password" placeholder="Password (min 8 chars)" required;
-                button class="btn-outline w-full" type="submit" { "Create Account" }
+                input class="cf-input" name="join_code" placeholder="Ask your workspace admin for a join code" required;
+                div class="grid grid-cols-1 sm:grid-cols-2 gap-3" {
+                    input class="cf-input" name="name" placeholder="Name" required;
+                    input class="cf-input" name="handle" placeholder="Handle" required;
+                }
+                input class="cf-input" name="email" type="email" placeholder="Email" required;
+                input class="cf-input" name="password" type="password" placeholder="Password (min 8 chars)" required;
+                button class="cf-btn-secondary" type="submit" { "Create Account" }
             }
         }
     };
@@ -121,6 +164,7 @@ mod tests {
         assert_eq!(res.status, StatusCode::OK);
         let body = res.text();
         assert!(body.contains("Set up Campfire on Slabs"));
+        assert!(body.contains("data-theme=\"system\""));
         assert!(body.contains("/_slabs/vendor/basecoat.min.css"));
         assert!(body.contains("/_slabs/vendor/htmx.min.js"));
         assert!(body.contains("/_slabs/vendor/alpine.min.js"));

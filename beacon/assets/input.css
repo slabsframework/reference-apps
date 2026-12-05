@@ -1,6 +1,67 @@
 @import "tailwindcss";
 @source "../slabs";
 
+/* Craft floor: browser surfaces, sticky-header focus clearance, tabular figures, touch */
+html {
+  scroll-padding-block-start: 4.75rem;
+}
+
+::selection {
+  background-color: rgba(16, 185, 129, 0.24);
+  color: inherit;
+}
+
+input,
+textarea {
+  caret-color: #10b981;
+}
+
+a {
+  text-underline-offset: 3px;
+}
+
+h1,
+h2,
+h3 {
+  text-wrap: balance;
+}
+
+button,
+a,
+summary {
+  touch-action: manipulation;
+}
+
+.font-mono,
+table td,
+table th {
+  font-variant-numeric: tabular-nums;
+}
+
+:where(button, a, summary, input, select, textarea):focus-visible {
+  outline: 2px solid #10b981;
+  outline-offset: 2px;
+}
+
+/* Skip to content link (WCAG 2.4.1) */
+.skip-link {
+  position: absolute;
+  inset-inline-start: 0.75rem;
+  inset-block-start: -4rem;
+  z-index: 50;
+  border-radius: 0.5rem;
+  background-color: var(--primary);
+  color: var(--primary-foreground);
+  padding: 0.5rem 0.875rem;
+  font-size: 0.875rem;
+  font-weight: 600;
+  text-decoration: none;
+  transition: inset-block-start 120ms ease;
+}
+.skip-link:focus-visible {
+  inset-block-start: 0.75rem;
+}
+
 /* Fizzy-inspired top-edge accent bars for cards & panels */
 .accent-emerald { border-top: 3px solid #10b981; }
 .accent-amber   { border-top: 3px solid #f59e0b; }
@@ -137,6 +198,71 @@
     color: #c4b5fd;
     border-color: rgba(196, 181, 253, 0.35);
   }
+}
+
+html.dark .pill-up {
+  background-color: rgba(16, 185, 129, 0.18);
+  color: #34d399;
+  border-color: rgba(52, 211, 153, 0.35);
+}
+html.dark .pill-degraded {
+  background-color: rgba(245, 158, 11, 0.18);
+  color: #fbbf24;
+  border-color: rgba(251, 191, 36, 0.35);
+}
+html.dark .pill-down {
+  background-color: rgba(244, 63, 94, 0.2);
+  color: #fb7185;
+  border-color: rgba(251, 113, 133, 0.38);
+}
+html.dark .pill-pending {
+  background-color: rgba(148, 163, 184, 0.16);
+  color: #cbd5e1;
+  border-color: rgba(148, 163, 184, 0.3);
+}
+html.dark .pill-info {
+  background-color: rgba(59, 130, 246, 0.2);
+  color: #60a5fa;
+  border-color: rgba(96, 165, 250, 0.35);
+}
+html.dark .pill-violet {
+  background-color: rgba(139, 92, 246, 0.2);
+  color: #c4b5fd;
+  border-color: rgba(196, 181, 253, 0.35);
+}
+
+/* Compact 3-way segmented theme toggle (Light / Dark / System) */
+.theme-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 9999px;
+  border: 1px solid var(--border);
+  background-color: var(--muted);
+}
+.theme-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  border: 0;
+  border-radius: 9999px;
+  padding: 0.2rem 0.55rem;
+  font-size: 0.7rem;
+  font-weight: 600;
+  line-height: 1.2;
+  color: var(--muted-foreground);
+  background: transparent;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+.theme-toggle-btn:hover {
+  color: var(--foreground);
+}
+.theme-toggle-btn-active {
+  background-color: var(--card);
+  color: var(--foreground);
+  box-shadow: 0 1px 2px color-mix(in oklab, var(--foreground) 12%, transparent);
 }
 
 /* Pulsing beacon status dots */

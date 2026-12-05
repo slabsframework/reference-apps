@@ -20,8 +20,8 @@ async fn handle(State(ctx): State<AppCtx>) -> impl IntoResponse {
         "short_name": "Writebook",
         "start_url": "/",
         "display": "standalone",
-        "background_color": "#1a1b26",
-        "theme_color": "#1a1b26",
+        "background_color": "#fbfaf7",
+        "theme_color": "#fbfaf7",
         "icons": [
             {
                 "src": icon_url,

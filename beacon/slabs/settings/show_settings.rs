@@ -21,6 +21,7 @@ struct WebhookSummary {
 async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(CookieJar, Markup)> {
     let session = ctx.auth.require_admin(&jar).await?;
     let (jar, flash) = htmx::take_flash(&ctx.auth, jar);
+    let theme = crate::discovered_slabs::_layout::resolve_theme(&ctx, &jar);
 
     let brand = crate::discovered_slabs::_layout::load_brand(&ctx).await;
 
@@ -116,6 +117,8 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
                             img
                                 src=(crate::routes::status::serve_logo(blob_id))
                                 alt=(brand.site_name)
+                                width="48"
+                                height="48"
                                 class="h-12 w-12 rounded-md border border-border object-cover";
                             span class="text-xs text-muted-foreground" { "Current logo (" (blob_id) ")" }
                         }
@@ -192,6 +195,8 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
                 form
                     method="post"
                     action=(crate::routes::webhooks::register_webhook())
+                    data-json-form="true"
+                    data-result-target="webhook-form-result"
                     class="form grid gap-4 max-w-2xl pt-2 border-t border-border"
                 {
                     div class="grid gap-1.5" {
@@ -200,6 +205,7 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
                             id="webhook-name"
                             name="name"
                             type="text"
+                            autocomplete="off"
                             required
                             placeholder="PagerDuty / Slack bridge"
                             class="input w-full";
@@ -210,6 +216,8 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
                             id="webhook-url"
                             name="url"
                             type="url"
+                            autocomplete="off"
+                            spellcheck="false"
                             required
                             placeholder="https://hooks.example.com/beacon"
                             class="input w-full";
@@ -220,12 +228,14 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
                             id="webhook-actions"
                             name="subscribed_actions"
                             type="text"
+                            spellcheck="false"
                             value="incident.created,incident.resolved,incident.escalated"
                             class="input w-full";
                     }
                     button type="submit" class="btn-outline w-full sm:w-auto justify-self-start" {
                         "Register webhook"
                     }
+                    div id="webhook-form-result" role="status" aria-live="polite" class="empty:hidden" {}
                 }
             }
 
@@ -241,6 +251,8 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
                 form
                     method="post"
                     action=(crate::routes::auth::create_api_token())
+                    data-json-form="true"
+                    data-result-target="token-form-result"
                     class="form grid gap-4 max-w-2xl"
                 {
                     div class="grid gap-1.5" {
@@ -249,6 +261,7 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
                             id="token-description"
                             name="description"
                             type="text"
+                            autocomplete="off"
                             required
                             placeholder="GitHub Actions deploy check"
                             class="input w-full";
@@ -263,6 +276,7 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
                     button type="submit" class="btn-outline w-full sm:w-auto justify-self-start" {
                         "Create API token"
                     }
+                    div id="token-form-result" role="status" aria-live="polite" class="empty:hidden" {}
                 }
             }
 
@@ -324,10 +338,11 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
 
     Ok((
         jar,
-        crate::discovered_slabs::_layout::shell(
+        crate::discovered_slabs::_layout::shell_themed(
             &ctx,
             &brand,
             Some(&session),
+            theme,
             "Settings",
             flash.as_ref(),
             body,

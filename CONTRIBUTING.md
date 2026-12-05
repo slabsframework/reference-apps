@@ -1,14 +1,14 @@
 # Contributing to Slabs Reference Apps
 
-Each application in this repository is a standalone Slabs project inside its own directory (`campfire/`, `fizzy/`, `writebook/`). Keep the repository root minimal and place every dependency, migration, skill, and deploy file inside the app that owns it.
+Each application in this repository is a standalone Slabs project inside its own directory (`campfire/`, `fizzy/`, `writebook/`, `beacon/`). Keep the repository root minimal and place every dependency, migration, skill, and deploy file inside the app that owns it.
 
 ## What makes a good reference app
 
 Open an issue to propose a new reference application before writing code. A strong candidate meets these criteria:
 
-1. **Open-source license parity.** The original application must be published under an open-source or source-available license that permits building and publishing a reference implementation, and each app directory must include its own `LICENSE` or `LICENSE.md` file honoring those terms alongside an unofficial attribution notice. Do not clone proprietary software.
-2. **Covers new parts of Slabs.** The app must exercise capabilities or architecture patterns of the Slabs framework that existing reference applications do not already cover (for example, S3 object storage with image resizing, inbound signed webhooks, multi-step transactional outbox workflows, or public Markdown content negotiation). Avoid adding a second app that duplicates the same subset of features as `campfire/`, `fizzy/`, or `writebook/`.
-3. **Recognizable real-world reference.** Prefer well-known production web applications that other frameworks hold up as reference apps, such as the Ruby on Rails reference applications listed at [rubyonrails.org/docs/reference-apps](https://rubyonrails.org/docs/reference-apps) (Campfire, Fizzy, Writebook). Real applications expose edge cases that toy CRUD demos miss.
+1. **Clear open-source licensing.** Original Slabs applications should be licensed under the MIT License. When rebuilding an existing application, the original must be published under an open-source or source-available license that permits building and publishing a reference implementation, and the app directory must include its own `LICENSE` or `LICENSE.md` file honoring those terms alongside an unofficial attribution notice. Do not clone proprietary software.
+2. **Covers new parts of Slabs.** The app must exercise capabilities or architecture patterns of the Slabs framework that existing reference applications do not already cover (for example, S3 object storage, multi-step transactional outbox workflows, or new database adapters). Avoid adding an app that duplicates the same subset of features as `campfire/`, `fizzy/`, `writebook/`, or `beacon/`.
+3. **Real-world production scope.** Prefer either recognizable production applications that other frameworks hold up as reference apps (such as the Ruby on Rails reference applications at [rubyonrails.org/docs/reference-apps](https://rubyonrails.org/docs/reference-apps)) or original real-world apps like `beacon/` that expose operational edge cases toy CRUD demos miss.
 
 ## Engineering rules for every app
 

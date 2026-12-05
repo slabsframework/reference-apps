@@ -261,10 +261,15 @@ pub fn icon_arrow_right(class: &str) -> Markup {
 }
 
 #[must_use]
-pub fn icon_chevron_up(class: &str) -> Markup {
+pub fn icon_grip_vertical(class: &str) -> Markup {
     maud! {
         svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" class=(class) aria-hidden="true" {
-            path d="m18 15-6-6-6 6" {}
+            circle cx="9" cy="5" r="1" fill="currentColor" {}
+            circle cx="9" cy="12" r="1" fill="currentColor" {}
+            circle cx="9" cy="19" r="1" fill="currentColor" {}
+            circle cx="15" cy="5" r="1" fill="currentColor" {}
+            circle cx="15" cy="12" r="1" fill="currentColor" {}
+            circle cx="15" cy="19" r="1" fill="currentColor" {}
         }
     }
 }

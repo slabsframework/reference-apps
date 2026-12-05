@@ -5,8 +5,7 @@ use serde::{Deserialize, Serialize};
 use slabs::prelude::*;
 
 use crate::discovered_slabs::_layout::{
-    icon_chevron_down, icon_chevron_up, load_brand, resolve_theme, shell_themed, status_badge,
-    Brand,
+    icon_grip_vertical, load_brand, resolve_theme, shell_themed, status_badge, Brand,
 };
 use crate::discovered_slabs::monitors::_helpers::{paused_badge, toggle_monitor_form};
 
@@ -240,56 +239,59 @@ fn render_page(
                     }
                 }
             } @else {
+                div class="sr-only" role="status" aria-live="polite" data-monitor-reorder-status="" {}
                 div class="bc-panel bc-service-list" data-monitor-list="" {
-                    @let total_items = page.items.len();
-                    @for (idx, m) in page.items.iter().enumerate() {
+                    @let can_reorder = page.items.len() > 1;
+                    @for m in &page.items {
                         article id=(format!("monitor-row-{}", m.id))
-                            class="bc-service-row flex flex-wrap items-center justify-between gap-4"
+                            class=(if can_reorder {
+                                "bc-service-row bc-monitor-draggable flex flex-wrap items-center justify-between gap-4"
+                            } else {
+                                "bc-service-row flex flex-wrap items-center justify-between gap-4"
+                            })
+                            draggable=[if can_reorder { Some("true") } else { None }]
                             data-monitor-row=""
                             data-monitor-id=(m.id)
+                            data-monitor-name=(m.name)
                             data-reorder-url=(crate::routes::monitors::reorder_monitor(&m.id))
                         {
-                            div class="min-w-0 flex-1 space-y-1.5" {
-                                div class="flex flex-wrap items-center gap-2" {
-                                    a href=(crate::routes::monitors::show_monitor(&m.id)) class="font-semibold text-foreground hover:underline break-words" {
-                                        (m.name)
+                            div class="flex items-center gap-3 min-w-0 flex-1" {
+                                @if can_reorder {
+                                    span
+                                        class="bc-drag-handle"
+                                        role="button"
+                                        tabindex="0"
+                                        data-drag-handle=""
+                                        title="Drag to reorder, or focus and use Up/Down arrow keys"
+                                        aria-label=(format!("Reorder {}. Drag or use Up and Down arrow keys.", m.name))
+                                    {
+                                        (icon_grip_vertical("h-4 w-4"))
                                     }
-                                    (status_badge(&m.status))
-                                    (paused_badge(&m.id, m.enabled, false))
                                 }
-                                p class="text-xs text-muted-foreground font-mono break-all" {
-                                    (m.method) " " (m.url)
-                                }
-                                div class="flex flex-wrap items-center gap-1.5" {
-                                    @if let Some(ms) = m.last_latency_ms {
-                                        span class="bc-meta-chip" { (ms) " ms" }
+                                div class="min-w-0 flex-1 space-y-1.5" {
+                                    div class="flex flex-wrap items-center gap-2" {
+                                        a href=(crate::routes::monitors::show_monitor(&m.id)) class="font-semibold text-foreground hover:underline break-words" {
+                                            (m.name)
+                                        }
+                                        (status_badge(&m.status))
+                                        (paused_badge(&m.id, m.enabled, false))
                                     }
-                                    @if let Some(code) = m.last_status_code {
-                                        span class="bc-meta-chip" { "HTTP " (code) }
+                                    p class="text-xs text-muted-foreground font-mono break-all" {
+                                        (m.method) " " (m.url)
                                     }
-                                    span class="bc-meta-chip" { "Every " (m.interval_secs) "s" }
-                                    a href=(crate::routes::status::visit_monitor(&m.slug)) class="bc-meta-chip hover:text-foreground transition-colors" { "Visit" }
+                                    div class="flex flex-wrap items-center gap-1.5" {
+                                        @if let Some(ms) = m.last_latency_ms {
+                                            span class="bc-meta-chip" { (ms) " ms" }
+                                        }
+                                        @if let Some(code) = m.last_status_code {
+                                            span class="bc-meta-chip" { "HTTP " (code) }
+                                        }
+                                        span class="bc-meta-chip" { "Every " (m.interval_secs) "s" }
+                                        a href=(crate::routes::status::visit_monitor(&m.slug)) class="bc-meta-chip hover:text-foreground transition-colors" { "Visit" }
+                                    }
                                 }
                             }
                             div class="flex flex-wrap items-center gap-2" {
-                                @if total_items > 1 {
-                                    div class="bc-reorder-group" role="group" aria-label=(format!("Reorder {}", m.name)) {
-                                        button type="button"
-                                            class="bc-reorder-btn"
-                                            data-reorder-btn="up"
-                                            disabled[idx == 0]
-                                            title="Move up"
-                                            aria-label=(format!("Move {} up", m.name))
-                                        { (icon_chevron_up("h-3.5 w-3.5")) }
-                                        button type="button"
-                                            class="bc-reorder-btn"
-                                            data-reorder-btn="down"
-                                            disabled[idx + 1 == total_items]
-                                            title="Move down"
-                                            aria-label=(format!("Move {} down", m.name))
-                                        { (icon_chevron_down("h-3.5 w-3.5")) }
-                                    }
-                                }
                                 a href=(crate::routes::monitors::show_monitor(&m.id)) class="btn-outline btn-sm" { "Inspect" }
                                 (toggle_monitor_form(&m.id, m.enabled, Some("list")))
                                 @if is_admin {
@@ -367,21 +369,27 @@ mod tests {
         assert!(!page.has_more);
 
         let cookie = app.acting_as("usr_1", "member").await;
-        app.get_with_cookie("/monitors", &cookie)
-            .await
+        let single_html = app.get_with_cookie("/monitors", &cookie).await;
+        single_html
             .assert_ok()
             .assert_contains("<!DOCTYPE html>")
             .assert_contains("Core API")
             .assert_contains("monitor-form-errors")
             .assert_contains("/toggle?from=list")
             .assert_contains(">Pause</button>");
+        assert!(!single_html.text().contains("data-drag-handle"));
+        assert!(!single_html.text().contains("draggable=\"true\""));
 
         seed_monitor(&app, "Paused API", "paused-api", 2.0, 0).await;
-        app.get_with_cookie("/monitors", &cookie)
-            .await
+        let multi_html = app.get_with_cookie("/monitors", &cookie).await;
+        multi_html
             .assert_ok()
             .assert_contains("Paused API")
-            .assert_contains(">Resume</button>");
+            .assert_contains(">Resume</button>")
+            .assert_contains("draggable=\"true\"")
+            .assert_contains("data-drag-handle")
+            .assert_contains("data-monitor-reorder-status");
+        assert!(!multi_html.text().contains("data-reorder-btn"));
     }
 
     #[tokio::test]

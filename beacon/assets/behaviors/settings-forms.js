@@ -2,7 +2,6 @@
 // 1. JSON forms on /settings (Personal Access Tokens & Outgoing Webhooks), appending
 //    newly created webhooks live to the table and displaying one-time secrets with copy.
 // 2. Delegated `[data-copy-text]` copy-to-clipboard buttons (e.g. one-time heartbeat secret).
-// 3. Delegated `[data-reorder-btn]` monitor reorder controls calling PATCH /monitors/{id}/position.
 (function () {
   function appendWebhookRow(tbodyId, data) {
     const tbody = document.getElementById(tbodyId);
@@ -45,86 +44,20 @@
     tbody.prepend(tr);
   }
 
-  function updateReorderButtons(list) {
-    const rows = Array.from(list.querySelectorAll("[data-monitor-row]"));
-    rows.forEach((row, idx) => {
-      const up = row.querySelector('[data-reorder-btn="up"]');
-      const down = row.querySelector('[data-reorder-btn="down"]');
-      if (up) up.disabled = idx === 0;
-      if (down) down.disabled = idx === rows.length - 1;
-    });
-  }
-
   document.addEventListener("click", async (event) => {
     const copyBtn = event.target.closest("[data-copy-text]");
-    if (copyBtn) {
-      const text = copyBtn.getAttribute("data-copy-text") || "";
-      const original = copyBtn.textContent || "Copy";
-      try {
-        await navigator.clipboard.writeText(text);
-        copyBtn.textContent = "Copied";
-        window.setTimeout(() => {
-          copyBtn.textContent = original;
-        }, 2000);
-      } catch {
-        copyBtn.textContent = "Select & copy";
-      }
-      return;
-    }
+    if (!copyBtn) return;
 
-    const reorderBtn = event.target.closest("[data-reorder-btn]");
-    if (!reorderBtn || reorderBtn.disabled) return;
-
-    const row = reorderBtn.closest("[data-monitor-row]");
-    const list = row ? row.closest("[data-monitor-list]") : null;
-    if (!row || !list) return;
-
-    const dir = reorderBtn.getAttribute("data-reorder-btn");
-    const rows = Array.from(list.querySelectorAll("[data-monitor-row]"));
-    const idx = rows.indexOf(row);
-    if (idx < 0) return;
-
-    let beforeId = null;
-    let afterId = null;
-    if (dir === "up" && idx > 0) {
-      beforeId = idx >= 2 ? rows[idx - 2].getAttribute("data-monitor-id") : null;
-      afterId = rows[idx - 1].getAttribute("data-monitor-id");
-    } else if (dir === "down" && idx < rows.length - 1) {
-      beforeId = rows[idx + 1].getAttribute("data-monitor-id");
-      afterId =
-        idx + 2 < rows.length
-          ? rows[idx + 2].getAttribute("data-monitor-id")
-          : null;
-    } else {
-      return;
-    }
-
-    const url = row.getAttribute("data-reorder-url");
-    if (!url) return;
-
-    const buttons = list.querySelectorAll("[data-reorder-btn]");
-    buttons.forEach((b) => {
-      b.disabled = true;
-    });
-
+    const text = copyBtn.getAttribute("data-copy-text") || "";
+    const original = copyBtn.textContent || "Copy";
     try {
-      const resp = await fetch(url, {
-        method: "PATCH",
-        headers: {
-          "Content-Type": "application/json",
-          Accept: "application/json",
-        },
-        body: JSON.stringify({ before_id: beforeId, after_id: afterId }),
-      });
-      if (resp.ok) {
-        if (dir === "up") {
-          list.insertBefore(row, rows[idx - 1]);
-        } else {
-          list.insertBefore(rows[idx + 1], row);
-        }
-      }
-    } finally {
-      updateReorderButtons(list);
+      await navigator.clipboard.writeText(text);
+      copyBtn.textContent = "Copied";
+      window.setTimeout(() => {
+        copyBtn.textContent = original;
+      }, 2000);
+    } catch {
+      copyBtn.textContent = "Select & copy";
     }
   });
 

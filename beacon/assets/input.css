@@ -1725,41 +1725,71 @@ details.bc-disclosure[open] .bc-disclosure-close {
   box-shadow: var(--bc-shadow-sm);
 }
 
-/* Monitor reorder buttons */
-.bc-reorder-group {
-  display: inline-flex;
-  align-items: center;
-  border: 1px solid var(--bc-hairline-strong);
-  border-radius: 0.45rem;
-  overflow: hidden;
-  background-color: var(--bc-surface);
+/* Monitor drag-and-drop reordering */
+.bc-service-list[data-monitor-list] {
+  position: relative;
 }
 
-.bc-reorder-btn {
+.bc-service-list.is-reordering {
+  user-select: none;
+}
+
+.bc-service-list.is-reordering .bc-service-row:not(.is-dragging):hover {
+  background-color: transparent;
+}
+
+.bc-monitor-draggable {
+  position: relative;
+}
+
+.bc-drag-handle {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  flex-shrink: 0;
   width: 1.75rem;
-  height: 1.75rem;
-  border: 0;
-  background: transparent;
+  height: 2.25rem;
+  margin-left: -0.35rem;
+  border-radius: 0.4rem;
   color: var(--muted-foreground);
-  cursor: pointer;
-  transition: background-color 140ms ease, color 140ms ease;
+  opacity: 0.55;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  transition: color 140ms ease, background-color 140ms ease, opacity 140ms ease;
 }
 
-.bc-reorder-btn + .bc-reorder-btn {
-  border-left: 1px solid var(--bc-hairline);
-}
-
-.bc-reorder-btn:hover:not(:disabled) {
-  background-color: var(--bc-surface-subtle);
+.bc-monitor-draggable:hover .bc-drag-handle,
+.bc-drag-handle:hover,
+.bc-drag-handle:focus-visible {
+  opacity: 1;
   color: var(--foreground);
+  background-color: var(--bc-surface-subtle);
 }
 
-.bc-reorder-btn:disabled {
-  opacity: 0.35;
-  cursor: not-allowed;
+.bc-drag-handle:active,
+.bc-monitor-draggable.is-dragging .bc-drag-handle {
+  cursor: grabbing;
+}
+
+.bc-drag-handle:focus-visible {
+  outline: 2px solid #10b981;
+  outline-offset: 2px;
+}
+
+.bc-monitor-draggable.is-dragging {
+  opacity: 0.45;
+  background-color: color-mix(in oklab, #10b981 9%, var(--bc-surface-subtle));
+  outline: 1.5px dashed rgba(16, 185, 129, 0.55);
+  outline-offset: -2px;
+}
+
+.bc-monitor-draggable.is-saving {
+  opacity: 0.72;
+}
+
+[data-monitor-list] > [data-monitor-row]:only-child .bc-drag-handle {
+  display: none;
 }
 
 /* Live incident war room note feed */
@@ -2011,7 +2041,9 @@ html.dark .bc-timeline-node-resolved { color: #5eead4; }
   .probe-cursor {
     animation: none;
   }
-  .flash-toast {
+  .flash-toast,
+  .bc-monitor-draggable,
+  .bc-drag-handle {
     transition: none;
   }
 }

@@ -483,6 +483,11 @@ pub fn shell_themed(
     )
     .theme(theme)
     .description(brand.tagline.clone())
+    // Beacon does not use `morph` swaps; idiomorph-ext's `isInlineSwap` treats
+    // non-morph OOB swap styles (`beforeend`, `afterbegin`) as inline swaps,
+    // which causes HTMX to insert wrapper `<tbody>` elements instead of their
+    // `<tr>` children.
+    .with_idiomorph(false)
     .stylesheets(&ctx.assets.stylesheet_urls())
     .scripts(&ctx.assets.behavior_urls())
     .render();

@@ -365,7 +365,7 @@ async fn handle(
                                 th { "Details" }
                             }
                         }
-                        tbody id="monitor-checks-tbody" {
+                        tbody id="monitor-checks-tbody" hx-ext="ignore:morph" {
                             @for row in &page.items {
                                 (render_check_row(row))
                             }
@@ -537,12 +537,15 @@ mod tests {
             .assert_ok()
             .assert_contains("check-0045")
             .assert_contains("check-0026")
+            .assert_contains("id=\"monitor-checks-tbody\" hx-ext=\"ignore:morph\"")
             .assert_contains("id=\"monitor-checks-more\"")
             .assert_contains(&format!(
                 "hx-get=\"/monitors/{monitor_id}?cursor=chk_0026\""
             ))
             .assert_contains("hx-swap=\"none\"")
             .assert_contains(">Older checks</a>");
+        assert!(!page1.text().contains("hx-ext=\"morph\""));
+        assert!(!page1.text().contains("idiomorph-ext"));
         assert!(!page1.text().contains("check-0025"));
 
         // First HTMX click appends rows 0025..=0006 and updates the button cursor to chk_0006.

@@ -505,6 +505,21 @@ button.badge-outline:hover {
   background-color: var(--bc-surface);
   box-shadow: var(--bc-shadow-sm);
 }
+.card:not(details) {
+  gap: 1rem;
+}
+.card > header p {
+  font-size: 0.8125rem;
+  line-height: 1.45;
+  color: var(--muted-foreground);
+  margin: 0;
+}
+.card > section > :first-child {
+  margin-top: 0;
+}
+.card > section > :last-child {
+  margin-bottom: 0;
+}
 
 /* Strip loud legacy 3px neon stripes — replace with subtle left status indicator only where needed */
 .accent-emerald,
@@ -748,6 +763,21 @@ button.badge-outline:hover {
   color: #047857;
   border-color: rgba(16, 185, 129, 0.26);
 }
+.pill-resolved {
+  background-color: rgba(13, 148, 136, 0.09);
+  color: #0f766e;
+  border-color: rgba(13, 148, 136, 0.24);
+}
+.pill-monitoring {
+  background-color: rgba(2, 132, 199, 0.1);
+  color: #0369a1;
+  border-color: rgba(2, 132, 199, 0.24);
+}
+.pill-identified {
+  background-color: rgba(217, 119, 6, 0.1);
+  color: #b45309;
+  border-color: rgba(217, 119, 6, 0.26);
+}
 .pill-degraded {
   background-color: rgba(245, 158, 11, 0.13);
   color: #b45309;
@@ -774,11 +804,60 @@ button.badge-outline:hover {
   border-color: rgba(139, 92, 246, 0.26);
 }
 
+/* Distinct incident severity tags */
+.severity-badge {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 0.425rem;
+  padding: 0.2rem 0.55rem;
+  font-size: 0.72rem;
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: 0.01em;
+  border: 1px solid transparent;
+  white-space: nowrap;
+}
+.severity-critical {
+  background-color: rgba(225, 29, 72, 0.1);
+  color: #be123c;
+  border-color: rgba(225, 29, 72, 0.24);
+}
+.severity-major {
+  background-color: rgba(234, 88, 12, 0.1);
+  color: #c2410c;
+  border-color: rgba(234, 88, 12, 0.26);
+}
+.severity-minor {
+  background-color: rgba(99, 102, 241, 0.1);
+  color: #4338ca;
+  border-color: rgba(99, 102, 241, 0.24);
+}
+.severity-default {
+  background-color: var(--bc-surface-subtle);
+  color: var(--muted-foreground);
+  border-color: var(--bc-hairline);
+}
+
 @media (prefers-color-scheme: dark) {
   html[data-theme="system"] .pill-up {
     background-color: rgba(16, 185, 129, 0.15);
     color: #34d399;
     border-color: rgba(52, 211, 153, 0.3);
+  }
+  html[data-theme="system"] .pill-resolved {
+    background-color: rgba(45, 212, 191, 0.11);
+    color: #5eead4;
+    border-color: rgba(45, 212, 191, 0.26);
+  }
+  html[data-theme="system"] .pill-monitoring {
+    background-color: rgba(56, 189, 248, 0.12);
+    color: #7dd3fc;
+    border-color: rgba(56, 189, 248, 0.28);
+  }
+  html[data-theme="system"] .pill-identified {
+    background-color: rgba(251, 191, 36, 0.12);
+    color: #fcd34d;
+    border-color: rgba(251, 191, 36, 0.28);
   }
   html[data-theme="system"] .pill-info {
     background-color: rgba(56, 189, 248, 0.16);
@@ -800,12 +879,42 @@ button.badge-outline:hover {
     color: #c4b5fd;
     border-color: rgba(196, 181, 253, 0.32);
   }
+  html[data-theme="system"] .severity-critical {
+    background-color: rgba(244, 63, 94, 0.14);
+    color: #fda4af;
+    border-color: rgba(251, 113, 133, 0.3);
+  }
+  html[data-theme="system"] .severity-major {
+    background-color: rgba(249, 115, 22, 0.14);
+    color: #fdba74;
+    border-color: rgba(251, 146, 60, 0.32);
+  }
+  html[data-theme="system"] .severity-minor {
+    background-color: rgba(129, 140, 248, 0.14);
+    color: #c7d2fe;
+    border-color: rgba(165, 180, 252, 0.3);
+  }
 }
 
 html.dark .pill-up {
   background-color: rgba(16, 185, 129, 0.15);
   color: #34d399;
   border-color: rgba(52, 211, 153, 0.3);
+}
+html.dark .pill-resolved {
+  background-color: rgba(45, 212, 191, 0.11);
+  color: #5eead4;
+  border-color: rgba(45, 212, 191, 0.26);
+}
+html.dark .pill-monitoring {
+  background-color: rgba(56, 189, 248, 0.12);
+  color: #7dd3fc;
+  border-color: rgba(56, 189, 248, 0.28);
+}
+html.dark .pill-identified {
+  background-color: rgba(251, 191, 36, 0.12);
+  color: #fcd34d;
+  border-color: rgba(251, 191, 36, 0.28);
 }
 html.dark .pill-info {
   background-color: rgba(56, 189, 248, 0.16);
@@ -827,6 +936,21 @@ html.dark .pill-violet {
   color: #c4b5fd;
   border-color: rgba(196, 181, 253, 0.32);
 }
+html.dark .severity-critical {
+  background-color: rgba(244, 63, 94, 0.14);
+  color: #fda4af;
+  border-color: rgba(251, 113, 133, 0.3);
+}
+html.dark .severity-major {
+  background-color: rgba(249, 115, 22, 0.14);
+  color: #fdba74;
+  border-color: rgba(251, 146, 60, 0.32);
+}
+html.dark .severity-minor {
+  background-color: rgba(129, 140, 248, 0.14);
+  color: #c7d2fe;
+  border-color: rgba(165, 180, 252, 0.3);
+}
 
 /* Pulsing beacon status dots */
 .beacon-dot {
@@ -845,6 +969,15 @@ html.dark .pill-violet {
   background-color: #10b981;
   box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.55);
   animation: beacon-pulse-up 2.6s ease-out infinite;
+}
+.beacon-dot-resolved {
+  background-color: #14b8a6;
+}
+.beacon-dot-monitoring {
+  background-color: #38bdf8;
+}
+.beacon-dot-identified {
+  background-color: #f59e0b;
 }
 .beacon-dot-degraded {
   background-color: #f59e0b;
@@ -1651,6 +1784,221 @@ details.bc-disclosure[open] .bc-disclosure-close {
   font-size: 0.8rem;
 }
 
+/* Incident list per-event stacked rows */
+.bc-incident-events {
+  display: flex;
+  flex-direction: column;
+  gap: 0.32rem;
+  margin: 0.45rem 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.75rem;
+  line-height: 1.4;
+}
+
+.bc-incident-event {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+  color: var(--muted-foreground);
+}
+
+.bc-event-dot {
+  width: 0.42rem;
+  height: 0.42rem;
+  border-radius: 9999px;
+  flex-shrink: 0;
+}
+.bc-event-dot-opened   { background-color: #f43f5e; }
+.bc-event-dot-ack      { background-color: #f97316; }
+.bc-event-dot-updated  { background-color: #38bdf8; }
+.bc-event-dot-resolved { background-color: #14b8a6; }
+
+.bc-event-label {
+  min-width: 5.75rem;
+  font-weight: 500;
+  color: var(--foreground);
+  opacity: 0.85;
+}
+
+/* Incident detail lifecycle timeline */
+.bc-timeline-card {
+  border-radius: 0.85rem;
+  border: 1px solid var(--bc-hairline);
+  background-color: var(--bc-surface);
+  box-shadow: var(--bc-shadow-sm);
+  overflow: hidden;
+}
+
+.bc-timeline {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  margin: 0;
+  padding: 1.15rem 1.5rem 1.2rem;
+  list-style: none;
+}
+
+.bc-timeline-step {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  padding-right: 1rem;
+  min-width: 0;
+}
+
+.bc-timeline-step:last-child {
+  padding-right: 0;
+}
+
+.bc-timeline-track {
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: 1.5rem;
+}
+
+.bc-timeline-track::after {
+  content: "";
+  position: absolute;
+  left: 1.65rem;
+  right: -1rem;
+  top: 50%;
+  height: 1.5px;
+  background-color: var(--bc-hairline-strong);
+  transform: translateY(-50%);
+}
+
+.bc-timeline-step:last-child .bc-timeline-track::after {
+  display: none;
+}
+
+.bc-timeline-node {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: 9999px;
+  border: 1.5px solid transparent;
+  flex-shrink: 0;
+}
+
+.bc-timeline-node-dot {
+  width: 0.45rem;
+  height: 0.45rem;
+  border-radius: 9999px;
+  background-color: currentColor;
+}
+
+.bc-timeline-node-opened {
+  background-color: rgba(244, 63, 94, 0.12);
+  border-color: rgba(244, 63, 94, 0.34);
+  color: #e11d48;
+}
+.bc-timeline-node-ack {
+  background-color: rgba(249, 115, 22, 0.12);
+  border-color: rgba(249, 115, 22, 0.34);
+  color: #ea580c;
+}
+.bc-timeline-node-updated {
+  background-color: rgba(14, 165, 233, 0.12);
+  border-color: rgba(14, 165, 233, 0.34);
+  color: #0284c7;
+}
+.bc-timeline-node-resolved {
+  background-color: rgba(20, 184, 166, 0.13);
+  border-color: rgba(20, 184, 166, 0.36);
+  color: #0f766e;
+}
+
+@media (prefers-color-scheme: dark) {
+  html[data-theme="system"] .bc-timeline-node-opened   { color: #fda4af; }
+  html[data-theme="system"] .bc-timeline-node-ack      { color: #fdba74; }
+  html[data-theme="system"] .bc-timeline-node-updated  { color: #7dd3fc; }
+  html[data-theme="system"] .bc-timeline-node-resolved { color: #5eead4; }
+}
+html.dark .bc-timeline-node-opened   { color: #fda4af; }
+html.dark .bc-timeline-node-ack      { color: #fdba74; }
+html.dark .bc-timeline-node-updated  { color: #7dd3fc; }
+html.dark .bc-timeline-node-resolved { color: #5eead4; }
+
+.bc-timeline-content {
+  display: flex;
+  flex-direction: column;
+  gap: 0.12rem;
+  min-width: 0;
+}
+
+.bc-timeline-label {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--foreground);
+}
+
+.bc-timeline-time {
+  font-size: 0.72rem;
+  color: var(--muted-foreground);
+}
+
+.bc-timeline-meta {
+  font-size: 0.72rem;
+  color: var(--muted-foreground);
+  overflow-wrap: anywhere;
+}
+
+.bc-timeline-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  padding: 0.7rem 1.5rem;
+  border-top: 1px solid var(--bc-hairline);
+  background-color: color-mix(in oklab, var(--bc-surface-subtle) 55%, var(--bc-surface));
+  font-size: 0.75rem;
+  color: var(--muted-foreground);
+}
+
+@media (max-width: 640px) {
+  .bc-timeline {
+    grid-auto-flow: row;
+    grid-template-columns: 1fr;
+    padding: 1rem 1.15rem;
+  }
+  .bc-timeline-step {
+    flex-direction: row;
+    align-items: flex-start;
+    gap: 0.75rem;
+    padding-right: 0;
+    padding-bottom: 1rem;
+  }
+  .bc-timeline-step:last-child {
+    padding-bottom: 0;
+  }
+  .bc-timeline-track {
+    position: static;
+    height: auto;
+    padding-top: 0.05rem;
+  }
+  .bc-timeline-track::after {
+    left: 0.75rem;
+    right: auto;
+    top: 1.7rem;
+    bottom: 0.15rem;
+    width: 1.5px;
+    height: auto;
+    transform: translateX(-50%);
+  }
+  .bc-timeline-footer {
+    padding: 0.7rem 1.15rem;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .beacon-dot-up,
   .beacon-dot-degraded,
@@ -1666,4 +2014,53 @@ details.bc-disclosure[open] .bc-disclosure-close {
   .flash-toast {
     transition: none;
   }
+}
+
+/* Single-card authentication flow helpers */
+[data-auth-flow] [hidden] {
+  display: none !important;
+}
+
+.bc-auth-email-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.55rem 0.75rem;
+  border-radius: 0.55rem;
+  border: 1px solid var(--bc-hairline);
+  background-color: var(--bc-surface-subtle);
+}
+
+.bc-auth-divider {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.72rem;
+  color: var(--muted-foreground);
+}
+.bc-auth-divider::before {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  top: 50%;
+  height: 1px;
+  background-color: var(--bc-hairline);
+}
+.bc-auth-divider span {
+  position: relative;
+  padding: 0 0.65rem;
+  background-color: var(--bc-surface);
+}
+
+.bc-auth-code-notice {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.65rem 0.8rem;
+  border-radius: 0.55rem;
+  border: 1px solid var(--bc-hairline);
+  background-color: var(--bc-surface-subtle);
 }

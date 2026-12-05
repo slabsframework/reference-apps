@@ -48,7 +48,7 @@
       if (!Array.isArray(entries) || entries.length === 0) {
         const empty = document.createElement("p");
         empty.className = "text-muted-foreground";
-        empty.textContent = "No responders currently connected.";
+        empty.textContent = "No responders connected.";
         respondersBox.appendChild(empty);
         return;
       }

@@ -4,7 +4,8 @@ use slabs::prelude::*;
 use std::time::Duration;
 
 use crate::discovered_slabs::_layout::{
-    format_timestamp, load_brand, resolve_theme, severity_badge, shell_themed, status_badge,
+    format_timestamp, icon_check, load_brand, resolve_theme, severity_badge, shell_themed,
+    status_badge,
 };
 
 pub fn slab() -> SlabDef {
@@ -18,6 +19,7 @@ pub fn slab() -> SlabDef {
 struct IncidentDetail {
     id: String,
     monitor_id: Option<String>,
+    monitor_name: Option<String>,
     title: String,
     severity: String,
     status: String,
@@ -36,10 +38,12 @@ async fn handle(
     Path(incident_id): Path<String>,
 ) -> SlabResult<(CookieJar, Markup)> {
     let inc: IncidentDetail = sqlx::query_as(
-        "SELECT id, monitor_id, title, severity, status, body_md, version, \
-                acknowledged_by, acknowledged_at, resolved_at, created_at, updated_at \
-         FROM status_incidents \
-         WHERE id = ?",
+        "SELECT i.id, i.monitor_id, m.name AS monitor_name, i.title, i.severity, i.status, \
+                i.body_md, i.version, i.acknowledged_by, i.acknowledged_at, i.resolved_at, \
+                i.created_at, i.updated_at \
+         FROM status_incidents i \
+         LEFT JOIN monitors m ON m.id = i.monitor_id \
+         WHERE i.id = ?",
     )
     .bind(&incident_id)
     .fetch_optional(ctx.db.reader())
@@ -64,40 +68,110 @@ async fn handle(
     let brand = load_brand(&ctx).await;
     let ws_endpoint = crate::routes::realtime::incident_ws(&inc.id);
 
+    let show_updated_step = inc.updated_at != inc.created_at
+        && inc.acknowledged_at.as_deref() != Some(inc.updated_at.as_str())
+        && inc.resolved_at.as_deref() != Some(inc.updated_at.as_str());
+
     let body = maud! {
-        div class="space-y-2" {
-            div class="flex flex-wrap items-center gap-2 text-sm text-muted-foreground" {
-                a href=(crate::routes::incidents::list_incidents()) class="hover:text-foreground" { "Incidents" }
-                span { "/" }
-                span class="font-mono text-xs" { (inc.id) }
-            }
-            div class="flex flex-wrap items-center justify-between gap-3" {
-                div class="flex flex-wrap items-center gap-2.5 min-w-0" {
-                    h1 class="text-2xl font-semibold tracking-[-0.025em] break-words" { (inc.title) }
-                    (status_badge(&inc.status))
-                    (severity_badge(&inc.severity))
+        div class="space-y-4" {
+            div class="space-y-2" {
+                div class="flex flex-wrap items-center gap-2 text-sm text-muted-foreground" {
+                    a href=(crate::routes::incidents::list_incidents()) class="hover:text-foreground" { "Incidents" }
+                    span { "/" }
+                    span class="font-mono text-xs" { (inc.id) }
                 }
-                @if let Some(ref link) = ack_url {
-                    a href=(link) class="btn-outline btn-sm" { "Acknowledge incident" }
-                }
-            }
-            p class="text-xs text-muted-foreground" {
-                "Opened " (format_timestamp(&inc.created_at))
-                " · Updated " (format_timestamp(&inc.updated_at))
-                @if let Some(ref ack_at) = inc.acknowledged_at {
-                    " · Acknowledged " (format_timestamp(ack_at))
-                    @if let Some(ref ack_by) = inc.acknowledged_by {
-                        " by " (ack_by)
+                div class="flex flex-wrap items-center justify-between gap-3" {
+                    div class="flex flex-wrap items-center gap-2.5 min-w-0" {
+                        h1 class="text-2xl font-semibold tracking-[-0.025em] break-words" { (inc.title) }
+                        (status_badge(&inc.status))
+                        (severity_badge(&inc.severity))
+                    }
+                    @if let Some(ref link) = ack_url {
+                        a href=(link) class="btn-outline btn-sm" { "Acknowledge incident" }
                     }
                 }
-                @if let Some(ref res_at) = inc.resolved_at {
-                    " · Resolved " (format_timestamp(res_at))
-                }
             }
-            @if let Some(ref mid) = inc.monitor_id {
-                p class="text-xs text-muted-foreground" {
-                    "Linked monitor: "
-                    a href=(crate::routes::monitors::show_monitor(mid)) class="font-mono hover:underline" { (mid) }
+
+            section class="bc-timeline-card" aria-label="Incident timeline" {
+                ol class="bc-timeline" {
+                    li class="bc-timeline-step" {
+                        div class="bc-timeline-track" aria-hidden="true" {
+                            span class="bc-timeline-node bc-timeline-node-opened" {
+                                span class="bc-timeline-node-dot" {}
+                            }
+                        }
+                        div class="bc-timeline-content" {
+                            span class="bc-timeline-label" { "Opened" }
+                            span class="bc-timeline-time" { (format_timestamp(&inc.created_at)) }
+                        }
+                    }
+
+                    @if let Some(ref ack_at) = inc.acknowledged_at {
+                        li class="bc-timeline-step" {
+                            div class="bc-timeline-track" aria-hidden="true" {
+                                span class="bc-timeline-node bc-timeline-node-ack" {
+                                    span class="bc-timeline-node-dot" {}
+                                }
+                            }
+                            div class="bc-timeline-content" {
+                                span class="bc-timeline-label" { "Acknowledged" }
+                                span class="bc-timeline-time" { (format_timestamp(ack_at)) }
+                                @if let Some(ref ack_by) = inc.acknowledged_by {
+                                    span class="bc-timeline-meta" { "by " (ack_by) }
+                                }
+                            }
+                        }
+                    }
+
+                    @if show_updated_step {
+                        li class="bc-timeline-step" {
+                            div class="bc-timeline-track" aria-hidden="true" {
+                                span class="bc-timeline-node bc-timeline-node-updated" {
+                                    span class="bc-timeline-node-dot" {}
+                                }
+                            }
+                            div class="bc-timeline-content" {
+                                span class="bc-timeline-label" { "Updated" }
+                                span class="bc-timeline-time" { (format_timestamp(&inc.updated_at)) }
+                            }
+                        }
+                    }
+
+                    @if let Some(ref res_at) = inc.resolved_at {
+                        li class="bc-timeline-step" {
+                            div class="bc-timeline-track" aria-hidden="true" {
+                                span class="bc-timeline-node bc-timeline-node-resolved" {
+                                    (icon_check("h-3 w-3"))
+                                }
+                            }
+                            div class="bc-timeline-content" {
+                                span class="bc-timeline-label" { "Resolved" }
+                                span class="bc-timeline-time" { (format_timestamp(res_at)) }
+                            }
+                        }
+                    }
+                }
+
+                @if let Some(ref mid) = inc.monitor_id {
+                    div class="bc-timeline-footer" {
+                        span class="font-medium text-foreground/80" { "Affected service" }
+                        @if session.is_some() {
+                            a
+                                href=(crate::routes::monitors::show_monitor(mid))
+                                class="inline-flex items-center gap-2 font-medium text-foreground hover:underline"
+                            {
+                                span { (inc.monitor_name.as_deref().unwrap_or(mid.as_str())) }
+                                span class="bc-meta-chip" { (mid) }
+                            }
+                        } @else {
+                            a
+                                href=(crate::routes::status::show_status())
+                                class="inline-flex items-center gap-2 font-medium text-foreground hover:underline"
+                            {
+                                span { (inc.monitor_name.as_deref().unwrap_or(mid.as_str())) }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -116,21 +190,21 @@ async fn handle(
             data-ws-url=[session.as_ref().map(|_| ws_endpoint.as_str())]
         {
             header class="flex flex-wrap items-start justify-between gap-3" {
-                div class="space-y-0.5" {
+                div class="space-y-1" {
                     h2 class="text-base font-semibold tracking-[-0.015em]" { "Active responders" }
-                    p { "Operators viewing this incident over WebSockets." }
+                    p { "Operators viewing this incident." }
                 }
                 @if session.is_some() {
                     span class="status-pill pill-pending" data-warroom-status="" {
                         span class="beacon-dot beacon-dot-pending" data-warroom-dot="" aria-hidden="true" {}
-                        span data-warroom-status-label="" { "Connecting…" }
+                        span data-warroom-status-label="" { "Connecting..." }
                     }
                 }
             }
             section class="space-y-4 text-sm" {
                 div data-warroom-responders="" {
                     @if responders.is_empty() {
-                        p class="text-muted-foreground" { "No responders currently connected." }
+                        p class="text-muted-foreground" { "No responders connected." }
                     } @else {
                         ul class="flex flex-wrap gap-2" {
                             @for entry in &responders {
@@ -158,16 +232,10 @@ async fn handle(
                                 name="note"
                                 maxlength="500"
                                 autocomplete="off"
-                                placeholder="Post a live war-room note to active responders…"
+                                placeholder="Post a note to responders..."
                                 class="input flex-1 min-w-0"
                                 data-warroom-input="";
                             button type="submit" class="btn-outline btn-sm" data-warroom-send="" { "Send note" }
-                        }
-                        div class="flex flex-wrap items-center gap-2 text-xs text-muted-foreground" {
-                            span { "WebSocket" }
-                            code class="rounded bg-muted px-2 py-0.5 font-mono break-all" translate="no" {
-                                (ws_endpoint)
-                            }
                         }
                     }
                 }
@@ -176,9 +244,9 @@ async fn handle(
 
         @if session.is_some() {
             section class="card" {
-                header {
+                header class="space-y-1" {
                     h2 class="text-base font-semibold tracking-[-0.015em]" { "Post an update" }
-                    p { "Uses optimistic locking at version " (inc.version) "." }
+                    p { "Update the status, severity, or incident notes." }
                 }
                 section {
                     form method="post" action=(crate::routes::incidents::update_incident(&inc.id)) class="space-y-4" {
@@ -266,9 +334,13 @@ mod tests {
         public_resp
             .assert_ok()
             .assert_contains("<strong>Root cause</strong>")
-            .assert_contains("Safe text.");
-        assert!(!public_resp.text().contains("<script>alert"));
-        assert!(!public_resp.text().contains("name=\"version\""));
+            .assert_contains("Safe text.")
+            .assert_contains("class=\"bc-timeline\"")
+            .assert_contains("Operators viewing this incident.");
+        let public_html = public_resp.text();
+        assert!(!public_html.contains("<script>alert"));
+        assert!(!public_html.contains("name=\"version\""));
+        assert!(!public_html.to_ascii_lowercase().contains("websocket"));
 
         let cookie = app.acting_as("usr_1", "member").await;
         let auth_resp = app
@@ -280,6 +352,10 @@ mod tests {
             .assert_contains("value=\"1\"")
             .assert_contains(&format!("/incidents/{inc_id}/ack?"))
             .assert_contains(&format!("/ws/incidents/{inc_id}"));
+        assert!(!auth_resp
+            .text()
+            .to_ascii_lowercase()
+            .contains("websocket"));
     }
 
     #[tokio::test]

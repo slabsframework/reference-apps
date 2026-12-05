@@ -238,13 +238,25 @@ fn render_page(
                                     (status_badge(&inc.status))
                                     (severity_badge(&inc.severity))
                                 }
-                                p class="text-xs text-muted-foreground" {
-                                    "Opened " (format_timestamp(&inc.created_at))
+                                ul class="bc-incident-events" aria-label="Incident events" {
+                                    li class="bc-incident-event" {
+                                        span class="bc-event-dot bc-event-dot-opened" aria-hidden="true" {}
+                                        span class="bc-event-label" { "Opened" }
+                                        (format_timestamp(&inc.created_at))
+                                    }
                                     @if let Some(ref ack) = inc.acknowledged_at {
-                                        " · Acknowledged " (format_timestamp(ack))
+                                        li class="bc-incident-event" {
+                                            span class="bc-event-dot bc-event-dot-ack" aria-hidden="true" {}
+                                            span class="bc-event-label" { "Acknowledged" }
+                                            (format_timestamp(ack))
+                                        }
                                     }
                                     @if let Some(ref resolved) = inc.resolved_at {
-                                        " · Resolved " (format_timestamp(resolved))
+                                        li class="bc-incident-event" {
+                                            span class="bc-event-dot bc-event-dot-resolved" aria-hidden="true" {}
+                                            span class="bc-event-label" { "Resolved" }
+                                            (format_timestamp(resolved))
+                                        }
                                     }
                                 }
                             }

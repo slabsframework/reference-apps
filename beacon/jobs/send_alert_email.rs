@@ -22,6 +22,11 @@ pub struct AlertEmailPayload {
     pub footer_link_label: Option<String>,
     #[serde(default)]
     pub footer_link_url: Option<String>,
+    /// Sign-in code. When set, the text and HTML parts lead with one sentence,
+    /// `Your verification code is {code}.`, which is the shape Gmail extracts
+    /// into its copy-code widget. The code stays in that sentence, not on its own line.
+    #[serde(default)]
+    pub code: Option<String>,
 }
 
 fn is_safe_email_href(url: &str) -> bool {
@@ -45,11 +50,31 @@ async fn handle(ctx: AppCtx, payload: Value) -> SlabResult<()> {
         .zip(input.footer_link_url.as_deref())
         .filter(|(label, url)| !label.trim().is_empty() && is_safe_email_href(url));
 
+    let sign_in_code = input
+        .code
+        .as_deref()
+        .map(str::trim)
+        .filter(|code| !code.is_empty());
+
     let html_doc = email_layout(
         &input.headline,
         maud! {
+            @if let Some(code) = sign_in_code {
+                div style="display:none;max-height:0;overflow:hidden;mso-hide:all;" {
+                    "Your verification code is " (code) "."
+                }
+            }
             h1 style="margin:0 0 12px;font-size:20px;line-height:1.3;color:#18181b;" {
                 (input.headline)
+            }
+            @if let Some(code) = sign_in_code {
+                p style="margin:0 0 16px;color:#3f3f46;line-height:1.5;" {
+                    "Your verification code is "
+                    span translate="no" style="font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:22px;font-weight:700;letter-spacing:0.2em;color:#18181b;" {
+                        (code)
+                    }
+                    "."
+                }
             }
             @for line in input.body.lines() {
                 @if !line.trim().is_empty() {
@@ -78,7 +103,15 @@ async fn handle(ctx: AppCtx, payload: Value) -> SlabResult<()> {
         },
     );
 
-    let mut text_body = format!("{}\n\n{}", input.headline, input.body);
+    // The prompt and the code share one line. A blank line between them is
+    // enough for Gmail, Apple Mail, and Outlook to miss the code.
+    let mut text_body = match sign_in_code {
+        Some(code) => format!(
+            "Your verification code is {code}.\n\n{}\n\n{}",
+            input.headline, input.body
+        ),
+        None => format!("{}\n\n{}", input.headline, input.body),
+    };
     if let Some((label, url)) = cta {
         text_body.push_str(&format!("\n\n{label}: {url}"));
     }
@@ -165,5 +198,45 @@ mod tests {
         assert!(html.contains(
             "href=\"https://slabs-beacon.fly.dev/subscribe/unsubscribe?id=sub_1&amp;sig=def\""
         ));
+        assert!(!html.contains("Your verification code is"));
+    }
+
+    #[tokio::test]
+    async fn puts_sign_in_code_in_one_sentence_gmail_can_extract() {
+        let app = crate::test_app().await;
+
+        app.run_job_now(
+            "send_alert_email",
+            json!({
+                "to": "ops@example.com",
+                "subject": "Your Beacon verification code",
+                "headline": "Sign in to Beacon",
+                "code": "RY7EKF",
+                "body": "This code expires in 15 minutes. If you did not ask for it, you can ignore this email.",
+            }),
+        )
+        .await;
+
+        let emails = app.sent_emails().await;
+        assert_eq!(emails.len(), 1);
+        assert!(emails[0]
+            .text_body
+            .starts_with("Your verification code is RY7EKF.\n"));
+        assert!(
+            !emails[0].text_body.contains("Your verification code is\n"),
+            "a line break between the prompt and the code hides it from Gmail"
+        );
+
+        let html = emails[0].html_body.as_deref().expect("html_body");
+        let phrase = html
+            .find("Your verification code is <span")
+            .expect("visible sentence");
+        let code_at = html.find(">RY7EKF<").expect("code element");
+        assert!(phrase < code_at);
+        assert!(
+            html[phrase..code_at].contains("Your verification code is <span"),
+            "the code must stay inside the prompt sentence"
+        );
+        assert!(html.find("display:none").unwrap() < html.find("<h1").unwrap());
     }
 }

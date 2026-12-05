@@ -12,7 +12,9 @@ use crate::discovered_slabs::_layout::{
 pub fn slab() -> SlabDef {
     SlabDef::get("/incidents", handle)
         .name("incidents.list")
-        .summary("List status incidents with FTS5 search and cursor pagination")
+        .summary(
+            "List status incidents sorted by last update with FTS5 search and cursor pagination",
+        )
         .public()
 }
 
@@ -41,6 +43,19 @@ struct IncidentRow {
     updated_at: String,
 }
 
+fn encode_cursor(inc: &IncidentRow) -> String {
+    format!("{}|{}", inc.updated_at, inc.id)
+}
+
+fn parse_cursor(raw: Option<&str>) -> Option<(String, String)> {
+    let trimmed = raw?.trim();
+    let (updated_at, id) = trimmed.split_once('|')?;
+    if updated_at.is_empty() || id.is_empty() {
+        return None;
+    }
+    Some((updated_at.to_string(), id.to_string()))
+}
+
 fn encode_query_component(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
     for byte in raw.bytes() {
@@ -53,6 +68,22 @@ fn encode_query_component(raw: &str) -> String {
         }
     }
     out
+}
+
+fn build_incidents_href(search_query: Option<&str>, cursor: Option<&str>) -> String {
+    let base = crate::routes::incidents::list_incidents();
+    let mut params = Vec::new();
+    if let Some(q) = search_query.map(str::trim).filter(|s| !s.is_empty()) {
+        params.push(format!("q={}", encode_query_component(q)));
+    }
+    if let Some(cur) = cursor.map(str::trim).filter(|s| !s.is_empty()) {
+        params.push(format!("cursor={}", encode_query_component(cur)));
+    }
+    if params.is_empty() {
+        base.to_string()
+    } else {
+        format!("{base}?{}", params.join("&"))
+    }
 }
 
 async fn handle(
@@ -68,50 +99,66 @@ async fn handle(
     let page_limit = pagination.clamped_limit(20, 100);
     let fetch_limit = pagination.fetch_limit(20, 100);
     let limit_usize = usize::try_from(page_limit).unwrap_or(20);
-    let cursor = pagination
-        .cursor
-        .as_deref()
-        .filter(|s| !s.is_empty())
-        .map(ToOwned::to_owned);
+    let cursor = parse_cursor(pagination.cursor.as_deref());
 
     let fts_match = query.q.as_deref().and_then(slabs::db::fts5_query);
 
-    let rows: Vec<IncidentRow> = if let Some(ref fts_q) = fts_match {
-        // slabs:allow-scan: FTS5 virtual table index lookup
-        sqlx::query_as(
-            "SELECT i.id, i.monitor_id, i.title, i.slug, i.severity, i.status, i.body_md, \
-                    i.version, i.acknowledged_by, i.acknowledged_at, i.resolved_at, \
-                    i.created_by, i.created_at, i.updated_at \
-             FROM status_incidents i \
-             INNER JOIN status_incidents_fts ON status_incidents_fts.incident_id = i.id \
-             WHERE status_incidents_fts MATCH ? AND (? IS NULL OR i.id < ?) \
-             ORDER BY i.id DESC \
-             LIMIT ?",
-        )
-        .bind(fts_q)
-        .bind(&cursor)
-        .bind(&cursor)
-        .bind(fetch_limit)
-        .fetch_all(ctx.db.reader())
-        .await?
-    } else {
-        sqlx::query_as(
-            "SELECT id, monitor_id, title, slug, severity, status, body_md, \
-                    version, acknowledged_by, acknowledged_at, resolved_at, \
-                    created_by, created_at, updated_at \
-             FROM status_incidents \
-             WHERE (? IS NULL OR id < ?) \
-             ORDER BY id DESC \
-             LIMIT ?",
-        )
-        .bind(&cursor)
-        .bind(&cursor)
-        .bind(fetch_limit)
-        .fetch_all(ctx.db.reader())
-        .await?
+    let rows: Vec<IncidentRow> = match (fts_match.as_deref(), cursor) {
+        (Some(fts_q), cursor_pair) => {
+            let cursor_updated = cursor_pair.as_ref().map(|(u, _)| u.as_str());
+            let cursor_id = cursor_pair.as_ref().map(|(_, id)| id.as_str());
+            // slabs:allow-scan: FTS5 virtual table index lookup
+            sqlx::query_as(
+                "SELECT i.id, i.monitor_id, i.title, i.slug, i.severity, i.status, i.body_md, \
+                        i.version, i.acknowledged_by, i.acknowledged_at, i.resolved_at, \
+                        i.created_by, i.created_at, i.updated_at \
+                 FROM status_incidents i \
+                 INNER JOIN status_incidents_fts ON status_incidents_fts.incident_id = i.id \
+                 WHERE status_incidents_fts MATCH ? \
+                   AND (? IS NULL OR (i.updated_at, i.id) < (?, ?)) \
+                 ORDER BY i.updated_at DESC, i.id DESC \
+                 LIMIT ?",
+            )
+            .bind(fts_q)
+            .bind(cursor_updated)
+            .bind(cursor_updated)
+            .bind(cursor_id)
+            .bind(fetch_limit)
+            .fetch_all(ctx.db.reader())
+            .await?
+        }
+        (None, Some((cursor_updated, cursor_id))) => {
+            sqlx::query_as(
+                "SELECT id, monitor_id, title, slug, severity, status, body_md, \
+                        version, acknowledged_by, acknowledged_at, resolved_at, \
+                        created_by, created_at, updated_at \
+                 FROM status_incidents \
+                 WHERE (updated_at, id) < (?, ?) \
+                 ORDER BY updated_at DESC, id DESC \
+                 LIMIT ?",
+            )
+            .bind(&cursor_updated)
+            .bind(&cursor_id)
+            .bind(fetch_limit)
+            .fetch_all(ctx.db.reader())
+            .await?
+        }
+        (None, None) => {
+            sqlx::query_as(
+                "SELECT id, monitor_id, title, slug, severity, status, body_md, \
+                        version, acknowledged_by, acknowledged_at, resolved_at, \
+                        created_by, created_at, updated_at \
+                 FROM status_incidents \
+                 ORDER BY updated_at DESC, id DESC \
+                 LIMIT ?",
+            )
+            .bind(fetch_limit)
+            .fetch_all(ctx.db.reader())
+            .await?
+        }
     };
 
-    let page = CursorPage::from_rows(rows, limit_usize, |inc| inc.id.clone());
+    let page = CursorPage::from_rows(rows, limit_usize, encode_cursor);
     let session = ctx.auth.optional_session(&jar).await?;
     let (jar, flash) = htmx::take_flash(&ctx.auth, jar);
     let theme = resolve_theme(&ctx, &jar);
@@ -145,20 +192,10 @@ fn render_page(
     page: &CursorPage<IncidentRow>,
 ) -> Markup {
     let search_val = query.q.as_deref().unwrap_or("");
-    let next_href = page.next_cursor.as_ref().map(|cur| {
-        if search_val.trim().is_empty() {
-            format!(
-                "{}?cursor={cur}",
-                crate::routes::incidents::list_incidents()
-            )
-        } else {
-            format!(
-                "{}?q={}&cursor={cur}",
-                crate::routes::incidents::list_incidents(),
-                encode_query_component(search_val.trim())
-            )
-        }
-    });
+    let next_href = page
+        .next_cursor
+        .as_deref()
+        .map(|cur| build_incidents_href(Some(search_val), Some(cur)));
 
     let body = maud! {
         div class="flex flex-wrap items-center justify-between gap-4" {
@@ -232,6 +269,9 @@ fn render_page(
             } @else {
                 div class="bc-panel bc-service-list" {
                     @for inc in &page.items {
+                        @let show_updated = inc.updated_at != inc.created_at
+                            && inc.acknowledged_at.as_deref() != Some(inc.updated_at.as_str())
+                            && inc.resolved_at.as_deref() != Some(inc.updated_at.as_str());
                         article class="bc-service-row flex flex-wrap items-start justify-between gap-4" {
                             div class="space-y-1.5 min-w-0 flex-1" {
                                 div class="flex flex-wrap items-center gap-2" {
@@ -254,6 +294,13 @@ fn render_page(
                                             span class="bc-event-dot bc-event-dot-ack" aria-hidden="true" {}
                                             span class="bc-event-label" { "Acknowledged" }
                                             (format_timestamp(ack))
+                                        }
+                                    }
+                                    @if show_updated {
+                                        li class="bc-incident-event" {
+                                            span class="bc-event-dot bc-event-dot-updated" aria-hidden="true" {}
+                                            span class="bc-event-label" { "Updated" }
+                                            (format_timestamp(&inc.updated_at))
                                         }
                                     }
                                     @if let Some(ref resolved) = inc.resolved_at {
@@ -372,7 +419,10 @@ mod tests {
 
         let req2 = Request::builder()
             .method(Method::GET)
-            .uri(format!("/incidents?limit=2&cursor={cur}"))
+            .uri(format!(
+                "/incidents?limit=2&cursor={}",
+                encode_query_component(&cur)
+            ))
             .header(header::ACCEPT, "application/json")
             .body(Body::empty())
             .unwrap();
@@ -380,6 +430,92 @@ mod tests {
         assert_eq!(p2.items.len(), 1);
         assert_eq!(p2.items[0].id, "inc_001");
         assert!(!p2.has_more);
+    }
+
+    #[tokio::test]
+    async fn sorts_incidents_by_last_updated_descending_with_cursor_pagination() {
+        let app = crate::test_app().await;
+        let rows = [
+            (
+                "inc_01",
+                "Oldest created, updated last",
+                "resolved",
+                "2026-12-01T10:00:00Z",
+                "2026-12-05T12:00:00Z",
+                Some("2026-12-01T11:00:00Z"),
+            ),
+            (
+                "inc_02",
+                "Middle created, updated second",
+                "monitoring",
+                "2026-12-02T10:00:00Z",
+                "2026-12-04T12:00:00Z",
+                None,
+            ),
+            (
+                "inc_03",
+                "Newest created, never updated",
+                "investigating",
+                "2026-12-03T10:00:00Z",
+                "2026-12-03T10:00:00Z",
+                None,
+            ),
+        ];
+
+        for (id, title, status, created_at, updated_at, resolved_at) in rows {
+            let slug_val = slug::slugify(title);
+            let fp = fingerprint(&["incident", "global", &slug_val]);
+            sqlx::query(
+                "INSERT INTO status_incidents (id, title, slug, severity, status, body_md, \
+                 fingerprint, version, created_by, resolved_at, created_at, updated_at) \
+                 VALUES (?, ?, ?, 'major', ?, 'Incident body', ?, 1, 'usr_1', ?, ?, ?)",
+            )
+            .bind(id)
+            .bind(title)
+            .bind(&slug_val)
+            .bind(status)
+            .bind(&fp)
+            .bind(resolved_at)
+            .bind(created_at)
+            .bind(updated_at)
+            .execute(app.ctx.db.writer())
+            .await
+            .unwrap();
+        }
+
+        let req1 = Request::builder()
+            .method(Method::GET)
+            .uri("/incidents?limit=2")
+            .header(header::ACCEPT, "application/json")
+            .body(Body::empty())
+            .unwrap();
+        let p1: CursorPage<IncidentRow> = app.request(req1).await.assert_ok().json();
+        assert_eq!(p1.items.len(), 2);
+        assert_eq!(p1.items[0].id, "inc_01");
+        assert_eq!(p1.items[1].id, "inc_02");
+        assert!(p1.has_more);
+        let cur = p1.next_cursor.expect("expected next_cursor");
+
+        let req2 = Request::builder()
+            .method(Method::GET)
+            .uri(format!(
+                "/incidents?limit=2&cursor={}",
+                encode_query_component(&cur)
+            ))
+            .header(header::ACCEPT, "application/json")
+            .body(Body::empty())
+            .unwrap();
+        let p2: CursorPage<IncidentRow> = app.request(req2).await.assert_ok().json();
+        assert_eq!(p2.items.len(), 1);
+        assert_eq!(p2.items[0].id, "inc_03");
+        assert!(!p2.has_more);
+
+        let html = app.get("/incidents").await.assert_ok().text();
+        let pos_first = html.find("Oldest created, updated last").unwrap();
+        let pos_second = html.find("Middle created, updated second").unwrap();
+        let pos_third = html.find("Newest created, never updated").unwrap();
+        assert!(pos_first < pos_second && pos_second < pos_third);
+        assert!(html.contains("bc-event-dot-updated"));
     }
 
     #[tokio::test]

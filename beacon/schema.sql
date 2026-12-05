@@ -97,7 +97,14 @@ CREATE INDEX idx_status_incidents_id_desc ON status_incidents (id DESC);
 
 CREATE INDEX idx_status_incidents_monitor_status ON status_incidents (monitor_id, status);
 
+CREATE INDEX idx_status_incidents_ongoing_updated_id
+    ON status_incidents (updated_at DESC, id DESC)
+    WHERE status != 'resolved';
+
 CREATE INDEX idx_status_incidents_status_created ON status_incidents (status, created_at DESC);
+
+CREATE INDEX idx_status_incidents_updated_id
+    ON status_incidents (updated_at DESC, id DESC);
 
 CREATE INDEX idx_subscribers_confirmed ON subscribers (confirmed, created_at DESC);
 

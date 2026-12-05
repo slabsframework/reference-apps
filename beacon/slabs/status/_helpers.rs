@@ -147,8 +147,8 @@ pub async fn load_or_build_snapshot(ctx: &AppCtx) -> SlabResult<StatusSnapshot> 
     let active_incidents: Vec<ActiveIncident> = sqlx::query_as(
         "SELECT id, title, slug, severity, status, acknowledged_at, created_at
          FROM status_incidents
-         WHERE status IN ('investigating', 'identified', 'monitoring')
-         ORDER BY created_at DESC
+         WHERE status != 'resolved'
+         ORDER BY updated_at DESC, id DESC
          LIMIT 10",
     )
     .fetch_all(ctx.db.reader())

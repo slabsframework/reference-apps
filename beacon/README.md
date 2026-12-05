@@ -10,11 +10,11 @@ A self-hosted uptime monitor and public status page built on [`sogamoso/slabs`](
 - **Monitors & SSRF-safe HTTP checks:** Create, pause/resume, reorder (`position::between`), inspect, and delete HTTP monitors via cookie sessions or Bearer Personal Access Tokens (`require_auth` / `require_write_auth`). Optional monitor `Authorization` headers and heartbeat webhook secrets are encrypted at rest with purpose-bound AES-256-GCM (`encrypt_str` / `decrypt_str`), and outbound probes run through `ctx.http_client()`.
 - **Incidents, optimistic locking & war rooms:** Full-text FTS5 incident search (`fts5_query`), sanitized Markdown bodies (`render_markdown`), optimistic offline locking (`WHERE id = ? AND version = ?` → `409 Conflict`), one-click signed acknowledgement links (`sign_url` / `verify_signed_url`), managed WebSocket responder presence (`ws_stream` + `presence` + `validate_ws_origin`), and delayed 15-minute escalation jobs (`enqueue_with_options_in_tx`).
 - **Subscribers, webhooks & branding:** Double opt-in email subscriptions with signed confirm/unsubscribe links, responsive HTML alert emails (`email_layout`) via Resend or SMTP, outgoing signed webhooks (`register` + `dispatch_in_tx`), incoming timestamped HMAC heartbeats with idempotency (`verify_signed_timestamped_webhook` + `claim_idempotency_in_tx`), resized PNG brand logos (`put_resized_image` + `get_scoped_stream`), and built-in bug reports (`slabs/support/report_bug.rs`).
-- **Authentication & security:** First-user admin promotion, constant-time password verification, session rotation on login, passwordless magic links, per-IP + per-account rate limiting (`check_pair`), progressive-enhancement HTMX 422 form errors (`form_error_response` / `form_error_retarget`), and transactional audit logging.
+- **Authentication & security:** Organization signup (a new account starts an organization and becomes its admin, unless the person is joining from an invitation), constant-time password verification, session rotation on login, passwordless magic links, per-IP + per-account rate limiting (`check_pair`), progressive-enhancement HTMX 422 form errors (`form_error_response` / `form_error_retarget`), and transactional audit logging.
 
 ## Structure
 
-- **39 slabs** across `auth`, `incidents`, `monitors`, `pwa`, `realtime`, `settings`, `status`, `subscribers`, `support`, and `webhooks`, plus shared `html::Page` shells in [`slabs/_layout.rs`](slabs/_layout.rs).
+- **45 slabs** across `auth`, `incidents`, `monitors`, `organizations`, `pwa`, `realtime`, `settings`, `status`, `subscribers`, `support`, and `webhooks`, plus shared `html::Page` shells in [`slabs/_layout.rs`](slabs/_layout.rs).
 - **4 background jobs:** `jobs/check_monitors.rs` (60s schedule), `jobs/send_alert_email.rs`, `jobs/escalate_incident.rs`, and `jobs/prune_checks.rs` (daily 30-day retention schedule).
 - **Schema snapshot:** [`schema.sql`](schema.sql) and [`migrations/`](migrations/).
 
@@ -26,7 +26,7 @@ From inside `beacon/`:
 slabs dev
 ```
 
-Open `http://127.0.0.1:3000` in your browser, or sign up at `/login` (the first registered user becomes `admin`).
+Open `http://127.0.0.1:3000` in your browser, or sign up at `/login`. Signup starts an organization and makes you its admin.
 
 ## Deploying to production
 

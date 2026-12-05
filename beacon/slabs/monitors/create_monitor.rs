@@ -11,6 +11,7 @@ use crate::discovered_slabs::_layout::{
     flash_redirect_for, load_brand, resolve_theme, set_one_time_heartbeat_secret, shell_themed,
     Brand,
 };
+use crate::discovered_slabs::_organizations::{load_current_organization, MAX_MONITORS};
 
 pub fn slab() -> SlabDef {
     SlabDef::post("/monitors", handle)
@@ -49,6 +50,14 @@ async fn handle(
     SlabForm(input): SlabForm<CreateMonitorInput>,
 ) -> SlabResult<Response> {
     let principal = ctx.auth.require_write_auth(&jar, &headers).await?;
+    let org = load_current_organization(&ctx, &jar, &principal.user_id, &principal.role).await?;
+    // A session with no membership row keeps its role on the default organization.
+    // Signed-in members of a real organization use that membership's role.
+    if org.role != "admin" {
+        return Err(SlabError::forbidden(
+            "Only an organization admin can add a monitor.",
+        ));
+    }
 
     let name = input.name.trim().to_string();
     let url_raw = input.url.trim().to_string();
@@ -91,6 +100,17 @@ async fn handle(
         }
     };
 
+    if v.is_empty() {
+        let (monitor_count,): (i64,) =
+            sqlx::query_as("SELECT COUNT(*) FROM monitors WHERE organization_id = ?")
+                .bind(&org.id)
+                .fetch_one(ctx.db.reader())
+                .await?;
+        if monitor_count >= MAX_MONITORS {
+            v.push("name", "This organization already has 10 monitors.");
+        }
+    }
+
     if !v.is_empty() {
         if principal.auth_kind == "bearer" || wants_json(&headers) {
             return Err(SlabError::ValidationErrors(v.errors().clone()));
@@ -128,9 +148,11 @@ async fn handle(
     let hb_secret = format!("hbsec_{}", id::new("hb"));
     let heartbeat_secret_enc = ctx.auth.encrypt_str("heartbeat_secret", &hb_secret)?;
 
-    let (max_pos,): (Option<f64>,) = sqlx::query_as("SELECT MAX(position) FROM monitors")
-        .fetch_one(ctx.db.reader())
-        .await?;
+    let (max_pos,): (Option<f64>,) =
+        sqlx::query_as("SELECT MAX(position) FROM monitors WHERE organization_id = ?")
+            .bind(&org.id)
+            .fetch_one(ctx.db.reader())
+            .await?;
     let pos = position::between(max_pos, None);
 
     let monitor_id = id::new("mon");
@@ -148,11 +170,21 @@ async fn handle(
 
     let now = ctx.clock.now_rfc3339();
     let mut tx = ctx.db.begin().await?;
+    let (monitor_count,): (i64,) =
+        sqlx::query_as("SELECT COUNT(*) FROM monitors WHERE organization_id = ?")
+            .bind(&org.id)
+            .fetch_one(&mut *tx)
+            .await?;
+    if monitor_count >= MAX_MONITORS {
+        return Err(SlabError::conflict(
+            "This organization already has 10 monitors.",
+        ));
+    }
     sqlx::query(
         "INSERT INTO monitors (id, name, slug, url, method, expected_status, interval_secs, \
          auth_header_enc, heartbeat_secret_enc, position, status, consecutive_failures, enabled, \
-         created_by, created_at, updated_at) \
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 0, 1, ?, ?, ?)",
+         organization_id, created_by, created_at, updated_at) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 0, 1, ?, ?, ?, ?)",
     )
     .bind(&monitor_id)
     .bind(&name)
@@ -164,6 +196,7 @@ async fn handle(
     .bind(&auth_header_enc)
     .bind(&heartbeat_secret_enc)
     .bind(pos)
+    .bind(&org.id)
     .bind(&principal.user_id)
     .bind(&now)
     .bind(&now)
@@ -328,7 +361,7 @@ mod tests {
     #[tokio::test]
     async fn write_bearer_creates_monitor_encrypts_secret_enqueues_job_and_audits() {
         let app = crate::test_app().await;
-        let write_token = app.acting_as_bearer("usr_1", "member", "write").await;
+        let write_token = app.acting_as_bearer("usr_1", "admin", "write").await;
         let plaintext_auth = "Bearer super-secret-upstream-token";
 
         let req = Request::builder()
@@ -381,7 +414,7 @@ mod tests {
     #[tokio::test]
     async fn private_url_returns_422_with_htmx_retarget_and_plain_full_page() {
         let app = crate::test_app().await;
-        let cookie = app.acting_as("usr_1", "member").await;
+        let cookie = app.acting_as("usr_1", "admin").await;
 
         let htmx_resp = app
             .post_form_with_cookie(
@@ -411,7 +444,7 @@ mod tests {
     #[tokio::test]
     async fn browser_create_sets_persistent_one_time_heartbeat_secret_cookie_cleared_on_view() {
         let app = crate::test_app().await;
-        let cookie = app.acting_as("usr_1", "member").await;
+        let cookie = app.acting_as("usr_1", "admin").await;
 
         let resp = app
             .post_plain_form_with_cookie(
@@ -453,5 +486,47 @@ mod tests {
         let second_view = app.get_with_cookie(&location, &cookie).await;
         second_view.assert_ok();
         assert!(!second_view.text().contains("one-time-heartbeat-secret"));
+    }
+
+    #[tokio::test]
+    async fn member_cannot_create_a_monitor_and_the_tenth_is_the_limit() {
+        let app = crate::test_app().await;
+        let member = app.acting_as("usr_1", "member").await;
+        app.post_form_with_cookie(
+            "/monitors",
+            &member,
+            "name=API&url=https%3A%2F%2Fexample.com%2Fhealth",
+        )
+        .await
+        .assert_forbidden();
+
+        let now = app.ctx.clock.now_rfc3339();
+        for n in 0..10 {
+            let id = id::new("mon");
+            sqlx::query(
+                "INSERT INTO monitors (id, name, slug, url, method, expected_status, interval_secs, \
+                 position, status, consecutive_failures, enabled, created_by, created_at, updated_at) \
+                 VALUES (?, ?, ?, 'https://example.com', 'GET', 200, 60, ?, 'up', 0, 1, 'usr_1', ?, ?)",
+            )
+            .bind(&id)
+            .bind(format!("Monitor {n}"))
+            .bind(format!("monitor-{n}"))
+            .bind(n as f64)
+            .bind(&now)
+            .bind(&now)
+            .execute(app.ctx.db.writer())
+            .await
+            .unwrap();
+        }
+
+        let admin = app.acting_as("usr_1", "admin").await;
+        app.post_form_with_cookie(
+            "/monitors",
+            &admin,
+            "name=Eleventh&url=https%3A%2F%2Fexample.com%2Fhealth",
+        )
+        .await
+        .assert_unprocessable()
+        .assert_contains("This organization already has 10 monitors.");
     }
 }

@@ -7,8 +7,7 @@ use super::_helpers::login_form;
 use crate::discovered_slabs::_layout::{
     flash_redirect_for, load_brand, resolve_theme, shell_themed,
 };
-
-const SESSION_TTL_DAYS: i64 = 30;
+use crate::discovered_slabs::_organizations::bind_session_in_tx;
 
 pub fn slab() -> SlabDef {
     SlabDef::post("/login", handle)
@@ -101,13 +100,10 @@ async fn handle(
     };
 
     let mut tx = ctx.db.begin().await?;
-    let (_session, cookie) = ctx
-        .auth
-        .rotate_session_in_tx(&mut tx, &jar, &user_id, &role, SESSION_TTL_DAYS)
-        .await?;
+    let bound = bind_session_in_tx(&ctx, &mut tx, &jar, &user_id, &role, None).await?;
     tx.commit().await?;
 
-    let jar = jar.add(cookie);
+    let jar = jar.add(bound.session_cookie).add(bound.org_cookie);
     Ok(flash_redirect_for(
         &ctx,
         &headers,

@@ -41,7 +41,7 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
 
                     header class="space-y-1" data-auth-header="signup" hidden {
                         h1 class="text-xl font-semibold tracking-[-0.025em]" { "Create an account" }
-                        p { "The first operator account becomes workspace admin." }
+                        p { "You start an organization and become its admin." }
                     }
 
                     section class="space-y-4" data-auth-panel="signin" {

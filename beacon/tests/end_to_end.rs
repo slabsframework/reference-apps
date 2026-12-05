@@ -19,7 +19,7 @@ async fn boot_test_app() -> TestApp {
 async fn beacon_end_to_end_monitoring_incidents_and_subscriptions_flow() {
     let app = boot_test_app().await;
 
-    // 1. First user signup promotes to admin and returns a session cookie.
+    // 1. Signup starts an organization, makes that person its admin, and returns a session cookie.
     let signup = app
         .post_plain_form(
             "/signup",

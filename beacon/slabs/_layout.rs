@@ -415,19 +415,22 @@ pub fn shell_themed(
                                 class=(nav_pill(title == "Incidents"))
                                 aria-current=[if title == "Incidents" { Some("page") } else { None }]
                             { "Incidents" }
-                            @if let Some(ses) = session {
+                            @if session.is_some() {
                                 a
                                     href=(crate::routes::monitors::list_monitors())
                                     class=(nav_pill(title == "Monitors"))
                                     aria-current=[if title == "Monitors" { Some("page") } else { None }]
                                 { "Monitors" }
-                                @if ses.role == "admin" {
-                                    a
-                                        href=(crate::routes::settings::show_settings())
-                                        class=(nav_pill(title == "Settings"))
-                                        aria-current=[if title == "Settings" { Some("page") } else { None }]
-                                    { "Settings" }
-                                }
+                                a
+                                    href=(crate::routes::organizations::show_organization())
+                                    class=(nav_pill(title == "Organization"))
+                                    aria-current=[if title == "Organization" { Some("page") } else { None }]
+                                { "Organization" }
+                                a
+                                    href=(crate::routes::settings::show_settings())
+                                    class=(nav_pill(title == "Settings"))
+                                    aria-current=[if title == "Settings" { Some("page") } else { None }]
+                                { "Settings" }
                             }
 
                             span class="bc-nav-sep hidden sm:inline-block" aria-hidden="true" {}

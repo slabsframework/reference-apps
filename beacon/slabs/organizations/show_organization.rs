@@ -1,0 +1,207 @@
+use axum::extract::State;
+use axum_extra::extract::CookieJar;
+use slabs::prelude::*;
+
+use super::_helpers::{
+    load_current_organization, organization_switcher, role_label, CurrentOrganization,
+    MAX_MONITORS, MAX_PEOPLE,
+};
+
+pub fn slab() -> SlabDef {
+    SlabDef::get("/organization", handle)
+        .name("organizations.show")
+        .summary("Show the current organization, its people, and the organization switcher")
+}
+
+#[derive(Debug, sqlx::FromRow)]
+struct MemberRow {
+    id: String,
+    name: String,
+    email: String,
+    role: String,
+}
+
+#[derive(Debug, sqlx::FromRow)]
+struct PendingInvite {
+    email: String,
+}
+
+async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(CookieJar, Markup)> {
+    let session = ctx.auth.require_session(&jar).await?;
+    let (jar, flash) = htmx::take_flash(&ctx.auth, jar);
+    let org = load_current_organization(&ctx, &jar, &session.user_id, &session.role).await?;
+
+    let members: Vec<MemberRow> = sqlx::query_as(
+        "SELECT u.id, u.name, u.email, m.role \
+         FROM organization_members m \
+         JOIN users u ON u.id = m.user_id \
+         WHERE m.organization_id = ? \
+         ORDER BY m.created_at ASC, u.email ASC",
+    )
+    .bind(&org.id)
+    .fetch_all(ctx.db.reader())
+    .await?;
+
+    let (monitor_count,): (i64,) =
+        sqlx::query_as("SELECT COUNT(*) FROM monitors WHERE organization_id = ?")
+            .bind(&org.id)
+            .fetch_one(ctx.db.reader())
+            .await?;
+
+    let can_administer = org.can_administer();
+    let pending: Vec<PendingInvite> = if can_administer {
+        sqlx::query_as(
+            "SELECT email FROM organization_invitations \
+             WHERE organization_id = ? AND accepted_at IS NULL \
+             ORDER BY created_at ASC, email ASC",
+        )
+        .bind(&org.id)
+        .fetch_all(ctx.db.reader())
+        .await?
+    } else {
+        Vec::new()
+    };
+    let at_capacity = (members.len() as i64) + (pending.len() as i64) >= MAX_PEOPLE;
+
+    let theme = crate::discovered_slabs::_layout::resolve_theme(&ctx, &jar);
+    let brand = crate::discovered_slabs::_layout::load_brand(&ctx).await;
+    let page = crate::discovered_slabs::_layout::shell_themed(
+        &ctx,
+        &brand,
+        Some(&session),
+        theme,
+        "Organization",
+        flash.as_ref(),
+        render_body(
+            &org,
+            &session.user_id,
+            &members,
+            &pending,
+            monitor_count,
+            can_administer,
+            at_capacity,
+        ),
+    );
+    Ok((jar, page))
+}
+
+fn render_body(
+    org: &CurrentOrganization,
+    current_user_id: &str,
+    members: &[MemberRow],
+    pending: &[PendingInvite],
+    monitor_count: i64,
+    can_administer: bool,
+    at_capacity: bool,
+) -> Markup {
+    maud! {
+        div class="space-y-4" {
+            div class="space-y-1" {
+                h1 class="text-2xl font-semibold tracking-[-0.025em]" { (org.name) }
+                p class="text-sm text-muted-foreground" {
+                    (role_label(&org.role))
+                    " · "
+                    (monitor_count)
+                    " of "
+                    (MAX_MONITORS)
+                    " monitors."
+                }
+            }
+            (organization_switcher(org))
+            section class="card space-y-4" {
+                header {
+                    h2 class="text-base font-semibold" { "People" }
+                    p class="text-sm text-muted-foreground" {
+                        @if can_administer {
+                            "Invite by email. An organization can include 5 other people."
+                        } @else {
+                            "Only admins can invite people or change roles."
+                        }
+                    }
+                }
+                @if can_administer && !at_capacity {
+                    form method="post" action=(crate::routes::organizations::invite_member()) class="space-y-4" {
+                        div class="space-y-1.5" {
+                            label for="invite-email" class="label" { "Email" }
+                            input id="invite-email" name="email" type="email" required class="input w-full";
+                        }
+                        button type="submit" class="btn-primary" { "Send invitation" }
+                    }
+                } @else if can_administer {
+                    p class="text-sm text-muted-foreground" {
+                        "This organization already includes 5 other people."
+                    }
+                }
+                ul class="space-y-3" {
+                    @for member in members {
+                        li class="flex flex-wrap items-center justify-between gap-2" {
+                            div {
+                                p class="text-sm font-medium" {
+                                    (member.name)
+                                    @if member.id == current_user_id {
+                                        span class="text-muted-foreground" { " (you)" }
+                                    }
+                                }
+                                p class="text-xs text-muted-foreground" { (member.email) " · " (role_label(&member.role)) }
+                            }
+                            @if can_administer && member.id != current_user_id {
+                                form method="post" action=(crate::routes::organizations::update_member_role(&member.id)) {
+                                    @if member.role == "admin" {
+                                        input type="hidden" name="role" value="member";
+                                        button type="submit" class="btn-outline btn-sm" { "Remove admin" }
+                                    } @else {
+                                        input type="hidden" name="role" value="admin";
+                                        button type="submit" class="btn-outline btn-sm" { "Make admin" }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                @if can_administer && !pending.is_empty() {
+                    div class="space-y-1" {
+                        h3 class="text-sm font-semibold" { "Waiting to join" }
+                        ul class="text-sm text-muted-foreground" {
+                            @for invite in pending {
+                                li { (invite.email) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[tokio::test]
+    async fn signed_in_user_sees_the_current_organization() {
+        let app = crate::test_app().await;
+        app.get("/organization").await.assert_unauthorized();
+
+        let member_cookie = app.acting_as("usr_member", "member").await;
+        let member_page = app.get_with_cookie("/organization", &member_cookie).await;
+        member_page
+            .assert_ok()
+            .assert_contains("Beacon")
+            .assert_contains("Only admins can invite people or change roles.");
+        assert!(!member_page.text().contains("Invite by email"));
+
+        let signup = app
+            .post_form(
+                "/signup",
+                "name=Alice+Admin&email=alice@example.com&password=strong-password-1",
+            )
+            .await;
+        signup.assert_redirect("/dashboard");
+        let admin_cookie = signup.session_cookie().expect("session cookie");
+        let admin_page = app.get_with_cookie("/organization", &admin_cookie).await;
+        admin_page
+            .assert_ok()
+            .assert_contains("Alice Admin")
+            .assert_contains("Invite by email")
+            .assert_contains("Send invitation")
+            .assert_contains("Admin");
+    }
+}

@@ -3,8 +3,9 @@ use axum_extra::extract::CookieJar;
 use serde::Deserialize;
 use slabs::prelude::*;
 
+use crate::discovered_slabs::_organizations::bind_session_in_tx;
+
 const MAGIC_LINK_PURPOSE: &str = "login";
-const SESSION_TTL_DAYS: i64 = 30;
 
 pub fn slab() -> SlabDef {
     SlabDef::post("/auth/magic-link/verify", handle)
@@ -73,13 +74,10 @@ async fn handle(
     };
 
     let mut tx = ctx.db.begin().await?;
-    let (_session, cookie) = ctx
-        .auth
-        .rotate_session_in_tx(&mut tx, &jar, &user_id, &role, SESSION_TTL_DAYS)
-        .await?;
+    let bound = bind_session_in_tx(&ctx, &mut tx, &jar, &user_id, &role, None).await?;
     tx.commit().await?;
 
-    let jar = jar.add(cookie);
+    let jar = jar.add(bound.session_cookie).add(bound.org_cookie);
     Ok(htmx::flash_redirect(
         &ctx.auth,
         jar,

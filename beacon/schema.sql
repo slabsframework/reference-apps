@@ -30,6 +30,32 @@ CREATE TABLE monitors (
     created_by TEXT NOT NULL,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
+, organization_id TEXT NOT NULL DEFAULT 'org_beacon'
+    REFERENCES organizations(id));
+
+CREATE TABLE organization_invitations (
+    id TEXT PRIMARY KEY NOT NULL,
+    organization_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+    email TEXT NOT NULL,
+    invited_by TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    accepted_at TEXT,
+    UNIQUE (organization_id, email)
+);
+
+CREATE TABLE organization_members (
+    organization_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    role TEXT NOT NULL CHECK (role IN ('admin', 'member')),
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (organization_id, user_id)
+);
+
+CREATE TABLE organizations (
+    id TEXT PRIMARY KEY NOT NULL,
+    name TEXT NOT NULL,
+    slug TEXT NOT NULL UNIQUE,
+    created_at TEXT NOT NULL
 );
 
 CREATE TABLE settings (
@@ -91,7 +117,17 @@ CREATE INDEX idx_monitors_created_by ON monitors (created_by);
 
 CREATE INDEX idx_monitors_enabled_position ON monitors (enabled, position ASC, id ASC);
 
+CREATE INDEX idx_monitors_org_position
+    ON monitors (organization_id, position ASC, id ASC);
+
 CREATE INDEX idx_monitors_position ON monitors (position ASC, id ASC);
+
+CREATE INDEX idx_organization_invitations_pending
+    ON organization_invitations (organization_id, email)
+    WHERE accepted_at IS NULL;
+
+CREATE INDEX idx_organization_members_user
+    ON organization_members (user_id, created_at);
 
 CREATE INDEX idx_status_incidents_id_desc ON status_incidents (id DESC);
 

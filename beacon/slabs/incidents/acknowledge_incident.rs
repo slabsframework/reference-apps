@@ -41,6 +41,14 @@ async fn handle(
         return Err(SlabError::not_found("incident not found"));
     }
 
+    if let Err(err) = ctx.cache.delete("beacon:status_summary").await {
+        tracing::warn!(
+            error = %err,
+            incident_id = %incident_id,
+            "failed to invalidate status summary cache"
+        );
+    }
+
     Ok(htmx::flash_redirect(
         &ctx.auth,
         jar,

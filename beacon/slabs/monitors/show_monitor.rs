@@ -4,7 +4,7 @@ use axum_extra::extract::CookieJar;
 use serde::Serialize;
 use slabs::prelude::*;
 
-use super::_helpers::{paused_badge, toggle_monitor_form};
+use super::_helpers::{check_result_row, paused_badge, toggle_monitor_form};
 use crate::discovered_slabs::_layout::{
     format_timestamp, load_brand, resolve_theme, shell_themed, status_badge,
     take_one_time_heartbeat_secret,
@@ -53,23 +53,13 @@ struct LatencyPoint {
 }
 
 fn render_check_row(row: &CheckResultRow) -> Markup {
-    maud! {
-        tr {
-            td class="text-xs whitespace-nowrap" { (format_timestamp(&row.checked_at)) }
-            td { (status_badge(&row.status)) }
-            td class="font-mono" {
-                @if let Some(code) = row.status_code {
-                    (code)
-                } @else {
-                    "N/A"
-                }
-            }
-            td class="font-mono whitespace-nowrap" { (row.latency_ms) " ms" }
-            td class="text-xs text-muted-foreground" {
-                (row.error_message.as_deref().unwrap_or("OK"))
-            }
-        }
-    }
+    check_result_row(
+        &row.checked_at,
+        &row.status,
+        row.status_code,
+        row.latency_ms,
+        row.error_message.as_deref().unwrap_or("OK"),
+    )
 }
 
 fn render_older_checks_control(next_href: Option<&str>, oob: bool) -> Markup {
@@ -354,7 +344,7 @@ async fn handle(
                 p id="monitor-checks-empty" class=(if page.items.is_empty() { "text-sm text-muted-foreground py-4 text-center" } else { "text-sm text-muted-foreground py-4 text-center hidden" }) {
                     "No checks recorded yet. Click \"Run check now\" to run one now."
                 }
-                div id="monitor-checks-wrap" class="overflow-x-auto" {
+                div id="monitor-checks-wrap" class="bc-check-log" {
                     table class="table w-full text-sm" {
                         thead {
                             tr {
@@ -499,7 +489,9 @@ mod tests {
                 "href=\"/go/checkout-api\" target=\"_blank\" rel=\"noopener noreferrer\"",
             )
             .assert_contains(">Pause</button>")
-            .assert_contains("42 ms");
+            .assert_contains("42 ms")
+            .assert_contains("bc-check-log")
+            .assert_contains("bc-check-when");
         assert!(!resp.text().contains("Older checks"));
         assert!(!resp.text().contains("monitor-checks-more"));
         assert!(!resp.text().contains(secret_plain));

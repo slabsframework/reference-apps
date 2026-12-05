@@ -368,6 +368,9 @@ button.badge-outline:hover {
   background-color: var(--bc-page-bg);
   overflow-x: clip;
 }
+#main-content {
+  min-width: 0;
+}
 
 .prose {
   overflow-wrap: anywhere;
@@ -498,6 +501,11 @@ button.badge-outline:hover {
 }
 .card > section > :last-child {
   margin-bottom: 0;
+}
+/* Flex items default to min-width:auto, so a nowrap table stretches the card
+   past the viewport and beacon-canvas clips the overflow. */
+.card > section {
+  min-width: 0;
 }
 
 /* Strip loud legacy 3px neon stripes — replace with subtle left status indicator only where needed */
@@ -1664,6 +1672,112 @@ html.dark {
 /* Auto-hide empty check history wrapper until the first row arrives via OOB */
 #monitor-checks-wrap:has(#monitor-checks-tbody:empty) {
   display: none;
+}
+
+/* Check history stays inside the card. Five nowrap columns (basecoat `.table td`)
+   otherwise expand the flex card and get clipped at the viewport edge. */
+.bc-check-log {
+  container-type: inline-size;
+  container-name: check-log;
+  position: relative;
+  min-width: 0;
+  max-width: 100%;
+}
+.bc-check-log .table {
+  table-layout: fixed;
+  width: 100%;
+}
+.bc-check-log .table th,
+.bc-check-log .table td {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: middle;
+}
+.bc-check-log .table th:nth-child(1),
+.bc-check-log .table td:nth-child(1) {
+  width: 34%;
+  white-space: normal;
+  overflow: visible;
+  text-overflow: unset;
+  overflow-wrap: anywhere;
+}
+.bc-check-log .table th:nth-child(2),
+.bc-check-log .table td:nth-child(2) { width: 26%; }
+.bc-check-log .table th:nth-child(3),
+.bc-check-log .table td:nth-child(3) { width: 12%; }
+.bc-check-log .table th:nth-child(4),
+.bc-check-log .table td:nth-child(4) { width: 14%; }
+.bc-check-log .table th:nth-child(5),
+.bc-check-log .table td:nth-child(5) { width: 14%; }
+.bc-check-log .table td.bc-check-status {
+  overflow: visible;
+  text-overflow: unset;
+}
+
+@container check-log (max-width: 36rem) {
+  .bc-check-log .table {
+    table-layout: auto;
+  }
+  .bc-check-log thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+  }
+  .bc-check-log .table,
+  .bc-check-log tbody {
+    display: block;
+    width: 100%;
+  }
+  .bc-check-log tr {
+    display: grid;
+    grid-template-columns: auto auto minmax(0, 1fr);
+    grid-template-areas:
+      "when when status"
+      "http latency detail";
+    gap: 0.3rem 0.65rem;
+    align-items: center;
+    width: 100%;
+    padding: 0.6rem 0;
+  }
+  .bc-check-log .table td,
+  .bc-check-log .table td:nth-child(n) {
+    display: block;
+    width: auto;
+    max-width: none;
+    padding: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    border: 0;
+  }
+  .bc-check-log .table td.bc-check-when {
+    grid-area: when;
+    white-space: normal;
+    overflow: visible;
+    text-overflow: unset;
+  }
+  .bc-check-log .table td.bc-check-status {
+    grid-area: status;
+    justify-self: end;
+    overflow: visible;
+    text-overflow: unset;
+  }
+  .bc-check-log .table td.bc-check-http { grid-area: http; }
+  .bc-check-log .table td.bc-check-latency { grid-area: latency; }
+  .bc-check-log .table td.bc-check-detail {
+    grid-area: detail;
+    white-space: normal;
+    overflow: visible;
+    text-overflow: unset;
+    overflow-wrap: anywhere;
+  }
 }
 
 /* Collapsible disclosure cards ("Declare incident", "Add monitor") */

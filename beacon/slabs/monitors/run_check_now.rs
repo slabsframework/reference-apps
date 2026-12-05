@@ -5,6 +5,7 @@ use axum_extra::extract::CookieJar;
 use slabs::prelude::*;
 use std::time::{Duration, Instant};
 
+use super::_helpers::check_result_row;
 use crate::discovered_slabs::_layout::{format_timestamp, status_badge};
 
 pub fn slab() -> SlabDef {
@@ -234,21 +235,13 @@ async fn handle(
             }
             table {
                 tbody hx-swap-oob="afterbegin:#monitor-checks-tbody" {
-                    tr {
-                        td class="text-xs whitespace-nowrap" { (format_timestamp(&now)) }
-                        td { (status_badge(&status)) }
-                        td class="font-mono" {
-                            @if let Some(code) = status_code {
-                                (code)
-                            } @else {
-                                "N/A"
-                            }
-                        }
-                        td class="font-mono whitespace-nowrap" { (latency_ms) " ms" }
-                        td class="text-xs text-muted-foreground" {
-                            (error_message.as_deref().unwrap_or("OK"))
-                        }
-                    }
+                    (check_result_row(
+                        &now,
+                        &status,
+                        status_code,
+                        latency_ms,
+                        error_message.as_deref().unwrap_or("OK"),
+                    ))
                 }
             }
         };
@@ -299,7 +292,10 @@ mod tests {
             .body(Body::empty())
             .unwrap();
         let resp = app.request(req).await;
-        resp.assert_ok().assert_contains("Outage");
+        resp.assert_ok()
+            .assert_contains("Outage")
+            .assert_contains("bc-check-when")
+            .assert_contains("hx-swap-oob=\"afterbegin:#monitor-checks-tbody\"");
 
         let (mon_status, failures): (String, i64) =
             sqlx::query_as("SELECT status, consecutive_failures FROM monitors WHERE id = ?")

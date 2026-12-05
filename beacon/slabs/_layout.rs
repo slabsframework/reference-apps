@@ -752,9 +752,9 @@ pub fn render_marketing_hero(
                 }
 
                 h1 class="bc-mkt-headline" {
-                    "Monitor HTTP endpoints every 60 seconds."
+                    "Check your URLs"
                     br;
-                    span class="bc-mkt-headline-muted" { "Publish live status, hosted or self-hosted." }
+                    span class="bc-mkt-headline-muted" { "on a live page" }
                 }
 
                 p class="bc-mkt-subhead" {

@@ -96,7 +96,8 @@ mod tests {
             .assert_ok()
             .assert_contains("data-theme=\"system\"")
             .assert_contains("All systems operational")
-            .assert_contains("Monitor HTTP endpoints every 60 seconds.")
+            .assert_contains("Check your URLs")
+            .assert_contains("on a live page")
             .assert_contains("How Beacon runs")
             .assert_contains("https://github.com/sogamoso/slabs-reference-apps/tree/main/beacon")
             .assert_contains("href=\"/dashboard\"")
@@ -117,7 +118,8 @@ mod tests {
         let authed_res = app.get_with_cookie("/", &authed_cookie).await;
         authed_res
             .assert_ok()
-            .assert_contains("Monitor HTTP endpoints every 60 seconds.")
+            .assert_contains("Check your URLs")
+            .assert_contains("on a live page")
             .assert_contains("How Beacon runs")
             .assert_contains("Open dashboard");
         let authed_html = authed_res.text();

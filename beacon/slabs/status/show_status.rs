@@ -494,7 +494,8 @@ mod tests {
         let anon_html = html_res.text();
         assert_eq!(anon_html.matches("class=\"uptime-axis-tick").count(), 5);
         assert!(!anon_html.contains("name=\"density\""));
-        assert!(!anon_html.contains("Monitor HTTP endpoints every 60 seconds."));
+        assert!(!anon_html.contains("Check your URLs"));
+        assert!(!anon_html.contains("on a live page"));
         assert!(!anon_html.contains("How Beacon runs"));
         let services_pos = anon_html.find("id=\"live-status\"").unwrap();
         let incidents_pos = anon_html.find("id=\"ongoing-incidents\"").unwrap();
@@ -527,7 +528,8 @@ mod tests {
             "authenticated dashboard should render ongoing incidents below monitored services"
         );
         assert!(!authed_html.contains("name=\"density\""));
-        assert!(!authed_html.contains("Monitor HTTP endpoints every 60 seconds."));
+        assert!(!authed_html.contains("Check your URLs"));
+        assert!(!authed_html.contains("on a live page"));
         assert!(!authed_html.contains("How Beacon runs"));
         assert!(!authed_html.contains("id=\"probe-terminal\""));
         assert!(!authed_html.contains("data-probe-terminal"));

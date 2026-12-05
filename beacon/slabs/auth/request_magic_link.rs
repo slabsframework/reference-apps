@@ -11,6 +11,9 @@ use slabs::prelude::*;
 
 const MAGIC_LINK_PURPOSE: &str = "login";
 const MAGIC_LINK_TTL_MINUTES: i64 = 15;
+/// Gmail's copy-code extractor skips an all-letter token, so reissue until the
+/// code contains a digit. Each issue replaces the previous code for this email.
+const SIGN_IN_CODE_ATTEMPTS: usize = 16;
 
 pub fn slab() -> SlabDef {
     SlabDef::post("/auth/magic-link", handle)
@@ -52,10 +55,19 @@ async fn handle(
         .await?;
 
     if user.is_some() {
-        let issued = ctx
+        let mut issued = ctx
             .auth
             .issue_magic_link(&email, MAGIC_LINK_PURPOSE, MAGIC_LINK_TTL_MINUTES)
             .await?;
+        for _ in 1..SIGN_IN_CODE_ATTEMPTS {
+            if issued.code.bytes().any(|b| b.is_ascii_digit()) {
+                break;
+            }
+            issued = ctx
+                .auth
+                .issue_magic_link(&email, MAGIC_LINK_PURPOSE, MAGIC_LINK_TTL_MINUTES)
+                .await?;
+        }
 
         let mut tx = ctx.db.begin().await?;
         let _job_id = ctx
@@ -65,9 +77,10 @@ async fn handle(
                 "send_alert_email",
                 json!({
                     "to": email,
-                    "subject": "Your Beacon sign-in code",
+                    "subject": "Your Beacon verification code",
                     "headline": "Sign in to Beacon",
-                    "body": format!("Use code {} within 15 minutes.", issued.code),
+                    "code": issued.code,
+                    "body": "This code expires in 15 minutes. If you did not ask for it, you can ignore this email.",
                 }),
             )
             .await?;
@@ -131,7 +144,16 @@ mod tests {
         assert_eq!(jobs.len(), 1);
         assert_eq!(jobs[0].job_name, "send_alert_email");
         assert!(jobs[0].payload_json.contains("ops@example.com"));
-        assert!(jobs[0].payload_json.contains("Your Beacon sign-in code"));
+        let payload: serde_json::Value = serde_json::from_str(&jobs[0].payload_json).unwrap();
+        assert_eq!(payload["subject"], "Your Beacon verification code");
+        assert_eq!(payload["headline"], "Sign in to Beacon");
+        let code = payload["code"].as_str().unwrap();
+        assert_eq!(code.len(), 6);
+        assert!(
+            code.bytes().any(|b| b.is_ascii_digit()),
+            "sign-in code should contain a digit so Gmail extracts it: {code}"
+        );
+        assert!(!payload["body"].as_str().unwrap().contains(code));
 
         // JSON clients (used by the single-card sign-in code flow) receive 200 OK JSON.
         let json_req = axum::http::Request::builder()

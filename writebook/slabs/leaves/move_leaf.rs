@@ -94,17 +94,28 @@ async fn handle(
 
     let (prev_score, next_score) = match (&input.after_leaf_id, &input.before_leaf_id) {
         (Some(after_id), Some(before_id)) => {
-            let prev = others
+            let after_idx = others
                 .iter()
-                .find(|(id, _)| id == after_id)
-                .map(|(_, s)| *s)
+                .position(|(id, _)| id == after_id)
                 .ok_or_else(|| SlabError::not_found("after_leaf_id not found"))?;
-            let next = others
+            let before_idx = others
                 .iter()
-                .find(|(id, _)| id == before_id)
-                .map(|(_, s)| *s)
+                .position(|(id, _)| id == before_id)
                 .ok_or_else(|| SlabError::not_found("before_leaf_id not found"))?;
-            (Some(prev), Some(next))
+            if after_idx >= before_idx {
+                return Err(SlabError::validation(
+                    "after_leaf_id",
+                    "after_leaf_id must precede before_leaf_id",
+                ));
+            }
+            if before_idx != after_idx + 1 {
+                return Err(SlabError::conflict(
+                    "leaf order changed concurrently; reload and retry",
+                ));
+            }
+            let prev = others.get(after_idx).map(|(_, s)| *s);
+            let next = others.get(before_idx).map(|(_, s)| *s);
+            (prev, next)
         }
         (Some(after_id), None) => {
             let idx = others
@@ -254,5 +265,34 @@ mod tests {
             .map(|l| l["id"].as_str().unwrap())
             .collect();
         assert_eq!(ids, vec![id1, id3, id2]);
+
+        // Stale client passing non-adjacent neighbors (p1 and p2 now have p3 between them) -> 409 Conflict
+        let p4: Value = app
+            .post_json_with_cookie(
+                &format!("/api/books/{book_id}/pages"),
+                &cookie,
+                &json!({ "title": "Four" }),
+            )
+            .await
+            .json();
+        let id4 = p4["id"].as_str().unwrap();
+        let stale_move = app
+            .post_json_with_cookie(
+                &url,
+                &cookie,
+                &json!({ "leaf_id": id4, "after_leaf_id": id1, "before_leaf_id": id2 }),
+            )
+            .await;
+        assert_eq!(stale_move.status, StatusCode::CONFLICT);
+
+        // Inverted neighbors (after_leaf_id comes after before_leaf_id) -> 422
+        let inverted = app
+            .post_json_with_cookie(
+                &url,
+                &cookie,
+                &json!({ "leaf_id": id4, "after_leaf_id": id2, "before_leaf_id": id1 }),
+            )
+            .await;
+        assert_eq!(inverted.status, StatusCode::UNPROCESSABLE_ENTITY);
     }
 }

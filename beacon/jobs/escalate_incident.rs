@@ -26,13 +26,17 @@ async fn handle(ctx: AppCtx, payload: Value) -> SlabResult<()> {
     let input: EscalateIncidentPayload = serde_json::from_value(payload)
         .map_err(|e| SlabError::bad_request(format!("invalid escalate_incident payload: {e}")))?;
 
+    // Check incident state and enqueue escalation inside a single BEGIN IMMEDIATE transaction
+    // so a concurrent acknowledgement or resolution cannot race between read and dispatch.
+    let mut tx = ctx.db.begin().await?;
+
     let row: Option<IncidentRow> = sqlx::query_as(
         "SELECT id, title, status, acknowledged_at, created_by
          FROM status_incidents
          WHERE id = ?",
     )
     .bind(&input.incident_id)
-    .fetch_optional(ctx.db.reader())
+    .fetch_optional(&mut *tx)
     .await?;
 
     let Some(incident) = row else {
@@ -45,7 +49,7 @@ async fn handle(ctx: AppCtx, payload: Value) -> SlabResult<()> {
 
     let creator_email: Option<(String,)> = sqlx::query_as("SELECT email FROM users WHERE id = ?")
         .bind(&incident.created_by)
-        .fetch_optional(ctx.db.reader())
+        .fetch_optional(&mut *tx)
         .await?;
 
     let target_email = match creator_email {
@@ -54,13 +58,11 @@ async fn handle(ctx: AppCtx, payload: Value) -> SlabResult<()> {
             let admin_row: Option<(String,)> =
                 // slabs:allow-scan: small users table fallback for admin escalation
                 sqlx::query_as("SELECT email FROM users WHERE role = 'admin' LIMIT 1")
-                    .fetch_optional(ctx.db.reader())
+                    .fetch_optional(&mut *tx)
                     .await?;
             admin_row.map(|(email,)| email)
         }
     };
-
-    let mut tx = ctx.db.begin().await?;
 
     ctx.webhooks
         .dispatch_in_tx(

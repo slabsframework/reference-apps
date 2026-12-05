@@ -21,8 +21,6 @@ struct MonitorTarget {
     method: String,
     expected_status: i64,
     auth_header_enc: Option<String>,
-    status: String,
-    consecutive_failures: i64,
     created_by: String,
 }
 
@@ -36,7 +34,7 @@ async fn handle(ctx: AppCtx, payload: Value) -> SlabResult<()> {
     let monitors: Vec<MonitorTarget> = if let Some(monitor_id) = target_monitor_id {
         sqlx::query_as(
             "SELECT id, name, slug, url, method, expected_status, auth_header_enc,
-                    status, consecutive_failures, created_by
+                    created_by
              FROM monitors
              WHERE id = ? AND enabled = 1",
         )
@@ -46,7 +44,7 @@ async fn handle(ctx: AppCtx, payload: Value) -> SlabResult<()> {
     } else {
         sqlx::query_as(
             "SELECT id, name, slug, url, method, expected_status, auth_header_enc,
-                    status, consecutive_failures, created_by
+                    created_by
              FROM monitors
              WHERE enabled = 1
              ORDER BY position ASC, id ASC",
@@ -129,16 +127,29 @@ async fn check_one_monitor(ctx: &AppCtx, monitor: &MonitorTarget) -> SlabResult<
         ),
     };
 
-    let next_failures = if new_status == "up" {
-        0
-    } else {
-        monitor.consecutive_failures.saturating_add(1)
-    };
-
     let check_id = id::new("chk");
     let now = ctx.clock.now_rfc3339();
 
     let mut tx = ctx.db.begin().await?;
+
+    // Re-read current monitor state inside the BEGIN IMMEDIATE transaction so concurrent
+    // probes (scheduled check + manual "Run check now") cannot lose consecutive_failures
+    // increments or misread a recovery transition.
+    let current_state: Option<(String, i64)> =
+        sqlx::query_as("SELECT status, consecutive_failures FROM monitors WHERE id = ?")
+            .bind(&monitor.id)
+            .fetch_optional(&mut *tx)
+            .await?;
+
+    let Some((previous_status, current_failures)) = current_state else {
+        return Ok(());
+    };
+
+    let next_failures = if new_status == "up" {
+        0
+    } else {
+        current_failures.saturating_add(1)
+    };
 
     sqlx::query(
         "INSERT INTO check_results
@@ -175,7 +186,7 @@ async fn check_one_monitor(ctx: &AppCtx, monitor: &MonitorTarget) -> SlabResult<
     .execute(&mut *tx)
     .await?;
 
-    if new_status == "down" && next_failures == 2 {
+    if new_status == "down" && next_failures >= 2 {
         let existing_open: Option<(String,)> = sqlx::query_as(
             "SELECT id
              FROM status_incidents
@@ -274,7 +285,7 @@ async fn check_one_monitor(ctx: &AppCtx, monitor: &MonitorTarget) -> SlabResult<
                     .await?;
             }
         }
-    } else if new_status == "up" && monitor.status == "down" {
+    } else if new_status == "up" && previous_status == "down" {
         let open_incidents: Vec<(String, String)> = sqlx::query_as(
             "SELECT id, title
              FROM status_incidents

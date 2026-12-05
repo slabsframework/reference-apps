@@ -52,7 +52,7 @@ async fn handle(
         .execute(&mut *tx)
         .await?;
 
-    sqlx::query(
+    let inserted = sqlx::query(
         "INSERT OR IGNORE INTO card_not_nows (id, account_id, card_id, user_id, created_at)
          VALUES (?, ?, ?, ?, ?)",
     )
@@ -62,38 +62,41 @@ async fn handle(
     .bind(&principal.user_id)
     .bind(&now_str)
     .execute(&mut *tx)
-    .await?;
+    .await?
+    .rows_affected();
 
-    sqlx::query(
-        "UPDATE cards SET column_id = NULL, last_active_at = ?, updated_at = ? WHERE id = ?",
-    )
-    .bind(&now_str)
-    .bind(&now_str)
-    .bind(&card_id)
-    .execute(&mut *tx)
-    .await?;
-
-    sqlx::query(
-        "INSERT INTO events (id, account_id, board_id, card_id, creator_id, action, particulars_json, created_at)
-         VALUES (?, ?, ?, ?, ?, 'card_postponed', '{}', ?)",
-    )
-    .bind(id::new("evt"))
-    .bind(&account_id)
-    .bind(&board_id)
-    .bind(&card_id)
-    .bind(&principal.user_id)
-    .bind(&now_str)
-    .execute(&mut *tx)
-    .await?;
-
-    ctx.webhooks
-        .dispatch_in_tx(
-            &mut tx,
-            &board_id,
-            "card_postponed",
-            &json!({ "card_id": card_id, "number": number, "title": title }),
+    if inserted > 0 {
+        sqlx::query(
+            "UPDATE cards SET column_id = NULL, last_active_at = ?, updated_at = ? WHERE id = ?",
         )
+        .bind(&now_str)
+        .bind(&now_str)
+        .bind(&card_id)
+        .execute(&mut *tx)
         .await?;
+
+        sqlx::query(
+            "INSERT INTO events (id, account_id, board_id, card_id, creator_id, action, particulars_json, created_at)
+             VALUES (?, ?, ?, ?, ?, 'card_postponed', '{}', ?)",
+        )
+        .bind(id::new("evt"))
+        .bind(&account_id)
+        .bind(&board_id)
+        .bind(&card_id)
+        .bind(&principal.user_id)
+        .bind(&now_str)
+        .execute(&mut *tx)
+        .await?;
+
+        ctx.webhooks
+            .dispatch_in_tx(
+                &mut tx,
+                &board_id,
+                "card_postponed",
+                &json!({ "card_id": card_id, "number": number, "title": title }),
+            )
+            .await?;
+    }
 
     tx.commit().await?;
 
@@ -178,5 +181,19 @@ mod tests {
             .json();
         assert_eq!(detail["is_not_now"], true);
         assert!(detail["column_id"].is_null());
+
+        // Repeat postpone is idempotent and does not duplicate card_postponed events
+        let repeat = app
+            .post_empty_with_cookie(&format!("/api/cards/{card_id}/not-now"), &cookie)
+            .await;
+        assert_eq!(repeat.status, StatusCode::OK);
+        let (postponed_events,): (i64,) = sqlx::query_as(
+            "SELECT COUNT(*) FROM events WHERE card_id = ? AND action = 'card_postponed'",
+        )
+        .bind(card_id)
+        .fetch_one(app.ctx.db.reader())
+        .await
+        .unwrap();
+        assert_eq!(postponed_events, 1);
     }
 }

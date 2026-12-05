@@ -4,10 +4,10 @@ use axum_extra::extract::CookieJar;
 use serde::{Deserialize, Serialize};
 use slabs::prelude::*;
 
+use super::_helpers::{paused_badge, toggle_monitor_form};
 use crate::discovered_slabs::_layout::{
     icon_grip_vertical, load_brand, resolve_theme, shell_themed, status_badge, Brand,
 };
-use crate::discovered_slabs::monitors::_helpers::{paused_badge, toggle_monitor_form};
 
 pub fn slab() -> SlabDef {
     SlabDef::get("/monitors", handle)

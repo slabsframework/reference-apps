@@ -352,10 +352,7 @@ mod tests {
             .assert_contains("value=\"1\"")
             .assert_contains(&format!("/incidents/{inc_id}/ack?"))
             .assert_contains(&format!("/ws/incidents/{inc_id}"));
-        assert!(!auth_resp
-            .text()
-            .to_ascii_lowercase()
-            .contains("websocket"));
+        assert!(!auth_resp.text().to_ascii_lowercase().contains("websocket"));
     }
 
     #[tokio::test]

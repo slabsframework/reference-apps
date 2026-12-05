@@ -3,11 +3,11 @@ use axum_extra::extract::CookieJar;
 use serde::Serialize;
 use slabs::prelude::*;
 
+use super::_helpers::{paused_badge, toggle_monitor_form};
 use crate::discovered_slabs::_layout::{
     format_timestamp, load_brand, resolve_theme, shell_themed, status_badge,
     take_one_time_heartbeat_secret,
 };
-use crate::discovered_slabs::monitors::_helpers::{paused_badge, toggle_monitor_form};
 
 pub fn slab() -> SlabDef {
     SlabDef::get("/monitors/{monitor_id}", handle)

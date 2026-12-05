@@ -2,13 +2,11 @@ use axum::{extract::State, http::HeaderMap};
 use axum_extra::extract::CookieJar;
 use slabs::prelude::*;
 
+use super::_helpers::{load_or_build_snapshot, summarize_snapshot, MonitorSummary, StatusSnapshot};
 use crate::discovered_slabs::_layout::{
     format_timestamp, icon_alert_triangle, icon_check, icon_chevron_down, icon_close, load_brand,
     render_probe_terminal, render_subscribe_cta, resolve_theme, shell_themed, status_badge, Brand,
     SeedProbe,
-};
-use crate::discovered_slabs::status::_helpers::{
-    load_or_build_snapshot, summarize_snapshot, MonitorSummary, StatusSnapshot,
 };
 
 pub fn slab() -> SlabDef {

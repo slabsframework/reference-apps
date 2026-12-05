@@ -168,7 +168,9 @@ mod tests {
         let htmx_ok = app
             .post_form("/login", "email=ops@example.com&password=super-secret-pass")
             .await;
-        htmx_ok.assert_ok().assert_header("hx-redirect", "/dashboard");
+        htmx_ok
+            .assert_ok()
+            .assert_header("hx-redirect", "/dashboard");
         assert!(htmx_ok.headers.get(axum::http::header::LOCATION).is_none());
         assert!(htmx_ok.session_cookie().is_some());
     }

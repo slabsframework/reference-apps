@@ -6,7 +6,7 @@ use axum_extra::extract::CookieJar;
 use serde::{Deserialize, Serialize};
 use slabs::prelude::*;
 
-use crate::discovered_slabs::monitors::_helpers::{paused_badge, toggle_monitor_form};
+use super::_helpers::{paused_badge, toggle_monitor_form};
 
 pub fn slab() -> SlabDef {
     SlabDef::post("/monitors/{monitor_id}/toggle", handle)

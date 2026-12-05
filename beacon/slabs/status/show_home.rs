@@ -7,10 +7,10 @@ use axum::{
 use axum_extra::extract::CookieJar;
 use slabs::prelude::*;
 
+use super::_helpers::{load_or_build_snapshot, summarize_snapshot};
 use crate::discovered_slabs::_layout::{
     load_brand, render_marketing_bento, render_marketing_hero, resolve_theme, shell_themed,
 };
-use crate::discovered_slabs::status::_helpers::{load_or_build_snapshot, summarize_snapshot};
 
 pub fn slab() -> SlabDef {
     SlabDef::get("/", handle)

@@ -14,12 +14,12 @@ Four standalone full-stack Rust web applications built on [Slabs](https://github
 
 ## Applications
 
-| App | Domain | Highlights |
-| --- | --- | --- |
-| [`beacon/`](beacon/) | Uptime monitor & status page | Signed-cookie Light/Dark/System theming, SSRF-safe `ctx.http_client()` probes, AES-256-GCM encrypted monitor credentials & heartbeat secrets, timestamped HMAC incoming webhooks with idempotency, signed URLs & cookies, optimistic offline locking (`409`), managed WebSocket war rooms with presence, `email_layout` alerts, resized PNG logos, and scheduled 60s check + 30-day pruning jobs. |
-| [`campfire/`](campfire/) | Group chat | SSE live rooms, WebSockets with 25-second ping keepalive, online presence, FTS5 message search, emoji boosts, streaming file uploads, cache, and webhook bots. |
-| [`fizzy/`](fizzy/) | Kanban tracker | Passwordless magic links, Bearer API tokens, multi-filter board views, native `<dialog>` card modals with Idiomorph, signed webhooks, audit log, user bug reports (`ctx.incidents`), and an auto-discovered entropy schedule. |
-| [`writebook/`](writebook/) | Book publishing | Safe Markdown pages (`html::render_markdown`), section dividers, streaming picture uploads, SHA-256 fingerprint conflict detection, O(1) fractional ordering, revision history, and FTS5 `porter` search. |
+| App | Domain | Live Demo | Highlights |
+| --- | --- | --- | --- |
+| [`beacon/`](beacon/) | Uptime monitor & status page | [slabs-beacon.fly.dev](https://slabs-beacon.fly.dev/) | Signed-cookie Light/Dark/System theming, live SSE probe terminal, SSRF-safe `ctx.http_client()` probes, AES-256-GCM encrypted monitor credentials & heartbeat secrets, timestamped HMAC incoming webhooks with idempotency, signed URLs & cookies, optimistic offline locking (`409`), managed WebSocket war rooms with presence, `email_layout` alerts, resized PNG logos, and scheduled 60s check + 30-day pruning jobs. |
+| [`campfire/`](campfire/) | Group chat | — | SSE live rooms, WebSockets with 25-second ping keepalive, online presence, FTS5 message search, emoji boosts, streaming file uploads, cache, and webhook bots. |
+| [`fizzy/`](fizzy/) | Kanban tracker | [slabs-fizzy.fly.dev](https://slabs-fizzy.fly.dev/) *(read-only demo)* | Passwordless magic links, Bearer API tokens, multi-filter board views, native `<dialog>` card modals with Idiomorph, signed webhooks, audit log, user bug reports (`ctx.incidents`), and an auto-discovered entropy schedule. |
+| [`writebook/`](writebook/) | Book publishing | [slabs-writebook.fly.dev](https://slabs-writebook.fly.dev/) *(read-only demo)* | Safe Markdown pages (`html::render_markdown`), section dividers, streaming picture uploads, SHA-256 fingerprint conflict detection, O(1) fractional ordering, revision history, and FTS5 `porter` search. |
 
 ## Run any app
 

@@ -4,7 +4,21 @@ const DEFAULT_DESCRIPTION: &str = "Book publishing platform built on Slabs Trans
 
 /// Render a full Writebook HTML5 page with automatic OS light/dark theme and versioned assets.
 pub fn page(ctx: &AppCtx, title: &str, description: Option<&str>, body: Markup) -> Markup {
-    html::Page::new(title, body)
+    let wrapped = if crate::is_demo_mode() {
+        maud! {
+            div class="border-b border-amber-500/30 bg-amber-500/10 px-4 py-2 text-center text-xs font-medium text-amber-900 dark:text-amber-200" role="note" {
+                "Public read-only demo · Locked example account (edits & sign-ups disabled) · "
+                a class="underline underline-offset-2 font-semibold" href="https://github.com/sogamoso/slabs-reference-apps/tree/main/writebook" target="_blank" rel="noopener noreferrer" {
+                    "Run your own copy"
+                }
+            }
+            (body)
+        }
+    } else {
+        body
+    };
+
+    html::Page::new(title, wrapped)
         .theme(ctx.config.default_theme)
         .description(description.unwrap_or(DEFAULT_DESCRIPTION))
         .stylesheets(&ctx.assets.stylesheet_urls())

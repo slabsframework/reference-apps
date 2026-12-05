@@ -101,6 +101,16 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<Respons
                     }
                 }
             }
+            @if crate::is_demo_mode() {
+                div class="rounded-xl border border-amber-500/35 bg-amber-500/10 p-4 space-y-3 text-center" {
+                    p class="text-xs font-medium text-amber-900 dark:text-amber-200" {
+                        "Explore this live instance with the locked read-only demo account."
+                    }
+                    form method="post" action="/web/demo-sign-in" {
+                        button class="cf-btn-primary" type="submit" { "Enter Read-Only Demo →" }
+                    }
+                }
+            }
             form class="space-y-3.5"
                  hx-post="/web/sign-in"
                  hx-target="#auth-error"

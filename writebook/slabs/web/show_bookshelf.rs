@@ -164,10 +164,18 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<Respons
                                 "Sign out"
                             }
                         } @else {
-                            button class="wb-pill wb-pill-sm"
-                                   type="button"
-                                   "@click"="document.getElementById('sign-in-dialog').showModal()" {
-                                "Sign in"
+                            @if crate::is_demo_mode() {
+                                form method="post" action="/web/demo-sign-in" {
+                                    button class="wb-pill wb-pill-primary wb-pill-sm" type="submit" {
+                                        "Demo account"
+                                    }
+                                }
+                            } @else {
+                                button class="wb-pill wb-pill-sm"
+                                       type="button"
+                                       "@click"="document.getElementById('sign-in-dialog').showModal()" {
+                                    "Sign in"
+                                }
                             }
                         }
                         @if ctx.config.env.is_dev_or_test() {

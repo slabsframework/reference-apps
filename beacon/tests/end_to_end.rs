@@ -80,6 +80,56 @@ async fn beacon_end_to_end_monitoring_incidents_and_subscriptions_flow() {
     let status_json: Value = app.request(status_json_req).await.assert_ok().json();
     assert_eq!(status_json["monitors"].as_array().map(Vec::len), Some(1));
 
+    // 3b. Pause and resume the monitor via HTMX and verify public status visibility toggles.
+    let pause_req = Request::builder()
+        .method(Method::POST)
+        .uri(format!("/monitors/{monitor_id}/toggle?from=list"))
+        .header(header::COOKIE, &admin_cookie)
+        .header("hx-request", "true")
+        .body(Body::empty())
+        .expect("pause req");
+    app.request(pause_req)
+        .await
+        .assert_ok()
+        .assert_contains(">Resume</button>")
+        .assert_contains("Paused");
+
+    let paused_status_req = Request::builder()
+        .method(Method::GET)
+        .uri("/")
+        .header(header::ACCEPT, "application/json")
+        .body(Body::empty())
+        .expect("paused status req");
+    let paused_status_json: Value = app.request(paused_status_req).await.assert_ok().json();
+    assert_eq!(
+        paused_status_json["monitors"].as_array().map(Vec::len),
+        Some(0)
+    );
+
+    let resume_req = Request::builder()
+        .method(Method::POST)
+        .uri(format!("/monitors/{monitor_id}/toggle?from=show"))
+        .header(header::COOKIE, &admin_cookie)
+        .header("hx-request", "true")
+        .body(Body::empty())
+        .expect("resume req");
+    app.request(resume_req)
+        .await
+        .assert_ok()
+        .assert_contains(">Pause</button>");
+
+    let resumed_status_req = Request::builder()
+        .method(Method::GET)
+        .uri("/")
+        .header(header::ACCEPT, "application/json")
+        .body(Body::empty())
+        .expect("resumed status req");
+    let resumed_status_json: Value = app.request(resumed_status_req).await.assert_ok().json();
+    assert_eq!(
+        resumed_status_json["monitors"].as_array().map(Vec::len),
+        Some(1)
+    );
+
     // 4. Declare an incident, update it with matching version, and reject stale version (409).
     let inc_req = Request::builder()
         .method(Method::POST)
@@ -144,5 +194,7 @@ async fn beacon_end_to_end_monitoring_incidents_and_subscriptions_flow() {
     let audits = app.audit_entries(20).await;
     assert!(audits.iter().any(|a| a.action == "user.signup"));
     assert!(audits.iter().any(|a| a.action == "monitor.created"));
+    assert!(audits.iter().any(|a| a.action == "monitor.paused"));
+    assert!(audits.iter().any(|a| a.action == "monitor.resumed"));
     assert!(audits.iter().any(|a| a.action == "incident.created"));
 }

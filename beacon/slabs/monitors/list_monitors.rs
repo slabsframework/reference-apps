@@ -8,6 +8,7 @@ use crate::discovered_slabs::_layout::{
     icon_chevron_down, icon_chevron_up, load_brand, resolve_theme, shell_themed, status_badge,
     Brand,
 };
+use crate::discovered_slabs::monitors::_helpers::{paused_badge, toggle_monitor_form};
 
 pub fn slab() -> SlabDef {
     SlabDef::get("/monitors", handle)
@@ -172,7 +173,7 @@ fn render_page(
             }
         }
 
-        details class="card bc-disclosure" open[page.items.is_empty()] {
+        details class="card bc-disclosure" open[page.items.is_empty() && query.enabled.is_none()] {
             summary class="cursor-pointer list-none flex flex-wrap items-center justify-between gap-2 px-6 py-4 font-semibold" {
                 div class="space-y-0.5" {
                     span class="text-base font-semibold tracking-[-0.015em]" { "+ Add monitor" }
@@ -227,8 +228,16 @@ fn render_page(
         section class="space-y-3" {
             @if page.items.is_empty() {
                 div class="bc-panel px-6 py-10 text-center space-y-1.5 text-sm text-muted-foreground" {
-                    p class="font-semibold text-foreground" { "No monitors yet" }
-                    p { "Add an HTTP endpoint above to start 60-second checks." }
+                    @if query.enabled == Some(0) {
+                        p class="font-semibold text-foreground" { "No paused monitors" }
+                        p { "Pause any monitor from the list to temporarily stop scheduled checks." }
+                    } @else if query.enabled == Some(1) {
+                        p class="font-semibold text-foreground" { "No enabled monitors" }
+                        p { "Resume a paused monitor or add an HTTP endpoint above." }
+                    } @else {
+                        p class="font-semibold text-foreground" { "No monitors yet" }
+                        p { "Add an HTTP endpoint above to start 60-second checks." }
+                    }
                 }
             } @else {
                 div class="bc-panel bc-service-list" data-monitor-list="" {
@@ -246,9 +255,7 @@ fn render_page(
                                         (m.name)
                                     }
                                     (status_badge(&m.status))
-                                    @if m.enabled == 0 {
-                                        span class="status-pill pill-pending" { "Paused" }
-                                    }
+                                    (paused_badge(&m.id, m.enabled, false))
                                 }
                                 p class="text-xs text-muted-foreground font-mono break-all" {
                                     (m.method) " " (m.url)
@@ -284,6 +291,7 @@ fn render_page(
                                     }
                                 }
                                 a href=(crate::routes::monitors::show_monitor(&m.id)) class="btn-outline btn-sm" { "Inspect" }
+                                (toggle_monitor_form(&m.id, m.enabled, Some("list")))
                                 @if is_admin {
                                     button type="button"
                                         class="btn-destructive btn-sm"
@@ -364,7 +372,16 @@ mod tests {
             .assert_ok()
             .assert_contains("<!DOCTYPE html>")
             .assert_contains("Core API")
-            .assert_contains("monitor-form-errors");
+            .assert_contains("monitor-form-errors")
+            .assert_contains("/toggle?from=list")
+            .assert_contains(">Pause</button>");
+
+        seed_monitor(&app, "Paused API", "paused-api", 2.0, 0).await;
+        app.get_with_cookie("/monitors", &cookie)
+            .await
+            .assert_ok()
+            .assert_contains("Paused API")
+            .assert_contains(">Resume</button>");
     }
 
     #[tokio::test]

@@ -445,4 +445,38 @@ mod tests {
         assert!(jobs.iter().any(|j| j.job_name == "send_alert_email"));
         assert!(jobs.iter().any(|j| j.job_name == "slabs.deliver_webhook"));
     }
+
+    #[tokio::test]
+    async fn paused_monitor_is_skipped_by_scheduled_and_targeted_checks() {
+        let app = crate::test_app().await;
+        let monitor_id = id::new("mon");
+        let now = app.ctx.clock.now_rfc3339();
+
+        sqlx::query(
+            "INSERT INTO monitors
+                (id, name, slug, url, method, expected_status, interval_secs,
+                 auth_header_enc, heartbeat_secret_enc, position, status,
+                 consecutive_failures, enabled, created_by, created_at, updated_at)
+             VALUES (?, 'Paused API', 'paused-api', 'http://127.0.0.1:1/health', 'GET', 200, 60,
+                     NULL, NULL, 1.0, 'up', 0, 0, 'usr_admin', ?, ?)",
+        )
+        .bind(&monitor_id)
+        .bind(&now)
+        .bind(&now)
+        .execute(app.ctx.db.writer())
+        .await
+        .unwrap();
+
+        app.run_job_now("check_monitors", json!({})).await;
+        app.run_job_now("check_monitors", json!({ "monitor_id": monitor_id }))
+            .await;
+
+        let (check_count,): (i64,) =
+            sqlx::query_as("SELECT COUNT(*) FROM check_results WHERE monitor_id = ?")
+                .bind(&monitor_id)
+                .fetch_one(app.ctx.db.reader())
+                .await
+                .unwrap();
+        assert_eq!(check_count, 0);
+    }
 }

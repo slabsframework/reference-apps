@@ -7,6 +7,7 @@ use crate::discovered_slabs::_layout::{
     format_timestamp, load_brand, resolve_theme, shell_themed, status_badge,
     take_one_time_heartbeat_secret,
 };
+use crate::discovered_slabs::monitors::_helpers::{paused_badge, toggle_monitor_form};
 
 pub fn slab() -> SlabDef {
     SlabDef::get("/monitors/{monitor_id}", handle)
@@ -134,9 +135,7 @@ async fn handle(
                     span class="text-muted-foreground" { "/" }
                     h1 class="text-2xl font-semibold tracking-[-0.025em] break-words" { (monitor.name) }
                     span id="monitor-status-badge" { (status_badge(&monitor.status)) }
-                    @if monitor.enabled == 0 {
-                        span class="status-pill pill-pending" { "Paused" }
-                    }
+                    (paused_badge(&monitor.id, monitor.enabled, false))
                 }
                 p class="text-sm font-mono text-muted-foreground break-all" {
                     (monitor.method) " " (monitor.url)
@@ -146,6 +145,7 @@ async fn handle(
                 a href=(crate::routes::status::visit_monitor(&monitor.slug)) class="btn-outline btn-sm" {
                     "Open endpoint"
                 }
+                (toggle_monitor_form(&monitor.id, monitor.enabled, Some("show")))
                 button type="button"
                     class="btn btn-sm"
                     hx-post=(crate::routes::monitors::run_check_now(&monitor.id))
@@ -389,6 +389,8 @@ mod tests {
             .assert_contains("monitor-latency-data")
             .assert_contains("Encrypted at rest")
             .assert_contains(&format!("/webhooks/heartbeat/{monitor_id}"))
+            .assert_contains(&format!("/monitors/{monitor_id}/toggle?from=show"))
+            .assert_contains(">Pause</button>")
             .assert_contains("42 ms");
         assert!(!resp.text().contains(secret_plain));
         assert!(!resp.text().contains(&secret_enc));

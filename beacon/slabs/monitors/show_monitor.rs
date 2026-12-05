@@ -1,10 +1,13 @@
 use axum::extract::{Path, State};
 use axum::http::HeaderMap;
 use axum_extra::extract::CookieJar;
-use serde::Serialize;
+use serde::Deserialize;
 use slabs::prelude::*;
 
-use super::_helpers::{check_result_row, paused_badge, toggle_monitor_form};
+use super::_helpers::{
+    build_monitor_href, check_result_row, load_latency_buckets, paused_badge, render_latency_chart,
+    render_run_check_button, toggle_monitor_form, LatencyChartData, TimeWindow, TimeWindowBounds,
+};
 use crate::discovered_slabs::_layout::{
     format_timestamp, load_brand, resolve_theme, shell_themed, status_badge,
     take_one_time_heartbeat_secret,
@@ -44,12 +47,12 @@ struct CheckResultRow {
     checked_at: String,
 }
 
-#[derive(Debug, Serialize)]
-struct LatencyPoint {
-    checked_at: String,
-    latency_ms: i64,
-    status: String,
-    status_code: Option<i64>,
+#[derive(Debug, Default, Deserialize)]
+struct MonitorShowQuery {
+    cursor: Option<String>,
+    limit: Option<u32>,
+    window: Option<String>,
+    to: Option<String>,
 }
 
 fn render_check_row(row: &CheckResultRow) -> Markup {
@@ -84,12 +87,106 @@ fn render_older_checks_control(next_href: Option<&str>, oob: bool) -> Markup {
     }
 }
 
+fn render_history_card(
+    monitor_id: &str,
+    bounds: &TimeWindowBounds,
+    chart: &LatencyChartData,
+    latency_script: Markup,
+    page: &CursorPage<CheckResultRow>,
+    next_href: Option<&str>,
+) -> Markup {
+    let active_to = if bounds.is_live {
+        None
+    } else {
+        Some(bounds.end.timestamp())
+    };
+    let latest_href = build_monitor_href(monitor_id, bounds.window, None, None, None);
+
+    maud! {
+        section id="monitor-history-card" class="card" {
+            header {
+                div class="flex flex-wrap items-start justify-between gap-3" {
+                    div class="space-y-0.5 min-w-0" {
+                        h2 class="text-base font-semibold tracking-[-0.015em]" { "Latency and check history" }
+                        p class="flex flex-wrap items-center gap-2" {
+                            span { (bounds.format_range_summary()) }
+                            @if !bounds.is_live {
+                                a
+                                    href=(latest_href)
+                                    hx-get=(latest_href)
+                                    hx-target="#monitor-history-card"
+                                    hx-swap="outerHTML"
+                                    hx-push-url="true"
+                                    class="text-xs font-medium text-foreground underline underline-offset-2 hover:opacity-80"
+                                {
+                                    "Jump to latest"
+                                }
+                            }
+                        }
+                    }
+                    nav class="bc-filter-group shrink-0" aria-label="Time window" {
+                        @for opt in TimeWindow::ALL {
+                            @let href = build_monitor_href(monitor_id, opt, None, None, None);
+                            @let active = opt == bounds.window;
+                            a
+                                href=(href)
+                                hx-get=(href)
+                                hx-target="#monitor-history-card"
+                                hx-swap="outerHTML"
+                                hx-push-url="true"
+                                class=(if active { "bc-filter-tab bc-filter-tab-active" } else { "bc-filter-tab" })
+                                aria-current=[active.then_some("page")]
+                                aria-label=(format!("Show {}", opt.long_label()))
+                                title=(format!("Show {}", opt.long_label()))
+                            {
+                                (opt.label())
+                            }
+                        }
+                    }
+                }
+            }
+            section class="space-y-4" data-window=(bounds.window.as_str()) data-to=[active_to] {
+                (render_latency_chart(monitor_id, bounds, chart, false))
+                (latency_script)
+
+                p id="monitor-checks-empty" class=(if page.items.is_empty() { "text-sm text-muted-foreground py-4 text-center" } else { "text-sm text-muted-foreground py-4 text-center hidden" }) {
+                    @if bounds.is_live {
+                        "No checks recorded in the " (bounds.window.recent_phrase()) ". Click \"Run check now\" to run one now."
+                    } @else {
+                        "No checks recorded in this time window."
+                    }
+                }
+                div id="monitor-checks-wrap" class="bc-check-log" {
+                    table class="table w-full text-sm" {
+                        thead {
+                            tr {
+                                th { "Checked at" }
+                                th { "Status" }
+                                th { "HTTP" }
+                                th { "Latency" }
+                                th { "Details" }
+                            }
+                        }
+                        tbody id="monitor-checks-tbody" hx-ext="ignore:morph" {
+                            @for row in &page.items {
+                                (render_check_row(row))
+                            }
+                        }
+                    }
+                }
+
+                (render_older_checks_control(next_href, false))
+            }
+        }
+    }
+}
+
 async fn handle(
     State(ctx): State<AppCtx>,
     jar: CookieJar,
     headers: HeaderMap,
     Path(monitor_id): Path<String>,
-    SlabQuery(pagination): SlabQuery<Pagination>,
+    SlabQuery(query): SlabQuery<MonitorShowQuery>,
 ) -> SlabResult<(CookieJar, Markup)> {
     let session = ctx.auth.require_session(&jar).await?;
 
@@ -107,6 +204,10 @@ async fn handle(
     .await?
     .ok_or_else(|| SlabError::not_found("monitor not found"))?;
 
+    let pagination = Pagination {
+        cursor: query.cursor.clone(),
+        limit: query.limit,
+    };
     let page_limit = pagination.clamped_limit(20, 100);
     let fetch_limit = pagination.fetch_limit(20, 100);
     let limit_usize = usize::try_from(page_limit).unwrap_or(20);
@@ -116,14 +217,32 @@ async fn handle(
         .filter(|s| !s.is_empty())
         .map(ToOwned::to_owned);
 
+    let window = TimeWindow::from_query(query.window.as_deref());
+    let to_param = query
+        .to
+        .as_deref()
+        .and_then(|raw| raw.trim().parse::<i64>().ok());
+    let bounds = TimeWindowBounds::resolve(ctx.clock.now(), window, to_param);
+    let active_to = if bounds.is_live {
+        None
+    } else {
+        Some(bounds.end.timestamp())
+    };
+
     let rows: Vec<CheckResultRow> = sqlx::query_as(
         "SELECT id, status, status_code, latency_ms, error_message, checked_at \
          FROM check_results \
-         WHERE monitor_id = ? AND (? IS NULL OR id < ?) \
+         WHERE monitor_id = ? \
+           AND checked_at >= ? \
+           AND (? IS NULL OR checked_at < ?) \
+           AND (? IS NULL OR id < ?) \
          ORDER BY id DESC \
          LIMIT ?",
     )
     .bind(&monitor.id)
+    .bind(&bounds.start_rfc3339)
+    .bind(&bounds.end_exclusive_rfc3339)
+    .bind(&bounds.end_exclusive_rfc3339)
     .bind(&cursor)
     .bind(&cursor)
     .bind(fetch_limit)
@@ -132,11 +251,13 @@ async fn handle(
 
     let page = CursorPage::from_rows(rows, limit_usize, |r| r.id.clone());
     let next_href = page.next_cursor.as_ref().map(|cur| {
-        let base = crate::routes::monitors::show_monitor(&monitor.id);
-        match pagination.limit {
-            Some(_) => format!("{base}?cursor={cur}&limit={page_limit}"),
-            None => format!("{base}?cursor={cur}"),
-        }
+        build_monitor_href(
+            &monitor.id,
+            bounds.window,
+            active_to,
+            Some(cur),
+            pagination.limit.map(|_| page_limit),
+        )
     });
 
     let is_boosted = headers
@@ -144,7 +265,7 @@ async fn handle(
         .and_then(|v| v.to_str().ok())
         .is_some_and(|v| v.trim().eq_ignore_ascii_case("true"));
 
-    if htmx::is_htmx(&headers) && !is_boosted {
+    if htmx::is_htmx(&headers) && !is_boosted && cursor.is_some() {
         let fragment = maud! {
             @if !page.items.is_empty() {
                 table {
@@ -160,31 +281,31 @@ async fn handle(
         return Ok((jar, fragment));
     }
 
-    let latency_points: Vec<LatencyPoint> = page
-        .items
-        .iter()
-        .rev()
-        .map(|r| LatencyPoint {
-            checked_at: r.checked_at.clone(),
-            latency_ms: r.latency_ms,
-            status: r.status.clone(),
-            status_code: r.status_code,
-        })
-        .collect();
+    let chart = load_latency_buckets(ctx.db.reader(), &monitor.id, &bounds).await?;
+    let latency_points = chart.to_points();
     let latency_script = json_script("monitor-latency-data", &latency_points)?;
+    let history_card = render_history_card(
+        &monitor.id,
+        &bounds,
+        &chart,
+        latency_script,
+        &page,
+        next_href.as_deref(),
+    );
+
+    if htmx::is_htmx(&headers) && !is_boosted {
+        let fragment = maud! {
+            (history_card)
+            (render_run_check_button(&monitor.id, bounds.window, true))
+        };
+        return Ok((jar, fragment));
+    }
 
     let (jar, flash) = htmx::take_flash(&ctx.auth, jar);
     let (jar, one_time_hb_secret) = take_one_time_heartbeat_secret(&ctx, jar, &monitor.id);
     let theme = resolve_theme(&ctx, &jar);
     let brand = load_brand(&ctx).await;
     let heartbeat_path = crate::routes::webhooks::receive_heartbeat(&monitor.id);
-
-    let max_latency = latency_points
-        .iter()
-        .map(|p| p.latency_ms)
-        .max()
-        .unwrap_or(1)
-        .max(1);
 
     let body = maud! {
         div class="flex flex-wrap items-start justify-between gap-4" {
@@ -211,12 +332,7 @@ async fn handle(
                     "Open endpoint"
                 }
                 (toggle_monitor_form(&monitor.id, monitor.enabled, Some("show")))
-                button type="button"
-                    class="btn btn-sm"
-                    hx-post=(crate::routes::monitors::run_check_now(&monitor.id))
-                    hx-target="#latest-check-result"
-                    hx-swap="innerHTML"
-                { "Run check now" }
+                (render_run_check_button(&monitor.id, bounds.window, false))
             }
         }
 
@@ -302,70 +418,7 @@ async fn handle(
             }
         }
 
-        section class="card" {
-            header {
-                h2 class="text-base font-semibold tracking-[-0.015em]" { "Latency and check history" }
-                p { "Recent check results for this monitor." }
-            }
-            section class="space-y-4" {
-                div id="monitor-latency-chart" class="rounded-lg border border-border bg-background/60 p-3 overflow-x-auto" {
-                    @if latency_points.is_empty() {
-                        p class="text-xs text-muted-foreground text-center py-4" { "Latency bars appear after the first check." }
-                    } @else {
-                        div class="sparkline-grid" aria-label="Latency sparkline" {
-                            @for pt in &latency_points {
-                                @let pct = ((pt.latency_ms.max(0) * 100) / max_latency).clamp(12, 100);
-                                @let height_cls = match pct {
-                                    0..=20 => "spark-h-1",
-                                    21..=32 => "spark-h-2",
-                                    33..=45 => "spark-h-3",
-                                    46..=58 => "spark-h-4",
-                                    59..=70 => "spark-h-5",
-                                    71..=82 => "spark-h-6",
-                                    83..=92 => "spark-h-7",
-                                    _ => "spark-h-8",
-                                };
-                                @let tone_cls = match pt.status.as_str() {
-                                    "up" => "uptime-bar-up",
-                                    "degraded" => "uptime-bar-degraded",
-                                    _ => "uptime-bar-down",
-                                };
-                                @let bar_cls = format!("sparkline-col {tone_cls} {height_cls}");
-                                div
-                                    class=(bar_cls)
-                                    title=(format!("{} · {} ms ({})", pt.checked_at, pt.latency_ms, pt.status))
-                                {}
-                            }
-                        }
-                    }
-                }
-                (latency_script)
-
-                p id="monitor-checks-empty" class=(if page.items.is_empty() { "text-sm text-muted-foreground py-4 text-center" } else { "text-sm text-muted-foreground py-4 text-center hidden" }) {
-                    "No checks recorded yet. Click \"Run check now\" to run one now."
-                }
-                div id="monitor-checks-wrap" class="bc-check-log" {
-                    table class="table w-full text-sm" {
-                        thead {
-                            tr {
-                                th { "Checked at" }
-                                th { "Status" }
-                                th { "HTTP" }
-                                th { "Latency" }
-                                th { "Details" }
-                            }
-                        }
-                        tbody id="monitor-checks-tbody" hx-ext="ignore:morph" {
-                            @for row in &page.items {
-                                (render_check_row(row))
-                            }
-                        }
-                    }
-                }
-
-                (render_older_checks_control(next_href.as_deref(), false))
-            }
-        }
+        (history_card)
     };
 
     Ok((
@@ -633,6 +686,225 @@ mod tests {
             .assert_contains("id=\"monitor-checks-more\"")
             .assert_contains("hx-swap-oob=\"delete\"");
         assert!(!page2.text().contains("Older checks"));
+    }
+
+    #[tokio::test]
+    async fn time_window_filters_and_x_axis_labels_scope_events_and_chart() {
+        use chrono::{Duration, SecondsFormat};
+
+        let app = crate::test_app().await;
+        let cookie = app.acting_as("usr_1", "member").await;
+
+        let monitor_id = id::new("mon");
+        let now = app.ctx.clock.now();
+        let now_rfc = now.to_rfc3339_opts(SecondsFormat::Micros, true);
+        sqlx::query(
+            "INSERT INTO monitors (id, name, slug, url, method, expected_status, interval_secs, \
+             position, status, last_status_code, last_latency_ms, last_checked_at, \
+             consecutive_failures, enabled, created_by, created_at, updated_at) \
+             VALUES (?, 'Window API', 'window-api', 'https://example.com/health', 'GET', 200, 60, \
+             1.0, 'up', 200, 20, ?, 0, 1, 'usr_1', ?, ?)",
+        )
+        .bind(&monitor_id)
+        .bind(&now_rfc)
+        .bind(&now_rfc)
+        .bind(&now_rfc)
+        .execute(app.ctx.db.writer())
+        .await
+        .unwrap();
+
+        let samples = [
+            ("chk_01_within_1h", Duration::minutes(20), 12_i64, "evt-1h"),
+            ("chk_02_within_4h", Duration::hours(2), 24_i64, "evt-4h"),
+            ("chk_03_within_12h", Duration::hours(8), 36_i64, "evt-12h"),
+            ("chk_04_within_24h", Duration::hours(18), 48_i64, "evt-24h"),
+            ("chk_05_within_1w", Duration::days(4), 60_i64, "evt-1w"),
+            (
+                "chk_06_older_than_1w",
+                Duration::days(10),
+                72_i64,
+                "evt-10d",
+            ),
+        ];
+
+        for (chk_id, ago, latency_ms, detail) in samples {
+            let checked_at = (now - ago).to_rfc3339_opts(SecondsFormat::Micros, true);
+            sqlx::query(
+                "INSERT INTO check_results (id, monitor_id, status, status_code, latency_ms, error_message, checked_at) \
+                 VALUES (?, ?, 'up', 200, ?, ?, ?)",
+            )
+            .bind(chk_id)
+            .bind(&monitor_id)
+            .bind(latency_ms)
+            .bind(detail)
+            .bind(&checked_at)
+            .execute(app.ctx.db.writer())
+            .await
+            .unwrap();
+        }
+
+        // Default (1h): renders all 5 filter tabs, 5 X-axis ticks, and only the 1h event.
+        let r_1h = app
+            .get_with_cookie(&format!("/monitors/{monitor_id}"), &cookie)
+            .await;
+        r_1h.assert_ok()
+            .assert_contains("aria-label=\"Time window\"")
+            .assert_contains(">1h</a>")
+            .assert_contains(">4h</a>")
+            .assert_contains(">12h</a>")
+            .assert_contains(">24h</a>")
+            .assert_contains(">1w</a>")
+            .assert_contains("class=\"sparkline-axis\"")
+            .assert_contains("aria-label=\"Latency timeline\"")
+            .assert_contains("evt-1h");
+        let h_1h = r_1h.text();
+        assert_eq!(h_1h.matches("class=\"sparkline-axis-tick").count(), 5);
+        assert!(!h_1h.contains("evt-4h"));
+        assert!(!h_1h.contains("evt-12h"));
+        assert!(!h_1h.contains("evt-24h"));
+        assert!(!h_1h.contains("evt-1w"));
+        assert!(!h_1h.contains("evt-10d"));
+
+        // 4h window includes 1h + 4h events only.
+        let r_4h = app
+            .get_with_cookie(&format!("/monitors/{monitor_id}?window=4h"), &cookie)
+            .await;
+        r_4h.assert_ok()
+            .assert_contains("evt-1h")
+            .assert_contains("evt-4h")
+            .assert_contains("Check results from the last 4 hours.");
+        assert!(!r_4h.text().contains("evt-12h"));
+
+        // 12h window includes 1h + 4h + 12h events only.
+        let r_12h = app
+            .get_with_cookie(&format!("/monitors/{monitor_id}?window=12h"), &cookie)
+            .await;
+        r_12h
+            .assert_ok()
+            .assert_contains("evt-1h")
+            .assert_contains("evt-4h")
+            .assert_contains("evt-12h");
+        assert!(!r_12h.text().contains("evt-24h"));
+
+        // 24h window includes up to 24h events only.
+        let r_24h = app
+            .get_with_cookie(&format!("/monitors/{monitor_id}?window=24h"), &cookie)
+            .await;
+        r_24h
+            .assert_ok()
+            .assert_contains("evt-1h")
+            .assert_contains("evt-24h")
+            .assert_contains("UTC</time>");
+        assert!(!r_24h.text().contains("evt-1w"));
+
+        // 1w window includes up to 1w events, excludes 10-day-old event.
+        let r_1w = app
+            .get_with_cookie(&format!("/monitors/{monitor_id}?window=1w"), &cookie)
+            .await;
+        r_1w.assert_ok()
+            .assert_contains("evt-1h")
+            .assert_contains("evt-1w")
+            .assert_contains("Check results from the last week.");
+        assert!(!r_1w.text().contains("evt-10d"));
+    }
+
+    #[tokio::test]
+    async fn timeline_arrows_navigate_backward_and_forward_across_windows() {
+        use chrono::{Duration, SecondsFormat};
+
+        let app = crate::test_app().await;
+        let cookie = app.acting_as("usr_1", "member").await;
+
+        let monitor_id = id::new("mon");
+        let now = app.ctx.clock.now();
+        let now_secs = now.timestamp();
+        let now_rfc = now.to_rfc3339_opts(SecondsFormat::Micros, true);
+
+        sqlx::query(
+            "INSERT INTO monitors (id, name, slug, url, method, expected_status, interval_secs, \
+             position, status, last_status_code, last_latency_ms, last_checked_at, \
+             consecutive_failures, enabled, created_by, created_at, updated_at) \
+             VALUES (?, 'Pan API', 'pan-api', 'https://example.com/health', 'GET', 200, 60, \
+             1.0, 'up', 200, 15, ?, 0, 1, 'usr_1', ?, ?)",
+        )
+        .bind(&monitor_id)
+        .bind(&now_rfc)
+        .bind(&now_rfc)
+        .bind(&now_rfc)
+        .execute(app.ctx.db.writer())
+        .await
+        .unwrap();
+
+        let entries = [
+            ("chk_live", Duration::minutes(15), "in-live-window"),
+            ("chk_prev1", Duration::minutes(90), "in-prev1-window"),
+            ("chk_prev2", Duration::minutes(150), "in-prev2-window"),
+        ];
+        for (chk_id, ago, detail) in entries {
+            let ts = (now - ago).to_rfc3339_opts(SecondsFormat::Micros, true);
+            sqlx::query(
+                "INSERT INTO check_results (id, monitor_id, status, status_code, latency_ms, error_message, checked_at) \
+                 VALUES (?, ?, 'up', 200, 18, ?, ?)",
+            )
+            .bind(chk_id)
+            .bind(&monitor_id)
+            .bind(detail)
+            .bind(&ts)
+            .execute(app.ctx.db.writer())
+            .await
+            .unwrap();
+        }
+
+        // Live 1h window: back arrow links to `now - 3600`, forward arrow is disabled.
+        let prev1_to = now_secs - 3_600;
+        let live_resp = app
+            .get_with_cookie(&format!("/monitors/{monitor_id}"), &cookie)
+            .await;
+        live_resp
+            .assert_ok()
+            .assert_contains("in-live-window")
+            .assert_contains(&format!("href=\"/monitors/{monitor_id}?to={prev1_to}\""))
+            .assert_contains("aria-label=\"Previous 1 hour\"")
+            .assert_contains("disabled")
+            .assert_contains("aria-label=\"Next 1 hour\"");
+        assert!(!live_resp.text().contains("in-prev1-window"));
+        assert!(!live_resp.text().contains("Jump to latest"));
+
+        // Step back 1 hour: shows prev1 event, hides live & prev2, forward arrow returns to live URL.
+        let prev2_to = prev1_to - 3_600;
+        let prev1_req = Request::builder()
+            .method(Method::GET)
+            .uri(format!("/monitors/{monitor_id}?to={prev1_to}"))
+            .header(header::COOKIE, &cookie)
+            .header("hx-request", "true")
+            .body(Body::empty())
+            .unwrap();
+        let prev1_resp = app.request(prev1_req).await;
+        prev1_resp
+            .assert_ok()
+            .assert_contains("id=\"monitor-history-card\"")
+            .assert_contains("in-prev1-window")
+            .assert_contains("Jump to latest")
+            .assert_contains(&format!("href=\"/monitors/{monitor_id}?to={prev2_to}\""))
+            .assert_contains(&format!(
+                "href=\"/monitors/{monitor_id}\" hx-get=\"/monitors/{monitor_id}\" hx-target=\"#monitor-history-card\" hx-swap=\"outerHTML\" hx-push-url=\"true\" class=\"sparkline-nav-btn\" aria-label=\"Next 1 hour\""
+            ));
+        assert!(!prev1_resp.text().contains("<!DOCTYPE html>"));
+        assert!(!prev1_resp.text().contains("in-live-window"));
+        assert!(!prev1_resp.text().contains("in-prev2-window"));
+
+        // Step back 2 hours: shows prev2 event, forward arrow steps to prev1_to (not live).
+        let prev2_resp = app
+            .get_with_cookie(&format!("/monitors/{monitor_id}?to={prev2_to}"), &cookie)
+            .await;
+        prev2_resp
+            .assert_ok()
+            .assert_contains("in-prev2-window")
+            .assert_contains(&format!(
+                "href=\"/monitors/{monitor_id}?to={prev1_to}\" hx-get=\"/monitors/{monitor_id}?to={prev1_to}\" hx-target=\"#monitor-history-card\" hx-swap=\"outerHTML\" hx-push-url=\"true\" class=\"sparkline-nav-btn\" aria-label=\"Next 1 hour\""
+            ));
+        assert!(!prev2_resp.text().contains("in-prev1-window"));
+        assert!(!prev2_resp.text().contains("in-live-window"));
     }
 
     #[tokio::test]

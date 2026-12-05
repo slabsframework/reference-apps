@@ -283,6 +283,24 @@ pub fn icon_chevron_down(class: &str) -> Markup {
 }
 
 #[must_use]
+pub fn icon_chevron_left(class: &str) -> Markup {
+    maud! {
+        svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" class=(class) aria-hidden="true" {
+            path d="m15 18-6-6 6-6" {}
+        }
+    }
+}
+
+#[must_use]
+pub fn icon_chevron_right(class: &str) -> Markup {
+    maud! {
+        svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" class=(class) aria-hidden="true" {
+            path d="m9 18 6-6-6-6" {}
+        }
+    }
+}
+
+#[must_use]
 pub fn icon_plus(class: &str) -> Markup {
     maud! {
         svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" class=(class) aria-hidden="true" {

@@ -30,8 +30,7 @@ CREATE TABLE monitors (
     created_by TEXT NOT NULL,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
-, organization_id TEXT NOT NULL DEFAULT 'org_beacon'
-    REFERENCES organizations(id));
+, organization_id TEXT NOT NULL DEFAULT 'org_beacon');
 
 CREATE TABLE organization_invitations (
     id TEXT PRIMARY KEY NOT NULL,

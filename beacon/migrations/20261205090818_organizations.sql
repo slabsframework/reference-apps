@@ -42,8 +42,12 @@ CREATE INDEX idx_organization_invitations_pending
     ON organization_invitations (organization_id, email)
     WHERE accepted_at IS NULL;
 
-ALTER TABLE monitors ADD COLUMN organization_id TEXT NOT NULL DEFAULT 'org_beacon'
-    REFERENCES organizations(id);
+-- SQLite 3.46, with foreign_keys ON, rejects ADD COLUMN ... REFERENCES ...
+-- DEFAULT when the table already has rows ("Cannot add a REFERENCES column
+-- with non-NULL default value"). A NOT NULL default still places existing
+-- monitors on the default organization, and new installs stay compatible
+-- with a binary that does not yet write organization_id.
+ALTER TABLE monitors ADD COLUMN organization_id TEXT NOT NULL DEFAULT 'org_beacon';
 
 CREATE INDEX idx_monitors_org_position
     ON monitors (organization_id, position ASC, id ASC);

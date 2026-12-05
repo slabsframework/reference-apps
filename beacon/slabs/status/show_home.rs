@@ -100,11 +100,13 @@ mod tests {
             .assert_contains("How Beacon runs")
             .assert_contains("https://github.com/sogamoso/slabs-reference-apps/tree/main/beacon")
             .assert_contains("href=\"/dashboard\"")
-            .assert_contains("href=\"/dashboard#subscribe\"")
+            .assert_contains("View the dashboard")
             .assert_contains("Create an account")
             .assert_contains("Sign in");
 
         let anon_html = html_res.text();
+        assert!(!anon_html.contains("Subscribe to alerts"));
+        assert!(!anon_html.contains("#subscribe"));
         assert!(!anon_html.contains("id=\"live-status\""));
         assert!(!anon_html.contains("id=\"probe-terminal\""));
         assert!(!anon_html.contains("id=\"subscriber-email\""));

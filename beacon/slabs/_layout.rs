@@ -776,8 +776,8 @@ pub fn render_marketing_hero(
                             "Create an account"
                             (icon_arrow_right("h-4 w-4"))
                         }
-                        a href=(format!("{}#subscribe", crate::routes::status::show_status())) class="btn-outline btn-lg" {
-                            "Subscribe to alerts"
+                        a href=(crate::routes::status::show_status()) class="btn-outline btn-lg" {
+                            "View the dashboard"
                         }
                     } @else {
                         a href=(crate::routes::status::show_status()) class="btn btn-lg" {

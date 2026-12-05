@@ -1728,10 +1728,6 @@ details.bc-disclosure[open] .bc-disclosure-open {
 }
 
 details.bc-disclosure[open] .bc-disclosure-close {
-  display: inline-flex;
-}
-
-details.bc-disclosure[open] svg.bc-disclosure-close {
   display: block;
 }
 

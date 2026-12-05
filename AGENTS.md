@@ -19,3 +19,8 @@ slabs verify ui # pass --env DEMO_MODE=true for campfire, fizzy, writebook
 
 5. **Keep homepage counts in sync.** If slab or job counts change in any reference app, update the `#examples` section in `sogamoso/slabs` (`site/index.html`).
 6. **Canonical links:** Homepage is `https://sogamoso.github.io/slabs/` and documentation is `https://sogamoso.github.io/slabs/docs/`.
+
+## Public-facing copy rules
+
+1. **Always run public-facing text through `/unslop`.** Before committing any change that adds or edits UI copy, landing pages, button labels, empty states, error messages, emails, or READMEs, read and apply [`.agents/skills/unslop/SKILL.md`](.agents/skills/unslop/SKILL.md).
+2. **Keep product copy concrete and free of jargon.** State what the app does with concrete numbers or behavior, write one idea per sentence in active voice, and omit internal implementation details that do not matter to users.

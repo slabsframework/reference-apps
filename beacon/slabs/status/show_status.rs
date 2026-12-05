@@ -8,8 +8,8 @@ use super::_helpers::{
 };
 use crate::discovered_slabs::_layout::{
     format_timestamp, icon_alert_triangle, icon_check, icon_chevron_down, icon_close, load_brand,
-    render_probe_terminal, render_subscribe_cta, resolve_theme, shell_themed, status_badge, Brand,
-    SeedProbe,
+    render_probe_terminal, render_subscribe_cta, resolve_theme, severity_badge, shell_themed,
+    status_badge, Brand, SeedProbe,
 };
 
 pub fn slab() -> SlabDef {
@@ -377,6 +377,66 @@ fn render_status_page(
                 }
             }
 
+            section id="ongoing-incidents" class="space-y-3" {
+                div class="flex flex-wrap items-center justify-between gap-3" {
+                    div class="flex items-center gap-2.5" {
+                        h2 class="text-base font-semibold tracking-[-0.015em]" { "Ongoing incidents" }
+                    }
+                    div class="flex items-center gap-3" {
+                        span class="text-xs font-mono text-muted-foreground" {
+                            (snapshot.active_incidents.len())
+                            @if snapshot.active_incidents.len() == 1 { " incident" } @else { " incidents" }
+                        }
+                    }
+                }
+
+                @if snapshot.active_incidents.is_empty() {
+                    div class="bc-panel px-6 py-8 text-center space-y-1 text-sm text-muted-foreground" {
+                        p class="font-medium text-foreground" { "No ongoing incidents" }
+                        p {
+                            "Unresolved incidents appear here. "
+                            a href=(crate::routes::incidents::list_incidents()) class="underline hover:text-foreground transition-colors" {
+                                "View incident history"
+                            }
+                            "."
+                        }
+                    }
+                } @else {
+                    div class="bc-panel bc-service-list" {
+                        @for inc in &snapshot.active_incidents {
+                            article class="bc-service-row flex flex-wrap items-start justify-between gap-4" {
+                                div class="space-y-1.5 min-w-0 flex-1" {
+                                    div class="flex flex-wrap items-center gap-2" {
+                                        a href=(crate::routes::incidents::show_incident(&inc.id)) class="font-semibold text-foreground hover:underline break-words" {
+                                            (inc.title)
+                                        }
+                                        (status_badge(&inc.status))
+                                        (severity_badge(&inc.severity))
+                                    }
+                                    ul class="bc-incident-events" aria-label="Incident events" {
+                                        li class="bc-incident-event" {
+                                            span class="bc-event-dot bc-event-dot-opened" aria-hidden="true" {}
+                                            span class="bc-event-label" { "Opened" }
+                                            (format_timestamp(&inc.created_at))
+                                        }
+                                        @if let Some(ref ack) = inc.acknowledged_at {
+                                            li class="bc-incident-event" {
+                                                span class="bc-event-dot bc-event-dot-ack" aria-hidden="true" {}
+                                                span class="bc-event-label" { "Acknowledged" }
+                                                (format_timestamp(ack))
+                                            }
+                                        }
+                                    }
+                                }
+                                a href=(crate::routes::incidents::show_incident(&inc.id)) class="btn-outline btn-sm" {
+                                    "View"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             @if !is_authenticated {
                 (build_probe_terminal(snapshot))
                 (render_subscribe_cta())
@@ -437,12 +497,17 @@ mod tests {
         assert!(!anon_html.contains("Monitor HTTP endpoints every 60 seconds."));
         assert!(!anon_html.contains("How Beacon runs"));
         let services_pos = anon_html.find("id=\"live-status\"").unwrap();
+        let incidents_pos = anon_html.find("id=\"ongoing-incidents\"").unwrap();
         let terminal_pos = anon_html.find("id=\"probe-terminal\"").unwrap();
         let subscribe_pos = anon_html.find("id=\"subscribe\"").unwrap();
         assert!(
-            services_pos < terminal_pos && terminal_pos < subscribe_pos,
-            "status page should order monitored services, live probe stream, then subscribe CTA"
+            services_pos < incidents_pos
+                && incidents_pos < terminal_pos
+                && terminal_pos < subscribe_pos,
+            "status page should order monitored services, ongoing incidents, live probe stream, then subscribe CTA"
         );
+        assert!(anon_html.contains("Ongoing incidents"));
+        assert!(anon_html.contains("No ongoing incidents"));
 
         // Logged-in operators see the clean status dashboard with expandable compact rows and no marketing pitch, live probe stream widget, or subscribe form
         let authed_cookie = app.acting_as("usr_op", "member").await;
@@ -450,9 +515,17 @@ mod tests {
         authed_res
             .assert_ok()
             .assert_contains("All systems operational")
+            .assert_contains("Ongoing incidents")
+            .assert_contains("No ongoing incidents")
             .assert_contains("data-service-card=\"\"")
             .assert_contains("Inspect");
         let authed_html = authed_res.text();
+        let authed_services_pos = authed_html.find("id=\"live-status\"").unwrap();
+        let authed_incidents_pos = authed_html.find("id=\"ongoing-incidents\"").unwrap();
+        assert!(
+            authed_services_pos < authed_incidents_pos,
+            "authenticated dashboard should render ongoing incidents below monitored services"
+        );
         assert!(!authed_html.contains("name=\"density\""));
         assert!(!authed_html.contains("Monitor HTTP endpoints every 60 seconds."));
         assert!(!authed_html.contains("How Beacon runs"));
@@ -590,5 +663,136 @@ mod tests {
         let multiday_html = render_uptime_axis(&hourly_slots).into_string();
         assert!(multiday_html.contains(">Dec 2 20:00 UTC</time>"));
         assert!(multiday_html.contains(">Dec 5 07:00 UTC</time>"));
+    }
+
+    async fn seed_incident(
+        app: &slabs::test::TestApp,
+        inc_id: &str,
+        title: &str,
+        severity: &str,
+        status: &str,
+        acknowledged_at: Option<&str>,
+        resolved_at: Option<&str>,
+    ) {
+        let now = app.ctx.clock.now_rfc3339();
+        let slug_val = slug::slugify(title);
+        let fp = fingerprint(&["incident", "global", &slug_val, inc_id]);
+        sqlx::query(
+            "INSERT INTO status_incidents (id, title, slug, severity, status, body_md, \
+             fingerprint, version, acknowledged_at, resolved_at, created_by, created_at, updated_at) \
+             VALUES (?, ?, ?, ?, ?, 'Details.', ?, 1, ?, ?, 'usr_1', ?, ?)",
+        )
+        .bind(inc_id)
+        .bind(title)
+        .bind(&slug_val)
+        .bind(severity)
+        .bind(status)
+        .bind(&fp)
+        .bind(acknowledged_at)
+        .bind(resolved_at)
+        .bind(&now)
+        .bind(&now)
+        .execute(app.ctx.db.writer())
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn ongoing_incidents_card_shows_only_unresolved_incidents_below_monitored_services() {
+        let app = crate::test_app().await;
+        let _mon_id = seed_monitor(&app, "up").await;
+        let now = app.ctx.clock.now_rfc3339();
+
+        seed_incident(
+            &app,
+            "inc_inv",
+            "Checkout API errors",
+            "critical",
+            "investigating",
+            None,
+            None,
+        )
+        .await;
+        seed_incident(
+            &app,
+            "inc_ident",
+            "EU webhook delays",
+            "major",
+            "identified",
+            Some(&now),
+            None,
+        )
+        .await;
+        seed_incident(
+            &app,
+            "inc_mon",
+            "Search indexing lag",
+            "minor",
+            "monitoring",
+            None,
+            None,
+        )
+        .await;
+        seed_incident(
+            &app,
+            "inc_done",
+            "Resolved DNS blip",
+            "major",
+            "resolved",
+            None,
+            Some(&now),
+        )
+        .await;
+
+        let cookie = app.acting_as("usr_op", "member").await;
+        for html in [
+            app.get("/dashboard").await.assert_ok().text(),
+            app.get_with_cookie("/dashboard", &cookie)
+                .await
+                .assert_ok()
+                .text(),
+        ] {
+            let services_pos = html.find("id=\"live-status\"").unwrap();
+            let incidents_pos = html.find("id=\"ongoing-incidents\"").unwrap();
+            assert!(services_pos < incidents_pos);
+
+            let incidents_section = &html[incidents_pos..];
+            assert!(incidents_section.contains("Ongoing incidents"));
+            assert!(incidents_section.contains("3 incidents"));
+            assert!(incidents_section.contains("Checkout API errors"));
+            assert!(incidents_section.contains("href=\"/incidents/inc_inv\""));
+            assert!(incidents_section.contains("Investigating"));
+            assert!(incidents_section.contains("EU webhook delays"));
+            assert!(incidents_section.contains("href=\"/incidents/inc_ident\""));
+            assert!(incidents_section.contains("Identified"));
+            assert!(incidents_section.contains("Acknowledged"));
+            assert!(incidents_section.contains("Search indexing lag"));
+            assert!(incidents_section.contains("href=\"/incidents/inc_mon\""));
+            assert!(incidents_section.contains("Monitoring"));
+            assert!(!incidents_section.contains("No ongoing incidents"));
+            assert!(!html.contains("Resolved DNS blip"));
+            assert!(!html.contains("inc_done"));
+        }
+
+        // Only resolved incidents present -> empty state renders cleanly.
+        let resolved_only_app = crate::test_app().await;
+        let _mon_id = seed_monitor(&resolved_only_app, "up").await;
+        let resolved_now = resolved_only_app.ctx.clock.now_rfc3339();
+        seed_incident(
+            &resolved_only_app,
+            "inc_old",
+            "Past database maintenance",
+            "minor",
+            "resolved",
+            None,
+            Some(&resolved_now),
+        )
+        .await;
+
+        let empty_html = resolved_only_app.get("/dashboard").await.assert_ok().text();
+        assert!(empty_html.contains("Ongoing incidents"));
+        assert!(empty_html.contains("0 incidents"));
+        assert!(empty_html.contains("No ongoing incidents"));
+        assert!(!empty_html.contains("Past database maintenance"));
     }
 }

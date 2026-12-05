@@ -47,6 +47,8 @@ pub struct ActiveIncident {
     pub slug: String,
     pub severity: String,
     pub status: String,
+    #[serde(default)]
+    pub acknowledged_at: Option<String>,
     pub created_at: String,
 }
 
@@ -143,7 +145,7 @@ pub async fn load_or_build_snapshot(ctx: &AppCtx) -> SlabResult<StatusSnapshot> 
     }
 
     let active_incidents: Vec<ActiveIncident> = sqlx::query_as(
-        "SELECT id, title, slug, severity, status, created_at
+        "SELECT id, title, slug, severity, status, acknowledged_at, created_at
          FROM status_incidents
          WHERE status IN ('investigating', 'identified', 'monitoring')
          ORDER BY created_at DESC

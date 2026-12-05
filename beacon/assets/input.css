@@ -1058,10 +1058,10 @@ html.dark .severity-minor {
 .spark-h-7 { height: 90%; }
 .spark-h-8 { height: 100%; }
 
-/* Floating flash toast notifications */
+/* Floating flash toast notifications (top-right, clear of header and bottom-right bug widget) */
 .flash-toaster {
   position: fixed;
-  inset-block-end: 1.25rem;
+  inset-block-start: 4.5rem;
   inset-inline-end: 1.25rem;
   z-index: 50;
   display: flex;
@@ -1073,8 +1073,8 @@ html.dark .severity-minor {
 
 @media (max-width: 640px) {
   .flash-toaster {
+    inset-block-start: 4.25rem;
     inset-inline: 1rem;
-    inset-block-end: 1rem;
     max-width: none;
   }
 }
@@ -1098,7 +1098,7 @@ html.dark .severity-minor {
 
 .flash-toast[data-dismissing="true"] {
   opacity: 0;
-  transform: translateY(8px) scale(0.98);
+  transform: translateY(-8px) scale(0.98);
   pointer-events: none;
 }
 
@@ -1163,7 +1163,7 @@ html.dark .severity-minor {
 .flash-toast-error .flash-toast-progress   { background-color: #f43f5e; }
 
 @keyframes flash-toast-in {
-  from { opacity: 0; transform: translateY(10px) scale(0.98); }
+  from { opacity: 0; transform: translateY(-10px) scale(0.98); }
   to   { opacity: 1; transform: translateY(0) scale(1); }
 }
 

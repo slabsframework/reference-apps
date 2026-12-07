@@ -1,12 +1,17 @@
 #!/usr/bin/env bash
 # Decides which apps deploy.yml deploys, and at which commit.
 #
-# A push deploys every app whose folder it changed. A manual run deploys the
-# app it names, or all of them.
+# The target is the commit at the tip of main. An app deploys when its folder
+# changed between the commit Fly runs and the target, or when Fly cannot say
+# which commit it runs. A manual run also deploys the app it names, or all of
+# them. An app that already runs the target, or a newer commit, is left alone.
 #
-# Reads FORCE (from the manual run's "app" input) and BEFORE (the commit main
-# pointed to before the push). Writes "sha" and "include" (the deploy job's
-# matrix) to $GITHUB_OUTPUT.
+# Comparing with what Fly runs, rather than with what a push changed, means a
+# deploy that failed or was cancelled is retried by the next run.
+#
+# Reads FORCE (from the manual run's "app" input) and FLY_API_TOKEN_<APP> for
+# each app. Writes "sha" and "include" (the deploy job's matrix) to
+# $GITHUB_OUTPUT and a table of decisions to $GITHUB_STEP_SUMMARY.
 set -euo pipefail
 
 # Each app's folder, its public URL, and the secret that holds its Fly deploy token.
@@ -19,25 +24,54 @@ apps=(
 
 target="$(git rev-parse HEAD)"
 
-changed=""
-if [ "$GITHUB_EVENT_NAME" = "push" ]; then
-  if [ -z "${BEFORE:-}" ] || [ "$BEFORE" = "0000000000000000000000000000000000000000" ]; then
-    changed="$(git diff --name-only HEAD~1 HEAD || true)"
+is_commit() {
+  [[ "$1" =~ ^[0-9a-f]{40}$ ]] && git cat-file -e "$1^{commit}" 2>/dev/null
+}
+
+# Prints "deploy: <reason>" or "skip: <reason>".
+decide() {
+  local app="$1" live="$2"
+  if [ "${FORCE:-}" = "all" ] || [ "${FORCE:-}" = "$app" ]; then
+    echo "deploy: requested by a manual run"
+  elif ! is_commit "$live"; then
+    echo "deploy: the live commit is unknown"
+  elif [ "$live" = "$target" ]; then
+    echo "skip: up to date"
+  elif git merge-base --is-ancestor "$target" "$live"; then
+    echo "skip: production runs a newer commit"
+  elif git merge-base --is-ancestor "$live" "$target" && git diff --quiet "$live" "$target" -- "$app/"; then
+    echo "skip: no changes in $app/"
   else
-    changed="$(git diff --name-only "$BEFORE" "$target" || true)"
+    echo "deploy: $app/ changed"
   fi
-fi
+}
 
 include="[]"
+summary=$'| App | Live commit | Decision |\n| --- | --- | --- |'
 for entry in "${apps[@]}"; do
   read -r app url token <<<"$entry"
-  if [ "${FORCE:-}" = "all" ] || [ "${FORCE:-}" = "$app" ] || grep -q "^$app/" <<<"$changed"; then
-    include="$(jq -c --arg app "$app" --arg url "$url" --arg token "$token" \
-      '. + [{app: $app, url: $url, token: $token}]' <<<"$include")"
+  if live="$(FLY_API_TOKEN="${!token:-}" "$(dirname "$0")/fly-live-sha.sh" "slabs-$app")"; then
+    decision="$(decide "$app" "$live")"
+  else
+    echo "::warning::Could not read which commit slabs-$app runs. The next scheduled run tries again."
+    live="unknown"
+    decision="skip: Fly did not answer"
+  fi
+
+  echo "slabs-$app runs ${live//$'\n'/, }: $decision"
+  summary+=$'\n'"| $app | ${live//$'\n'/, } | $decision |"
+  if [[ "$decision" == deploy:* ]]; then
+    force="$([ "${FORCE:-}" = "all" ] || [ "${FORCE:-}" = "$app" ] && echo true || echo false)"
+    include="$(jq -c --arg app "$app" --arg url "$url" --arg token "$token" --argjson force "$force" \
+      '. + [{app: $app, url: $url, token: $token, force: $force}]' <<<"$include")"
   fi
 done
 
-echo "Deploying $(jq -r 'map(.app) | if length == 0 then "nothing" else join(", ") end' <<<"$include") at $target"
+{
+  echo "### Deploy plan for \`${target:0:7}\`"
+  echo
+  echo "$summary"
+} >>"${GITHUB_STEP_SUMMARY:-/dev/null}"
 {
   echo "sha=$target"
   echo "include=$include"

@@ -30,6 +30,7 @@ kill_timeout = "20s"
 
 [env]
   SLABS_ENV = "production"
+  SLABS_PUBLIC_URL = "https://slabs-fizzy.fly.dev"
   SLABS_COOKIE_SECURE = "true"
   SLABS_TRUST_PROXY = "true"
   SLABS_TRUSTED_PROXY_HEADER = "fly-client-ip"

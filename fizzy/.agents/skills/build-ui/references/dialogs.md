@@ -12,7 +12,7 @@ numeric domain ID; use your existing typed route helpers for other identifiers.
 ```rust
 use slabs::prelude::*;
 
-fn delete_confirmation(id: i64, name: &str) -> Markup {
+fn delete_confirmation(id: i64, name: &str, csrf_token: &str) -> Markup {
     let dialog_id = format!("delete-{id}");
     let title_id = format!("delete-title-{id}");
     let trigger_id = format!("delete-trigger-{id}");
@@ -26,6 +26,7 @@ fn delete_confirmation(id: i64, name: &str) -> Markup {
                 button type="submit" class="btn-outline" autofocus { "Cancel" }
             }
             form method="post" action=(format!("/items/{id}/delete")) {
+                input type="hidden" name="csrf_token" value=(csrf_token);
                 button type="submit" class="btn-destructive" { "Delete item" }
             }
         }
@@ -35,8 +36,10 @@ fn delete_confirmation(id: i64, name: &str) -> Markup {
 
 Implement the GET confirmation page with the same warning and POST form. GET must
 never delete anything. The POST slab performs authentication, ownership checks, and
-transactional deletion, then redirects. Add the application's CSRF token if its form
-policy requires one. A dialog is not an authorization boundary.
+transactional deletion, then redirects. Mint `csrf_token` for both forms with
+`html::action_token(&ctx.auth, &session.id, &Method::POST, &format!("/items/{id}/delete"))`,
+and call `html::verify_action_token` right after the session guard in the POST slab. A dialog
+is not an authorization boundary.
 
 Keep open dialogs outside list fragments that refresh frequently. Provide a stable
 `main id="main-content" tabindex="-1"` as a focus destination if the triggering row

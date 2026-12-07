@@ -51,7 +51,7 @@ async fn handle(
     let fetch_limit = pagination.fetch_limit(50, 200);
     let limit_usize = usize::try_from(page_limit).unwrap_or(50);
 
-    let mut qb: QueryBuilder<'_, sqlx::Sqlite> = QueryBuilder::new(
+    let mut qb: QueryBuilder<sqlx::Sqlite> = QueryBuilder::new(
         "SELECT e.id, e.board_id, e.card_id, u.name AS creator_name,
                 e.action, e.particulars_json, e.created_at
          FROM events e

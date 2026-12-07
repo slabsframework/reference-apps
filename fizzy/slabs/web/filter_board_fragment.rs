@@ -122,7 +122,7 @@ async fn handle(
         ));
     }
 
-    let mut qb: QueryBuilder<'_, sqlx::Sqlite> = QueryBuilder::new(
+    let mut qb: QueryBuilder<sqlx::Sqlite> = QueryBuilder::new(
         "SELECT c.id, c.column_id, c.number, c.title,
                 cu.name AS creator_name,
                 c.created_at, c.last_active_at,

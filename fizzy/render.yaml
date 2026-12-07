@@ -16,6 +16,8 @@ services:
     envVars:
       - key: SLABS_ENV
         value: production
+      - key: SLABS_PUBLIC_URL
+        sync: false
       - key: SLABS_COOKIE_SECURE
         value: "true"
       - key: SLABS_TRUST_PROXY

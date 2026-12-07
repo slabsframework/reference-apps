@@ -75,7 +75,7 @@ async fn handle(
     let limit = params.limit.clamp(1, 200);
 
     // Dynamic composable raw SQL via sqlx::QueryBuilder — zero ORM, 100% parameterized
-    let mut qb: QueryBuilder<'_, sqlx::Sqlite> = QueryBuilder::new(
+    let mut qb: QueryBuilder<sqlx::Sqlite> = QueryBuilder::new(
         "SELECT
             c.id,
             c.board_id,

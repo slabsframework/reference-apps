@@ -1,4 +1,4 @@
-use axum::{extract::State, response::Response};
+use axum::{extract::State, http::HeaderMap, response::Response};
 use axum_extra::extract::CookieJar;
 use slabs::prelude::*;
 
@@ -9,11 +9,16 @@ pub fn slab() -> SlabDef {
         .public()
 }
 
-async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<Response> {
+async fn handle(
+    State(ctx): State<AppCtx>,
+    headers: HeaderMap,
+    jar: CookieJar,
+) -> SlabResult<Response> {
     let removal = ctx.auth.destroy_session(&jar).await?;
     let jar = jar.add(removal);
-    Ok(htmx::flash_redirect(
+    Ok(htmx::flash_redirect_for(
         &ctx.auth,
+        &headers,
         jar,
         crate::routes::boards::show_home(),
         &Flash::info("Signed out."),
@@ -61,7 +66,11 @@ mod tests {
             .body(Body::empty())
             .unwrap();
         let res = app.request(htmx_req).await;
-        res.assert_redirect("/");
+        res.assert_status(StatusCode::OK).assert_redirect("/");
+        assert!(
+            res.headers.get(header::LOCATION).is_none(),
+            "an HTMX request must not receive a Location header"
+        );
 
         let flash_cookie = res
             .cookie("slabs_flash")
@@ -72,5 +81,22 @@ mod tests {
 
         let after = app.get_with_cookie("/api/boards", &cookie).await;
         assert_eq!(after.status, StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn sign_out_form_without_htmx_redirects_with_see_other() {
+        let app = crate::test_app().await;
+
+        let plain_req = Request::builder()
+            .method(Method::POST)
+            .uri("/web/sign-out")
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .body(Body::empty())
+            .unwrap();
+        let res = app.request(plain_req).await;
+
+        res.assert_status(StatusCode::SEE_OTHER)
+            .assert_redirect("/");
+        assert!(res.cookie("slabs_flash").is_some(), "flash cookie");
     }
 }

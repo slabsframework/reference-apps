@@ -173,6 +173,9 @@ mod tests {
         let html = guest.text();
         assert!(html.contains("Sign in to Fizzy"));
         assert!(html.contains("/web/magic-link"));
+        assert!(html.contains(r#"<meta name="robots" content="noindex, follow">"#));
+        assert!(!html.contains(r#"rel="canonical""#));
+        assert!(html.contains(r#"rel="apple-touch-icon""#));
 
         app.post_json(
             "/api/auth/magic-link",

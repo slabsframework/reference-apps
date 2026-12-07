@@ -276,8 +276,9 @@ async fn handle(
         .await?;
     tx.commit().await?;
 
-    Ok(htmx::flash_redirect(
+    Ok(htmx::flash_redirect_for(
         &ctx.auth,
+        &headers,
         jar.add(cookie),
         crate::routes::boards::show_home(),
         &Flash::success("Signed in to Fizzy."),
@@ -322,7 +323,11 @@ mod tests {
                 &format!("email=web%40example.com&code={code}&name=Web+Admin&account_name=Acme"),
             )
             .await;
-        ok.assert_redirect("/");
+        ok.assert_status(StatusCode::OK).assert_redirect("/");
+        assert!(
+            ok.headers.get(axum::http::header::LOCATION).is_none(),
+            "an HTMX request must not receive a Location header"
+        );
         let combined = ok.cookies();
         assert!(ok.cookie("slabs_flash").is_some(), "flash cookie");
         assert!(ok.session_cookie().is_some(), "session cookie");

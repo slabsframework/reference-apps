@@ -319,6 +319,7 @@ mod tests {
         assert_eq!(page.status, StatusCode::OK);
         let html = page.text();
         assert!(html.contains("Product · Fizzy"));
+        assert!(html.contains(r#"<meta name="robots" content="noindex, nofollow">"#));
         assert!(html.contains("Ship board SSR"));
         assert!(html.contains("Up Next"));
         assert!(html.contains(r#"id="card-dialog" class="fz-dialog" aria-label="Card details""#));

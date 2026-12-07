@@ -51,12 +51,32 @@ pub fn flash_banner(flash: Option<&Flash>) -> Markup {
 }
 
 /// Render a full Fizzy HTML5 page with shared metadata, automatic OS light/dark theme, and versioned assets.
+///
+/// Every page behind a sign-in is private, so it carries `noindex, nofollow`.
 pub fn page(
     ctx: &AppCtx,
     title: &str,
     description: Option<&str>,
     flash: Option<&Flash>,
     body: Markup,
+) -> Markup {
+    render(
+        ctx,
+        title,
+        description,
+        flash,
+        body,
+        Robots::NoIndexNoFollow,
+    )
+}
+
+fn render(
+    ctx: &AppCtx,
+    title: &str,
+    description: Option<&str>,
+    flash: Option<&Flash>,
+    body: Markup,
+    robots: Robots,
 ) -> Markup {
     let wrapped = maud! {
         @if crate::is_demo_mode() {
@@ -74,14 +94,19 @@ pub fn page(
     html::Page::new(title, wrapped)
         .theme(ctx.config.default_theme)
         .description(description.unwrap_or(DEFAULT_DESCRIPTION))
+        .robots(robots)
+        .icon(ctx.assets.url("icon.svg"))
+        .apple_touch_icon(ctx.assets.url("icon-512.png"))
         .stylesheets(&ctx.assets.stylesheet_urls())
         .scripts(&ctx.assets.behavior_urls())
         .render()
 }
 
 /// Render a centered sign-in shell on Fizzy's crisp canvas for passwordless magic-link authentication.
+///
+/// Sign-in pages carry `noindex, follow` and no canonical link.
 pub fn auth(ctx: &AppCtx, title: &str, flash: Option<&Flash>, body: Markup) -> Markup {
-    page(
+    render(
         ctx,
         title,
         None,
@@ -93,5 +118,6 @@ pub fn auth(ctx: &AppCtx, title: &str, flash: Option<&Flash>, body: Markup) -> M
                 }
             }
         },
+        Robots::NoIndex,
     )
 }

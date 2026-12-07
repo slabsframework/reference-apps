@@ -8,7 +8,9 @@ use super::_helpers::{
     has_created_organization, list_memberships, load_optional_organization,
     render_organizations_body, sign_org_cookie,
 };
-use crate::discovered_slabs::_layout::{load_brand, resolve_theme, shell_themed, ShellNav};
+use crate::discovered_slabs::_layout::{
+    load_brand_for_viewer, resolve_theme, shell_themed, ShellNav,
+};
 
 pub fn slab() -> SlabDef {
     SlabDef::get("/organizations", handle)
@@ -30,7 +32,7 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<Respons
     let can_create = !has_created_organization(ctx.db.reader(), &session.user_id).await?;
     let current_org = load_optional_organization(&ctx, &jar, Some(&session)).await;
     let theme = resolve_theme(&ctx, &jar);
-    let brand = load_brand(&ctx).await;
+    let brand = load_brand_for_viewer(&ctx, current_org.as_ref()).await;
     let empty_errors = BTreeMap::new();
 
     let page = shell_themed(

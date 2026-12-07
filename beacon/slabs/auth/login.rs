@@ -5,7 +5,7 @@ use slabs::prelude::*;
 
 use super::_helpers::login_form;
 use crate::discovered_slabs::_layout::{
-    flash_redirect_for, load_brand, resolve_theme, shell_themed, ShellNav,
+    flash_redirect_for, resolve_theme, shell_themed, Brand, ShellNav,
 };
 use crate::discovered_slabs::_organizations::{apply_bound_session, bind_session_in_tx};
 
@@ -32,7 +32,7 @@ async fn render_login_error(
     errors: &std::collections::BTreeMap<String, Vec<String>>,
 ) -> Response {
     let partial = login_form(email, errors, true);
-    let brand = load_brand(ctx).await;
+    let brand = Brand::app_default();
     let theme = resolve_theme(ctx, jar);
     let full_page = shell_themed(
         ctx,

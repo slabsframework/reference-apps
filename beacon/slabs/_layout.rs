@@ -96,13 +96,21 @@ pub struct Brand {
     pub logo_blob_id: Option<String>,
 }
 
-impl Default for Brand {
-    fn default() -> Self {
+impl Brand {
+    /// Hardcoded brand used on the homepage and app-level pages without an organization.
+    #[must_use]
+    pub fn app_default() -> Self {
         Self {
             site_name: "Beacon Probes".to_string(),
             tagline: "Live endpoint checks and incident updates.".to_string(),
             logo_blob_id: None,
         }
+    }
+}
+
+impl Default for Brand {
+    fn default() -> Self {
+        Self::app_default()
     }
 }
 
@@ -114,7 +122,7 @@ pub async fn load_brand(ctx: &AppCtx) -> Brand {
     .await
     {
         Ok(Some(brand)) => brand,
-        _ => Brand::default(),
+        _ => Brand::app_default(),
     }
 }
 
@@ -133,8 +141,18 @@ pub async fn load_brand_for_org(
         Ok(Some(brand)) => brand,
         _ => Brand {
             site_name: org.name.clone(),
-            ..Brand::default()
+            ..Brand::app_default()
         },
+    }
+}
+
+pub async fn load_brand_for_viewer(
+    ctx: &AppCtx,
+    org: Option<&crate::discovered_slabs::_organizations::CurrentOrganization>,
+) -> Brand {
+    match org {
+        Some(current_org) => load_brand_for_org(ctx, current_org).await,
+        None => Brand::app_default(),
     }
 }
 

@@ -12,7 +12,7 @@ use crate::discovered_slabs::_organizations::{
 pub fn slab() -> SlabDef {
     SlabDef::get("/brand/logo/{blob_id}", handle)
         .name("status.serve_logo")
-        .summary("Serve the active site brand logo safely")
+        .summary("Serve the active organization brand logo safely")
         .public()
 }
 
@@ -21,30 +21,25 @@ async fn handle(
     jar: CookieJar,
     Path(blob_id): Path<String>,
 ) -> SlabResult<Response> {
-    let default_active: Option<(Option<String>,)> =
-        sqlx::query_as("SELECT logo_blob_id FROM settings WHERE id = 'default'")
+    let session = ctx.auth.optional_session(&jar).await?;
+    let settings_id = if let Some(ref ses) = session {
+        let Some(org) = load_optional_organization(&ctx, &jar, Some(ses)).await else {
+            return Err(SlabError::not_found("brand logo not found"));
+        };
+        settings_id_for_org(&org.id).to_string()
+    } else {
+        settings_id_for_org(DEFAULT_ORGANIZATION_ID).to_string()
+    };
+
+    let active: Option<(Option<String>,)> =
+        sqlx::query_as("SELECT logo_blob_id FROM settings WHERE id = ?")
+            .bind(&settings_id)
             .fetch_optional(ctx.db.reader())
             .await?;
 
-    let mut is_active_logo = default_active
+    let is_active_logo = active
         .and_then(|(logo_id,)| logo_id)
         .is_some_and(|active_id| active_id == blob_id);
-
-    if !is_active_logo {
-        let session = ctx.auth.optional_session(&jar).await?;
-        if let Some(org) = load_optional_organization(&ctx, &jar, session.as_ref()).await {
-            if org.id != DEFAULT_ORGANIZATION_ID {
-                let org_active: Option<(Option<String>,)> =
-                    sqlx::query_as("SELECT logo_blob_id FROM settings WHERE id = ?")
-                        .bind(settings_id_for_org(&org.id))
-                        .fetch_optional(ctx.db.reader())
-                        .await?;
-                is_active_logo = org_active
-                    .and_then(|(logo_id,)| logo_id)
-                    .is_some_and(|active_id| active_id == blob_id);
-            }
-        }
-    }
 
     if !is_active_logo {
         return Err(SlabError::not_found("brand logo not found"));
@@ -104,6 +99,41 @@ mod tests {
             .unwrap_or("");
         assert!(cd.starts_with("inline;"));
 
+        app.get(&format!("/brand/logo/{}", other.id))
+            .await
+            .assert_not_found();
+
+        // A user signed into another organization cannot fetch the default org's logo,
+        // and unauthenticated visitors cannot fetch another org's logo.
+        let acme_signup = app
+            .post_form(
+                "/signup",
+                "name=Acme+Logo&email=acme-logo@example.com&password=strong-password-1",
+            )
+            .await;
+        let acme_cookie = acme_signup.session_cookie().expect("acme session");
+        let (acme_org_id,): (String,) = sqlx::query_as(
+            "SELECT m.organization_id
+             FROM organization_members m
+             JOIN users u ON u.id = m.user_id
+             WHERE u.email = 'acme-logo@example.com'",
+        )
+        .fetch_one(app.ctx.db.reader())
+        .await
+        .unwrap();
+        sqlx::query("UPDATE settings SET logo_blob_id = ? WHERE id = ?")
+            .bind(&other.id)
+            .bind(&acme_org_id)
+            .execute(app.ctx.db.writer())
+            .await
+            .unwrap();
+
+        app.get_with_cookie(&format!("/brand/logo/{}", other.id), &acme_cookie)
+            .await
+            .assert_ok();
+        app.get_with_cookie(&format!("/brand/logo/{}", logo.id), &acme_cookie)
+            .await
+            .assert_not_found();
         app.get(&format!("/brand/logo/{}", other.id))
             .await
             .assert_not_found();

@@ -78,6 +78,13 @@ async fn handle(
     let settings_id = settings_id_for_org(&org.id);
     let now = ctx.clock.now_rfc3339();
     let mut tx = ctx.db.begin().await?;
+    let previous_logo: Option<String> =
+        sqlx::query_scalar("SELECT logo_blob_id FROM settings WHERE id = ?")
+            .bind(settings_id)
+            .fetch_optional(&mut *tx)
+            .await?
+            .flatten();
+
     sqlx::query(
         "INSERT INTO settings (id, site_name, tagline, logo_blob_id, updated_at)
          VALUES (?, ?, ?, ?, ?)
@@ -110,6 +117,16 @@ async fn handle(
         .await?;
 
     tx.commit().await?;
+
+    if let Some(old_blob_id) = previous_logo.filter(|old| old != &blob.id) {
+        if let Err(err) = ctx.storage.delete(&old_blob_id).await {
+            tracing::warn!(
+                error = %err,
+                blob_id = %old_blob_id,
+                "failed to delete replaced organization brand logo blob"
+            );
+        }
+    }
 
     if let Err(err) = ctx.cache.delete(&status_cache_key(&org.id)).await {
         tracing::warn!(error = %err, "failed to invalidate status summary cache");
@@ -200,5 +217,19 @@ mod tests {
 
         let audits = app.audit_entries(10).await;
         assert!(audits.iter().any(|a| a.action == "settings.logo_uploaded"));
+
+        // Uploading a second logo deletes the replaced blob from storage
+        app.request(multipart_logo_request(&admin_cookie, VALID_1X1_PNG))
+            .await
+            .assert_redirect("/organization");
+        let (next_blob_id,): (Option<String>,) =
+            sqlx::query_as("SELECT logo_blob_id FROM settings WHERE id = 'default'")
+                .fetch_one(app.ctx.db.reader())
+                .await
+                .unwrap();
+        let next_blob_id = next_blob_id.expect("new logo_blob_id should be set");
+        assert_ne!(next_blob_id, blob_id);
+        assert!(app.ctx.storage.get(&blob_id).await.is_err());
+        assert!(app.ctx.storage.get(&next_blob_id).await.is_ok());
     }
 }

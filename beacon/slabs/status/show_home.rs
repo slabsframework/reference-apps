@@ -9,8 +9,7 @@ use slabs::prelude::*;
 
 use super::_helpers::{load_or_build_snapshot, summarize_snapshot};
 use crate::discovered_slabs::_layout::{
-    load_brand, render_marketing_bento, render_marketing_hero, resolve_theme, shell_themed,
-    ShellNav,
+    render_marketing_bento, render_marketing_hero, resolve_theme, shell_themed, Brand, ShellNav,
 };
 use crate::discovered_slabs::_organizations::{
     load_optional_organization, DEFAULT_ORGANIZATION_ID,
@@ -38,7 +37,7 @@ async fn handle(
     let theme = resolve_theme(&ctx, &jar);
     let snapshot = load_or_build_snapshot(&ctx, DEFAULT_ORGANIZATION_ID).await?;
     let stats = summarize_snapshot(&snapshot);
-    let brand = load_brand(&ctx).await;
+    let brand = Brand::app_default();
     let current_org = load_optional_organization(&ctx, &jar, session.as_ref()).await;
 
     let page = shell_themed(
@@ -155,5 +154,59 @@ mod tests {
         let snapshot: StatusSnapshot = json_res.json();
         assert_eq!(snapshot.overall_status, "operational");
         assert_eq!(snapshot.monitors.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn homepage_branding_stays_hardcoded_when_accounts_edit_settings_or_logo() {
+        let app = crate::test_app().await;
+
+        let default_admin = app.acting_as("usr_admin", "admin").await;
+        app.post_plain_form_with_cookie(
+            "/settings",
+            &default_admin,
+            "site_name=Renamed+Probes&tagline=Edited+default+tagline",
+        )
+        .await
+        .assert_redirect("/organization");
+
+        sqlx::query("UPDATE settings SET logo_blob_id = 'blb_custom_default' WHERE id = 'default'")
+            .execute(app.ctx.db.writer())
+            .await
+            .unwrap();
+
+        let acme_signup = app
+            .post_form(
+                "/signup",
+                "name=Acme+Admin&email=acme-home@example.com&password=strong-password-1",
+            )
+            .await;
+        let acme_cookie = acme_signup.session_cookie().expect("acme session");
+        app.post_plain_form_with_cookie(
+            "/settings",
+            &acme_cookie,
+            "site_name=Acme+Custom&tagline=Acme+private+tagline",
+        )
+        .await
+        .assert_redirect("/organization");
+
+        for html in [
+            app.get("/").await.assert_ok().text(),
+            app.get_with_cookie("/", &default_admin)
+                .await
+                .assert_ok()
+                .text(),
+            app.get_with_cookie("/", &acme_cookie)
+                .await
+                .assert_ok()
+                .text(),
+        ] {
+            assert!(html.contains("<title>Beacon Probes</title>"));
+            assert!(html.contains("Live endpoint checks and incident updates."));
+            assert!(!html.contains("Renamed Probes"));
+            assert!(!html.contains("Edited default tagline"));
+            assert!(!html.contains("Acme Custom"));
+            assert!(!html.contains("Acme private tagline"));
+            assert!(!html.contains("/brand/logo/"));
+        }
     }
 }

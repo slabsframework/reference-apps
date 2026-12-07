@@ -10,7 +10,9 @@ use serde::Serialize;
 use serde_json::json;
 use slabs::prelude::*;
 
-use crate::discovered_slabs::_layout::{load_brand, resolve_theme, shell_themed, ShellNav};
+use crate::discovered_slabs::_layout::{
+    load_brand_for_viewer, resolve_theme, shell_themed, ShellNav,
+};
 
 const MIN_DESCRIPTION_CHARS: usize = 3;
 const MAX_DESCRIPTION_CHARS: usize = 4_000;
@@ -341,13 +343,13 @@ async fn handle(
     }
 
     let theme = resolve_theme(&ctx, &jar);
-    let brand = load_brand(&ctx).await;
     let current_org = crate::discovered_slabs::_organizations::load_optional_organization(
         &ctx,
         &jar,
         Some(&session),
     )
     .await;
+    let brand = load_brand_for_viewer(&ctx, current_org.as_ref()).await;
     Ok((
         StatusCode::CREATED,
         shell_themed(

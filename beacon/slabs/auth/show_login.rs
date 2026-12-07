@@ -4,7 +4,7 @@ use slabs::prelude::*;
 use std::collections::BTreeMap;
 
 use super::_helpers::login_form;
-use crate::discovered_slabs::_layout::{load_brand, resolve_theme, shell_themed, ShellNav};
+use crate::discovered_slabs::_layout::{resolve_theme, shell_themed, Brand, ShellNav};
 use crate::discovered_slabs::_organizations::load_optional_organization;
 
 pub fn slab() -> SlabDef {
@@ -18,7 +18,7 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
     let session = ctx.auth.optional_session(&jar).await?;
     let (jar, flash) = htmx::take_flash(&ctx.auth, jar);
     let theme = resolve_theme(&ctx, &jar);
-    let brand = load_brand(&ctx).await;
+    let brand = Brand::app_default();
     let current_org = load_optional_organization(&ctx, &jar, session.as_ref()).await;
     let empty_errors = BTreeMap::new();
 

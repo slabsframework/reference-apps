@@ -3,7 +3,7 @@ use axum_extra::extract::CookieJar;
 use slabs::prelude::*;
 
 use crate::discovered_slabs::_layout::{
-    icon_alert_triangle, load_brand, resolve_theme, shell_themed, ShellNav,
+    icon_alert_triangle, load_brand_for_viewer, resolve_theme, shell_themed, ShellNav,
 };
 use crate::discovered_slabs::_organizations::load_optional_organization;
 
@@ -21,8 +21,8 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
     let session = ctx.auth.require_session(&jar).await?;
     let (jar, flash) = htmx::take_flash(&ctx.auth, jar);
     let theme = resolve_theme(&ctx, &jar);
-    let brand = load_brand(&ctx).await;
     let current_org = load_optional_organization(&ctx, &jar, Some(&session)).await;
+    let brand = load_brand_for_viewer(&ctx, current_org.as_ref()).await;
 
     let orgs = load_account_organizations(ctx.db.reader(), &session.user_id).await?;
     let impact = DeleteAccountImpact::from_organizations(orgs);

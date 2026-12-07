@@ -59,8 +59,9 @@ async fn handle(
         };
 
     let theme = crate::discovered_slabs::_layout::resolve_theme(&ctx, &jar);
-    let brand = crate::discovered_slabs::_layout::load_brand(&ctx).await;
     let current_org = load_optional_organization(&ctx, &jar, session.as_ref()).await;
+    let brand =
+        crate::discovered_slabs::_layout::load_brand_for_viewer(&ctx, current_org.as_ref()).await;
     let page = crate::discovered_slabs::_layout::shell_themed(
         &ctx,
         &brand,

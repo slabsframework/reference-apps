@@ -12,7 +12,7 @@ use super::_helpers::{
     unique_org_slug,
 };
 use crate::discovered_slabs::_layout::{
-    flash_redirect_for, load_brand, resolve_theme, shell_themed, Brand, ShellNav,
+    flash_redirect_for, load_brand_for_viewer, resolve_theme, shell_themed, Brand, ShellNav,
 };
 
 pub fn slab() -> SlabDef {
@@ -50,7 +50,7 @@ async fn handle(
         let memberships = list_memberships(ctx.db.reader(), &session.user_id).await?;
         let current_org = load_optional_organization(&ctx, &jar, Some(&session)).await;
         let theme = resolve_theme(&ctx, &jar);
-        let brand = load_brand(&ctx).await;
+        let brand = load_brand_for_viewer(&ctx, current_org.as_ref()).await;
         let full_page = shell_themed(
             &ctx,
             &brand,

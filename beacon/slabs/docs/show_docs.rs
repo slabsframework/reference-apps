@@ -24,7 +24,11 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
     let page = crate::discovered_slabs::_layout::shell_themed(
         &ctx,
         &brand,
-        Some(&session),
+        &crate::discovered_slabs::_layout::ShellNav::new(
+            Some(&session),
+            Some(&org),
+            crate::routes::docs::show_docs(),
+        ),
         theme,
         "Docs",
         flash.as_ref(),

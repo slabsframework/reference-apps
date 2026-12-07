@@ -9,9 +9,11 @@ use std::collections::BTreeMap;
 
 use crate::discovered_slabs::_layout::{
     flash_redirect_for, load_brand, resolve_theme, set_one_time_heartbeat_secret, shell_themed,
-    Brand,
+    Brand, ShellNav,
 };
-use crate::discovered_slabs::_organizations::{load_current_organization, MAX_MONITORS};
+use crate::discovered_slabs::_organizations::{
+    load_current_organization, CurrentOrganization, MAX_MONITORS,
+};
 
 pub fn slab() -> SlabDef {
     SlabDef::post("/monitors", handle)
@@ -121,6 +123,7 @@ async fn handle(
             &ctx,
             &brand,
             session.as_ref(),
+            Some(&org),
             theme,
             v.errors(),
             &SubmittedFields {
@@ -277,6 +280,7 @@ fn render_error_page(
     ctx: &AppCtx,
     brand: &Brand,
     session: Option<&Session>,
+    org: Option<&CurrentOrganization>,
     theme: Theme,
     errors: &BTreeMap<String, Vec<String>>,
     fields: &SubmittedFields<'_>,
@@ -331,7 +335,15 @@ fn render_error_page(
         }
     };
 
-    shell_themed(ctx, brand, session, theme, "Add monitor", None, body)
+    shell_themed(
+        ctx,
+        brand,
+        &ShellNav::new(session, org, crate::routes::monitors::list_monitors()),
+        theme,
+        "Add monitor",
+        None,
+        body,
+    )
 }
 
 #[cfg(test)]

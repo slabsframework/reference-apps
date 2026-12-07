@@ -428,12 +428,22 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
         }
     };
 
+    let current_org = crate::discovered_slabs::_organizations::load_optional_organization(
+        &ctx,
+        &jar,
+        Some(&session),
+    )
+    .await;
     Ok((
         jar,
         crate::discovered_slabs::_layout::shell_themed(
             &ctx,
             &brand,
-            Some(&session),
+            &crate::discovered_slabs::_layout::ShellNav::new(
+                Some(&session),
+                current_org.as_ref(),
+                crate::routes::settings::show_settings(),
+            ),
             theme,
             "Settings",
             flash.as_ref(),

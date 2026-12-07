@@ -10,7 +10,9 @@ use slabs::prelude::*;
 use super::_helpers::{load_or_build_snapshot, summarize_snapshot};
 use crate::discovered_slabs::_layout::{
     load_brand, render_marketing_bento, render_marketing_hero, resolve_theme, shell_themed,
+    ShellNav,
 };
+use crate::discovered_slabs::_organizations::load_optional_organization;
 
 pub fn slab() -> SlabDef {
     SlabDef::get("/", handle)
@@ -35,11 +37,16 @@ async fn handle(
     let snapshot = load_or_build_snapshot(&ctx).await?;
     let stats = summarize_snapshot(&snapshot);
     let brand = load_brand(&ctx).await;
+    let current_org = load_optional_organization(&ctx, &jar, session.as_ref()).await;
 
     let page = shell_themed(
         &ctx,
         &brand,
-        session.as_ref(),
+        &ShellNav::new(
+            session.as_ref(),
+            current_org.as_ref(),
+            crate::routes::status::show_home(),
+        ),
         theme,
         "",
         flash.as_ref(),

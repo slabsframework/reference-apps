@@ -218,12 +218,14 @@ async fn handle(
             let org_id = id::new("org");
             let slug = unique_org_slug(&mut *tx, &name, &org_id).await?;
             sqlx::query(
-                "INSERT INTO organizations (id, name, slug, created_at) VALUES (?, ?, ?, ?)",
+                "INSERT INTO organizations (id, name, slug, created_at, created_by) \
+                 VALUES (?, ?, ?, ?, ?)",
             )
             .bind(&org_id)
             .bind(&name)
             .bind(&slug)
             .bind(&created_at)
+            .bind(&user_id)
             .execute(&mut *tx)
             .await?;
             sqlx::query(

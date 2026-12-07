@@ -439,6 +439,179 @@ button.badge-outline:hover {
   margin: 0 0.25rem;
 }
 
+/* Header account & organization switcher disclosure */
+.bc-account-menu {
+  position: relative;
+  display: inline-flex;
+}
+
+.bc-account-trigger {
+  list-style: none;
+  gap: 0.35rem;
+  max-width: 12rem;
+}
+.bc-account-trigger::-webkit-details-marker {
+  display: none;
+}
+.bc-account-trigger::marker {
+  content: "";
+}
+
+.bc-account-trigger-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bc-account-chevron {
+  flex-shrink: 0;
+  color: var(--muted-foreground);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .bc-account-chevron {
+    transition: transform 150ms ease, color 120ms ease;
+  }
+}
+.bc-account-menu[open] .bc-account-chevron {
+  transform: rotate(180deg);
+  color: var(--foreground);
+}
+
+.bc-account-popover {
+  position: absolute;
+  top: calc(100% + 0.4rem);
+  right: 0;
+  z-index: 40;
+  min-width: 14rem;
+  max-width: min(18rem, calc(100vw - 1.5rem));
+  padding: 0.35rem;
+  border-radius: 0.7rem;
+  border: 1px solid var(--bc-hairline-strong);
+  background-color: var(--bc-surface);
+  box-shadow: var(--bc-shadow-md);
+}
+
+.bc-account-section {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+}
+
+.bc-account-menu-heading,
+.bc-account-menu-heading-link {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0.4rem 0.55rem 0.3rem;
+  border-radius: 0.45rem;
+  font-size: 0.6875rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted-foreground);
+  text-decoration: none;
+}
+.bc-account-menu-heading-link:hover {
+  background-color: var(--bc-surface-subtle);
+  color: var(--foreground);
+}
+
+.bc-account-org-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  max-height: 15rem;
+  overflow-y: auto;
+}
+
+.bc-account-form {
+  margin: 0;
+}
+
+.bc-account-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  width: 100%;
+  padding: 0.48rem 0.55rem;
+  border: 0;
+  border-radius: 0.45rem;
+  background: transparent;
+  color: var(--foreground);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  line-height: 1.25;
+  text-align: left;
+  cursor: pointer;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .bc-account-menu-item {
+    transition: background-color 120ms ease, color 120ms ease;
+  }
+}
+.bc-account-menu-item:hover {
+  background-color: var(--bc-surface-subtle);
+}
+.bc-account-menu-item-active {
+  background-color: color-mix(in oklab, var(--bc-surface-subtle) 75%, transparent);
+  font-weight: 600;
+}
+
+.bc-account-org-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.35rem;
+  height: 1.35rem;
+  border-radius: 0.35rem;
+  background-color: var(--bc-surface-subtle);
+  border: 1px solid var(--bc-hairline);
+  color: var(--foreground);
+  font-size: 0.7rem;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.bc-account-org-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bc-account-menu-sep {
+  height: 1px;
+  background-color: var(--bc-hairline);
+  margin: 0.35rem 0.25rem;
+}
+
+.bc-account-menu-logout {
+  color: var(--muted-foreground);
+}
+.bc-account-menu-logout:hover {
+  background-color: rgba(244, 63, 94, 0.09);
+  color: #e11d48;
+}
+
+/* Organization chooser monogram mark */
+.bc-org-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  border-radius: 0.55rem;
+  background-color: var(--bc-surface-subtle);
+  border: 1px solid var(--bc-hairline-strong);
+  color: var(--foreground);
+  font-size: 0.875rem;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
 /* Single icon-cycling theme toggle (matching Slabs homepage) */
 .theme-toggle {
   display: inline-flex;

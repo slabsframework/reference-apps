@@ -6,8 +6,9 @@ use slabs::prelude::*;
 
 use crate::discovered_slabs::_layout::{
     format_timestamp, icon_minus, icon_plus, load_brand, resolve_theme, severity_badge,
-    shell_themed, status_badge, Brand,
+    shell_themed, status_badge, Brand, ShellNav,
 };
+use crate::discovered_slabs::_organizations::{load_optional_organization, CurrentOrganization};
 
 pub fn slab() -> SlabDef {
     SlabDef::get("/incidents", handle)
@@ -236,6 +237,7 @@ async fn handle(
     let (jar, flash) = htmx::take_flash(&ctx.auth, jar);
     let theme = resolve_theme(&ctx, &jar);
     let brand = load_brand(&ctx).await;
+    let current_org = load_optional_organization(&ctx, &jar, session.as_ref()).await;
 
     let view = IncidentListView {
         query: &query,
@@ -246,7 +248,17 @@ async fn handle(
 
     let response = HtmlOrJson::negotiate(
         &headers,
-        || render_page(&ctx, &brand, session.as_ref(), theme, flash.as_ref(), &view),
+        || {
+            render_page(
+                &ctx,
+                &brand,
+                session.as_ref(),
+                current_org.as_ref(),
+                theme,
+                flash.as_ref(),
+                &view,
+            )
+        },
         || page.clone(),
     );
     Ok((jar, response))
@@ -263,6 +275,7 @@ fn render_page(
     ctx: &AppCtx,
     brand: &Brand,
     session: Option<&Session>,
+    org: Option<&CurrentOrganization>,
     theme: Theme,
     flash: Option<&Flash>,
     view: &IncidentListView<'_>,
@@ -455,7 +468,15 @@ fn render_page(
         }
     };
 
-    shell_themed(ctx, brand, session, theme, "Incidents", flash, body)
+    shell_themed(
+        ctx,
+        brand,
+        &ShellNav::new(session, org, crate::routes::incidents::list_incidents()),
+        theme,
+        "Incidents",
+        flash,
+        body,
+    )
 }
 
 #[cfg(test)]

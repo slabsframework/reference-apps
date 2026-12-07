@@ -4,6 +4,8 @@ use axum_extra::extract::cookie::{Cookie, SameSite};
 use axum_extra::extract::CookieJar;
 use slabs::prelude::*;
 
+use crate::discovered_slabs::_organizations::CurrentOrganization;
+
 const HEARTBEAT_SECRET_COOKIE_NAME: &str = "beacon_hb_secret";
 
 /// Redirect with a signed one-shot flash cookie, returning `200 OK` + `HX-Redirect` (without
@@ -351,15 +353,47 @@ pub fn format_timestamp(raw: &str) -> Markup {
     }
 }
 
+pub struct ShellNav<'a> {
+    pub session: Option<&'a Session>,
+    pub org: Option<&'a CurrentOrganization>,
+    pub current_path: &'a str,
+}
+
+impl<'a> ShellNav<'a> {
+    #[must_use]
+    pub fn new(
+        session: Option<&'a Session>,
+        org: Option<&'a CurrentOrganization>,
+        current_path: &'a str,
+    ) -> Self {
+        Self {
+            session,
+            org,
+            current_path,
+        }
+    }
+}
+
+pub fn org_initial(name: &str) -> String {
+    name.trim()
+        .chars()
+        .next()
+        .map(|ch| ch.to_uppercase().to_string())
+        .unwrap_or_else(|| "B".to_string())
+}
+
 pub fn shell_themed(
     ctx: &AppCtx,
     brand: &Brand,
-    session: Option<&Session>,
+    nav: &ShellNav<'_>,
     theme: Theme,
     title: &str,
     flash: Option<&Flash>,
     body: Markup,
 ) -> Markup {
+    let session = nav.session;
+    let org = nav.org;
+    let current_path = nav.current_path;
     let page_title = if title.is_empty() {
         brand.site_name.clone()
     } else {
@@ -474,9 +508,66 @@ pub fn shell_themed(
                             }
 
                             @if let Some(ses) = session {
-                                form method="post" action=(crate::routes::auth::logout()) class="inline ml-1" {
-                                    input type="hidden" name="csrf_token" value=(html::csrf_token(&ctx.auth, &ses.id));
-                                    button type="submit" class="btn-outline btn-sm" { "Sign out" }
+                                @let trigger_label = org.map(|o| o.name.as_str()).unwrap_or("Account");
+                                details class="bc-account-menu ml-1" data-account-menu="" {
+                                    summary
+                                        class="btn-outline btn-sm bc-account-trigger"
+                                        aria-label="Account and organization menu"
+                                        data-account-menu-trigger=""
+                                    {
+                                        span class="bc-account-trigger-label" { (trigger_label) }
+                                        (icon_chevron_down("h-3.5 w-3.5 bc-account-chevron"))
+                                    }
+                                    div class="bc-account-popover" data-account-menu-panel="" {
+                                        @if let Some(current_org) = org {
+                                            div class="bc-account-section" {
+                                                @if current_org.memberships.len() > 1 {
+                                                    a
+                                                        href=(crate::routes::organizations::list_organizations())
+                                                        class="bc-account-menu-heading-link"
+                                                    {
+                                                        span { "Switch organization" }
+                                                        (icon_chevron_right("h-3.5 w-3.5 shrink-0"))
+                                                    }
+                                                } @else {
+                                                    p class="bc-account-menu-heading" { "Switch organization" }
+                                                }
+                                                div class="bc-account-org-list" {
+                                                    @for membership in &current_org.memberships {
+                                                        @let is_current = membership.organization_id == current_org.id;
+                                                        form
+                                                            method="post"
+                                                            action=(crate::routes::organizations::switch_organization())
+                                                            class="bc-account-form"
+                                                        {
+                                                            input type="hidden" name="organization_id" value=(membership.organization_id);
+                                                            input type="hidden" name="next" value=(current_path);
+                                                            button
+                                                                type="submit"
+                                                                class=(if is_current { "bc-account-menu-item bc-account-menu-item-active" } else { "bc-account-menu-item" })
+                                                                aria-current=[is_current.then_some("true")]
+                                                            {
+                                                                span class="bc-account-org-badge" aria-hidden="true" {
+                                                                    (org_initial(&membership.name))
+                                                                }
+                                                                span class="bc-account-org-name" { (membership.name) }
+                                                                @if is_current {
+                                                                    (icon_check("h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400"))
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            div class="bc-account-menu-sep" role="separator" {}
+                                        }
+                                        form method="post" action=(crate::routes::auth::logout()) class="bc-account-form" {
+                                            input type="hidden" name="csrf_token" value=(html::csrf_token(&ctx.auth, &ses.id));
+                                            button type="submit" class="bc-account-menu-item bc-account-menu-logout" {
+                                                "Log out"
+                                            }
+                                        }
+                                    }
                                 }
                             } @else {
                                 a href=(crate::routes::auth::show_login()) class="btn-outline btn-sm ml-1" { "Sign in" }

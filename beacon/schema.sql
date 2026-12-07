@@ -55,7 +55,7 @@ CREATE TABLE organizations (
     name TEXT NOT NULL,
     slug TEXT NOT NULL UNIQUE,
     created_at TEXT NOT NULL
-);
+, created_by TEXT);
 
 CREATE TABLE settings (
     id TEXT PRIMARY KEY NOT NULL,
@@ -127,6 +127,10 @@ CREATE INDEX idx_organization_invitations_pending
 
 CREATE INDEX idx_organization_members_user
     ON organization_members (user_id, created_at);
+
+CREATE UNIQUE INDEX idx_organizations_created_by
+    ON organizations (created_by)
+    WHERE created_by IS NOT NULL;
 
 CREATE INDEX idx_status_incidents_id_desc ON status_incidents (id DESC);
 

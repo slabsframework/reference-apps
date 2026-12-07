@@ -2,7 +2,9 @@ use axum::extract::{Path, State};
 use axum_extra::extract::CookieJar;
 use slabs::prelude::*;
 
-use super::_helpers::{invitation_id_from_token, load_invitation, Invitation};
+use super::_helpers::{
+    invitation_id_from_token, load_invitation, load_optional_organization, Invitation,
+};
 
 pub fn slab() -> SlabDef {
     SlabDef::get("/invitations/{token}", handle)
@@ -44,10 +46,15 @@ async fn handle(
 
     let theme = crate::discovered_slabs::_layout::resolve_theme(&ctx, &jar);
     let brand = crate::discovered_slabs::_layout::load_brand(&ctx).await;
+    let current_org = load_optional_organization(&ctx, &jar, session.as_ref()).await;
     let page = crate::discovered_slabs::_layout::shell_themed(
         &ctx,
         &brand,
-        session.as_ref(),
+        &crate::discovered_slabs::_layout::ShellNav::new(
+            session.as_ref(),
+            current_org.as_ref(),
+            crate::routes::status::show_status(),
+        ),
         theme,
         "Invitation",
         None,

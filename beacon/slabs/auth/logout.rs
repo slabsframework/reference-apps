@@ -3,6 +3,8 @@ use axum_extra::extract::CookieJar;
 use serde::Deserialize;
 use slabs::prelude::*;
 
+use crate::discovered_slabs::_organizations::clear_org_cookie;
+
 pub fn slab() -> SlabDef {
     SlabDef::post("/logout", handle)
         .name("auth.logout")
@@ -24,7 +26,7 @@ async fn handle(
     html::verify_csrf(&ctx.auth, &session.id, &input.csrf_token)?;
 
     let cleared = ctx.auth.destroy_session(&jar).await?;
-    let jar = jar.add(cleared);
+    let jar = jar.add(cleared).add(clear_org_cookie(&ctx));
 
     Ok(htmx::flash_redirect(
         &ctx.auth,

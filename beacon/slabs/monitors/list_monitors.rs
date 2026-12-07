@@ -7,10 +7,10 @@ use slabs::prelude::*;
 use super::_helpers::{paused_badge, toggle_monitor_form};
 use crate::discovered_slabs::_layout::{
     icon_grip_vertical, icon_minus, icon_plus, load_brand, resolve_theme, shell_themed,
-    status_badge, Brand,
+    status_badge, Brand, ShellNav,
 };
 use crate::discovered_slabs::_organizations::{
-    load_current_organization, organization_switcher, CurrentOrganization, MAX_MONITORS,
+    load_current_organization, CurrentOrganization, MAX_MONITORS,
 };
 
 pub fn slab() -> SlabDef {
@@ -181,7 +181,6 @@ fn render_page(
 
     let body = maud! {
         div class="space-y-4" {
-            (organization_switcher(org))
             div {
                 h1 class="text-2xl font-semibold tracking-[-0.025em]" { "Monitors" }
                 p class="text-sm text-muted-foreground mt-1" {
@@ -369,7 +368,15 @@ fn render_page(
         }
     };
 
-    shell_themed(ctx, brand, session, theme, "Monitors", flash, body)
+    shell_themed(
+        ctx,
+        brand,
+        &ShellNav::new(session, Some(org), crate::routes::monitors::list_monitors()),
+        theme,
+        "Monitors",
+        flash,
+        body,
+    )
 }
 
 #[cfg(test)]

@@ -5,8 +5,9 @@ use std::time::Duration;
 
 use crate::discovered_slabs::_layout::{
     format_timestamp, icon_check, load_brand, resolve_theme, severity_badge, shell_themed,
-    status_badge,
+    status_badge, ShellNav,
 };
+use crate::discovered_slabs::_organizations::load_optional_organization;
 
 pub fn slab() -> SlabDef {
     SlabDef::get("/incidents/{incident_id}", handle)
@@ -312,12 +313,14 @@ async fn handle(
         }
     };
 
+    let current_org = load_optional_organization(&ctx, &jar, session.as_ref()).await;
+    let current_path = crate::routes::incidents::show_incident(&inc.id);
     Ok((
         jar,
         shell_themed(
             &ctx,
             &brand,
-            session.as_ref(),
+            &ShellNav::new(session.as_ref(), current_org.as_ref(), &current_path),
             theme,
             &inc.title,
             flash.as_ref(),

@@ -5,7 +5,7 @@ use slabs::prelude::*;
 
 use super::_helpers::login_form;
 use crate::discovered_slabs::_layout::{
-    flash_redirect_for, load_brand, resolve_theme, shell_themed,
+    flash_redirect_for, load_brand, resolve_theme, shell_themed, ShellNav,
 };
 use crate::discovered_slabs::_organizations::bind_session_in_tx;
 
@@ -37,7 +37,7 @@ async fn render_login_error(
     let full_page = shell_themed(
         ctx,
         &brand,
-        None,
+        &ShellNav::new(None, None, crate::routes::status::show_status()),
         theme,
         "Sign in",
         None,
@@ -104,11 +104,16 @@ async fn handle(
     tx.commit().await?;
 
     let jar = jar.add(bound.session_cookie).add(bound.org_cookie);
+    let destination = if bound.organization_count > 1 {
+        crate::routes::organizations::list_organizations()
+    } else {
+        crate::routes::status::show_status()
+    };
     Ok(flash_redirect_for(
         &ctx,
         &headers,
         jar,
-        crate::routes::status::show_status(),
+        destination,
         &Flash::success("Signed in."),
     ))
 }
@@ -193,5 +198,69 @@ mod tests {
             .await;
         limited.assert_status(StatusCode::TOO_MANY_REQUESTS);
         assert!(limited.headers.contains_key("retry-after"));
+    }
+
+    #[tokio::test]
+    async fn multi_org_user_lands_on_chooser_while_single_org_user_goes_to_dashboard() {
+        let app = crate::test_app().await;
+        let now = app.ctx.clock.now_rfc3339();
+        let hash = app
+            .ctx
+            .auth
+            .hash_password("super-secret-pass")
+            .await
+            .unwrap();
+
+        let single_id = id::new("usr");
+        let multi_id = id::new("usr");
+        for (uid, email) in [
+            (&single_id, "one@example.com"),
+            (&multi_id, "two@example.com"),
+        ] {
+            sqlx::query(
+                "INSERT INTO users (id, email, name, password_hash, role, created_at) \
+                 VALUES (?, ?, 'Operator', ?, 'member', ?)",
+            )
+            .bind(uid)
+            .bind(email)
+            .bind(&hash)
+            .bind(&now)
+            .execute(app.ctx.db.writer())
+            .await
+            .unwrap();
+        }
+
+        let second_org = id::new("org");
+        sqlx::query(
+            "INSERT INTO organizations (id, name, slug, created_at) VALUES (?, 'Beta Ops', 'beta-ops', ?)",
+        )
+        .bind(&second_org)
+        .bind(&now)
+        .execute(app.ctx.db.writer())
+        .await
+        .unwrap();
+
+        sqlx::query(
+            "INSERT INTO organization_members (organization_id, user_id, role, created_at) \
+             VALUES ('org_beacon', ?, 'member', ?), ('org_beacon', ?, 'admin', ?), (?, ?, 'member', ?)",
+        )
+        .bind(&single_id)
+        .bind(&now)
+        .bind(&multi_id)
+        .bind(&now)
+        .bind(&second_org)
+        .bind(&multi_id)
+        .bind(&now)
+        .execute(app.ctx.db.writer())
+        .await
+        .unwrap();
+
+        app.post_plain_form("/login", "email=one@example.com&password=super-secret-pass")
+            .await
+            .assert_redirect("/dashboard");
+
+        app.post_plain_form("/login", "email=two@example.com&password=super-secret-pass")
+            .await
+            .assert_redirect("/organizations");
     }
 }

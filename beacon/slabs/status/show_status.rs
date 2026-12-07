@@ -9,8 +9,9 @@ use super::_helpers::{
 use crate::discovered_slabs::_layout::{
     format_timestamp, icon_alert_triangle, icon_check, icon_chevron_down, icon_close, load_brand,
     render_probe_terminal, render_subscribe_cta, resolve_theme, severity_badge, shell_themed,
-    status_badge, Brand, SeedProbe,
+    status_badge, Brand, SeedProbe, ShellNav,
 };
+use crate::discovered_slabs::_organizations::load_optional_organization;
 
 pub fn slab() -> SlabDef {
     SlabDef::get("/dashboard", handle)
@@ -31,15 +32,21 @@ async fn handle(
 
     let snapshot = load_or_build_snapshot(&ctx).await?;
     let brand = load_brand(&ctx).await;
+    let current_org = load_optional_organization(&ctx, &jar, session.as_ref()).await;
     let data_script = json_script("beacon-status-data", &snapshot)?;
 
+    let nav = ShellNav::new(
+        session.as_ref(),
+        current_org.as_ref(),
+        crate::routes::status::show_status(),
+    );
     let body = HtmlOrJson::negotiate(
         &headers,
         || {
             render_status_page(
                 &ctx,
                 &brand,
-                session.as_ref(),
+                &nav,
                 flash.as_ref(),
                 theme,
                 &snapshot,
@@ -172,7 +179,7 @@ fn build_probe_terminal(snapshot: &StatusSnapshot) -> Markup {
 fn render_status_page(
     ctx: &AppCtx,
     brand: &Brand,
-    session: Option<&Session>,
+    nav: &ShellNav<'_>,
     flash: Option<&Flash>,
     theme: Theme,
     snapshot: &StatusSnapshot,
@@ -194,12 +201,13 @@ fn render_status_page(
     };
 
     let stats = summarize_snapshot(snapshot);
+    let session = nav.session;
     let is_authenticated = session.is_some();
 
     shell_themed(
         ctx,
         brand,
-        session,
+        nav,
         theme,
         "Dashboard",
         flash,

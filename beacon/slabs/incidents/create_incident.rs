@@ -7,7 +7,8 @@ use serde::{Deserialize, Serialize};
 use slabs::prelude::*;
 use std::collections::BTreeMap;
 
-use crate::discovered_slabs::_layout::{load_brand, resolve_theme, shell_themed, Brand};
+use crate::discovered_slabs::_layout::{load_brand, resolve_theme, shell_themed, Brand, ShellNav};
+use crate::discovered_slabs::_organizations::{load_optional_organization, CurrentOrganization};
 
 pub fn slab() -> SlabDef {
     SlabDef::post("/incidents", handle)
@@ -77,6 +78,7 @@ async fn handle(
             return Err(SlabError::ValidationErrors(v.errors().clone()));
         }
         let session = ctx.auth.optional_session(&jar).await?;
+        let current_org = load_optional_organization(&ctx, &jar, session.as_ref()).await;
         let theme = resolve_theme(&ctx, &jar);
         let brand = load_brand(&ctx).await;
         let partial = render_error_partial(v.errors());
@@ -84,6 +86,7 @@ async fn handle(
             &ctx,
             &brand,
             session.as_ref(),
+            current_org.as_ref(),
             theme,
             v.errors(),
             &SubmittedIncidentFields {
@@ -231,6 +234,7 @@ fn render_error_page(
     ctx: &AppCtx,
     brand: &Brand,
     session: Option<&Session>,
+    org: Option<&CurrentOrganization>,
     theme: Theme,
     errors: &BTreeMap<String, Vec<String>>,
     fields: &SubmittedIncidentFields<'_>,
@@ -272,7 +276,15 @@ fn render_error_page(
         }
     };
 
-    shell_themed(ctx, brand, session, theme, "Declare incident", None, body)
+    shell_themed(
+        ctx,
+        brand,
+        &ShellNav::new(session, org, crate::routes::incidents::list_incidents()),
+        theme,
+        "Declare incident",
+        None,
+        body,
+    )
 }
 
 #[cfg(test)]

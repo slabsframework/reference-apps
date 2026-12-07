@@ -1,5 +1,5 @@
 use axum::http::HeaderMap;
-use axum_extra::extract::cookie::Cookie;
+use axum_extra::extract::cookie::{Cookie, SameSite};
 use axum_extra::extract::CookieJar;
 use serde::{Deserialize, Serialize};
 use slabs::prelude::*;
@@ -47,6 +47,7 @@ impl CurrentOrganization {
 pub struct BoundSession {
     pub organization_id: String,
     pub role: String,
+    pub organization_count: usize,
     pub session_cookie: Cookie<'static>,
     pub org_cookie: Cookie<'static>,
 }
@@ -112,6 +113,70 @@ pub async fn load_current_organization(
     })
 }
 
+pub async fn load_optional_organization(
+    ctx: &AppCtx,
+    jar: &CookieJar,
+    session: Option<&Session>,
+) -> Option<CurrentOrganization> {
+    let ses = session?;
+    load_current_organization(ctx, jar, &ses.user_id, &ses.role)
+        .await
+        .ok()
+}
+
+pub async fn has_created_organization<'e, E>(executor: E, user_id: &str) -> SlabResult<bool>
+where
+    E: sqlx::Executor<'e, Database = sqlx::Sqlite>,
+{
+    let row: Option<(String,)> =
+        sqlx::query_as("SELECT id FROM organizations WHERE created_by = ? LIMIT 1")
+            .bind(user_id)
+            .fetch_optional(executor)
+            .await?;
+    Ok(row.is_some())
+}
+
+pub fn sign_org_cookie(ctx: &AppCtx, organization_id: &str) -> SlabResult<Cookie<'static>> {
+    ctx.auth
+        .sign_cookie(ORG_COOKIE, organization_id, COOKIE_TTL)
+}
+
+pub fn clear_org_cookie(ctx: &AppCtx) -> Cookie<'static> {
+    Cookie::build((ORG_COOKIE, ""))
+        .path("/")
+        .http_only(true)
+        .same_site(SameSite::Lax)
+        .secure(ctx.auth.cookie_secure())
+        .build()
+}
+
+pub fn sanitize_switch_next(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if !trimmed.starts_with('/')
+        || trimmed.starts_with("//")
+        || trimmed
+            .chars()
+            .any(|c| c == '\\' || c.is_control() || c.is_whitespace())
+    {
+        return None;
+    }
+    let path_only = trimmed.split(['?', '#']).next().unwrap_or(trimmed);
+    if matches!(
+        path_only,
+        "/organizations" | "/organizations/switch" | "/login" | "/logout" | "/signup"
+    ) || path_only.starts_with("/invitations/")
+        || path_only.starts_with("/auth/")
+    {
+        return None;
+    }
+    // Monitor detail pages are scoped to a single organization; fall back to /monitors
+    // so switching organizations never lands on a 404.
+    if path_only.starts_with("/monitors/") {
+        return Some(crate::routes::monitors::list_monitors().to_string());
+    }
+    Some(trimmed.to_string())
+}
+
 pub async fn bind_session_in_tx(
     ctx: &AppCtx,
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
@@ -132,12 +197,12 @@ pub async fn bind_session_in_tx(
         .auth
         .rotate_session_in_tx(tx, jar, user_id, &role, SESSION_TTL_DAYS)
         .await?;
-    let org_cookie = ctx
-        .auth
-        .sign_cookie(ORG_COOKIE, &organization_id, COOKIE_TTL)?;
+    let organization_count = memberships.len();
+    let org_cookie = sign_org_cookie(ctx, &organization_id)?;
     Ok(BoundSession {
         organization_id,
         role,
+        organization_count,
         session_cookie,
         org_cookie,
     })
@@ -272,28 +337,6 @@ where
 pub fn invitation_link(ctx: &AppCtx, headers: &HeaderMap, token: &str) -> String {
     let path = format!("/invitations/{token}");
     crate::public_url(ctx, Some(headers), &path)
-}
-
-pub fn organization_switcher(org: &CurrentOrganization) -> Markup {
-    if org.memberships.len() < 2 {
-        return maud! { span {} };
-    }
-    maud! {
-        form method="post" action=(crate::routes::organizations::switch_organization()) class="flex flex-wrap items-center gap-2" {
-            label for="organization-switch" class="label" { "Organization" }
-            select id="organization-switch" name="organization_id" class="select" {
-                @for membership in &org.memberships {
-                    option
-                        value=(membership.organization_id)
-                        selected[membership.organization_id == org.id]
-                    {
-                        (membership.name)
-                    }
-                }
-            }
-            button type="submit" class="btn-outline btn-sm" { "Switch" }
-        }
-    }
 }
 
 pub fn role_label(role: &str) -> &'static str {

@@ -10,7 +10,7 @@ use super::_helpers::{
 };
 use crate::discovered_slabs::_layout::{
     format_timestamp, load_brand, resolve_theme, shell_themed, status_badge,
-    take_one_time_heartbeat_secret,
+    take_one_time_heartbeat_secret, ShellNav,
 };
 use crate::discovered_slabs::_organizations::load_current_organization;
 
@@ -429,7 +429,11 @@ async fn handle(
         shell_themed(
             &ctx,
             &brand,
-            Some(&session),
+            &ShellNav::new(
+                Some(&session),
+                Some(&org),
+                crate::routes::monitors::list_monitors(),
+            ),
             theme,
             &monitor.name,
             flash.as_ref(),

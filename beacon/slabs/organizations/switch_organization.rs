@@ -5,7 +5,7 @@ use serde::Deserialize;
 use serde_json::json;
 use slabs::prelude::*;
 
-use super::_helpers::{bind_session_in_tx, list_memberships};
+use super::_helpers::{bind_session_in_tx, list_memberships, sanitize_switch_next};
 
 pub fn slab() -> SlabDef {
     SlabDef::post("/organizations/switch", handle)
@@ -17,6 +17,8 @@ pub fn slab() -> SlabDef {
 struct SwitchInput {
     #[serde(default)]
     organization_id: String,
+    #[serde(default)]
+    next: String,
 }
 
 async fn handle(
@@ -69,10 +71,13 @@ async fn handle(
     let jar = jar.add(bound.session_cookie).add(bound.org_cookie);
     tx.commit().await?;
 
+    let destination = sanitize_switch_next(&input.next)
+        .unwrap_or_else(|| crate::routes::organizations::show_organization().to_string());
+
     Ok(htmx::flash_redirect(
         &ctx.auth,
         jar,
-        crate::routes::organizations::show_organization(),
+        &destination,
         &Flash::success(format!("Switched to {target_name}.")),
     ))
 }
@@ -204,5 +209,34 @@ mod tests {
                 .await
                 .unwrap();
         assert_eq!(in_alpha_after, 2);
+
+        // Switching with a `next` path returns to that same page for the target org,
+        // maps org-scoped monitor detail URLs back to /monitors, and ignores unsafe redirects.
+        let stay_on_monitors = app
+            .post_form_with_cookie(
+                "/organizations/switch",
+                &cookie_header(&back),
+                &format!("organization_id={member_org}&next=/monitors"),
+            )
+            .await;
+        stay_on_monitors.assert_redirect("/monitors");
+
+        let from_monitor_detail = app
+            .post_form_with_cookie(
+                "/organizations/switch",
+                &cookie_header(&stay_on_monitors),
+                &format!("organization_id={admin_org}&next=/monitors/mon_123"),
+            )
+            .await;
+        from_monitor_detail.assert_redirect("/monitors");
+
+        let unsafe_next = app
+            .post_form_with_cookie(
+                "/organizations/switch",
+                &cookie_header(&from_monitor_detail),
+                &format!("organization_id={member_org}&next=https://evil.example"),
+            )
+            .await;
+        unsafe_next.assert_redirect("/organization");
     }
 }

@@ -5,8 +5,7 @@ use slabs::prelude::*;
 use crate::discovered_slabs::_layout::{icon_minus, icon_plus};
 
 use super::_helpers::{
-    load_current_organization, organization_switcher, role_label, CurrentOrganization,
-    MAX_MONITORS, MAX_PEOPLE,
+    load_current_organization, role_label, CurrentOrganization, MAX_MONITORS, MAX_PEOPLE,
 };
 
 pub fn slab() -> SlabDef {
@@ -73,7 +72,11 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
     let page = crate::discovered_slabs::_layout::shell_themed(
         &ctx,
         &brand,
-        Some(&session),
+        &crate::discovered_slabs::_layout::ShellNav::new(
+            Some(&session),
+            Some(&org),
+            crate::routes::organizations::show_organization(),
+        ),
         theme,
         "Organization members",
         flash.as_ref(),
@@ -114,7 +117,6 @@ fn render_body(
                     " monitors."
                 }
             }
-            (organization_switcher(org))
             @if can_administer && remaining_slots > 0 {
                 details class="card bc-disclosure" {
                     summary class="cursor-pointer flex items-center gap-3.5" {
@@ -326,7 +328,47 @@ mod tests {
             .assert_contains("invite-email-1")
             .assert_contains("invite-email-4")
             .assert_contains("Send invitations")
-            .assert_contains("Admin");
+            .assert_contains("Admin")
+            .assert_contains("data-account-menu=\"\"")
+            .assert_contains("Switch organization")
+            .assert_contains("Log out");
         assert!(!admin_page.text().contains("invite-email-5"));
+        assert!(!admin_page.text().contains(">Sign out<"));
+    }
+
+    #[tokio::test]
+    async fn header_account_menu_lists_all_orgs_with_current_page_as_next() {
+        let app = crate::test_app().await;
+        let now = app.ctx.clock.now_rfc3339();
+        let org_two = slabs::prelude::id::new("org");
+        sqlx::query(
+            "INSERT INTO organizations (id, name, slug, created_at) VALUES (?, 'Northwind', 'northwind', ?)",
+        )
+        .bind(&org_two)
+        .bind(&now)
+        .execute(app.ctx.db.writer())
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO organization_members (organization_id, user_id, role, created_at) \
+             VALUES (?, 'usr_admin', 'member', ?)",
+        )
+        .bind(&org_two)
+        .bind(&now)
+        .execute(app.ctx.db.writer())
+        .await
+        .unwrap();
+
+        let cookie = app.acting_as("usr_admin", "admin").await;
+        let monitors_page = app.get_with_cookie("/monitors", &cookie).await;
+        monitors_page
+            .assert_ok()
+            .assert_contains("href=\"/organizations\"")
+            .assert_contains("Switch organization")
+            .assert_contains("Northwind")
+            .assert_contains(&format!("value=\"{org_two}\""))
+            .assert_contains("name=\"next\" value=\"/monitors\"")
+            .assert_contains("action=\"/logout\"")
+            .assert_contains("Log out");
     }
 }

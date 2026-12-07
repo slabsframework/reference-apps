@@ -78,10 +78,15 @@ async fn handle(
     tx.commit().await?;
 
     let jar = jar.add(bound.session_cookie).add(bound.org_cookie);
+    let destination = if bound.organization_count > 1 {
+        crate::routes::organizations::list_organizations()
+    } else {
+        crate::routes::status::show_status()
+    };
     Ok(htmx::flash_redirect(
         &ctx.auth,
         jar,
-        crate::routes::status::show_status(),
+        destination,
         &Flash::success("Signed in."),
     ))
 }

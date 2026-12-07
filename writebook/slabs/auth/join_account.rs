@@ -50,7 +50,7 @@ async fn handle(
     v.required("name", name)
         .max_len("name", name, 120)
         .email("email", &email)
-        .min_len("password", &input.password, 8);
+        .password_len("password", &input.password, 8, 128);
     v.finish()?;
 
     // Validate join code and email uniqueness BEFORE running Argon2id to prevent pre-auth CPU DoS.
@@ -185,5 +185,40 @@ mod tests {
             )
             .await;
         assert_eq!(dup.status, StatusCode::CONFLICT);
+    }
+
+    #[tokio::test]
+    async fn join_validates_password_length_without_trimming() {
+        let app = crate::test_app().await;
+        let setup: Value = app
+            .post_json(
+                "/api/first_run",
+                &json!({
+                    "account_name": "Join Press",
+                    "admin_name": "Ada",
+                    "admin_email": "ada@example.com",
+                    "password": "super-secret-password"
+                }),
+            )
+            .await
+            .json();
+        let url = format!("/api/join/{}", setup["join_code"].as_str().unwrap());
+        let join = |email: &str, password: String| json!({ "name": "Bob", "email": email, "password": password });
+
+        let short = app
+            .post_json(&url, &join("bob@example.com", "short".into()))
+            .await;
+        assert_eq!(short.status, StatusCode::UNPROCESSABLE_ENTITY);
+
+        let long = app
+            .post_json(&url, &join("bob@example.com", "x".repeat(129)))
+            .await;
+        assert_eq!(long.status, StatusCode::UNPROCESSABLE_ENTITY);
+
+        // Seven spaces and a letter is eight characters. A trimmed check would count one.
+        let spaced = app
+            .post_json(&url, &join("bob@example.com", "       a".into()))
+            .await;
+        assert_eq!(spaced.status, StatusCode::CREATED);
     }
 }

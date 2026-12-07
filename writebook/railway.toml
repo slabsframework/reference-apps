@@ -6,6 +6,8 @@
 #   2. Under Settings -> Config-as-code, set Config File to `railway.toml`.
 #   3. Attach a Persistent Volume mounted at `/data`.
 #   4. Set required variable: SLABS_SECRET_KEY (64-char hex string).
+#      Set SLABS_PUBLIC_URL to your public origin, such as https://books.example.com, so
+#      canonical URLs, sitemap.xml, and robots.txt use the right host.
 #      Optional: SLABS_METRICS_TOKEN, LITESTREAM_*.
 #   5. Do NOT set RAILWAY_RUN_UID=0: docker-entrypoint.sh fixes /data ownership
 #      at boot and immediately drops privileges to uid 10001 (`slabs`).

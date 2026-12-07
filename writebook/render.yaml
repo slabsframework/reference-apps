@@ -20,6 +20,10 @@ services:
         value: "true"
       - key: SLABS_TRUST_PROXY
         value: "true"
+      # Set to your service URL, such as https://slabs-writebook.onrender.com. Canonical URLs,
+      # sitemap.xml, and robots.txt take their host from it.
+      - key: SLABS_PUBLIC_URL
+        sync: false
       - key: SLABS_LOG_FORMAT
         value: json
       - key: DATABASE_URL

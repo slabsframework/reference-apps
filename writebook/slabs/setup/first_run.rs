@@ -51,7 +51,7 @@ async fn handle(
         .required("admin_name", admin_name)
         .max_len("admin_name", admin_name, 120)
         .email("admin_email", &admin_email)
-        .min_len("password", &input.password, 8);
+        .password_len("password", &input.password, 8, 128);
     v.finish()?;
 
     // Reject already-initialized installations BEFORE Argon2id hashing to prevent pre-auth CPU DoS.
@@ -289,5 +289,47 @@ mod tests {
             )
             .await;
         assert_eq!(second.status, StatusCode::CONFLICT);
+    }
+
+    #[tokio::test]
+    async fn first_run_counts_every_password_character_and_caps_length() {
+        let app = crate::test_app().await;
+        let body = |password: String| {
+            json!({
+                "account_name": "Press",
+                "admin_name": "Ada",
+                "admin_email": "ada@example.com",
+                "password": password
+            })
+        };
+
+        // Seven spaces and a letter is eight characters: a trimmed check would count one.
+        let spaced = app
+            .post_json("/api/first_run", &body("       a".to_owned()))
+            .await;
+        assert_eq!(spaced.status, StatusCode::CREATED);
+    }
+
+    #[tokio::test]
+    async fn first_run_rejects_short_and_overlong_passwords() {
+        let app = crate::test_app().await;
+        let body = |password: String| {
+            json!({
+                "account_name": "Press",
+                "admin_name": "Ada",
+                "admin_email": "ada@example.com",
+                "password": password
+            })
+        };
+
+        let short = app
+            .post_json("/api/first_run", &body("short".to_owned()))
+            .await;
+        assert_eq!(short.status, StatusCode::UNPROCESSABLE_ENTITY);
+
+        let long = app
+            .post_json("/api/first_run", &body("x".repeat(129)))
+            .await;
+        assert_eq!(long.status, StatusCode::UNPROCESSABLE_ENTITY);
     }
 }

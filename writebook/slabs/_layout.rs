@@ -7,12 +7,74 @@ pub fn page(ctx: &AppCtx, title: &str, description: Option<&str>, body: Markup) 
     page_with_flash(ctx, title, description, None, body)
 }
 
+/// Search engine directives for one page. Every page is noindex unless a slab opts in with
+/// [`Seo::indexable`], so sign-in, setup, editor, and draft pages stay out of search results.
+pub struct Seo {
+    robots: Robots,
+    canonical: Option<String>,
+    head: Vec<Markup>,
+}
+
+impl Seo {
+    /// Mark the page `noindex`. A noindex page carries no canonical link.
+    pub fn noindex() -> Self {
+        Self {
+            robots: Robots::NoIndex,
+            canonical: None,
+            head: Vec::new(),
+        }
+    }
+
+    /// Mark a public page indexable with its canonical URL, Open Graph tags, and JSON-LD.
+    ///
+    /// `image` is an absolute URL for `og:image`; pass `None` when the page has no picture.
+    pub fn indexable(
+        canonical: &str,
+        title: &str,
+        description: &str,
+        og_type: &str,
+        image: Option<&str>,
+        structured_data: &serde_json::Value,
+    ) -> SlabResult<Self> {
+        let og = maud! {
+            meta property="og:site_name" content="Writebook";
+            meta property="og:type" content=(og_type);
+            meta property="og:title" content=(title);
+            meta property="og:description" content=(description);
+            meta property="og:url" content=(canonical);
+            @if let Some(image) = image {
+                meta property="og:image" content=(image);
+            }
+            meta name="twitter:card" content=(if image.is_some() { "summary_large_image" } else { "summary" });
+        };
+        Ok(Self {
+            robots: Robots::Index,
+            canonical: Some(canonical.to_owned()),
+            head: vec![og, json_ld(structured_data)?],
+        })
+    }
+}
+
 /// Render a full Writebook HTML5 page with an optional signed one-shot [`Flash`] banner.
+///
+/// The page is `noindex`. Use [`page_with_seo`] for a public page that search engines may list.
 pub fn page_with_flash(
     ctx: &AppCtx,
     title: &str,
     description: Option<&str>,
     flash: Option<&Flash>,
+    body: Markup,
+) -> Markup {
+    page_with_seo(ctx, title, description, flash, Seo::noindex(), body)
+}
+
+/// Render a full Writebook HTML5 page with an optional flash banner and explicit [`Seo`] tags.
+pub fn page_with_seo(
+    ctx: &AppCtx,
+    title: &str,
+    description: Option<&str>,
+    flash: Option<&Flash>,
+    seo: Seo,
     body: Markup,
 ) -> Markup {
     let with_flash = match flash {
@@ -39,12 +101,21 @@ pub fn page_with_flash(
         with_flash
     };
 
-    html::Page::new(title, wrapped)
+    let mut page = html::Page::new(title, wrapped)
         .theme(ctx.config.default_theme)
         .description(description.unwrap_or(DEFAULT_DESCRIPTION))
-        .stylesheets(&ctx.assets.stylesheet_urls())
-        .scripts(&ctx.assets.behavior_urls())
-        .render()
+        .robots(seo.robots)
+        .icon(ctx.assets.url("icon.svg"))
+        .apple_touch_icon(ctx.assets.url("icon-512.png"))
+        .stylesheets(ctx.assets.stylesheet_urls_slice())
+        .scripts(ctx.assets.behavior_urls_slice());
+    if let Some(canonical) = seo.canonical {
+        page = page.canonical(canonical);
+    }
+    for markup in seo.head {
+        page = page.head(markup);
+    }
+    page.render()
 }
 
 /// Render the centered first-run setup shell before a library account exists.

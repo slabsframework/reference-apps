@@ -1,6 +1,6 @@
 # Writebook
 
-A full-stack book publishing example that rebuilds [`basecamp/writebook`](https://github.com/basecamp/writebook) (Ruby on Rails) with [`slabsframework/slabs`](https://github.com/slabsframework/slabs) (`v0.16.1`). Every HTTP route lives in a self-contained slab under [`slabs/`](slabs/) with raw SQL, explicit SQLite transactions, and co-located tests.
+A full-stack book publishing example that rebuilds [`basecamp/writebook`](https://github.com/basecamp/writebook) (Ruby on Rails) with [`slabsframework/slabs`](https://github.com/slabsframework/slabs) (`v0.17.0`). Every HTTP route lives in a self-contained slab under [`slabs/`](slabs/) with raw SQL, explicit SQLite transactions, and co-located tests.
 
 - **Live read-only demo:** [slabs-writebook.fly.dev](https://slabs-writebook.fly.dev/) *(uses a locked example account with `DEMO_MODE=true`; clone this folder to run a writable instance)*
 
@@ -10,12 +10,13 @@ A full-stack book publishing example that rebuilds [`basecamp/writebook`](https:
 - **Books and access control:** Create and update themed books (`black`, `blue`, `green`, `magenta`, `orange`, `violet`, `white`), toggle public publishing or everyone access, grant per-user reader or editor access, and export whole books to Markdown.
 - **Leaves (pages, sections, and pictures):** Author Markdown pages rendered safely with `html::render_markdown`, organize chapters with section dividers, and upload multipart pictures served from `slabs_blobs`.
 - **Conflict detection, ordering, revisions, and audit logs:** Guard page edits with SHA-256 content fingerprints, reorder leaves in O(1) using fractional `position_score` values, trash leaves, record revision snapshots in `edits`, log transactional audit entries (`ctx.audit.record_in_tx`) across book, access, leaf, and token mutations, and refresh cached book activity via `jobs/record_book_activity.rs`.
+- **Search engine discovery:** Published books and their pages carry a canonical link, Open Graph tags, and `Book` and `Chapter` JSON-LD. `/sitemap.xml` lists only published content and `/robots.txt` points crawlers to it. Drafts, member-only books, and every other page are `noindex`. Set `SLABS_PUBLIC_URL` so canonical URLs and the sitemap use your domain.
 - **Full-text search:** Query book pages across titles and content with SQLite FTS5 using the `porter` tokenizer (`leaf_search_index`).
 - **Progressive HTML & incident inbox:** Render pages with typed reverse routes (`crate::routes::*`), `htmx::form_error_response` / `field_error` inline validation, signed one-shot `htmx::flash_redirect` / `take_flash` banners, and user bug reports with scoped `bug_report` attachments recorded in `ctx.incidents`.
 
 ## Structure
 
-- **30 slabs** across `auth`, `books`, `leaves`, `pwa`, `search`, `setup`, `support`, `uploads`, and `web`, plus shared `html::Page` shells in [`slabs/_layout.rs`](slabs/_layout.rs).
+- **32 slabs** across `auth`, `books`, `leaves`, `pwa`, `search`, `seo`, `setup`, `support`, `uploads`, and `web`, plus shared `html::Page` shells in [`slabs/_layout.rs`](slabs/_layout.rs).
 - **1 background job:** `jobs/record_book_activity.rs`.
 - **Schema snapshot:** [`schema.sql`](schema.sql) and [`migrations/`](migrations/).
 
@@ -39,9 +40,9 @@ See [`.env.example`](.env.example) for all required and optional production envi
   fly secrets set -a my-writebook SLABS_SECRET_KEY="$(openssl rand -hex 32)"
   fly deploy --app my-writebook
   ```
-- **Railway:** Create a service with Root Directory `writebook`, set Config File to `railway.toml`, attach a volume at `/data`, and set `SLABS_SECRET_KEY`.
-- **Render:** Deploy from [`render.yaml`](render.yaml) inside this directory.
-- **Linux VPS:** Copy `.env.example` to `.env`, set `SLABS_SECRET_KEY` and `WRITEBOOK_DOMAIN`, and run `docker compose -f deploy/docker-compose.yml up -d --build`.
+- **Railway:** Create a service with Root Directory `writebook`, set Config File to `railway.toml`, attach a volume at `/data`, and set `SLABS_SECRET_KEY` and `SLABS_PUBLIC_URL`.
+- **Render:** Deploy from [`render.yaml`](render.yaml) inside this directory, and set `SLABS_PUBLIC_URL` to the service URL.
+- **Linux VPS:** Copy `.env.example` to `.env`, set `SLABS_SECRET_KEY` and `WRITEBOOK_DOMAIN` (Compose derives `SLABS_PUBLIC_URL` from it), and run `docker compose -f deploy/docker-compose.yml up -d --build`.
 
 ## Testing
 

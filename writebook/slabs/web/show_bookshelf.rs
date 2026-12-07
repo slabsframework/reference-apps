@@ -1,5 +1,6 @@
 use axum::{
     extract::State,
+    http::HeaderMap,
     response::{IntoResponse, Response},
 };
 use axum_extra::extract::CookieJar;
@@ -28,7 +29,11 @@ struct BookCard {
     published: bool,
 }
 
-async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<Response> {
+async fn handle(
+    State(ctx): State<AppCtx>,
+    jar: CookieJar,
+    headers: HeaderMap,
+) -> SlabResult<Response> {
     use crate::discovered_slabs::{_icons as icons, _layout as layout};
 
     // slabs:allow-scan: accounts is a single-row singleton table
@@ -396,16 +401,26 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<Respons
         }
     };
 
+    let title = format!("Library · {}", account.name);
     let description = format!("Published books and drafts in {}.", account.name);
+    let canonical = ctx.public_url(Some(&headers), crate::routes::web::show_bookshelf());
+    let seo = layout::Seo::indexable(
+        &canonical,
+        &title,
+        &description,
+        "website",
+        None,
+        &serde_json::json!({
+            "@context": "https://schema.org",
+            "@type": "CollectionPage",
+            "name": title,
+            "description": description,
+            "url": canonical,
+        }),
+    )?;
     Ok((
         jar,
-        layout::page_with_flash(
-            &ctx,
-            &format!("Library · {}", account.name),
-            Some(&description),
-            flash.as_ref(),
-            body,
-        ),
+        layout::page_with_seo(&ctx, &title, Some(&description), flash.as_ref(), seo, body),
     )
         .into_response())
 }
@@ -443,5 +458,31 @@ mod tests {
         assert!(html.contains("Slabs Press"));
         assert!(html.contains("Welcome to Writebook"));
         assert!(html.contains("new-book-dialog"));
+    }
+
+    #[tokio::test]
+    async fn setup_page_is_noindex_and_bookshelf_is_indexable() {
+        let app = crate::test_app().await;
+
+        let setup_html = app.get("/").await.text();
+        assert!(setup_html.contains("content=\"noindex, follow\""));
+        assert!(!setup_html.contains("rel=\"canonical\""));
+
+        app.post_json(
+            "/api/first_run",
+            &json!({
+                "account_name": "Seo Press",
+                "admin_name": "Ada",
+                "admin_email": "ada@example.com",
+                "password": "super-secret-password"
+            }),
+        )
+        .await;
+
+        let shelf = app.get("/").await.text();
+        assert!(shelf.contains("rel=\"canonical\""));
+        assert!(shelf.contains("content=\"index, follow"));
+        assert!(shelf.contains("rel=\"icon\""));
+        assert!(shelf.contains("rel=\"apple-touch-icon\""));
     }
 }

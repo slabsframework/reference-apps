@@ -20,6 +20,7 @@ Inspect every added or modified file in `slabs/` and `jobs/` against this checkl
 - Read-only `SELECT` queries use `ctx.db.reader()`.
 - Multi-step writes and domain writes paired with jobs or webhooks use `let mut tx = ctx.db.begin().await?;` (`BEGIN IMMEDIATE`), never `ctx.db.pool()` across multiple statements.
 - All SQL uses parameterized binds (`.bind(...)`) with 1:1 `?` placeholder counts and zero `format!(` or `+` concatenation inside `sqlx::query(`, `sqlx::query_as(`, or `sqlx::raw_sql(` (`[sql]` verifies schema, syntax, and `?`/`.bind(...)` counts).
+- Every `sqlx::AssertSqlSafe(` outside `#[cfg(test)]` wraps SQL that the code assembles from fixed fragments, never request data, and carries a `// slabs:allow-dynamic-sql: <reason>` comment on the same or preceding line (`slabs check` reports a missing one as `assert-sql-safe`).
 - FTS5 search queries sanitize user input through `slabs::db::fts5_query`.
 - `ctx.mail.send(...)` is not called inside a `tx` block with the expectation of rollback; atomic mail delivery enqueues a job via `ctx.jobs.enqueue_in_tx(&mut tx, ...)`.
 - Static read queries avoid unindexed full-table scans (`slabs check --explain` or `--strict-explain`), and any intentional table scan carries `// slabs:allow-scan: <reason>` on the same or preceding line.
@@ -30,7 +31,8 @@ Inspect every added or modified file in `slabs/` and `jobs/` against this checkl
 - Every slab either calls `ctx.auth.require_session`, `require_admin`, `require_auth`, or `require_write_auth` on line 1 of `handle` or explicitly declares `.public()` on `SlabDef` (enforced as a hard `missing-auth-guard` error by `slabs check`). Protected slabs verify resource ownership or tenant scoping against `session.user_id`; review every `possible-idor` warning from `[security]` and add `// slabs:allow-unscoped: <reason>` only for genuinely public or shared resources.
 - Auth, magic-link, and expensive endpoints call `ctx.rate_limit.check(...)`.
 - Upload and webhook slabs set explicit `.max_body_bytes(...)` limits and stream large blobs via `ctx.storage.put_stream(...)` / `get_stream(...)` instead of buffering entire payloads in RAM.
-- State-changing HTML form endpoints rely on Slabs Fetch Metadata CSRF checks and do not disable origin protections.
+- State-changing endpoints rely on the Slabs Fetch Metadata and `Origin` CSRF checks. Only endpoints that authenticate a non-browser caller another way, such as signed inbound webhooks, declare `.skip_csrf()`.
+- Slabs that delete data or change permissions verify an action token. Examples are account or organization deletion, member removal, role changes, and ownership transfer. The confirming form renders `html::action_token(&ctx.auth, &session.id, &Method::POST, path)` in a hidden `csrf_token` field. The handler calls `html::verify_action_token(&ctx.auth, &session.id, &Method::POST, uri.path(), &input.csrf_token)?` right after the session guard. In `slabs manifest`, each of these slabs shows `(csrf_token)` next to its auth guard.
 - User-authored Markdown is rendered with `html::render_markdown(&text)` rather than `PreEscaped(`. Any legitimate `PreEscaped(` outside `#[cfg(test)]` has a justifying `// slabs:allow-raw-html: <reason>` comment on the same or preceding line.
 - Blob download slabs set safe `Content-Disposition` headers for untrusted uploads and do not serve user HTML or SVG inline under the app origin.
 - No hardcoded secrets (Stripe live keys, Resend API keys, PEM private keys, or production placeholder secrets) exist anywhere in source or config files.
@@ -41,7 +43,7 @@ Inspect every added or modified file in `slabs/` and `jobs/` against this checkl
 
 - No `.unwrap()` or `.expect(` calls appear outside `#[cfg(test)]` in `slabs/` or `jobs/`.
 - Every new or changed slab includes a co-located `#[cfg(test)] mod tests` block with at least one `#[test]` or `#[tokio::test]` using `crate::test_app().await` (enforced by fail-on-zero-tests in `slabs check --changed` / `--slab`).
-- Run `slabs manifest --diff origin/main --fail-on-auth-downgrade` (or `--diff HEAD --fail-on-auth-downgrade`) to review added, removed, and changed routes, tables, and jobs and fail automatically on any `[SECURITY]` auth guard downgrade or newly enabled `skip_csrf`.
+- Run `slabs manifest --diff origin/main --fail-on-auth-downgrade` (or `--diff HEAD --fail-on-auth-downgrade`) to review added, removed, and changed routes, tables, and jobs and fail automatically on any `[SECURITY]` auth guard downgrade, newly enabled `skip_csrf`, or removed `csrf_token` check.
 - Run `slabs fmt --check` (instead of `cargo fmt --check` alone, which skips `slabs/` and `jobs/`).
 - Run `slabs doctor` and `slabs check --no-docs --strict-explain` (add `--verbose` to expand all collapsed `[security]` warnings; runs `[security]` including `possible-idor`, `[sql]` schema + `?`/`.bind(...)` count + `[SCHEMA]` drift, SQLite `EXPLAIN QUERY PLAN` gate, Clippy `-D warnings`, and parallel tests).
 - When HTML pages, public routes, HTMX/SSE interactions, or `assets/behaviors/*.js` files changed, verify `tests/bombadil/*.ts` covers the new UI/security invariants and run `slabs verify ui`.

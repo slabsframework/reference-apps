@@ -15,10 +15,14 @@ pub fn slab() -> SlabDef {
 
 async fn handle(State(ctx): State<AppCtx>) -> impl IntoResponse {
     let icon_url = ctx.assets.url("icon.svg");
+    let png_icon_url = ctx.assets.url("icon-512.png");
     let body = json!({
+        "id": "/",
         "name": "Writebook",
         "short_name": "Writebook",
+        "description": "Write books in Markdown and publish them for readers.",
         "start_url": crate::routes::web::show_bookshelf(),
+        "scope": "/",
         "display": "standalone",
         "background_color": "#ffffff",
         "theme_color": "#ffffff",
@@ -28,6 +32,12 @@ async fn handle(State(ctx): State<AppCtx>) -> impl IntoResponse {
                 "sizes": "any",
                 "type": "image/svg+xml",
                 "purpose": "any maskable"
+            },
+            {
+                "src": png_icon_url,
+                "sizes": "512x512",
+                "type": "image/png",
+                "purpose": "any"
             }
         ]
     })
@@ -51,6 +61,10 @@ mod tests {
         app.get("/manifest.webmanifest")
             .await
             .assert_ok()
-            .assert_contains("\"display\":\"standalone\"");
+            .assert_contains("\"display\":\"standalone\"")
+            .assert_contains("\"id\":\"/\"")
+            .assert_contains("\"scope\":\"/\"")
+            .assert_contains("\"description\":")
+            .assert_contains("\"image/png\"");
     }
 }

@@ -25,6 +25,8 @@ kill_timeout = "20s"
   SLABS_ENV = "production"
   SLABS_COOKIE_SECURE = "true"
   SLABS_TRUST_PROXY = "true"
+  # Canonical URLs, sitemap.xml, and robots.txt take their host from here.
+  SLABS_PUBLIC_URL = "https://slabs-writebook.fly.dev"
   SLABS_TRUSTED_PROXY_HEADER = "fly-client-ip"
   PORT = "3000"
   DATABASE_URL = "sqlite:///data/writebook.db?mode=rwc"

@@ -1,5 +1,6 @@
 use axum::{
     extract::{Path, State},
+    http::HeaderMap,
     response::{IntoResponse, Response},
 };
 use axum_extra::extract::CookieJar;
@@ -17,6 +18,7 @@ struct BookRow {
     id: String,
     title: String,
     slug: String,
+    author: String,
     published: bool,
     everyone_access: bool,
 }
@@ -26,11 +28,13 @@ struct LeafRow {
     id: String,
     kind: String,
     title: String,
+    slug: String,
     body: String,
     caption: String,
     blob_id: Option<String>,
     section_theme: Option<String>,
     fingerprint: String,
+    updated_at: String,
 }
 
 #[derive(sqlx::FromRow)]
@@ -44,6 +48,7 @@ struct NavLeaf {
 async fn handle(
     State(ctx): State<AppCtx>,
     jar: CookieJar,
+    headers: HeaderMap,
     Path((book_id, _book_slug, leaf_id, _leaf_slug)): Path<(String, String, String, String)>,
 ) -> SlabResult<Response> {
     use crate::discovered_slabs::{_icons as icons, _layout as layout};
@@ -51,7 +56,7 @@ async fn handle(
     let session = ctx.auth.optional_session(&jar).await?;
 
     let book: BookRow = sqlx::query_as(
-        "SELECT id, title, slug,
+        "SELECT id, title, slug, author,
                 (published != 0) AS published,
                 (everyone_access != 0) AS everyone_access
          FROM books
@@ -83,7 +88,8 @@ async fn handle(
     }
 
     let leaf: LeafRow = sqlx::query_as(
-        "SELECT id, kind, title, body, caption, blob_id, section_theme, fingerprint
+        "SELECT id, kind, title, slug, body, caption, blob_id, section_theme, fingerprint,
+                updated_at
          FROM leaves
          WHERE id = ? AND book_id = ? AND status = 'active'",
     )
@@ -408,14 +414,59 @@ async fn handle(
         }
     };
 
+    let title = format!("{} · {}", leaf.title, book.title);
     let description = format!("{} — from {}.", leaf.title, book.title);
-    Ok(layout::page(
-        &ctx,
-        &format!("{} · {}", leaf.title, book.title),
-        Some(&description),
-        body,
-    )
-    .into_response())
+    // Mirrors the book page: only a published book's leaves are public and indexable.
+    let seo = if book.published {
+        let canonical = ctx.public_url(
+            Some(&headers),
+            &crate::routes::web::show_leaf_page(&book.id, &book.slug, &leaf.id, &leaf.slug),
+        );
+        let book_url = ctx.public_url(
+            Some(&headers),
+            &crate::routes::web::show_book_page(&book.id, &book.slug),
+        );
+        let image = leaf
+            .blob_id
+            .as_deref()
+            .filter(|_| leaf.kind == "picture")
+            .map(|blob_id| {
+                ctx.public_url(Some(&headers), &crate::routes::uploads::serve_blob(blob_id))
+            });
+        let mut book_data = serde_json::json!({
+            "@type": "Book",
+            "name": book.title,
+            "url": book_url,
+        });
+        if let (Some(map), false) = (book_data.as_object_mut(), book.author.is_empty()) {
+            map.insert(
+                "author".into(),
+                serde_json::json!({ "@type": "Person", "name": book.author }),
+            );
+        }
+        let mut data = serde_json::json!({
+            "@context": "https://schema.org",
+            "@type": "Chapter",
+            "name": leaf.title,
+            "url": canonical,
+            "dateModified": leaf.updated_at,
+            "isPartOf": book_data,
+        });
+        if let (Some(map), Some(image)) = (data.as_object_mut(), &image) {
+            map.insert("image".into(), image.clone().into());
+        }
+        layout::Seo::indexable(
+            &canonical,
+            &title,
+            &description,
+            "article",
+            image.as_deref(),
+            &data,
+        )?
+    } else {
+        layout::Seo::noindex()
+    };
+    Ok(layout::page_with_seo(&ctx, &title, Some(&description), None, seo, body).into_response())
 }
 
 #[cfg(test)]
@@ -505,5 +556,58 @@ mod tests {
             .status,
             StatusCode::NOT_FOUND
         );
+    }
+
+    #[tokio::test]
+    async fn published_leaf_is_indexable_and_draft_leaf_is_noindex() {
+        let app = crate::test_app().await;
+        let setup = app
+            .post_json(
+                "/api/first_run",
+                &json!({
+                    "account_name": "Seo Press",
+                    "admin_name": "Ada",
+                    "admin_email": "ada@example.com",
+                    "password": "super-secret-password"
+                }),
+            )
+            .await;
+        let cookie = setup.session_cookie().unwrap();
+
+        let mut urls = Vec::new();
+        for (title, published) in [("Open Book", true), ("Draft Book", false)] {
+            let book: Value = app
+                .post_json_with_cookie(
+                    "/api/books",
+                    &cookie,
+                    &json!({ "title": title, "published": published, "everyone_access": true }),
+                )
+                .await
+                .json();
+            let book_id = book["id"].as_str().unwrap();
+            let page: Value = app
+                .post_json_with_cookie(
+                    &format!("/api/books/{book_id}/pages"),
+                    &cookie,
+                    &json!({ "title": "Chapter One", "body": "Hello" }),
+                )
+                .await
+                .json();
+            urls.push(format!(
+                "/b/{book_id}/{}/{}/chapter-one",
+                book["slug"].as_str().unwrap(),
+                page["id"].as_str().unwrap()
+            ));
+        }
+
+        let public_html = app.get(&urls[0]).await.text();
+        assert!(public_html.contains("rel=\"canonical\" href=\""));
+        assert!(public_html.contains(&urls[0]));
+        assert!(public_html.contains("content=\"index, follow"));
+        assert!(public_html.contains("\"isPartOf\""));
+
+        let draft_html = app.get_with_cookie(&urls[1], &cookie).await.text();
+        assert!(draft_html.contains("content=\"noindex, follow\""));
+        assert!(!draft_html.contains("rel=\"canonical\""));
     }
 }

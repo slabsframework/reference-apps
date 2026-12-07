@@ -64,7 +64,7 @@ async fn handle(
 
     let limit = params.limit.clamp(1, 100);
 
-    let mut qb: QueryBuilder<'_, sqlx::Sqlite> = QueryBuilder::new(
+    let mut qb: QueryBuilder<sqlx::Sqlite> = QueryBuilder::new(
         "SELECT l.id AS leaf_id,
                 b.id AS book_id,
                 b.title AS book_title,

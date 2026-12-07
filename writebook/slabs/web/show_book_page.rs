@@ -1,5 +1,6 @@
 use axum::{
     extract::{Path, State},
+    http::HeaderMap,
     response::{IntoResponse, Response},
 };
 use axum_extra::extract::CookieJar;
@@ -23,6 +24,7 @@ struct BookRow {
     cover_blob_id: Option<String>,
     published: bool,
     everyone_access: bool,
+    updated_at: String,
 }
 
 #[derive(sqlx::FromRow)]
@@ -39,6 +41,7 @@ struct LeafRow {
 async fn handle(
     State(ctx): State<AppCtx>,
     jar: CookieJar,
+    headers: HeaderMap,
     Path((book_id, _slug)): Path<(String, String)>,
 ) -> SlabResult<Response> {
     use crate::discovered_slabs::{_icons as icons, _layout as layout};
@@ -49,7 +52,7 @@ async fn handle(
     let book: BookRow = sqlx::query_as(
         "SELECT id, title, subtitle, author, slug, theme, cover_blob_id,
                 (published != 0) AS published,
-                (everyone_access != 0) AS everyone_access
+                (everyone_access != 0) AS everyone_access, updated_at
          FROM books
          WHERE id = ?",
     )
@@ -456,20 +459,69 @@ async fn handle(
         }
     };
 
+    let title = format!("{} · Writebook", book.title);
     let description = if book.subtitle.is_empty() {
         format!("Read {} on Writebook.", book.title)
     } else {
         book.subtitle.clone()
     };
+    // Only a published book is public. Drafts shared with members stay noindex, and the
+    // robots tag depends on the book rather than the viewer, so a crawler and a member who
+    // open the same published URL see the same directive.
+    let seo = if book.published {
+        let canonical = ctx.public_url(
+            Some(&headers),
+            &crate::routes::web::show_book_page(&book.id, &book.slug),
+        );
+        let image = book.cover_blob_id.as_deref().map(|blob_id| {
+            ctx.public_url(Some(&headers), &crate::routes::uploads::serve_blob(blob_id))
+        });
+        let mut data = serde_json::json!({
+            "@context": "https://schema.org",
+            "@type": "Book",
+            "name": book.title,
+            "url": canonical,
+            "dateModified": book.updated_at,
+            "hasPart": leaves
+                .iter()
+                .map(|leaf| serde_json::json!({
+                    "@type": "Chapter",
+                    "name": leaf.title,
+                    "url": ctx.public_url(
+                        Some(&headers),
+                        &crate::routes::web::show_leaf_page(&book.id, &book.slug, &leaf.id, &leaf.slug),
+                    ),
+                }))
+                .collect::<Vec<_>>(),
+        });
+        if let Some(map) = data.as_object_mut() {
+            if !book.subtitle.is_empty() {
+                map.insert("description".into(), book.subtitle.clone().into());
+            }
+            if !book.author.is_empty() {
+                map.insert(
+                    "author".into(),
+                    serde_json::json!({ "@type": "Person", "name": book.author }),
+                );
+            }
+            if let Some(image) = &image {
+                map.insert("image".into(), image.clone().into());
+            }
+        }
+        layout::Seo::indexable(
+            &canonical,
+            &title,
+            &description,
+            "book",
+            image.as_deref(),
+            &data,
+        )?
+    } else {
+        layout::Seo::noindex()
+    };
     Ok((
         jar,
-        layout::page_with_flash(
-            &ctx,
-            &format!("{} · Writebook", book.title),
-            Some(&description),
-            flash.as_ref(),
-            body,
-        ),
+        layout::page_with_seo(&ctx, &title, Some(&description), flash.as_ref(), seo, body),
     )
         .into_response())
 }
@@ -545,5 +597,80 @@ mod tests {
             .status,
             StatusCode::NOT_FOUND
         );
+    }
+
+    #[tokio::test]
+    async fn published_book_is_indexable_and_draft_is_noindex() {
+        let app = crate::test_app().await;
+        let setup = app
+            .post_json(
+                "/api/first_run",
+                &json!({
+                    "account_name": "Seo Press",
+                    "admin_name": "Ada",
+                    "admin_email": "ada@example.com",
+                    "password": "super-secret-password"
+                }),
+            )
+            .await;
+        let cookie = setup.session_cookie().unwrap();
+
+        let public: Value = app
+            .post_json_with_cookie(
+                "/api/books",
+                &cookie,
+                &json!({ "title": "Open Book", "author": "Ada", "published": true }),
+            )
+            .await
+            .json();
+        let public_id = public["id"].as_str().unwrap();
+        let public_slug = public["slug"].as_str().unwrap();
+        app.post_json_with_cookie(
+            &format!("/api/books/{public_id}/pages"),
+            &cookie,
+            &json!({ "title": "Chapter One", "body": "Hello" }),
+        )
+        .await;
+
+        let html = app
+            .get(&format!("/b/{public_id}/{public_slug}"))
+            .await
+            .text();
+        assert!(html.contains("rel=\"canonical\""));
+        assert!(html.contains(&format!("/b/{public_id}/{public_slug}\"")));
+        assert!(html.contains("content=\"index, follow"));
+        assert!(html.contains("property=\"og:title\""));
+        assert!(html.contains("\"@type\":\"Book\""));
+        assert!(html.contains("\"@type\":\"Chapter\""));
+
+        // A signed-in editor opening the same published URL gets the same directive.
+        let editor_html = app
+            .get_with_cookie(&format!("/b/{public_id}/{public_slug}"), &cookie)
+            .await
+            .text();
+        assert!(editor_html.contains("content=\"index, follow"));
+
+        let draft: Value = app
+            .post_json_with_cookie(
+                "/api/books",
+                &cookie,
+                &json!({ "title": "Draft Book", "published": false, "everyone_access": true }),
+            )
+            .await
+            .json();
+        let draft_html = app
+            .get_with_cookie(
+                &format!(
+                    "/b/{}/{}",
+                    draft["id"].as_str().unwrap(),
+                    draft["slug"].as_str().unwrap()
+                ),
+                &cookie,
+            )
+            .await
+            .text();
+        assert!(draft_html.contains("content=\"noindex, follow\""));
+        assert!(!draft_html.contains("rel=\"canonical\""));
+        assert!(!draft_html.contains("application/ld+json"));
     }
 }

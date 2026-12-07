@@ -15,19 +15,30 @@ pub fn slab() -> SlabDef {
 
 async fn handle(State(ctx): State<AppCtx>) -> impl IntoResponse {
     let icon_url = ctx.assets.url("icon.svg");
+    let touch_icon_url = ctx.assets.url("apple-touch-icon.png");
     let body = json!({
+        "id": "/",
         "name": "Beacon Probes",
         "short_name": "Beacon Probes",
+        "description": "Open-source uptime monitor and public status page with 60-second HTTP checks and incident alerts.",
         "start_url": "/",
+        "scope": "/",
         "display": "standalone",
         "background_color": "#0b1120",
         "theme_color": "#10b981",
+        "categories": ["developer", "utilities"],
         "icons": [
             {
                 "src": icon_url,
                 "sizes": "any",
                 "type": "image/svg+xml",
                 "purpose": "any maskable"
+            },
+            {
+                "src": touch_icon_url,
+                "sizes": "180x180",
+                "type": "image/png",
+                "purpose": "any"
             }
         ]
     })

@@ -5,7 +5,8 @@ use slabs::prelude::*;
 use crate::discovered_slabs::_layout::{icon_minus, icon_plus};
 
 use super::_helpers::{
-    load_current_organization, role_label, CurrentOrganization, MAX_MONITORS, MAX_PEOPLE,
+    load_current_organization, render_delete_organization_dialog, role_label, CurrentOrganization,
+    MAX_MONITORS, MAX_PEOPLE,
 };
 
 pub fn slab() -> SlabDef {
@@ -26,6 +27,17 @@ struct MemberRow {
 struct PendingInvite {
     email: String,
     role: String,
+}
+
+struct OrganizationView<'a> {
+    org: &'a CurrentOrganization,
+    current_user_id: &'a str,
+    members: &'a [MemberRow],
+    pending: &'a [PendingInvite],
+    monitor_count: i64,
+    can_administer: bool,
+    remaining_slots: usize,
+    csrf_token: &'a str,
 }
 
 async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(CookieJar, Markup)> {
@@ -69,6 +81,7 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
 
     let theme = crate::discovered_slabs::_layout::resolve_theme(&ctx, &jar);
     let brand = crate::discovered_slabs::_layout::load_brand(&ctx).await;
+    let csrf_token = html::csrf_token(&ctx.auth, &session.id);
     let page = crate::discovered_slabs::_layout::shell_themed(
         &ctx,
         &brand,
@@ -80,28 +93,29 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
         theme,
         "Organization members",
         flash.as_ref(),
-        render_body(
-            &org,
-            &session.user_id,
-            &members,
-            &pending,
+        render_body(&OrganizationView {
+            org: &org,
+            current_user_id: &session.user_id,
+            members: &members,
+            pending: &pending,
             monitor_count,
             can_administer,
             remaining_slots,
-        ),
+            csrf_token: &csrf_token,
+        }),
     );
     Ok((jar, page))
 }
 
-fn render_body(
-    org: &CurrentOrganization,
-    current_user_id: &str,
-    members: &[MemberRow],
-    pending: &[PendingInvite],
-    monitor_count: i64,
-    can_administer: bool,
-    remaining_slots: usize,
-) -> Markup {
+fn render_body(view: &OrganizationView<'_>) -> Markup {
+    let org = view.org;
+    let current_user_id = view.current_user_id;
+    let members = view.members;
+    let pending = view.pending;
+    let monitor_count = view.monitor_count;
+    let can_administer = view.can_administer;
+    let remaining_slots = view.remaining_slots;
+    let csrf_token = view.csrf_token;
     maud! {
         div class="space-y-4" {
             div class="space-y-1" {
@@ -236,6 +250,29 @@ fn render_body(
                     }
                 }
             }
+            @if can_administer {
+                article id="delete-organization-card" class="card bc-danger-card min-w-0" {
+                    header {
+                        h2 class="text-base font-semibold tracking-[-0.015em]" { "Delete organization" }
+                        p {
+                            "Permanently delete "
+                            strong class="text-foreground" { (org.name) }
+                            ", its monitors, its check history, and its pending invitations. Member accounts stay active and every member receives an email notice. This action cannot be undone."
+                        }
+                    }
+                    section {
+                        a
+                            id="delete-organization-trigger"
+                            href=(crate::routes::organizations::confirm_delete_organization())
+                            data-dialog-open="delete-organization-dialog"
+                            class="btn-destructive w-full sm:w-auto"
+                        {
+                            "Delete organization"
+                        }
+                        (render_delete_organization_dialog(org, members.len(), monitor_count, csrf_token))
+                    }
+                }
+            }
         }
     }
 }
@@ -271,7 +308,17 @@ mod tests {
                 role: "admin".into(),
             },
         ];
-        let html = render_body(&org, "self", &members, &[], 0, true, 2).into_string();
+        let html = render_body(&OrganizationView {
+            org: &org,
+            current_user_id: "self",
+            members: &members,
+            pending: &[],
+            monitor_count: 0,
+            can_administer: true,
+            remaining_slots: 2,
+            csrf_token: "test-csrf",
+        })
+        .into_string();
         assert!(html.contains(">Organization members</h1>"));
         assert!(html.contains("Make admin"));
         assert!(html.contains("Make member"));
@@ -286,14 +333,54 @@ mod tests {
         assert!(html.contains("data-invite-row=\"1\""));
         assert!(html.contains("data-invite-row=\"2\" hidden"));
         assert!(html.contains("value=\"member\" selected"));
+        assert!(html.contains("id=\"delete-organization-card\""));
+        assert!(html.contains("id=\"delete-organization-trigger\""));
+        assert!(html.contains("data-dialog-open=\"delete-organization-dialog\""));
+        assert!(html.contains("id=\"delete-organization-dialog\""));
+        assert!(html.contains("action=\"/organization/delete\""));
+        assert!(html.contains("Delete organization permanently"));
+        let people_pos = html
+            .find("id=\"organization-people\"")
+            .expect("people heading");
+        let delete_pos = html
+            .find("id=\"delete-organization-card\"")
+            .expect("delete organization card");
+        assert!(
+            delete_pos > people_pos,
+            "delete organization card must appear at the bottom of the organization page"
+        );
 
-        let full_html = render_body(&org, "self", &members, &[], 0, true, 0).into_string();
+        let full_html = render_body(&OrganizationView {
+            org: &org,
+            current_user_id: "self",
+            members: &members,
+            pending: &[],
+            monitor_count: 0,
+            can_administer: true,
+            remaining_slots: 0,
+            csrf_token: "test-csrf",
+        })
+        .into_string();
         assert!(!full_html.contains("data-invite-rows"));
         assert!(full_html.contains("All 5 places are filled"));
+        assert!(full_html.contains("id=\"delete-organization-card\""));
 
-        let html = render_body(&org, "member", &members, &[], 0, false, 2).into_string();
+        let html = render_body(&OrganizationView {
+            org: &org,
+            current_user_id: "member",
+            members: &members,
+            pending: &[],
+            monitor_count: 0,
+            can_administer: false,
+            remaining_slots: 2,
+            csrf_token: "test-csrf",
+        })
+        .into_string();
         assert!(!html.contains("/organization/members/"));
         assert!(!html.contains("invite-role-1"));
+        assert!(!html.contains("id=\"delete-organization-card\""));
+        assert!(!html.contains("id=\"delete-organization-dialog\""));
+        assert!(!html.contains("/organization/delete"));
     }
 
     #[tokio::test]
@@ -310,6 +397,10 @@ mod tests {
             .assert_contains("Beacon Probes")
             .assert_contains("Only admins can invite or remove people and change roles.");
         assert!(!member_page.text().contains("Invite by email"));
+        assert!(!member_page
+            .text()
+            .contains("id=\"delete-organization-card\""));
+        assert!(!member_page.text().contains("/organization/delete"));
 
         let signup = app
             .post_form(
@@ -331,7 +422,10 @@ mod tests {
             .assert_contains("Admin")
             .assert_contains("data-account-menu=\"\"")
             .assert_contains("Switch organization")
-            .assert_contains("Log out");
+            .assert_contains("Log out")
+            .assert_contains("id=\"delete-organization-card\"")
+            .assert_contains("id=\"delete-organization-dialog\"")
+            .assert_contains("action=\"/organization/delete\"");
         assert!(!admin_page.text().contains("invite-email-5"));
         assert!(!admin_page.text().contains(">Sign out<"));
     }

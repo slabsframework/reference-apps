@@ -3,7 +3,9 @@ pub use crate::discovered_slabs::_organizations::*;
 use slabs::prelude::*;
 use std::collections::BTreeMap;
 
-use crate::discovered_slabs::_layout::{icon_arrow_right, org_initial};
+use crate::discovered_slabs::_layout::{
+    icon_alert_triangle, icon_arrow_right, icon_close, org_initial,
+};
 
 pub fn create_organization_form(name: &str, errors: &BTreeMap<String, Vec<String>>) -> Markup {
     let invalid = errors
@@ -42,7 +44,7 @@ pub fn create_organization_form(name: &str, errors: &BTreeMap<String, Vec<String
                     aria-describedby=(described_by)
                     class="input w-full";
                 p id="organization-name-hint" class="text-xs text-muted-foreground" {
-                    "You can create one organization. You become its admin."
+                    "You can have one active organization that you created. You become its admin."
                 }
                 @if invalid {
                     div id="organization-name-errors" {
@@ -123,6 +125,112 @@ pub fn render_organizations_body(
                     }
                     section {
                         (create_organization_form(draft_name, errors))
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub fn render_delete_organization_warning(
+    org_name: &str,
+    member_count: usize,
+    monitor_count: i64,
+) -> Markup {
+    let monitor_label = if monitor_count == 1 {
+        "1 monitor".to_string()
+    } else {
+        format!("{monitor_count} monitors")
+    };
+
+    maud! {
+        div class="space-y-3 text-sm leading-relaxed text-muted-foreground" {
+            p class="text-foreground font-medium" {
+                "This action is permanent and cannot be undone. You cannot recover this organization after deletion."
+            }
+            div class="bc-danger-callout space-y-1.5" role="note" {
+                p class="font-semibold text-foreground" {
+                    "All organization data will be permanently deleted."
+                }
+                p {
+                    "Beacon Probes permanently deletes "
+                    strong class="text-foreground" { (org_name) }
+                    ", its "
+                    (monitor_label)
+                    ", its check history, and its pending invitations."
+                }
+            }
+            p {
+                "No user accounts are deleted. "
+                @if member_count <= 1 {
+                    "You keep your Beacon Probes account and receive an email confirming that you deleted "
+                    strong class="text-foreground" { (org_name) }
+                    "."
+                } @else {
+                    "All "
+                    (member_count)
+                    " members keep their Beacon Probes accounts and receive an email stating that you deleted "
+                    strong class="text-foreground" { (org_name) }
+                    "."
+                }
+            }
+        }
+    }
+}
+
+pub fn render_delete_organization_dialog(
+    org: &CurrentOrganization,
+    member_count: usize,
+    monitor_count: i64,
+    csrf_token: &str,
+) -> Markup {
+    maud! {
+        dialog
+            id="delete-organization-dialog"
+            aria-labelledby="delete-organization-dialog-title"
+            aria-describedby="delete-organization-dialog-desc"
+            class="bc-confirm-dialog"
+        {
+            header class="bc-confirm-dialog-header" {
+                div class="flex items-start gap-3 min-w-0" {
+                    span class="bc-danger-emblem" aria-hidden="true" {
+                        (icon_alert_triangle("h-4 w-4"))
+                    }
+                    h2
+                        id="delete-organization-dialog-title"
+                        class="text-base font-semibold tracking-[-0.015em] text-foreground pt-0.5"
+                    {
+                        "Delete " (org.name) "?"
+                    }
+                }
+                form method="dialog" class="m-0 shrink-0" {
+                    button
+                        type="submit"
+                        class="bc-confirm-dialog-close"
+                        aria-label="Cancel organization deletion"
+                    {
+                        (icon_close("h-4 w-4"))
+                    }
+                }
+            }
+            div id="delete-organization-dialog-desc" class="bc-confirm-dialog-body" {
+                (render_delete_organization_warning(&org.name, member_count, monitor_count))
+            }
+            footer class="bc-confirm-dialog-footer" {
+                form method="dialog" class="m-0" {
+                    button type="submit" class="btn-outline w-full sm:w-auto" autofocus {
+                        "Cancel"
+                    }
+                }
+                form
+                    method="post"
+                    action=(crate::routes::organizations::delete_organization())
+                    class="m-0"
+                {
+                    input type="hidden" name="organization_id" value=(org.id);
+                    input type="hidden" name="csrf_token" value=(csrf_token);
+                    button type="submit" class="btn-destructive w-full sm:w-auto" {
+                        "Delete organization permanently"
                     }
                 }
             }

@@ -885,4 +885,53 @@ mod tests {
                 .unwrap();
         assert_eq!(exists, 1);
     }
+
+    #[tokio::test]
+    async fn default_organization_cannot_be_deleted_or_rekeyed_in_sqlite() {
+        let app = crate::test_app().await;
+
+        let delete_err = sqlx::query("DELETE FROM organizations WHERE id = 'org_beacon'")
+            .execute(app.ctx.db.writer())
+            .await
+            .expect_err("SQLite trigger must block deleting org_beacon");
+        assert!(delete_err
+            .to_string()
+            .contains("The default Beacon Probes organization cannot be deleted."));
+
+        let update_id_err =
+            sqlx::query("UPDATE organizations SET id = 'org_renamed' WHERE id = 'org_beacon'")
+                .execute(app.ctx.db.writer())
+                .await
+                .expect_err("SQLite trigger must block changing org_beacon ID");
+        assert!(update_id_err
+            .to_string()
+            .contains("The default Beacon Probes organization ID cannot be changed."));
+
+        // Updating non-ID columns on org_beacon still works.
+        sqlx::query("UPDATE organizations SET name = 'Beacon Probes Live' WHERE id = 'org_beacon'")
+            .execute(app.ctx.db.writer())
+            .await
+            .unwrap();
+
+        let (exists,): (i64,) =
+            sqlx::query_as("SELECT COUNT(*) FROM organizations WHERE id = 'org_beacon'")
+                .fetch_one(app.ctx.db.reader())
+                .await
+                .unwrap();
+        assert_eq!(exists, 1);
+
+        // Non-default organizations can still be deleted.
+        let now = app.ctx.clock.now_rfc3339();
+        sqlx::query(
+            "INSERT INTO organizations (id, name, slug, created_at) VALUES ('org_temp', 'Temp', 'temp', ?)",
+        )
+        .bind(&now)
+        .execute(app.ctx.db.writer())
+        .await
+        .unwrap();
+        sqlx::query("DELETE FROM organizations WHERE id = 'org_temp'")
+            .execute(app.ctx.db.writer())
+            .await
+            .unwrap();
+    }
 }

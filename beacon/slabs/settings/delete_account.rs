@@ -95,11 +95,7 @@ async fn handle(
         .revoke_all_for_user_in_tx(&mut tx, &session.user_id)
         .await?;
 
-    // slabs:allow-unscoped: revoking magic links for the signed-in user's own email address
-    sqlx::query("DELETE FROM slabs_magic_links WHERE email = ?")
-        .bind(&email)
-        .execute(&mut *tx)
-        .await?;
+    ctx.auth.revoke_magic_links_in_tx(&mut tx, &email).await?;
 
     // slabs:allow-unscoped: removing email subscriptions for the signed-in user's own email address
     sqlx::query("DELETE FROM subscribers WHERE email = ?")

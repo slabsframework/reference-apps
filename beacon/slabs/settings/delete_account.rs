@@ -1,0 +1,482 @@
+use axum::{extract::State, response::Response};
+use axum_extra::extract::CookieJar;
+use serde::Deserialize;
+use serde_json::json;
+use slabs::prelude::*;
+
+use crate::discovered_slabs::_organizations::clear_org_cookie;
+
+use super::_helpers::{load_account_organizations, DeleteAccountImpact};
+
+pub fn slab() -> SlabDef {
+    SlabDef::post("/settings/account/delete", handle)
+        .name("settings.delete_account")
+        .summary(
+            "Permanently delete the signed-in user account and any organizations where they are the only member",
+        )
+}
+
+#[derive(Debug, Deserialize)]
+struct DeleteAccountForm {
+    #[serde(default)]
+    csrf_token: String,
+}
+
+async fn handle(
+    State(ctx): State<AppCtx>,
+    jar: CookieJar,
+    SlabForm(input): SlabForm<DeleteAccountForm>,
+) -> SlabResult<Response> {
+    let session = ctx.auth.require_session(&jar).await?;
+    ctx.rate_limit
+        .check(&format!("account_delete:{}", session.user_id), 10, 300)?;
+    html::verify_csrf(&ctx.auth, &session.id, &input.csrf_token)?;
+
+    let mut tx = ctx.db.begin().await?;
+
+    let user_row: Option<(String,)> = sqlx::query_as("SELECT email FROM users WHERE id = ?")
+        .bind(&session.user_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+    let Some((email,)) = user_row else {
+        return Err(SlabError::not_found("Account not found."));
+    };
+
+    let orgs = load_account_organizations(&mut *tx, &session.user_id).await?;
+    let impact = DeleteAccountImpact::from_organizations(orgs.clone());
+
+    let mut deleted_org_ids: Vec<String> = Vec::new();
+    let mut deleted_monitors = false;
+
+    for org in &orgs {
+        if org.member_count <= 1 {
+            // slabs:allow-unscoped: user is verified as the sole member of this organization in this transaction
+            let mon_res = sqlx::query("DELETE FROM monitors WHERE organization_id = ?")
+                .bind(&org.organization_id)
+                .execute(&mut *tx)
+                .await?;
+            if mon_res.rows_affected() > 0 {
+                deleted_monitors = true;
+            }
+
+            // slabs:allow-unscoped: user is verified as the sole member of this organization in this transaction
+            sqlx::query("DELETE FROM organizations WHERE id = ?")
+                .bind(&org.organization_id)
+                .execute(&mut *tx)
+                .await?;
+
+            ctx.audit
+                .record_in_tx(
+                    &mut tx,
+                    Some(&session.user_id),
+                    "organization.deleted",
+                    "organization",
+                    &org.organization_id,
+                    &json!({
+                        "name": org.name,
+                        "reason": "sole_member_account_deleted",
+                    }),
+                )
+                .await?;
+
+            deleted_org_ids.push(org.organization_id.clone());
+        } else {
+            // Revoke invitations for this user's email in surviving organizations so old links cannot be replayed.
+            // slabs:allow-unscoped: removing the signed-in user's own email invitations in their organizations
+            sqlx::query(
+                "DELETE FROM organization_invitations WHERE organization_id = ? AND email = ?",
+            )
+            .bind(&org.organization_id)
+            .bind(&email)
+            .execute(&mut *tx)
+            .await?;
+        }
+    }
+
+    sqlx::query(
+        "UPDATE organizations SET created_by = NULL WHERE created_by = ? AND created_by IS NOT NULL",
+    )
+    .bind(&session.user_id)
+    .execute(&mut *tx)
+    .await?;
+
+    sqlx::query("DELETE FROM slabs_sessions WHERE user_id = ?")
+        .bind(&session.user_id)
+        .execute(&mut *tx)
+        .await?;
+
+    sqlx::query("DELETE FROM slabs_access_tokens WHERE user_id = ?")
+        .bind(&session.user_id)
+        .execute(&mut *tx)
+        .await?;
+
+    // slabs:allow-unscoped: revoking magic links for the signed-in user's own email address
+    sqlx::query("DELETE FROM slabs_magic_links WHERE email = ?")
+        .bind(&email)
+        .execute(&mut *tx)
+        .await?;
+
+    sqlx::query("DELETE FROM users WHERE id = ?")
+        .bind(&session.user_id)
+        .execute(&mut *tx)
+        .await?;
+
+    ctx.audit
+        .record_in_tx(
+            &mut tx,
+            Some(&session.user_id),
+            "account.deleted",
+            "user",
+            &session.user_id,
+            &json!({ "deleted_organization_ids": deleted_org_ids }),
+        )
+        .await?;
+
+    tx.commit().await?;
+
+    if deleted_monitors {
+        if let Err(err) = ctx.cache.delete("beacon:status_summary").await {
+            tracing::warn!(
+                error = %err,
+                user_id = %session.user_id,
+                "failed to invalidate status summary cache after account deletion"
+            );
+        }
+    }
+
+    let cleared = ctx.auth.destroy_session(&jar).await?;
+    let jar = jar.add(cleared).add(clear_org_cookie(&ctx));
+
+    let message = match impact.sole_member_orgs.as_slice() {
+        [] => "Account deleted.".to_string(),
+        [only] => format!("Account and organization {} deleted.", only.name),
+        many => format!("Account and {} organizations deleted.", many.len()),
+    };
+
+    Ok(htmx::flash_redirect(
+        &ctx.auth,
+        jar,
+        crate::routes::status::show_home(),
+        &Flash::info(message),
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use slabs::prelude::*;
+
+    async fn session_and_csrf(
+        app: &slabs::test::TestApp,
+        user_id: &str,
+        role: &str,
+    ) -> (String, String) {
+        let (session, cookie) = app.ctx.auth.create_session(user_id, role, 7).await.unwrap();
+        let cookie_hdr = format!("{}={}", cookie.name(), cookie.value());
+        let csrf = html::csrf_token(&app.ctx.auth, &session.id);
+        (cookie_hdr, csrf)
+    }
+
+    #[tokio::test]
+    async fn requires_auth_and_valid_csrf_before_deleting_account() {
+        let app = crate::test_app().await;
+
+        app.post_form("/settings/account/delete", "")
+            .await
+            .assert_unauthorized();
+
+        let (cookie_hdr, _csrf) = session_and_csrf(&app, "usr_member", "member").await;
+
+        app.post_form_with_cookie("/settings/account/delete", &cookie_hdr, "")
+            .await
+            .assert_forbidden();
+
+        app.post_form_with_cookie(
+            "/settings/account/delete",
+            &cookie_hdr,
+            "csrf_token=invalid",
+        )
+        .await
+        .assert_forbidden();
+
+        let (still_exists,): (i64,) =
+            sqlx::query_as("SELECT COUNT(*) FROM users WHERE id = 'usr_member'")
+                .fetch_one(app.ctx.db.reader())
+                .await
+                .unwrap();
+        assert_eq!(still_exists, 1);
+    }
+
+    #[tokio::test]
+    async fn deletes_user_sessions_and_tokens_while_keeping_shared_organization() {
+        let app = crate::test_app().await;
+
+        let (cookie_hdr, csrf) = session_and_csrf(&app, "usr_member", "member").await;
+        let second_cookie = app.acting_as("usr_member", "member").await;
+        let pat = app
+            .ctx
+            .auth
+            .issue_access_token("usr_member", "member", "CI token", "write")
+            .await
+            .unwrap();
+        app.ctx
+            .auth
+            .issue_magic_link("usr_member@example.test", "login", 15)
+            .await
+            .unwrap();
+
+        let res = app
+            .post_form_with_cookie(
+                "/settings/account/delete",
+                &cookie_hdr,
+                &format!("csrf_token={csrf}"),
+            )
+            .await;
+        res.assert_redirect("/");
+        assert!(res.session_cookie().is_none());
+
+        let (user_count,): (i64,) =
+            sqlx::query_as("SELECT COUNT(*) FROM users WHERE id = 'usr_member'")
+                .fetch_one(app.ctx.db.reader())
+                .await
+                .unwrap();
+        assert_eq!(user_count, 0);
+
+        let (org_count,): (i64,) =
+            sqlx::query_as("SELECT COUNT(*) FROM organizations WHERE id = 'org_beacon'")
+                .fetch_one(app.ctx.db.reader())
+                .await
+                .unwrap();
+        assert_eq!(org_count, 1);
+
+        let (remaining_members,): (i64,) = sqlx::query_as(
+            "SELECT COUNT(*) FROM organization_members WHERE organization_id = 'org_beacon'",
+        )
+        .fetch_one(app.ctx.db.reader())
+        .await
+        .unwrap();
+        assert_eq!(remaining_members, 2);
+
+        // All sessions, personal access tokens, and magic links for the user are revoked
+        app.get_with_cookie("/settings", &second_cookie)
+            .await
+            .assert_unauthorized();
+        app.get_with_bearer("/monitors", &pat.token)
+            .await
+            .assert_unauthorized();
+        let (magic_links,): (i64,) = sqlx::query_as(
+            "SELECT COUNT(*) FROM slabs_magic_links WHERE email = 'usr_member@example.test'",
+        )
+        .fetch_one(app.ctx.db.reader())
+        .await
+        .unwrap();
+        assert_eq!(magic_links, 0);
+
+        let audits = app.audit_entries(10).await;
+        assert!(audits
+            .iter()
+            .any(|a| a.action == "account.deleted" && a.target_id == "usr_member"));
+        assert!(!audits.iter().any(|a| a.action == "organization.deleted"));
+    }
+
+    #[tokio::test]
+    async fn sole_member_deletion_also_deletes_organization_monitors_and_invitations() {
+        let app = crate::test_app().await;
+
+        app.post_form(
+            "/signup",
+            "name=Solo+Team&email=solo@example.com&password=strong-password-1",
+        )
+        .await
+        .assert_redirect("/dashboard");
+
+        let (user_id, org_id): (String, String) = sqlx::query_as(
+            "SELECT u.id, m.organization_id \
+             FROM users u \
+             JOIN organization_members m ON m.user_id = u.id \
+             WHERE u.email = 'solo@example.com'",
+        )
+        .fetch_one(app.ctx.db.reader())
+        .await
+        .unwrap();
+
+        let (cookie_hdr, csrf) = session_and_csrf(&app, &user_id, "admin").await;
+
+        // Add a monitor, check result, and pending invitation to Solo Team
+        let now = app.ctx.clock.now_rfc3339();
+        let monitor_id = id::new("mon");
+        sqlx::query(
+            "INSERT INTO monitors \
+             (id, name, slug, url, method, expected_status, interval_secs, position, status, \
+              consecutive_failures, enabled, created_by, created_at, updated_at, organization_id) \
+             VALUES (?, 'Solo API', 'solo-api', 'https://example.com', 'GET', 200, 60, 1.0, 'up', 0, 1, ?, ?, ?, ?)",
+        )
+        .bind(&monitor_id)
+        .bind(&user_id)
+        .bind(&now)
+        .bind(&now)
+        .bind(&org_id)
+        .execute(app.ctx.db.writer())
+        .await
+        .unwrap();
+
+        sqlx::query(
+            "INSERT INTO check_results (id, monitor_id, status, status_code, latency_ms, checked_at) \
+             VALUES (?, ?, 'up', 200, 42, ?)",
+        )
+        .bind(id::new("chk"))
+        .bind(&monitor_id)
+        .bind(&now)
+        .execute(app.ctx.db.writer())
+        .await
+        .unwrap();
+
+        sqlx::query(
+            "INSERT INTO organization_invitations (id, organization_id, email, invited_by, created_at) \
+             VALUES (?, ?, 'pending@example.com', ?, ?)",
+        )
+        .bind(id::new("inv"))
+        .bind(&org_id)
+        .bind(&user_id)
+        .bind(&now)
+        .execute(app.ctx.db.writer())
+        .await
+        .unwrap();
+
+        app.ctx
+            .cache
+            .set("beacon:status_summary", "stale", 300)
+            .await
+            .unwrap();
+
+        let res = app
+            .post_form_with_cookie(
+                "/settings/account/delete",
+                &cookie_hdr,
+                &format!("csrf_token={csrf}"),
+            )
+            .await;
+        res.assert_redirect("/");
+
+        let (users,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM users WHERE id = ?")
+            .bind(&user_id)
+            .fetch_one(app.ctx.db.reader())
+            .await
+            .unwrap();
+        assert_eq!(users, 0);
+
+        let (orgs,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM organizations WHERE id = ?")
+            .bind(&org_id)
+            .fetch_one(app.ctx.db.reader())
+            .await
+            .unwrap();
+        assert_eq!(orgs, 0);
+
+        let (monitors,): (i64,) =
+            sqlx::query_as("SELECT COUNT(*) FROM monitors WHERE organization_id = ?")
+                .bind(&org_id)
+                .fetch_one(app.ctx.db.reader())
+                .await
+                .unwrap();
+        assert_eq!(monitors, 0);
+
+        let (checks,): (i64,) =
+            sqlx::query_as("SELECT COUNT(*) FROM check_results WHERE monitor_id = ?")
+                .bind(&monitor_id)
+                .fetch_one(app.ctx.db.reader())
+                .await
+                .unwrap();
+        assert_eq!(checks, 0);
+
+        let (invitations,): (i64,) = sqlx::query_as(
+            "SELECT COUNT(*) FROM organization_invitations WHERE organization_id = ?",
+        )
+        .bind(&org_id)
+        .fetch_one(app.ctx.db.reader())
+        .await
+        .unwrap();
+        assert_eq!(invitations, 0);
+
+        // Status summary cache invalidated because a monitor was removed
+        assert!(app
+            .ctx
+            .cache
+            .get("beacon:status_summary")
+            .await
+            .unwrap()
+            .is_none());
+
+        let audits = app.audit_entries(10).await;
+        assert!(audits
+            .iter()
+            .any(|a| a.action == "organization.deleted" && a.target_id == org_id));
+        assert!(audits
+            .iter()
+            .any(|a| a.action == "account.deleted" && a.target_id == user_id));
+    }
+
+    #[tokio::test]
+    async fn multi_org_user_deletes_only_sole_member_organizations_and_preserves_shared_ones() {
+        let app = crate::test_app().await;
+
+        app.post_form(
+            "/signup",
+            "name=Multi+User&email=multi@example.com&password=strong-password-1",
+        )
+        .await
+        .assert_redirect("/dashboard");
+
+        let (user_id, solo_org_id): (String, String) = sqlx::query_as(
+            "SELECT u.id, m.organization_id \
+             FROM users u \
+             JOIN organization_members m ON m.user_id = u.id \
+             WHERE u.email = 'multi@example.com'",
+        )
+        .fetch_one(app.ctx.db.reader())
+        .await
+        .unwrap();
+
+        // Also add user to shared org_beacon
+        let now = app.ctx.clock.now_rfc3339();
+        sqlx::query(
+            "INSERT INTO organization_members (organization_id, user_id, role, created_at) \
+             VALUES ('org_beacon', ?, 'member', ?)",
+        )
+        .bind(&user_id)
+        .bind(&now)
+        .execute(app.ctx.db.writer())
+        .await
+        .unwrap();
+
+        let (cookie_hdr, csrf) = session_and_csrf(&app, &user_id, "admin").await;
+        app.post_form_with_cookie(
+            "/settings/account/delete",
+            &cookie_hdr,
+            &format!("csrf_token={csrf}"),
+        )
+        .await
+        .assert_redirect("/");
+
+        let (solo_exists,): (i64,) =
+            sqlx::query_as("SELECT COUNT(*) FROM organizations WHERE id = ?")
+                .bind(&solo_org_id)
+                .fetch_one(app.ctx.db.reader())
+                .await
+                .unwrap();
+        assert_eq!(solo_exists, 0);
+
+        let (shared_exists,): (i64,) =
+            sqlx::query_as("SELECT COUNT(*) FROM organizations WHERE id = 'org_beacon'")
+                .fetch_one(app.ctx.db.reader())
+                .await
+                .unwrap();
+        assert_eq!(shared_exists, 1);
+
+        let (shared_members,): (i64,) = sqlx::query_as(
+            "SELECT COUNT(*) FROM organization_members WHERE organization_id = 'org_beacon'",
+        )
+        .fetch_one(app.ctx.db.reader())
+        .await
+        .unwrap();
+        assert_eq!(shared_members, 3);
+    }
+}

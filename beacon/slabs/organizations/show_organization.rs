@@ -137,7 +137,7 @@ fn render_body(
             } @else if can_administer {
                 p class="text-sm text-muted-foreground" { "This organization already includes 5 other people." }
             } @else {
-                p class="text-sm text-muted-foreground" { "Only admins can invite people or change roles." }
+                p class="text-sm text-muted-foreground" { "Only admins can invite or remove people and change roles." }
             }
             section class="space-y-3" aria-labelledby="organization-people" {
                 h2 id="organization-people" class="text-base font-semibold" { "People" }
@@ -154,13 +154,18 @@ fn render_body(
                                 p class="text-sm text-muted-foreground break-words" { (member.email) " · " (role_label(&member.role)) }
                             }
                             @if can_administer && member.id != current_user_id {
-                                form method="post" action=(crate::routes::organizations::update_member_role(&member.id)) {
-                                    @if member.role == "admin" {
-                                        input type="hidden" name="role" value="member";
-                                        button type="submit" class="btn-outline btn-sm" { "Remove admin" }
-                                    } @else {
-                                        input type="hidden" name="role" value="admin";
-                                        button type="submit" class="btn-outline btn-sm" { "Make admin" }
+                                div class="flex flex-wrap items-center gap-2" {
+                                    form method="post" action=(crate::routes::organizations::update_member_role(&member.id)) {
+                                        @if member.role == "admin" {
+                                            input type="hidden" name="role" value="member";
+                                            button type="submit" class="btn-outline btn-sm" { "Make member" }
+                                        } @else {
+                                            input type="hidden" name="role" value="admin";
+                                            button type="submit" class="btn-outline btn-sm" { "Make admin" }
+                                        }
+                                    }
+                                    form method="post" action=(crate::routes::organizations::remove_member(&member.id)) {
+                                        button type="submit" class="btn-outline btn-sm" { "Remove person" }
                                     }
                                 }
                             }
@@ -184,6 +189,45 @@ fn render_body(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn people_controls_exclude_the_current_user_and_non_admins() {
+        use super::*;
+        let org = CurrentOrganization {
+            id: "org_test".into(),
+            name: "Test".into(),
+            role: "admin".into(),
+            memberships: Vec::new(),
+        };
+        let members = vec![
+            MemberRow {
+                id: "self".into(),
+                name: "Me".into(),
+                email: "me@example.com".into(),
+                role: "admin".into(),
+            },
+            MemberRow {
+                id: "member".into(),
+                name: "Member".into(),
+                email: "member@example.com".into(),
+                role: "member".into(),
+            },
+            MemberRow {
+                id: "admin".into(),
+                name: "Admin".into(),
+                email: "admin@example.com".into(),
+                role: "admin".into(),
+            },
+        ];
+        let html = render_body(&org, "self", &members, &[], 0, true, false).into_string();
+        assert!(html.contains("Make admin"));
+        assert!(html.contains("Make member"));
+        assert_eq!(html.matches(">Remove person</button>").count(), 2);
+        assert!(!html.contains("/organization/members/self"));
+
+        let html = render_body(&org, "member", &members, &[], 0, false, false).into_string();
+        assert!(!html.contains("/organization/members/"));
+    }
+
     #[tokio::test]
     async fn signed_in_user_sees_the_current_organization() {
         let app = crate::test_app().await;
@@ -194,7 +238,7 @@ mod tests {
         member_page
             .assert_ok()
             .assert_contains("Beacon")
-            .assert_contains("Only admins can invite people or change roles.");
+            .assert_contains("Only admins can invite or remove people and change roles.");
         assert!(!member_page.text().contains("Invite by email"));
 
         let signup = app

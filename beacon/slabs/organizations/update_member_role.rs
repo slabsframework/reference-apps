@@ -5,7 +5,7 @@ use serde::Deserialize;
 use serde_json::json;
 use slabs::prelude::*;
 
-use super::_helpers::{bind_session_in_tx, load_current_organization};
+use super::_helpers::{load_current_organization, role_label};
 
 pub fn slab() -> SlabDef {
     SlabDef::post("/organization/members/{user_id}", handle)
@@ -33,6 +33,10 @@ async fn handle(
         ));
     }
 
+    if user_id == session.user_id {
+        return Err(SlabError::forbidden("You cannot change your own role."));
+    }
+
     let role = input.role.trim().to_string();
     let mut v = Validate::new();
     v.one_of("role", &role, &["admin", "member"]);
@@ -42,14 +46,28 @@ async fn handle(
         .check(&format!("org_role:{}", session.user_id), 30, 300)?;
 
     let mut tx = ctx.db.begin().await?;
-    let existing: Option<(String,)> = sqlx::query_as(
+    let actor: Option<(String,)> = sqlx::query_as(
         "SELECT role FROM organization_members WHERE organization_id = ? AND user_id = ?",
+    )
+    .bind(&org.id)
+    .bind(&session.user_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if !actor.is_some_and(|(role,)| role == "admin") {
+        return Err(SlabError::forbidden(
+            "Only an organization admin can change roles.",
+        ));
+    }
+
+    let existing: Option<(String, String)> = sqlx::query_as(
+        "SELECT m.role, u.email FROM organization_members m JOIN users u ON u.id = m.user_id \
+         WHERE m.organization_id = ? AND m.user_id = ?",
     )
     .bind(&org.id)
     .bind(&user_id)
     .fetch_optional(&mut *tx)
     .await?;
-    let Some((previous_role,)) = existing else {
+    let Some((previous_role, email)) = existing else {
         return Err(SlabError::not_found("member not found"));
     };
 
@@ -92,15 +110,24 @@ async fn handle(
                 }),
             )
             .await?;
+        let org_name = org.name.replace(['\n', '\r'], " ");
+        ctx.jobs
+            .enqueue_in_tx(
+                &mut tx,
+                "send_alert_email",
+                json!({
+                    "to": email,
+                    "subject": format!("Your role in {org_name} changed"),
+                    "headline": "Your organization role changed",
+                    "body": format!(
+                        "An administrator changed your role in {org_name} from {} to {}.\nIf you did not expect this change, contact an administrator of {org_name}.",
+                        role_label(&previous_role), role_label(&role),
+                    ),
+                }),
+            )
+            .await?;
     }
 
-    let jar = if user_id == session.user_id {
-        let bound =
-            bind_session_in_tx(&ctx, &mut tx, &jar, &session.user_id, &role, Some(&org.id)).await?;
-        jar.add(bound.session_cookie).add(bound.org_cookie)
-    } else {
-        jar
-    };
     tx.commit().await?;
 
     Ok(htmx::flash_redirect(
@@ -144,7 +171,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn admin_can_promote_and_cannot_remove_the_last_admin() {
+    async fn admin_can_change_other_roles_but_not_their_own() {
         let app = crate::test_app().await;
         let now = app.ctx.clock.now_rfc3339();
         let org_id = id::new("org");
@@ -182,25 +209,44 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(bob_role, "admin");
+        assert_eq!(app.drain_jobs().await, 1);
+        let emails = app.sent_emails().await;
+        assert_eq!(emails.len(), 1);
+        assert_eq!(emails[0].to_addr, format!("{bob}@example.com"));
+        assert_eq!(emails[0].subject, "Your role in Acme changed");
+        assert!(emails[0].text_body.contains("from Member to Admin"));
+        assert!(emails[0]
+            .html_body
+            .as_deref()
+            .unwrap()
+            .contains("from Member to Admin"));
+        app.post_form_with_cookie(
+            &format!("/organization/members/{bob}"),
+            &alice_cookie,
+            "role=admin",
+        )
+        .await
+        .assert_redirect("/organization");
+        assert_eq!(app.drain_jobs().await, 0);
+
+        for role in ["member", "admin"] {
+            app.post_form_with_cookie(
+                &format!("/organization/members/{alice}"),
+                &alice_cookie,
+                &format!("role={role}"),
+            )
+            .await
+            .assert_forbidden();
+        }
 
         app.post_form_with_cookie(
-            &format!("/organization/members/{alice}"),
+            &format!("/organization/members/{bob}"),
             &alice_cookie,
             "role=member",
         )
         .await
         .assert_redirect("/organization");
-
-        let bob_cookie = app.acting_as(&bob, "member").await;
-        app.post_form_with_cookie(
-            &format!("/organization/members/{bob}"),
-            &bob_cookie,
-            "role=member",
-        )
-        .await
-        .assert_status(StatusCode::CONFLICT);
-
-        let (still_admin,): (String,) = sqlx::query_as(
+        let (bob_role,): (String,) = sqlx::query_as(
             "SELECT role FROM organization_members WHERE organization_id = ? AND user_id = ?",
         )
         .bind(&org_id)
@@ -208,15 +254,42 @@ mod tests {
         .fetch_one(app.ctx.db.reader())
         .await
         .unwrap();
-        assert_eq!(still_admin, "admin");
+        assert_eq!(bob_role, "member");
 
-        let member_cookie = app.acting_as(&alice, "member").await;
+        let bob_cookie = app.acting_as(&bob, "admin").await;
         app.post_form_with_cookie(
-            &format!("/organization/members/{bob}"),
-            &member_cookie,
+            &format!("/organization/members/{alice}"),
+            &bob_cookie,
             "role=member",
         )
         .await
         .assert_forbidden();
+
+        app.post_form_with_cookie(
+            &format!("/organization/members/{bob}"),
+            &alice_cookie,
+            "role=owner",
+        )
+        .await
+        .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
+        app.post_form_with_cookie(
+            "/organization/members/usr_admin",
+            &alice_cookie,
+            "role=member",
+        )
+        .await
+        .assert_status(StatusCode::NOT_FOUND);
+        app.post_form(&format!("/organization/members/{bob}"), "role=admin")
+            .await
+            .assert_unauthorized();
+        assert_eq!(app.drain_jobs().await, 1);
+        let emails = app.sent_emails().await;
+        assert_eq!(emails.len(), 2);
+        assert!(emails
+            .iter()
+            .all(|email| email.to_addr == format!("{bob}@example.com")));
+        assert!(emails
+            .iter()
+            .any(|email| email.text_body.contains("from Admin to Member")));
     }
 }

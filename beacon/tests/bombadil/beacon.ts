@@ -130,6 +130,7 @@ const pageSnapshot = extract((state) => {
     "#token-description",
     "#subscribers-card",
     'form[action="/logout"]',
+    'form[action^="/organization/members/"]',
   ];
   const adminMatches = adminSelectors.filter((sel) => doc.querySelector(sel) !== null);
 

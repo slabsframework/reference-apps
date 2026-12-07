@@ -3,7 +3,7 @@ use slabs::prelude::*;
 
 use crate::discovered_slabs::_organizations::CurrentOrganization;
 use crate::discovered_slabs::_seo::{
-    homepage_faq_items, homepage_spec_items, render_seo_head_tags, PageSeo, BEACON_REPO_URL,
+    homepage_faq_items, homepage_spec_items, seo_head_tags, PageSeo, BEACON_REPO_URL,
 };
 
 const HEARTBEAT_SECRET_COOKIE_NAME: &str = "beacon_hb_secret";
@@ -452,7 +452,7 @@ pub fn shell_themed_with_seo(
         Theme::System => ("system", "light", "Switch theme to light"),
     };
 
-    let rendered = html::Page::new(
+    let page = html::Page::new(
         page_title,
         maud! {
             a href="#main-content" class="skip-link" { "Skip to content" }
@@ -657,7 +657,7 @@ pub fn shell_themed_with_seo(
                                 rel="noopener noreferrer"
                                 class="hover:text-foreground transition-colors"
                             { "GitHub" }
-                            span class="font-mono" { "Slabs v0.15.6" }
+                            span class="font-mono" { "Slabs v0.17.0" }
                         }
                     }
                 }
@@ -671,17 +671,19 @@ pub fn shell_themed_with_seo(
     // which causes HTMX to insert wrapper `<tbody>` elements instead of their
     // `<tr>` children.
     .with_idiomorph(false)
-    .stylesheets(&ctx.assets.stylesheet_urls())
-    .scripts(&ctx.assets.behavior_urls())
-    .render();
-
-    let head_tags = render_seo_head_tags(ctx, seo);
-    let head_injected =
-        rendered
-            .into_string()
-            .replacen("</head>", &format!("{head_tags}</head>"), 1);
-    // slabs:allow-raw-html: injects compile-time maud! SEO, Open Graph, JSON-LD, and favicon tags into html::Page <head>
-    slabs::html::PreEscaped(head_injected)
+    .stylesheets(ctx.assets.stylesheet_urls_slice())
+    .scripts(ctx.assets.behavior_urls_slice())
+    .robots(seo.robots)
+    .icon(crate::routes::pwa::favicon())
+    .icon(ctx.assets.url("icon.svg"))
+    .apple_touch_icon(ctx.assets.url("apple-touch-icon.png"))
+    .head(seo_head_tags(seo));
+    // Only indexable pages carry a canonical link; see `PageSeo::canonical_url`.
+    let page = match &seo.canonical_url {
+        Some(canonical) => page.canonical(canonical.clone()),
+        None => page,
+    };
+    page.render()
 }
 
 /// Render a floating, dismissible, auto-hiding toast for one-shot [`Flash`] messages.

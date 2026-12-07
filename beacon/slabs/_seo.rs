@@ -1,4 +1,4 @@
-use axum::http::{HeaderMap, HeaderValue};
+use axum::http::HeaderMap;
 use serde_json::{json, Value};
 use slabs::prelude::*;
 
@@ -6,10 +6,6 @@ pub const BEACON_REPO_URL: &str =
     "https://github.com/slabsframework/reference-apps/tree/main/beacon";
 pub const SLABS_HOMEPAGE_URL: &str = "https://slabsframework.github.io/slabs/";
 pub const SLABS_DOCS_URL: &str = "https://slabsframework.github.io/slabs/docs/";
-pub const ROBOTS_INDEX: &str =
-    "index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1";
-pub const ROBOTS_NOINDEX_FOLLOW: &str = "noindex, follow";
-pub const ROBOTS_NOINDEX_NOFOLLOW: &str = "noindex, nofollow";
 
 pub const OG_IMAGE_WIDTH: u32 = 1200;
 pub const OG_IMAGE_HEIGHT: u32 = 630;
@@ -28,10 +24,10 @@ pub struct PageSeo {
     pub full_title: String,
     pub description: String,
     /// Absolute URL for `<link rel="canonical">` and `og:url`. Set it only on pages with
-    /// `ROBOTS_INDEX`: a canonical link asks search engines to index a URL, and a noindex
+    /// `Robots::Index`: a canonical link asks search engines to index a URL, and a noindex
     /// directive asks them not to.
     pub canonical_url: Option<String>,
-    pub robots: &'static str,
+    pub robots: Robots,
     pub og_type: &'static str,
     pub og_site_name: String,
     pub og_image_url: Option<String>,
@@ -49,7 +45,7 @@ impl PageSeo {
             full_title,
             description,
             canonical_url: None,
-            robots: ROBOTS_NOINDEX_NOFOLLOW,
+            robots: Robots::NoIndexNoFollow,
             og_type: "website",
             og_site_name: site_name,
             og_image_url: None,
@@ -153,25 +149,6 @@ pub const fn homepage_spec_items() -> &'static [SpecItem] {
 #[must_use]
 pub fn absolute_url(ctx: &AppCtx, headers: Option<&HeaderMap>, path: &str) -> String {
     ctx.public_url(headers, path)
-}
-
-/// `Cache-Control` value for crawler files that embed absolute URLs: `robots.txt`,
-/// `sitemap.xml`, and `llms.txt`.
-///
-/// Shared caches may store these files only when their URLs do not depend on the request. Without
-/// `SLABS_PUBLIC_URL`, the base URL comes from the `Host` or `X-Forwarded-Host` header, and a
-/// cached copy would hand later visitors a host chosen by whoever filled the cache.
-#[must_use]
-pub fn discovery_cache_control(
-    ctx: &AppCtx,
-    headers: &HeaderMap,
-    cacheable: &'static str,
-) -> HeaderValue {
-    if ctx.public_base_url(Some(headers)) == ctx.public_base_url(None) {
-        HeaderValue::from_static(cacheable)
-    } else {
-        HeaderValue::from_static("no-store")
-    }
 }
 
 /// Build the absolute URL for the hashed 1200x630 Open Graph PNG asset.
@@ -297,26 +274,6 @@ pub fn truncate_words(text: &str, max_chars: usize) -> String {
     } else {
         format!("{out}...")
     }
-}
-
-/// Serialize a JSON-LD object for embedding inside `<script type="application/ld+json">`.
-/// Escapes `<`, `>`, `&`, U+2028, and U+2029 the same way `json_script` does, so untrusted
-/// incident titles and bodies cannot break out of the script element.
-#[must_use]
-pub fn safe_json_ld_string(value: &Value) -> String {
-    let raw = serde_json::to_string(value).unwrap_or_else(|_| "{}".to_string());
-    let mut safe = String::with_capacity(raw.len());
-    for ch in raw.chars() {
-        match ch {
-            '<' => safe.push_str("\\u003c"),
-            '>' => safe.push_str("\\u003e"),
-            '&' => safe.push_str("\\u0026"),
-            '\u{2028}' => safe.push_str("\\u2028"),
-            '\u{2029}' => safe.push_str("\\u2029"),
-            _ => safe.push(ch),
-        }
-    }
-    safe
 }
 
 /// Build the `Organization` JSON-LD entity shared across public pages.
@@ -553,7 +510,7 @@ pub fn build_dashboard_seo(
         full_title: page_title,
         description,
         canonical_url: Some(canonical.clone()),
-        robots: ROBOTS_INDEX,
+        robots: Robots::Index,
         og_type: "website",
         og_site_name: input.site_name.to_string(),
         og_image_url: Some(og_image_url(ctx, Some(headers))),
@@ -667,9 +624,9 @@ pub fn build_incidents_list_seo(
         description,
         canonical_url: (!is_filtered_view).then(|| canonical.clone()),
         robots: if is_filtered_view {
-            ROBOTS_NOINDEX_FOLLOW
+            Robots::NoIndex
         } else {
-            ROBOTS_INDEX
+            Robots::Index
         },
         og_type: "website",
         og_site_name: input.site_name.to_string(),
@@ -689,7 +646,7 @@ pub fn build_login_seo(ctx: &AppCtx, headers: &HeaderMap, site_name: &str) -> Pa
         full_title: format!("Sign in · {site_name}"),
         description: "Sign in or create a Beacon Probes account to monitor HTTP endpoints, publish a live status page, and send incident alerts.".to_string(),
         canonical_url: None,
-        robots: ROBOTS_NOINDEX_FOLLOW,
+        robots: Robots::NoIndex,
         og_type: "website",
         og_site_name: site_name.to_string(),
         og_image_url: Some(og_image_url(ctx, Some(headers))),
@@ -701,15 +658,15 @@ pub fn build_login_seo(ctx: &AppCtx, headers: &HeaderMap, site_name: &str) -> Pa
     }
 }
 
-/// Render all SEO, Open Graph, Twitter Card, discovery, and JSON-LD tags to inject into `<head>`.
+/// Render the Open Graph, Twitter Card, discovery, and JSON-LD tags for `Page::head`.
+///
+/// `Page` renders the canonical link, the robots tag, and the icon links itself; this covers
+/// the tags it does not model. A schema that cannot serialize is logged and skipped so one bad
+/// record never blanks the page.
 #[must_use]
-pub fn render_seo_head_tags(ctx: &AppCtx, seo: &PageSeo) -> String {
-    let mut tags = maud! {
-        meta name="robots" content=(seo.robots);
+pub fn seo_head_tags(seo: &PageSeo) -> Markup {
+    maud! {
         link rel="sitemap" type="application/xml" href=(crate::routes::seo::sitemap_xml()) title="Sitemap";
-        @if let Some(ref canonical) = seo.canonical_url {
-            link rel="canonical" href=(canonical);
-        }
         @for alt in &seo.alternates {
             link rel="alternate" type=(alt.media_type) href=(alt.href) title=(alt.title);
         }
@@ -741,45 +698,18 @@ pub fn render_seo_head_tags(ctx: &AppCtx, seo: &PageSeo) -> String {
             meta name="twitter:image" content=(img);
             meta name="twitter:image:alt" content=(seo.og_image_alt);
         }
-        link rel="icon" href=(crate::routes::pwa::favicon()) sizes="32x32";
-        link rel="icon" type="image/svg+xml" href=(ctx.assets.url("icon.svg"));
-        link rel="apple-touch-icon" sizes="180x180" href=(ctx.assets.url("apple-touch-icon.png"));
-    }
-    .into_string();
-
-    for schema in &seo.json_ld {
-        tags.push_str("<script type=\"application/ld+json\">");
-        tags.push_str(&safe_json_ld_string(schema));
-        tags.push_str("</script>");
-    }
-
-    tags
-}
-
-/// Escape text safely for XML elements (`<loc>`, `<lastmod>`).
-#[must_use]
-pub fn xml_escape(raw: &str) -> String {
-    let mut out = String::with_capacity(raw.len());
-    for ch in raw.chars() {
-        match ch {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            '\'' => out.push_str("&apos;"),
-            other => out.push(other),
+        @for schema in &seo.json_ld {
+            @match json_ld(schema) {
+                Ok(tag) => { (tag) }
+                Err(err) => { (log_json_ld_error(&err)) }
+            }
         }
     }
-    out
 }
 
-/// Normalize an RFC3339 database timestamp to W3C Datetime (`YYYY-MM-DDTHH:MM:SSZ`) for sitemaps.
-#[must_use]
-pub fn format_sitemap_lastmod(raw: &str) -> Option<String> {
-    chrono::DateTime::parse_from_rfc3339(raw).ok().map(|dt| {
-        dt.with_timezone(&chrono::Utc)
-            .to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
-    })
+fn log_json_ld_error(err: &SlabError) -> Markup {
+    tracing::warn!(error = %err, "skipped a JSON-LD block that failed to serialize");
+    maud! {}
 }
 
 #[cfg(test)]
@@ -825,15 +755,13 @@ mod tests {
     }
 
     #[test]
-    fn json_ld_escapes_script_breakout_characters() {
-        let value = json!({ "headline": "</script><img src=x>&\u{2028}" });
-        let out = safe_json_ld_string(&value);
-        assert!(!out.contains('<'));
-        assert!(!out.contains('>'));
-        assert!(!out.contains('&'));
+    fn head_tags_escape_script_breakout_in_json_ld() {
+        let mut seo = PageSeo::private_default("T".into(), "D".into(), "S".into());
+        seo.json_ld
+            .push(json!({ "headline": "</script><img src=x>&\u{2028}" }));
+        let out = seo_head_tags(&seo).into_string();
         assert!(out.contains("\\u003c/script\\u003e\\u003cimg src=x\\u003e\\u0026\\u2028"));
-        let round_trip: Value = serde_json::from_str(&out).unwrap();
-        assert_eq!(round_trip, value);
+        assert!(!out.contains("</script><img"));
     }
 
     #[test]
@@ -852,14 +780,5 @@ mod tests {
         let out = truncate_words("one two three four five six", 15);
         assert_eq!(out, "one two...");
         assert!(out.chars().count() <= 15);
-    }
-
-    #[test]
-    fn sitemap_lastmod_normalizes_to_utc_seconds() {
-        assert_eq!(
-            format_sitemap_lastmod("2026-12-07T10:15:30.123456-05:00").as_deref(),
-            Some("2026-12-07T15:15:30Z")
-        );
-        assert_eq!(format_sitemap_lastmod("not a date"), None);
     }
 }

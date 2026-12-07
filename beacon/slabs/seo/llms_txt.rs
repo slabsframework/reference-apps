@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use axum::{
     extract::State,
     http::{header, HeaderMap, HeaderValue, StatusCode},
@@ -7,8 +9,8 @@ use slabs::prelude::*;
 
 use crate::discovered_slabs::_organizations::DEFAULT_ORGANIZATION_ID;
 use crate::discovered_slabs::_seo::{
-    absolute_url, discovery_cache_control, homepage_faq_items, homepage_spec_items,
-    BEACON_REPO_URL, SLABS_DOCS_URL, SLABS_HOMEPAGE_URL,
+    absolute_url, homepage_faq_items, homepage_spec_items, BEACON_REPO_URL, SLABS_DOCS_URL,
+    SLABS_HOMEPAGE_URL,
 };
 
 pub fn slab() -> SlabDef {
@@ -182,7 +184,7 @@ async fn handle(State(ctx): State<AppCtx>, headers: HeaderMap) -> SlabResult<imp
             ),
             (
                 header::CACHE_CONTROL,
-                discovery_cache_control(&ctx, &headers, "public, max-age=300"),
+                ctx.cache_control_for_public_urls(Duration::from_mins(5)),
             ),
         ],
         md,

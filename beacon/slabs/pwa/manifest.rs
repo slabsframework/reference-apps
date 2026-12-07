@@ -15,7 +15,7 @@ pub fn slab() -> SlabDef {
 
 async fn handle(State(ctx): State<AppCtx>) -> impl IntoResponse {
     let icon_url = ctx.assets.url("icon.svg");
-    let touch_icon_url = ctx.assets.url("apple-touch-icon.png");
+    let png_icon_url = ctx.assets.url("icon-512.png");
     let body = json!({
         "id": "/",
         "name": "Beacon Probes",
@@ -35,8 +35,8 @@ async fn handle(State(ctx): State<AppCtx>) -> impl IntoResponse {
                 "purpose": "any maskable"
             },
             {
-                "src": touch_icon_url,
-                "sizes": "180x180",
+                "src": png_icon_url,
+                "sizes": "512x512",
                 "type": "image/png",
                 "purpose": "any"
             }
@@ -69,5 +69,9 @@ mod tests {
         assert!(body.contains("\"display\":\"standalone\""));
         assert!(body.contains("\"background_color\":\"#0b1120\""));
         assert!(body.contains("\"theme_color\":\"#10b981\""));
+        assert!(body.contains("\"id\":\"/\""));
+        assert!(body.contains("\"scope\":\"/\""));
+        assert!(body.contains("\"sizes\":\"512x512\""));
+        assert!(body.contains("icon-512.png"));
     }
 }

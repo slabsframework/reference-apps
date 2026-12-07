@@ -1,14 +1,7 @@
-use axum::{
-    extract::State,
-    http::{header, HeaderMap, HeaderValue, StatusCode},
-    response::IntoResponse,
-};
+use axum::{extract::State, http::HeaderMap, response::Response};
 use slabs::prelude::*;
 
 use crate::discovered_slabs::_organizations::DEFAULT_ORGANIZATION_ID;
-use crate::discovered_slabs::_seo::{
-    absolute_url, discovery_cache_control, format_sitemap_lastmod, xml_escape,
-};
 
 const MAX_SITEMAP_INCIDENTS: i64 = 5000;
 
@@ -25,20 +18,22 @@ struct SitemapIncidentRow {
     updated_at: String,
 }
 
-fn push_url_entry(out: &mut String, loc: &str, lastmod: Option<&str>) {
-    out.push_str("  <url>\n");
-    out.push_str("    <loc>");
-    out.push_str(&xml_escape(loc));
-    out.push_str("</loc>\n");
-    if let Some(ts) = lastmod.and_then(format_sitemap_lastmod) {
-        out.push_str("    <lastmod>");
-        out.push_str(&xml_escape(&ts));
-        out.push_str("</lastmod>\n");
-    }
-    out.push_str("  </url>\n");
+/// A database timestamp as a sitemap `<lastmod>`. A value that is not RFC 3339 leaves it out.
+fn lastmod(raw: &str) -> Option<chrono::DateTime<chrono::Utc>> {
+    chrono::DateTime::parse_from_rfc3339(raw)
+        .ok()
+        .map(|parsed| parsed.with_timezone(&chrono::Utc))
 }
 
-async fn handle(State(ctx): State<AppCtx>, headers: HeaderMap) -> SlabResult<impl IntoResponse> {
+fn entry(path: impl Into<String>, modified_at: Option<&str>) -> SitemapUrl {
+    let url = SitemapUrl::new(path);
+    match modified_at.and_then(lastmod) {
+        Some(at) => url.lastmod(at),
+        None => url,
+    }
+}
+
+async fn handle(State(ctx): State<AppCtx>, headers: HeaderMap) -> SlabResult<Response> {
     let incidents: Vec<SitemapIncidentRow> = sqlx::query_as(
         "SELECT id, updated_at \
          FROM status_incidents \
@@ -69,47 +64,24 @@ async fn handle(State(ctx): State<AppCtx>, headers: HeaderMap) -> SlabResult<imp
         (None, None) => None,
     };
 
-    let home_url = absolute_url(&ctx, Some(&headers), crate::routes::status::show_home());
-    let dashboard_url = absolute_url(&ctx, Some(&headers), crate::routes::status::show_status());
-    let incidents_url = absolute_url(
-        &ctx,
-        Some(&headers),
-        crate::routes::incidents::list_incidents(),
-    );
-
-    let mut xml = String::with_capacity(1024 + incidents.len() * 160);
-    xml.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
-    xml.push_str("<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n");
-
-    push_url_entry(&mut xml, &home_url, dashboard_lastmod);
-    push_url_entry(&mut xml, &dashboard_url, dashboard_lastmod);
-    push_url_entry(&mut xml, &incidents_url, latest_incident_at);
-
+    let mut sitemap = Sitemap::new()
+        .url(entry(crate::routes::status::show_home(), dashboard_lastmod))
+        .url(entry(
+            crate::routes::status::show_status(),
+            dashboard_lastmod,
+        ))
+        .url(entry(
+            crate::routes::incidents::list_incidents(),
+            latest_incident_at,
+        ));
     for inc in &incidents {
-        let loc = absolute_url(
-            &ctx,
-            Some(&headers),
-            &crate::routes::incidents::show_incident(&inc.id),
-        );
-        push_url_entry(&mut xml, &loc, Some(&inc.updated_at));
+        sitemap.push(entry(
+            crate::routes::incidents::show_incident(&inc.id),
+            Some(&inc.updated_at),
+        ));
     }
 
-    xml.push_str("</urlset>\n");
-
-    Ok((
-        StatusCode::OK,
-        [
-            (
-                header::CONTENT_TYPE,
-                HeaderValue::from_static("application/xml; charset=utf-8"),
-            ),
-            (
-                header::CACHE_CONTROL,
-                discovery_cache_control(&ctx, &headers, "public, max-age=300"),
-            ),
-        ],
-        xml,
-    ))
+    sitemap.respond(&ctx, &headers)
 }
 
 #[cfg(test)]
@@ -167,6 +139,7 @@ mod tests {
         assert!(xml.contains(&format!(
             "<loc>https://beaconprobes.com/incidents/{public_inc}</loc>"
         )));
+        assert!(xml.contains("<lastmod>20"));
         assert!(!xml.contains(&private_inc));
         assert!(!xml.contains("/login"));
         assert!(!xml.contains("/invitations"));

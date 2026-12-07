@@ -74,7 +74,7 @@ async fn beacon_end_to_end_monitoring_incidents_and_subscriptions_flow() {
     landing_html.assert_contains("on a live status page");
     landing_html.assert_contains("rel=\"canonical\"");
     landing_html.assert_contains("type=\"application/ld+json\"");
-    landing_html.assert_contains("rel=\"icon\" href=\"/favicon.ico\"");
+    landing_html.assert_contains("rel=\"icon\" type=\"image/x-icon\" href=\"/favicon.ico\"");
     landing_html.assert_contains("type=\"image/svg+xml\"");
     landing_html.assert_contains("rel=\"apple-touch-icon\"");
 

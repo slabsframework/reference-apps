@@ -17,7 +17,6 @@ use crate::discovered_slabs::_organizations::{
 };
 use crate::discovered_slabs::_seo::{
     absolute_url, homepage_json_ld, og_image_url, public_alternates, PageSeo, OG_IMAGE_ALT,
-    ROBOTS_INDEX,
 };
 
 const HOME_TITLE: &str = "Beacon Probes · Uptime monitor and live status page";
@@ -53,7 +52,7 @@ async fn handle(
         full_title: HOME_TITLE.to_string(),
         description: HOME_DESCRIPTION.to_string(),
         canonical_url: Some(canonical_url.clone()),
-        robots: ROBOTS_INDEX,
+        robots: Robots::Index,
         og_type: "website",
         og_site_name: brand.site_name.clone(),
         og_image_url: Some(og_image_url(&ctx, Some(&headers))),

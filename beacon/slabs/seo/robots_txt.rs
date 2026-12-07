@@ -1,11 +1,5 @@
-use axum::{
-    extract::State,
-    http::{header, HeaderMap, HeaderValue, StatusCode},
-    response::IntoResponse,
-};
+use axum::{extract::State, http::HeaderMap, response::Response};
 use slabs::prelude::*;
-
-use crate::discovered_slabs::_seo::{absolute_url, discovery_cache_control};
 
 pub fn slab() -> SlabDef {
     SlabDef::get("/robots.txt", handle)
@@ -52,52 +46,28 @@ const AI_CRAWLERS: &[&str] = &[
     "Applebot-Extended",
 ];
 
-fn write_disallow_block(out: &mut String, user_agent: &str) {
-    out.push_str("User-agent: ");
-    out.push_str(user_agent);
-    out.push('\n');
-    out.push_str("Allow: /\n");
-    for path in DISALLOWED_PATHS {
-        out.push_str("Disallow: ");
-        out.push_str(path);
-        out.push('\n');
-    }
-    out.push('\n');
+fn group(user_agent: &str) -> RobotsGroup {
+    DISALLOWED_PATHS
+        .iter()
+        .fold(RobotsGroup::new(user_agent).allow("/"), |group, path| {
+            group.disallow(*path)
+        })
 }
 
-async fn handle(State(ctx): State<AppCtx>, headers: HeaderMap) -> impl IntoResponse {
-    let sitemap_url = absolute_url(&ctx, Some(&headers), crate::routes::seo::sitemap_xml());
-    let llms_url = absolute_url(&ctx, Some(&headers), crate::routes::seo::llms_txt());
+async fn handle(State(ctx): State<AppCtx>, headers: HeaderMap) -> SlabResult<Response> {
+    let llms_url = ctx.public_url(Some(&headers), crate::routes::seo::llms_txt());
 
-    let mut body = String::with_capacity(2048);
-    body.push_str("# Beacon Probes crawler policy\n");
-    body.push_str("# AI overview: ");
-    body.push_str(&llms_url);
-    body.push_str("\n\n");
-
-    write_disallow_block(&mut body, "*");
-    for bot in AI_CRAWLERS {
-        write_disallow_block(&mut body, bot);
-    }
-
-    body.push_str("Sitemap: ");
-    body.push_str(&sitemap_url);
-    body.push('\n');
-
-    (
-        StatusCode::OK,
-        [
-            (
-                header::CONTENT_TYPE,
-                HeaderValue::from_static("text/plain; charset=utf-8"),
-            ),
-            (
-                header::CACHE_CONTROL,
-                discovery_cache_control(&ctx, &headers, "public, max-age=3600"),
-            ),
-        ],
-        body,
-    )
+    AI_CRAWLERS
+        .iter()
+        .fold(
+            RobotsTxt::new()
+                .comment("Beacon Probes crawler policy")
+                .comment(format!("AI overview: {llms_url}"))
+                .group(group("*")),
+            |robots, bot| robots.group(group(bot)),
+        )
+        .sitemap(crate::routes::seo::sitemap_xml())
+        .respond(&ctx, &headers)
 }
 
 #[cfg(test)]

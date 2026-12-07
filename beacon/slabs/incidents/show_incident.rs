@@ -12,7 +12,7 @@ use crate::discovered_slabs::_layout::{
 use crate::discovered_slabs::_organizations::{resolve_viewer_scope, ViewerScope};
 use crate::discovered_slabs::_seo::{
     absolute_url, breadcrumb_entity, og_image_url, organization_entity, public_alternates,
-    strip_markdown_excerpt, truncate_words, website_entity, PageSeo, OG_IMAGE_ALT, ROBOTS_INDEX,
+    strip_markdown_excerpt, truncate_words, website_entity, PageSeo, OG_IMAGE_ALT,
 };
 
 pub fn slab() -> SlabDef {
@@ -429,7 +429,7 @@ async fn handle(
             full_title: page_title,
             description,
             canonical_url: Some(canonical),
-            robots: ROBOTS_INDEX,
+            robots: Robots::Index,
             og_type: "article",
             og_site_name: brand.site_name.clone(),
             og_image_url: Some(og_img),

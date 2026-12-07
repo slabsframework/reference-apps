@@ -654,7 +654,7 @@ pub fn shell_themed(
                             span class="beacon-dot beacon-dot-up" aria-hidden="true" {}
                             span { (brand.site_name) " · " (brand.tagline) }
                         }
-                        span class="font-mono" { "Powered by Slabs v0.15.4" }
+                        span class="font-mono" { "Powered by Slabs v0.15.5" }
                     }
                 }
             }

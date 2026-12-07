@@ -97,22 +97,23 @@ async fn handle(
     let bound = bind_session_in_tx(&ctx, &mut tx, &jar, &user_id, &role, None).await?;
     tx.commit().await?;
 
-    let flash = if reclaimed && removed_webhooks > 0 {
-        let webhooks = if removed_webhooks == 1 {
-            "1 webhook".to_string()
-        } else {
-            format!("{removed_webhooks} webhooks")
+    let flash = if reclaimed {
+        let deleted = match removed_webhooks {
+            0 => "any personal access tokens".to_string(),
+            1 => "any personal access tokens and the 1 webhook in organizations this account \
+                  created"
+                .to_string(),
+            n => format!(
+                "any personal access tokens and the {n} webhooks in organizations this account \
+                 created"
+            ),
         };
         Flash::success(format!(
-            "Signed in and email verified. This address was not confirmed until now, so we \
-             removed the account password and {webhooks} set up before it. Sign in with an \
-             email code from now on."
+            "Signed in. Your email address is now verified. Nobody had confirmed it before, so \
+             Beacon removed the old password and signed out every other session. Beacon also \
+             deleted {deleted}. To set a new password, choose Forgot password? on the sign-in \
+             page."
         ))
-    } else if reclaimed {
-        Flash::success(
-            "Signed in and email verified. This address was not confirmed until now, so we \
-             removed the account password. Sign in with an email code from now on.",
-        )
     } else {
         Flash::success("Signed in.")
     };

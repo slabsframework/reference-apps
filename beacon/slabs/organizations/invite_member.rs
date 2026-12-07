@@ -7,6 +7,7 @@ use serde_json::json;
 use slabs::prelude::*;
 
 use super::_helpers::{invitation_link, load_current_organization, sign_invitation, MAX_PEOPLE};
+use crate::discovered_slabs::_organizations::unverified_email_error;
 
 pub fn slab() -> SlabDef {
     SlabDef::post("/organization/invitations", handle)
@@ -149,9 +150,7 @@ async fn handle(
     let (inviter_name, inviter_verified) =
         inviter_row.unwrap_or_else(|| ("An admin".to_string(), None));
     if inviter_verified.is_none() {
-        return Err(SlabError::forbidden(
-            "Verify your email address before inviting teammates. To verify it, stay signed in, request a sign-in code on the login page, and enter it there.",
-        ));
+        return Err(unverified_email_error("inviting teammates"));
     }
 
     let invite_cost = u64::try_from(invites.len()).unwrap_or(u64::MAX);

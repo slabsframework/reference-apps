@@ -76,7 +76,7 @@ async fn handle(
                         }
                     } @else {
                         p class="text-muted-foreground" {
-                            "Confirm below to verify your email address and start receiving incident alerts."
+                            "Confirm below to start receiving Beacon Probes status alerts at this email address."
                         }
                         div class="flex flex-wrap items-center gap-3" {
                             form method="post" action=(signed_action) class="m-0" {

@@ -431,7 +431,7 @@ async fn handle(
     let message = if invitation.is_some() {
         "You joined the organization. You are subscribed to incident alerts."
     } else {
-        "Account created. Check your inbox to verify your email and turn on incident alerts."
+        "Account created. We emailed you a confirmation link. Open it in this browser to verify your email address and start incident alerts."
     };
     let jar = apply_bound_session(&ctx, jar, bound);
     Ok(htmx::flash_redirect(

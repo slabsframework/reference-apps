@@ -377,88 +377,92 @@ fn render_body(view: &OrganizationView<'_>) -> Markup {
                 }
             }
 
-            div class="space-y-4" {
-                @if can_administer && remaining_slots > 0 {
-                    details class="card bc-disclosure" {
-                        summary class="cursor-pointer flex items-center gap-3.5" {
-                            span class="bc-disclosure-icon" aria-hidden="true" {
-                                (icon_plus("h-4 w-4 bc-disclosure-open"))
-                                (icon_minus("h-4 w-4 bc-disclosure-close"))
-                            }
-                            div class="space-y-0.5 min-w-0" {
-                                p class="text-base font-semibold leading-snug tracking-[-0.015em] text-foreground" { "Invite people" }
-                                p class="text-xs font-normal text-muted-foreground" { "Invite by email. Each organization can have 5 people, including its creator." }
-                            }
-                        }
-                        section {
-                            form
-                                method="post"
-                                action=(crate::routes::organizations::invite_member())
-                                data-invite-rows=""
-                                class="space-y-4"
-                            {
-                                div class="hidden sm:grid sm:grid-cols-[1fr_9rem] gap-2.5 text-xs font-medium text-muted-foreground" {
-                                    span { "Email address" }
-                                    span { "Role" }
+            section class="space-y-3" aria-labelledby="organization-people" {
+                div class="space-y-1" {
+                    h2 id="organization-people" class="text-base font-semibold" { "People" }
+                    @if !can_administer {
+                        p class="text-sm text-muted-foreground" { "Only admins can invite or remove people and change roles." }
+                    } @else if remaining_slots == 0 {
+                        p class="text-sm text-muted-foreground" { "All 5 places are filled or reserved by pending invitations. The creator counts toward this limit." }
+                    }
+                }
+                // The invite form sits inset at the top of the member list's panel.
+                div class="bc-panel" {
+                    @if can_administer && remaining_slots > 0 {
+                        details class="bc-disclosure" {
+                            summary class="cursor-pointer flex items-center gap-3.5" {
+                                span class="bc-disclosure-icon" aria-hidden="true" {
+                                    (icon_plus("h-4 w-4 bc-disclosure-open"))
+                                    (icon_minus("h-4 w-4 bc-disclosure-close"))
                                 }
-                                div class="space-y-2.5" data-invite-rows-list="" {
-                                    @for slot in 1..=remaining_slots {
-                                        div
-                                            class="grid grid-cols-1 sm:grid-cols-[1fr_9rem] gap-2.5 items-start"
-                                            data-invite-row=(slot)
-                                            hidden[slot > 1]
-                                        {
-                                            div class="space-y-1" {
-                                                label for=(format!("invite-email-{slot}")) class="label sm:sr-only" {
-                                                    "Email address " (slot)
+                                div class="space-y-0.5 min-w-0" {
+                                    p class="text-base font-semibold leading-snug tracking-[-0.015em] text-foreground" { "Invite people" }
+                                    p class="text-xs font-normal text-muted-foreground" { "Invite by email. Each organization can have 5 people, including its creator." }
+                                }
+                            }
+                            section {
+                                form
+                                    method="post"
+                                    action=(crate::routes::organizations::invite_member())
+                                    data-invite-rows=""
+                                    class="space-y-4"
+                                {
+                                    div class="hidden sm:grid sm:grid-cols-[1fr_9rem] gap-2.5 text-xs font-medium text-muted-foreground" {
+                                        span { "Email address" }
+                                        span { "Role" }
+                                    }
+                                    div class="space-y-2.5" data-invite-rows-list="" {
+                                        @for slot in 1..=remaining_slots {
+                                            div
+                                                class="grid grid-cols-1 sm:grid-cols-[1fr_9rem] gap-2.5 items-start"
+                                                data-invite-row=(slot)
+                                                hidden[slot > 1]
+                                            {
+                                                div class="space-y-1" {
+                                                    label for=(format!("invite-email-{slot}")) class="label sm:sr-only" {
+                                                        "Email address " (slot)
+                                                    }
+                                                    input
+                                                        id=(format!("invite-email-{slot}"))
+                                                        name=(format!("email_{slot}"))
+                                                        type="email"
+                                                        autocomplete="off"
+                                                        spellcheck="false"
+                                                        placeholder="teammate@example.com"
+                                                        required[slot == 1]
+                                                        data-invite-email=""
+                                                        class="input w-full";
                                                 }
-                                                input
-                                                    id=(format!("invite-email-{slot}"))
-                                                    name=(format!("email_{slot}"))
-                                                    type="email"
-                                                    autocomplete="off"
-                                                    spellcheck="false"
-                                                    placeholder="teammate@example.com"
-                                                    required[slot == 1]
-                                                    data-invite-email=""
-                                                    class="input w-full";
-                                            }
-                                            div class="space-y-1" {
-                                                label for=(format!("invite-role-{slot}")) class="label sm:sr-only" {
-                                                    "Role for email " (slot)
-                                                }
-                                                select
-                                                    id=(format!("invite-role-{slot}"))
-                                                    name=(format!("role_{slot}"))
-                                                    class="select w-full"
-                                                {
-                                                    option value="member" selected { "Member" }
-                                                    option value="admin" { "Admin" }
+                                                div class="space-y-1" {
+                                                    label for=(format!("invite-role-{slot}")) class="label sm:sr-only" {
+                                                        "Role for email " (slot)
+                                                    }
+                                                    select
+                                                        id=(format!("invite-role-{slot}"))
+                                                        name=(format!("role_{slot}"))
+                                                        class="select w-full"
+                                                    {
+                                                        option value="member" selected { "Member" }
+                                                        option value="admin" { "Admin" }
+                                                    }
                                                 }
                                             }
                                         }
                                     }
-                                }
-                                p class="text-xs text-muted-foreground" {
-                                    "Pick a role for each person. Another row appears as you fill each email, up to 5 people total. Admins can invite and remove people and change roles."
-                                }
-                                div class="flex justify-end" {
-                                    button type="submit" class="btn w-full sm:w-auto" { "Send invitations" }
+                                    p class="text-xs text-muted-foreground" {
+                                        "Pick a role for each person. Another row appears as you fill each email, up to 5 people total. Admins can invite and remove people and change roles."
+                                    }
+                                    div class="flex justify-end" {
+                                        button type="submit" class="btn w-full sm:w-auto" { "Send invitations" }
+                                    }
                                 }
                             }
                         }
                     }
-                } @else if can_administer {
-                    p class="text-sm text-muted-foreground" { "All 5 places are filled or reserved by pending invitations. The creator counts toward this limit." }
-                } @else {
-                    p class="text-sm text-muted-foreground" { "Only admins can invite or remove people and change roles." }
-                }
-                section class="space-y-3" aria-labelledby="organization-people" {
-                    h2 id="organization-people" class="text-base font-semibold" { "People" }
-                    ul class="bc-panel bc-service-list" {
+                    ul class="bc-service-list" {
                         @for member in members {
                             li class="bc-service-row flex flex-wrap items-center justify-between gap-4" {
-                                div class="space-y-1.5 min-w-0 flex-1" {
+                                div class="space-y-1.5 min-w-0 flex-[1_1_15rem]" {
                                     p class="font-semibold text-foreground break-words" {
                                         (member.name)
                                         @if member.id == current_user_id {
@@ -488,13 +492,13 @@ fn render_body(view: &OrganizationView<'_>) -> Markup {
                             }
                         }
                     }
-                    @if can_administer && !pending.is_empty() {
-                        div class="space-y-3" {
-                            h3 class="text-base font-semibold" { "Waiting to join" }
-                            ul class="bc-panel bc-service-list" {
-                                @for invite in pending {
-                                    li class="bc-service-row text-sm text-muted-foreground break-words" { (invite.email) " · " (role_label(&invite.role)) }
-                                }
+                }
+                @if can_administer && !pending.is_empty() {
+                    div class="space-y-3" {
+                        h3 class="text-base font-semibold" { "Waiting to join" }
+                        ul class="bc-panel bc-service-list" {
+                            @for invite in pending {
+                                li class="bc-service-row text-sm text-muted-foreground break-words" { (invite.email) " · " (role_label(&invite.role)) }
                             }
                         }
                     }

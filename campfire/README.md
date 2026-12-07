@@ -1,6 +1,6 @@
 # Campfire
 
-A full-stack group chat example that rebuilds [`basecamp/once-campfire`](https://github.com/basecamp/once-campfire) (Ruby on Rails) with [`slabsframework/slabs`](https://github.com/slabsframework/slabs) (`v0.15.5`). Every HTTP route lives in a self-contained slab under [`slabs/`](slabs/) with raw SQL, explicit SQLite transactions, and co-located tests.
+A full-stack group chat example that rebuilds [`basecamp/once-campfire`](https://github.com/basecamp/once-campfire) (Ruby on Rails) with [`slabsframework/slabs`](https://github.com/slabsframework/slabs) (`v0.15.6`). Every HTTP route lives in a self-contained slab under [`slabs/`](slabs/) with raw SQL, explicit SQLite transactions, and co-located tests.
 
 ## Key features
 

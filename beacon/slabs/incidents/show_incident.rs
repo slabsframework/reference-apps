@@ -81,7 +81,7 @@ async fn handle(
     let responders = ctx.realtime.list_presence(&format!("incident:{}", inc.id));
 
     let session = ctx.auth.optional_session(&jar).await?;
-    let ack_url = if session.is_some() {
+    let ack_url = if session.is_some() && inc.acknowledged_at.is_none() {
         Some(ctx.auth.sign_url(
             &crate::routes::incidents::acknowledge_incident(&inc.id),
             Duration::from_secs(86_400),
@@ -385,9 +385,29 @@ mod tests {
             .assert_ok()
             .assert_contains("name=\"version\"")
             .assert_contains("value=\"1\"")
+            .assert_contains("Acknowledge incident")
             .assert_contains(&format!("/incidents/{inc_id}/ack?"))
             .assert_contains(&format!("/ws/incidents/{inc_id}"));
         assert!(!auth_resp.text().to_ascii_lowercase().contains("websocket"));
+
+        // Once acknowledged, the Acknowledge incident button is no longer rendered.
+        let acked_at = app.ctx.clock.now_rfc3339();
+        sqlx::query(
+            "UPDATE status_incidents SET acknowledged_at = ?, acknowledged_by = 'usr_1' WHERE id = ?",
+        )
+        .bind(&acked_at)
+        .bind(&inc_id)
+        .execute(app.ctx.db.writer())
+        .await
+        .unwrap();
+
+        let acked_resp = app
+            .get_with_cookie(&format!("/incidents/{inc_id}"), &cookie)
+            .await;
+        acked_resp.assert_ok().assert_contains("Acknowledged");
+        let acked_html = acked_resp.text();
+        assert!(!acked_html.contains("Acknowledge incident"));
+        assert!(!acked_html.contains(&format!("/incidents/{inc_id}/ack?")));
     }
 
     #[tokio::test]

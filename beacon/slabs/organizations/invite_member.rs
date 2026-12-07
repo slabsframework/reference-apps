@@ -11,7 +11,7 @@ use super::_helpers::{invitation_link, load_current_organization, sign_invitatio
 pub fn slab() -> SlabDef {
     SlabDef::post("/organization/invitations", handle)
         .name("organizations.invite")
-        .summary("Invite someone to the current organization by email")
+        .summary("Invite people to the current organization by email")
 }
 
 #[derive(Debug, Deserialize)]
@@ -41,10 +41,30 @@ async fn handle(
         ));
     }
 
-    let email = input.email.trim().to_lowercase();
+    let mut emails = Vec::new();
+    for value in input.email.split([',', ';', '\n', '\r']) {
+        let email = value.trim().to_lowercase();
+        if !email.is_empty() && !emails.contains(&email) {
+            emails.push(email);
+        }
+    }
+    if emails.is_empty() {
+        return Err(SlabError::validation(
+            "email",
+            "Enter at least one email address.",
+        ));
+    }
+    if emails.len() > MAX_PEOPLE as usize {
+        return Err(SlabError::validation(
+            "email",
+            "Enter no more than 5 different email addresses.",
+        ));
+    }
     let role = input.role.trim().to_string();
     let mut v = Validate::new();
-    v.email("email", &email);
+    for email in &emails {
+        v.email("email", email);
+    }
     v.one_of("role", &role, &["admin", "member"]);
     v.finish()?;
 
@@ -77,38 +97,39 @@ async fn handle(
             "Only an organization admin can invite people.",
         ));
     }
-    let already_member: Option<(i64,)> = sqlx::query_as(
-        "SELECT 1 FROM organization_members m \
+    for email in &emails {
+        let already_member: Option<(i64,)> = sqlx::query_as(
+            "SELECT 1 FROM organization_members m \
          JOIN users u ON u.id = m.user_id \
          WHERE m.organization_id = ? AND u.email = ?",
-    )
-    .bind(&org.id)
-    .bind(&email)
-    .fetch_optional(&mut *tx)
-    .await?;
-    if already_member.is_some() {
-        return Err(SlabError::conflict(
-            "That person is already in this organization.",
-        ));
-    }
-
-    let existing: Option<(String, Option<String>)> = sqlx::query_as(
-        "SELECT id, accepted_at FROM organization_invitations \
-         WHERE organization_id = ? AND email = ?",
-    )
-    .bind(&org.id)
-    .bind(&email)
-    .fetch_optional(&mut *tx)
-    .await?;
-
-    let now = ctx.clock.now_rfc3339();
-    let invitation_id = if let Some((id, accepted_at)) = existing {
-        if accepted_at.is_some() {
-            return Err(SlabError::conflict(
-                "This invitation has already been used.",
-            ));
+        )
+        .bind(&org.id)
+        .bind(email)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if already_member.is_some() {
+            return Err(SlabError::conflict(format!(
+                "{email} already belongs to this organization. No invitations were sent."
+            )));
         }
-        sqlx::query(
+
+        let existing: Option<(String, Option<String>)> = sqlx::query_as(
+            "SELECT id, accepted_at FROM organization_invitations \
+         WHERE organization_id = ? AND email = ?",
+        )
+        .bind(&org.id)
+        .bind(email)
+        .fetch_optional(&mut *tx)
+        .await?;
+
+        let now = ctx.clock.now_rfc3339();
+        let invitation_id = if let Some((id, accepted_at)) = existing {
+            if accepted_at.is_some() {
+                return Err(SlabError::conflict(format!(
+                    "The invitation for {email} has already been used. No invitations were sent."
+                )));
+            }
+            sqlx::query(
             "UPDATE organization_invitations SET invited_by = ?, created_at = ?, role = ? WHERE id = ?",
         )
         .bind(&session.user_id)
@@ -117,53 +138,53 @@ async fn handle(
         .bind(&id)
         .execute(&mut *tx)
         .await?;
-        id
-    } else {
-        let (people,): (i64,) = sqlx::query_as(
-            "SELECT \
+            id
+        } else {
+            let (people,): (i64,) = sqlx::query_as(
+                "SELECT \
                 (SELECT COUNT(*) FROM organization_members WHERE organization_id = ?) \
                 + (SELECT COUNT(*) FROM organization_invitations \
                    WHERE organization_id = ? AND accepted_at IS NULL)",
-        )
-        .bind(&org.id)
-        .bind(&org.id)
-        .fetch_one(&mut *tx)
-        .await?;
-        if people >= MAX_PEOPLE {
-            return Err(SlabError::conflict(
-                "This organization has reached its limit of 5 people, including its creator.",
+            )
+            .bind(&org.id)
+            .bind(&org.id)
+            .fetch_one(&mut *tx)
+            .await?;
+            if people >= MAX_PEOPLE {
+                return Err(SlabError::conflict(
+                "An organization can have 5 people, including its creator and pending invitations. No invitations were sent.",
             ));
-        }
-        let id = id::new("inv");
-        sqlx::query(
-            "INSERT INTO organization_invitations \
+            }
+            let id = id::new("inv");
+            sqlx::query(
+                "INSERT INTO organization_invitations \
                 (id, organization_id, email, invited_by, created_at, role) \
              VALUES (?, ?, ?, ?, ?, ?)",
-        )
-        .bind(&id)
-        .bind(&org.id)
-        .bind(&email)
-        .bind(&session.user_id)
-        .bind(&now)
-        .bind(&role)
-        .execute(&mut *tx)
-        .await?;
-        id
-    };
+            )
+            .bind(&id)
+            .bind(&org.id)
+            .bind(email)
+            .bind(&session.user_id)
+            .bind(&now)
+            .bind(&role)
+            .execute(&mut *tx)
+            .await?;
+            id
+        };
 
-    let token = sign_invitation(&ctx, &invitation_id)?;
-    let link = invitation_link(&ctx, &headers, &token);
-    ctx.audit
-        .record_in_tx(
-            &mut tx,
-            Some(&session.user_id),
-            "invitation.sent",
-            "organization_invitation",
-            &invitation_id,
-            &json!({ "email": email, "organization_id": org.id, "role": role }),
-        )
-        .await?;
-    ctx.jobs
+        let token = sign_invitation(&ctx, &invitation_id)?;
+        let link = invitation_link(&ctx, &headers, &token);
+        ctx.audit
+            .record_in_tx(
+                &mut tx,
+                Some(&session.user_id),
+                "invitation.sent",
+                "organization_invitation",
+                &invitation_id,
+                &json!({ "email": email, "organization_id": org.id, "role": role }),
+            )
+            .await?;
+        ctx.jobs
         .enqueue_in_tx(
             &mut tx,
             "send_alert_email",
@@ -179,13 +200,18 @@ async fn handle(
             }),
         )
         .await?;
+    }
     tx.commit().await?;
 
     Ok(htmx::flash_redirect(
         &ctx.auth,
         jar,
         crate::routes::organizations::show_organization(),
-        &Flash::success("Invitation sent."),
+        &Flash::success(if emails.len() == 1 {
+            "Invitation sent.".to_string()
+        } else {
+            format!("{} invitations sent.", emails.len())
+        }),
     ))
 }
 
@@ -194,7 +220,7 @@ mod tests {
     use axum::http::StatusCode;
 
     #[tokio::test]
-    async fn admin_can_invite_four_people_and_a_member_cannot() {
+    async fn admin_can_invite_four_people_and_non_members_cannot() {
         let app = crate::test_app().await;
 
         let stranger = app.acting_as("usr_stranger", "admin").await;
@@ -325,7 +351,7 @@ mod tests {
             assert_eq!(member_role, role);
             let page = app.get_with_cookie("/organization", &accepted_cookie).await;
             page.assert_ok();
-            assert_eq!(page.text().contains("Send invitation"), role == "admin");
+            assert_eq!(page.text().contains("Send invitations"), role == "admin");
         }
     }
 
@@ -355,5 +381,118 @@ mod tests {
             .unwrap();
             assert_eq!(stored_role, role);
         }
+    }
+
+    #[tokio::test]
+    async fn bulk_invites_normalize_deduplicate_and_resend_without_using_more_slots() {
+        let app = crate::test_app().await;
+        let signup = app
+            .post_form(
+                "/signup",
+                "name=Alice&email=alice@example.com&password=strong-password-1",
+            )
+            .await;
+        let cookie = signup.session_cookie().unwrap();
+        app.post_form_with_cookie("/organization/invitations", &cookie,
+            "email=ONE@Example.com%20,%20two@example.com;one@example.com%0Athree@example.com%0D%0Afour@example.com&role=admin")
+            .await.assert_redirect("/organization");
+        let rows: Vec<(String, String)> =
+            sqlx::query_as("SELECT email, role FROM organization_invitations ORDER BY email")
+                .fetch_all(app.ctx.db.reader())
+                .await
+                .unwrap();
+        assert_eq!(
+            rows,
+            vec![
+                ("four@example.com".to_string(), "admin".to_string()),
+                ("one@example.com".to_string(), "admin".to_string()),
+                ("three@example.com".to_string(), "admin".to_string()),
+                ("two@example.com".to_string(), "admin".to_string()),
+            ]
+        );
+        assert_eq!(app.enqueued_jobs().await.len(), 4);
+        app.post_form_with_cookie(
+            "/organization/invitations",
+            &cookie,
+            "email=one@example.com,two@example.com&role=member",
+        )
+        .await
+        .assert_redirect("/organization");
+        let (pending,): (i64,) = sqlx::query_as(
+            "SELECT COUNT(*) FROM organization_invitations WHERE accepted_at IS NULL",
+        )
+        .fetch_one(app.ctx.db.reader())
+        .await
+        .unwrap();
+        assert_eq!(pending, 4);
+        let (role,): (String,) = sqlx::query_as(
+            "SELECT role FROM organization_invitations WHERE email = 'one@example.com'",
+        )
+        .fetch_one(app.ctx.db.reader())
+        .await
+        .unwrap();
+        assert_eq!(role, "member");
+        assert_eq!(app.enqueued_jobs().await.len(), 6);
+    }
+
+    #[tokio::test]
+    async fn invalid_member_and_overcapacity_batches_leave_no_partial_invites_or_emails() {
+        let app = crate::test_app().await;
+        let signup = app
+            .post_form(
+                "/signup",
+                "name=Alice&email=alice@example.com&password=strong-password-1",
+            )
+            .await;
+        let cookie = signup.session_cookie().unwrap();
+        for form in [
+            "email=valid@example.com,invalid-address",
+            "email=%20,%0A;%20",
+            "email=a@example.com,b@example.com,c@example.com,d@example.com,e@example.com,f@example.com",
+        ] {
+            app.post_form_with_cookie("/organization/invitations", &cookie, form)
+                .await.assert_status(StatusCode::UNPROCESSABLE_ENTITY);
+        }
+        app.post_form_with_cookie(
+            "/organization/invitations",
+            &cookie,
+            "email=valid@example.com,alice@example.com",
+        )
+        .await
+        .assert_status(StatusCode::CONFLICT);
+        let (pending,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM organization_invitations")
+            .fetch_one(app.ctx.db.reader())
+            .await
+            .unwrap();
+        assert_eq!(pending, 0);
+        assert!(app.enqueued_jobs().await.is_empty());
+        app.post_form_with_cookie(
+            "/organization/invitations",
+            &cookie,
+            "email=a@example.com,b@example.com,c@example.com",
+        )
+        .await
+        .assert_redirect("/organization");
+        app.post_form_with_cookie(
+            "/organization/invitations",
+            &cookie,
+            "email=a@example.com,d@example.com,e@example.com&role=admin",
+        )
+        .await
+        .assert_status(StatusCode::CONFLICT);
+        let rows: Vec<(String, String)> =
+            sqlx::query_as("SELECT email, role FROM organization_invitations ORDER BY email")
+                .fetch_all(app.ctx.db.reader())
+                .await
+                .unwrap();
+        assert_eq!(
+            rows,
+            vec![
+                ("a@example.com".to_string(), "member".to_string()),
+                ("b@example.com".to_string(), "member".to_string()),
+                ("c@example.com".to_string(), "member".to_string()),
+            ]
+        );
+        assert_eq!(app.enqueued_jobs().await.len(), 3);
     }
 }

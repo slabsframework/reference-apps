@@ -119,18 +119,19 @@ fn render_body(
                             (icon_minus("h-4 w-4 bc-disclosure-close"))
                         }
                         div class="space-y-0.5 min-w-0" {
-                            p class="text-base font-semibold leading-snug tracking-[-0.015em] text-foreground" { "Invite person" }
+                            p class="text-base font-semibold leading-snug tracking-[-0.015em] text-foreground" { "Invite people" }
                             p class="text-xs font-normal text-muted-foreground" { "Invite by email. Each organization can have 5 people, including its creator." }
                         }
                     }
                     section {
                         form method="post" action=(crate::routes::organizations::invite_member()) class="space-y-4" {
                             div class="space-y-1.5" {
-                                label for="invite-email" class="label" { "Email" }
-                                input id="invite-email" name="email" type="email" autocomplete="email" required class="input w-full";
+                                label for="invite-email" class="label" { "Email addresses" }
+                                textarea id="invite-email" name="email" rows="3" required aria-describedby="invite-email-help" class="textarea w-full" {}
+                                p id="invite-email-help" class="text-xs text-muted-foreground" { "Separate email addresses with commas or new lines. Pending invitations count toward the limit." }
                             }
                             div class="space-y-1.5" {
-                                label for="invite-role" class="label" { "Role" }
+                                label for="invite-role" class="label" { "Role for everyone invited" }
                                 select id="invite-role" name="role" class="select w-full" {
                                     option value="member" selected { "Member" }
                                     option value="admin" { "Admin" }
@@ -138,7 +139,7 @@ fn render_body(
                                 p class="text-xs text-muted-foreground" { "Admins can invite and remove people and change their roles." }
                             }
                             div class="flex justify-end" {
-                                button type="submit" class="btn w-full sm:w-auto" { "Send invitation" }
+                                button type="submit" class="btn w-full sm:w-auto" { "Send invitations" }
                             }
                         }
                     }
@@ -266,7 +267,7 @@ mod tests {
             .assert_ok()
             .assert_contains("Alice Admin")
             .assert_contains("Invite by email")
-            .assert_contains("Send invitation")
+            .assert_contains("Send invitations")
             .assert_contains("Admin");
     }
 }

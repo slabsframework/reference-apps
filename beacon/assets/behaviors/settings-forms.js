@@ -1,6 +1,6 @@
 // Progressive-enhancement interactive handlers for Beacon:
-// 1. JSON forms on /settings (Personal Access Tokens & Outgoing Webhooks), appending
-//    newly created webhooks live to the table and displaying one-time secrets with copy.
+// 1. JSON forms on /account (Personal Access Tokens) and /organization (Outgoing Webhooks),
+//    appending newly created items live to their tables and displaying one-time secrets with copy.
 // 2. Delegated `[data-copy-text]` copy-to-clipboard buttons (e.g. one-time heartbeat secret).
 (function () {
   function appendWebhookRow(tbodyId, data) {

@@ -118,15 +118,20 @@ const pageSnapshot = extract((state) => {
   const themePref = themeToggle ? themeToggle.getAttribute("data-theme-pref") : null;
 
   const adminSelectors = [
+    'a[href="/account"]',
     'a[href="/settings"]',
     'a[href="/docs"]',
     'form[action="/settings"]',
     'form[action="/settings/logo"]',
+    'form[action="/account/profile"]',
+    'form[action^="/account/subscriptions/"]',
     'form[action="/api/webhooks"]',
     'form[action="/api/tokens"]',
     'form[action="/support/report_bug"]',
     "#site-name",
     "#brand-logo",
+    "#account-name",
+    "#incident-subscriptions-card",
     "#webhook-name",
     "#token-description",
     "#subscribers-card",

@@ -52,7 +52,7 @@ curl -X POST https://beaconprobes.com/monitors \\
     let webhook_envelope = "\
 {
   \"action\": \"incident.escalated\",
-  \"scope_id\": \"global\",
+  \"scope_id\": \"org_01...\",
   \"occurred_at\": \"2026-12-07T16:00:00Z\",
   \"data\": {
     \"incident_id\": \"inc_01...\",
@@ -87,7 +87,7 @@ curl -X POST https://beaconprobes.com/webhooks/heartbeat/mon_01... \\
                     a href="#api-endpoints" class="btn-outline btn-sm" { "API endpoints" }
                     a href="#outgoing-webhooks" class="btn-outline btn-sm" { "Outgoing webhooks" }
                     a href="#inbound-heartbeats" class="btn-outline btn-sm" { "Inbound heartbeats" }
-                    a href=(crate::routes::settings::show_settings()) class="btn-outline btn-sm" { "Open settings" }
+                    a href=(crate::routes::settings::show_settings()) class="btn-outline btn-sm" { "Open account" }
                 }
             }
 
@@ -96,7 +96,7 @@ curl -X POST https://beaconprobes.com/webhooks/heartbeat/mon_01... \\
                     h2 class="text-base font-semibold tracking-[-0.015em]" { "Authentication" }
                     p {
                         "Create up to " (MAX_PERSONAL_ACCESS_TOKENS) " personal access tokens in "
-                        a href=(crate::routes::settings::show_settings()) class="underline underline-offset-4 hover:text-foreground" { "Settings" }
+                        a href=(crate::routes::settings::show_settings()) class="underline underline-offset-4 hover:text-foreground" { "Account" }
                         ". Tokens start with "
                         code class="font-mono text-xs" { "slb_" }
                         " and are displayed once at creation."
@@ -272,9 +272,9 @@ curl -X POST https://beaconprobes.com/webhooks/heartbeat/mon_01... \\
                     p class="text-xs text-muted-foreground" {
                         "Session-authenticated JSON endpoints for token creation ("
                         code class="font-mono" { "POST " (crate::routes::auth::create_api_token()) }
-                        ") and webhook registration ("
+                        ") live in Account, and webhook registration ("
                         code class="font-mono" { "POST " (crate::routes::webhooks::register_webhook()) }
-                        ") are managed from Settings."
+                        ") lives in Organization."
                     }
                 }
             }
@@ -283,7 +283,9 @@ curl -X POST https://beaconprobes.com/webhooks/heartbeat/mon_01... \\
                 header {
                     h2 class="text-base font-semibold tracking-[-0.015em]" { "Outgoing webhooks" }
                     p {
-                        "Organization admins can register HTTPS webhook callbacks in Settings. Private network addresses are rejected."
+                        "Organization admins can register HTTPS webhook callbacks in "
+                        a href=(crate::routes::organizations::show_organization()) class="underline underline-offset-4 hover:text-foreground" { "Organization" }
+                        ". Private network addresses are rejected."
                     }
                 }
                 section class="space-y-4 text-sm" {

@@ -425,7 +425,7 @@ async fn handle(
             source_file: resolved_source_file,
             route_pattern: referer_path.clone(),
             status_code: None,
-            error_message: summary,
+            error_message: sanitize_line(&summary),
             detail: Some(detail),
             context_json: json!({
                 "title": title,
@@ -812,6 +812,33 @@ mod tests {
 
         // With no recipients, Slabs skips the email before spawning any send.
         assert!(app.sent_emails().await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn stores_the_incident_summary_on_a_single_line() {
+        let app = crate::test_app().await;
+        let (_session, cookie) = app
+            .ctx
+            .auth
+            .create_session("usr_member", "member", 1)
+            .await
+            .unwrap();
+
+        let boundary = "SLABSBUGSUMMARY";
+        let body = format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"description\"\r\n\r\nSave fails\r\nBcc: someone@example.test\tnow\r\n--{boundary}--\r\n"
+        );
+        let res = app
+            .request(report_request(cookie.value(), boundary, body.into_bytes()))
+            .await;
+        assert_eq!(res.status, StatusCode::CREATED);
+        let payload: serde_json::Value = serde_json::from_slice(&res.bytes).unwrap();
+        let incident_id = payload["id"].as_str().unwrap();
+
+        let inc = app.ctx.incidents.get(incident_id).await.unwrap().unwrap();
+        assert!(!inc.error_message.chars().any(char::is_control));
+        assert!(inc.error_message.starts_with("Save fails"));
+        assert!(inc.error_message.ends_with("Bcc: someone@example.test now"));
     }
 
     fn build_multipart(boundary: &str, attachments: &[(&str, &str, &[u8])]) -> Vec<u8> {

@@ -66,12 +66,17 @@ jobs:
           echo "writebook=$(echo "$changed" | grep -q '^writebook/' && echo true || echo false)" >> "$GITHUB_OUTPUT"
           echo "campfire=$(echo "$changed" | grep -q '^campfire/' && echo true || echo false)" >> "$GITHUB_OUTPUT"
 
+  # All four apps build on one shared Fly remote builder. A Cargo.lock change
+  # forces each app to compile its dependencies from scratch, which takes
+  # longer than 20 minutes, and parallel cold builds slow each other down.
+  # The deploy jobs run one after another, each with room for a cold build.
+  # A failed or skipped deploy does not stop the next app's deploy.
   deploy-beacon:
     name: Deploy Beacon Probes (slabs-beacon)
     needs: detect
     if: needs.detect.outputs.beacon == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 60
     concurrency:
       group: fly-deploy-slabs-beacon
       cancel-in-progress: false
@@ -103,10 +108,10 @@ jobs:
 
   deploy-fizzy:
     name: Deploy Fizzy (slabs-fizzy)
-    needs: detect
-    if: needs.detect.outputs.fizzy == 'true'
+    needs: [detect, deploy-beacon]
+    if: ${{ !cancelled() && needs.detect.outputs.fizzy == 'true' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 60
     concurrency:
       group: fly-deploy-slabs-fizzy
       cancel-in-progress: false
@@ -138,10 +143,10 @@ jobs:
 
   deploy-writebook:
     name: Deploy Writebook (slabs-writebook)
-    needs: detect
-    if: needs.detect.outputs.writebook == 'true'
+    needs: [detect, deploy-fizzy]
+    if: ${{ !cancelled() && needs.detect.outputs.writebook == 'true' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 60
     concurrency:
       group: fly-deploy-slabs-writebook
       cancel-in-progress: false
@@ -173,10 +178,10 @@ jobs:
 
   deploy-campfire:
     name: Deploy Campfire (slabs-campfire)
-    needs: detect
-    if: needs.detect.outputs.campfire == 'true'
+    needs: [detect, deploy-writebook]
+    if: ${{ !cancelled() && needs.detect.outputs.campfire == 'true' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 60
     concurrency:
       group: fly-deploy-slabs-campfire
       cancel-in-progress: false

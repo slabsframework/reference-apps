@@ -2549,6 +2549,7 @@ html.dark .bc-timeline-node-resolved { color: #5eead4; }
   .flash-toast,
   .flash-toast-progress,
   .bc-bug-dialog,
+  .bc-confirm-dialog,
   .probe-line-fresh,
   .probe-radar-ring,
   .probe-radar-pulse,
@@ -2558,6 +2559,7 @@ html.dark .bc-timeline-node-resolved { color: #5eead4; }
   .flash-toast,
   .bc-bug-trigger,
   .bc-bug-dialog-close,
+  .bc-confirm-dialog-close,
   .bc-monitor-draggable,
   .bc-drag-handle {
     transition: none;
@@ -2750,5 +2752,133 @@ html.dark .bc-bug-error {
   .bc-bug-widget {
     inset-block-end: 1rem;
     inset-inline-end: 1rem;
+  }
+}
+
+/* Destructive settings card and native confirmation dialog */
+.bc-danger-card {
+  border-color: rgba(244, 63, 94, 0.28);
+}
+
+.bc-danger-emblem {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2rem;
+  height: 2rem;
+  border-radius: 9999px;
+  flex-shrink: 0;
+  background-color: rgba(244, 63, 94, 0.12);
+  color: #e11d48;
+  box-shadow: inset 0 0 0 1px rgba(244, 63, 94, 0.28);
+}
+
+.bc-danger-callout {
+  border-radius: 0.65rem;
+  border: 1px solid rgba(244, 63, 94, 0.28);
+  background-color: rgba(244, 63, 94, 0.08);
+  padding: 0.85rem 1rem;
+}
+
+@media (prefers-color-scheme: dark) {
+  html[data-theme="system"] .bc-danger-card {
+    border-color: rgba(244, 63, 94, 0.34);
+  }
+  html[data-theme="system"] .bc-danger-emblem {
+    background-color: rgba(244, 63, 94, 0.16);
+    color: #fda4af;
+    box-shadow: inset 0 0 0 1px rgba(244, 63, 94, 0.34);
+  }
+  html[data-theme="system"] .bc-danger-callout {
+    border-color: rgba(244, 63, 94, 0.32);
+    background-color: rgba(244, 63, 94, 0.12);
+  }
+}
+
+html.dark .bc-danger-card {
+  border-color: rgba(244, 63, 94, 0.34);
+}
+html.dark .bc-danger-emblem {
+  background-color: rgba(244, 63, 94, 0.16);
+  color: #fda4af;
+  box-shadow: inset 0 0 0 1px rgba(244, 63, 94, 0.34);
+}
+html.dark .bc-danger-callout {
+  border-color: rgba(244, 63, 94, 0.32);
+  background-color: rgba(244, 63, 94, 0.12);
+}
+
+.bc-confirm-dialog:not([open]) {
+  display: none;
+}
+
+.bc-confirm-dialog {
+  margin: auto;
+  width: min(30rem, calc(100vw - 2rem));
+  max-block-size: calc(100dvh - 2rem);
+  padding: 0;
+  overflow: auto;
+  border-radius: 0.9rem;
+  border: 1px solid var(--bc-hairline-strong);
+  background-color: var(--bc-surface);
+  color: var(--foreground);
+  box-shadow: var(--bc-shadow-md);
+  animation: bc-bug-dialog-in 160ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.bc-confirm-dialog::backdrop {
+  background: rgba(9, 11, 16, 0.56);
+  backdrop-filter: blur(3px);
+}
+
+.bc-confirm-dialog-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 1.15rem 1.25rem 0.95rem;
+  border-bottom: 1px solid var(--bc-hairline);
+}
+
+.bc-confirm-dialog-close {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2rem;
+  height: 2rem;
+  margin: -0.25rem -0.25rem 0 0;
+  border: 0;
+  border-radius: 0.45rem;
+  background: transparent;
+  color: var(--muted-foreground);
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.bc-confirm-dialog-close:hover {
+  background-color: var(--bc-surface-subtle);
+  color: var(--foreground);
+}
+
+.bc-confirm-dialog-body {
+  padding: 1.15rem 1.25rem;
+}
+
+.bc-confirm-dialog-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.65rem;
+  padding: 0.95rem 1.25rem 1.15rem;
+  border-top: 1px solid var(--bc-hairline);
+  background-color: color-mix(in oklab, var(--bc-surface-subtle) 55%, var(--bc-surface));
+}
+
+@media (max-width: 640px) {
+  .bc-confirm-dialog-footer {
+    flex-direction: column-reverse;
+    align-items: stretch;
   }
 }

@@ -7,6 +7,10 @@ use crate::discovered_slabs::_organizations::{
     load_current_organization, MAX_PERSONAL_ACCESS_TOKENS,
 };
 
+use super::_helpers::{
+    load_account_organizations, render_delete_account_dialog, DeleteAccountImpact,
+};
+
 pub fn slab() -> SlabDef {
     SlabDef::get("/settings", handle)
         .name("settings.show_settings")
@@ -84,6 +88,10 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
     )
     .fetch_all(ctx.db.reader())
     .await?;
+
+    let account_orgs = load_account_organizations(ctx.db.reader(), &session.user_id).await?;
+    let delete_impact = DeleteAccountImpact::from_organizations(account_orgs);
+    let csrf_token = html::csrf_token(&ctx.auth, &session.id);
 
     let subtitle = if can_administer {
         "Configure status page branding, webhooks, API tokens, and subscribers."
@@ -425,6 +433,40 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
                     }
                 }
             }
+
+            article id="delete-account-card" class="card bc-danger-card min-w-0" {
+                header {
+                    h2 class="text-base font-semibold tracking-[-0.015em]" { "Delete account" }
+                    p {
+                        @match delete_impact.sole_member_orgs.as_slice() {
+                            [] => {
+                                "Permanently delete your account, active sessions, and personal access tokens. This action cannot be undone."
+                            }
+                            [sole_org] => {
+                                "Permanently delete your account, active sessions, and personal access tokens. You are the only member left in "
+                                strong class="text-foreground" { (sole_org.name) }
+                                ", so deleting your account also deletes that organization and its monitors. This action cannot be undone."
+                            }
+                            sole_orgs => {
+                                "Permanently delete your account, active sessions, and personal access tokens. You are the only member left in "
+                                (sole_orgs.len())
+                                " organizations, so deleting your account also deletes them and their monitors. This action cannot be undone."
+                            }
+                        }
+                    }
+                }
+                section {
+                    a
+                        id="delete-account-trigger"
+                        href=(crate::routes::settings::confirm_delete_account())
+                        data-dialog-open="delete-account-dialog"
+                        class="btn-destructive w-full sm:w-auto"
+                    {
+                        "Delete account"
+                    }
+                    (render_delete_account_dialog(&delete_impact, &csrf_token))
+                }
+            }
         }
     };
 
@@ -502,14 +544,26 @@ mod tests {
         let subscribers_pos = main_html
             .find("id=\"subscribers-card\"")
             .expect("subscribers card");
+        let delete_pos = main_html
+            .find("id=\"delete-account-card\"")
+            .expect("delete account card");
         assert!(
             subscribers_pos > tokens_pos,
-            "subscribers card must appear at the bottom of the settings page"
+            "subscribers card must appear below tokens card"
+        );
+        assert!(
+            delete_pos > subscribers_pos,
+            "delete account card must appear at the bottom of the settings page"
         );
         assert!(
             !main_html[..tokens_pos].contains("confirmed subscribers"),
             "loose subscriber pills must not appear in the page header"
         );
+        assert!(main_html.contains("id=\"delete-account-trigger\""));
+        assert!(main_html.contains("data-dialog-open=\"delete-account-dialog\""));
+        assert!(main_html.contains("id=\"delete-account-dialog\""));
+        assert!(main_html.contains("action=\"/settings/account/delete\""));
+        assert!(main_html.contains("This action is permanent and cannot be undone."));
 
         app.ctx
             .webhooks
@@ -531,7 +585,9 @@ mod tests {
             .assert_contains("https://hooks.example.com/ops")
             .assert_contains("Personal access tokens")
             .assert_contains("/api/tokens")
-            .assert_contains("id=\"subscribers-card\"");
+            .assert_contains("id=\"subscribers-card\"")
+            .assert_contains("id=\"delete-account-card\"")
+            .assert_contains("id=\"delete-account-dialog\"");
         let member_html = member_res.text();
         assert!(!member_html.contains("Site branding"));
         assert!(!member_html.contains("/settings/logo"));
@@ -679,5 +735,76 @@ mod tests {
         assert!(member_card.contains("confirmed@example.com"));
         assert!(!member_card.contains("Resend invitation"));
         assert!(!member_card.contains(">Action</th>"));
+    }
+
+    #[tokio::test]
+    async fn delete_account_modal_warns_sole_members_about_organization_deletion() {
+        let app = crate::test_app().await;
+
+        // Member in a shared organization does not get the sole-member organization warning
+        let member_cookie = app.acting_as("usr_member", "member").await;
+        let shared_html = app
+            .get_with_cookie("/settings", &member_cookie)
+            .await
+            .assert_ok()
+            .text();
+        assert!(shared_html.contains("Delete your account?"));
+        assert!(shared_html.contains("Delete account permanently"));
+        assert!(!shared_html.contains("Your organization will also be deleted."));
+
+        // Sole member of one organization sees that organization named in the warning modal
+        let signup = app
+            .post_form(
+                "/signup",
+                "name=North+Ops&email=north@example.com&password=strong-password-1",
+            )
+            .await;
+        let solo_cookie = signup.session_cookie().expect("solo session");
+        let solo_html = app
+            .get_with_cookie("/settings", &solo_cookie)
+            .await
+            .assert_ok()
+            .text();
+        assert!(solo_html.contains("Delete your account and organization?"));
+        assert!(solo_html.contains("Your organization will also be deleted."));
+        assert!(solo_html.contains("North Ops"));
+        assert!(solo_html.contains("Delete account and organization"));
+
+        // Sole member of two organizations sees both listed in the warning modal
+        let (user_id,): (String,) =
+            sqlx::query_as("SELECT id FROM users WHERE email = 'north@example.com'")
+                .fetch_one(app.ctx.db.reader())
+                .await
+                .unwrap();
+        let second_org_id = id::new("org");
+        let now = app.ctx.clock.now_rfc3339();
+        sqlx::query(
+            "INSERT INTO organizations (id, name, slug, created_at) VALUES (?, 'South Ops', 'south-ops', ?)",
+        )
+        .bind(&second_org_id)
+        .bind(&now)
+        .execute(app.ctx.db.writer())
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO organization_members (organization_id, user_id, role, created_at) VALUES (?, ?, 'admin', ?)",
+        )
+        .bind(&second_org_id)
+        .bind(&user_id)
+        .bind(&now)
+        .execute(app.ctx.db.writer())
+        .await
+        .unwrap();
+
+        let multi_solo_html = app
+            .get_with_cookie("/settings", &solo_cookie)
+            .await
+            .assert_ok()
+            .text();
+        assert!(multi_solo_html.contains("Delete your account and organizations?"));
+        assert!(multi_solo_html.contains("These organizations will also be deleted."));
+        assert!(multi_solo_html.contains("North Ops"));
+        assert!(multi_solo_html.contains("South Ops"));
+        assert!(multi_solo_html.contains("Delete account and organizations"));
     }
 }

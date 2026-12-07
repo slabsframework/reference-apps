@@ -576,7 +576,7 @@ pub fn shell_themed(
                     }
                 }
 
-                main id="main-content" class="flex-1 mx-auto w-full max-w-4xl px-4 sm:px-6 py-8 sm:py-10 space-y-7" {
+                main id="main-content" tabindex="-1" class="flex-1 mx-auto w-full max-w-4xl px-4 sm:px-6 py-8 sm:py-10 space-y-7" {
                     (body)
                 }
 

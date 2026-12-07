@@ -6,7 +6,9 @@ use crate::discovered_slabs::_layout::{
     icon_alert_triangle, load_brand_for_org, resolve_theme, shell_themed, ShellNav,
 };
 
-use super::_helpers::{load_current_organization, render_delete_organization_warning};
+use super::_helpers::{
+    load_current_organization, post_action_token, render_delete_organization_warning,
+};
 
 pub fn slab() -> SlabDef {
     SlabDef::get("/organization/delete", handle)
@@ -47,7 +49,11 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
             .await?;
 
     let member_count = usize::try_from(member_count.max(0)).unwrap_or(0);
-    let csrf_token = html::csrf_token(&ctx.auth, &session.id);
+    let csrf_token = post_action_token(
+        &ctx,
+        &session.id,
+        crate::routes::organizations::delete_organization(),
+    );
 
     let body = maud! {
         section class="mx-auto max-w-xl space-y-5" {

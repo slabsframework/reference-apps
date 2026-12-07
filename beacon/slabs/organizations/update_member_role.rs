@@ -1,5 +1,5 @@
 use axum::extract::{Path, State};
-use axum::http::HeaderMap;
+use axum::http::{HeaderMap, Method, Uri};
 use axum::response::Response;
 use axum_extra::extract::CookieJar;
 use serde::Deserialize;
@@ -18,16 +18,26 @@ pub fn slab() -> SlabDef {
 struct RoleInput {
     #[serde(default)]
     role: String,
+    #[serde(default)]
+    csrf_token: String,
 }
 
 async fn handle(
     State(ctx): State<AppCtx>,
     headers: HeaderMap,
+    uri: Uri,
     jar: CookieJar,
     Path(user_id): Path<String>,
     SlabForm(input): SlabForm<RoleInput>,
 ) -> SlabResult<Response> {
     let session = ctx.auth.require_session(&jar).await?;
+    html::verify_action_token(
+        &ctx.auth,
+        &session.id,
+        &Method::POST,
+        uri.path(),
+        &input.csrf_token,
+    )?;
     let org = load_current_organization(&ctx, &jar, &session.user_id, &session.role).await?;
     if !org.can_administer() {
         return Err(SlabError::forbidden(
@@ -147,8 +157,9 @@ async fn handle(
 
     tx.commit().await?;
 
-    Ok(htmx::flash_redirect(
+    Ok(htmx::flash_redirect_for(
         &ctx.auth,
+        &headers,
         jar,
         crate::routes::organizations::show_organization(),
         &Flash::success("Role updated."),
@@ -158,6 +169,29 @@ async fn handle(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use slabs::test::{TestApp, TestResponse};
+
+    struct Actor {
+        cookie: String,
+        session_id: String,
+    }
+
+    async fn actor(app: &TestApp, user_id: &str, role: &str) -> Actor {
+        let (session, cookie) = app.ctx.auth.create_session(user_id, role, 7).await.unwrap();
+        Actor {
+            cookie: format!("{}={}", cookie.name(), cookie.value()),
+            session_id: session.id,
+        }
+    }
+
+    /// Submit the role form the way the People list renders it, with an action token minted for
+    /// `path`. `body` carries the other form fields.
+    async fn post_role(app: &TestApp, actor: &Actor, path: &str, body: &str) -> TestResponse {
+        let token = html::action_token(&app.ctx.auth, &actor.session_id, &Method::POST, path);
+        app.post_form_with_cookie(path, &actor.cookie, &format!("{body}&csrf_token={token}"))
+            .await
+    }
+
     use axum::http::StatusCode;
 
     async fn seed_member(app: &slabs::test::TestApp, org_id: &str, role: &str) -> String {
@@ -208,11 +242,12 @@ mod tests {
 
         let alice = seed_member(&app, &org_id, "admin").await;
         let bob = seed_member(&app, &org_id, "member").await;
-        let alice_cookie = app.acting_as(&alice, "member").await;
+        let alice_cookie = actor(&app, &alice, "member").await;
 
-        app.post_form_with_cookie(
-            &format!("/organization/members/{bob}"),
+        post_role(
+            &app,
             &alice_cookie,
+            &format!("/organization/members/{bob}"),
             "role=admin",
         )
         .await
@@ -246,9 +281,10 @@ mod tests {
             .as_deref()
             .unwrap()
             .contains("from Member to Admin"));
-        app.post_form_with_cookie(
-            &format!("/organization/members/{bob}"),
+        post_role(
+            &app,
             &alice_cookie,
+            &format!("/organization/members/{bob}"),
             "role=admin",
         )
         .await
@@ -256,18 +292,20 @@ mod tests {
         assert_eq!(app.drain_jobs().await, 0);
 
         for role in ["member", "admin"] {
-            app.post_form_with_cookie(
-                &format!("/organization/members/{alice}"),
+            post_role(
+                &app,
                 &alice_cookie,
+                &format!("/organization/members/{alice}"),
                 &format!("role={role}"),
             )
             .await
             .assert_forbidden();
         }
 
-        app.post_form_with_cookie(
-            &format!("/organization/members/{bob}"),
+        post_role(
+            &app,
             &alice_cookie,
+            &format!("/organization/members/{bob}"),
             "role=member",
         )
         .await
@@ -282,25 +320,28 @@ mod tests {
         .unwrap();
         assert_eq!(bob_role, "member");
 
-        let bob_cookie = app.acting_as(&bob, "admin").await;
-        app.post_form_with_cookie(
-            &format!("/organization/members/{alice}"),
+        let bob_cookie = actor(&app, &bob, "admin").await;
+        post_role(
+            &app,
             &bob_cookie,
+            &format!("/organization/members/{alice}"),
             "role=member",
         )
         .await
         .assert_forbidden();
 
-        app.post_form_with_cookie(
-            &format!("/organization/members/{bob}"),
+        post_role(
+            &app,
             &alice_cookie,
+            &format!("/organization/members/{bob}"),
             "role=owner",
         )
         .await
         .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
-        app.post_form_with_cookie(
-            "/organization/members/usr_admin",
+        post_role(
+            &app,
             &alice_cookie,
+            "/organization/members/usr_admin",
             "role=member",
         )
         .await
@@ -317,5 +358,65 @@ mod tests {
         assert!(emails
             .iter()
             .any(|email| email.text_body.contains("from Admin to Member")));
+    }
+
+    #[tokio::test]
+    async fn rejects_missing_wrong_person_and_plain_csrf_tokens() {
+        let app = crate::test_app().await;
+        let now = app.ctx.clock.now_rfc3339();
+        let org_id = id::new("org");
+        sqlx::query(
+            "INSERT INTO organizations (id, name, slug, created_at) VALUES (?, 'Acme', ?, ?)",
+        )
+        .bind(&org_id)
+        .bind(&org_id)
+        .bind(&now)
+        .execute(app.ctx.db.writer())
+        .await
+        .unwrap();
+        let alice = seed_member(&app, &org_id, "admin").await;
+        let bob = seed_member(&app, &org_id, "member").await;
+        let carol = seed_member(&app, &org_id, "member").await;
+        let alice = actor(&app, &alice, "member").await;
+        let path = format!("/organization/members/{bob}");
+
+        let for_carol = html::action_token(
+            &app.ctx.auth,
+            &alice.session_id,
+            &Method::POST,
+            &format!("/organization/members/{carol}"),
+        );
+        let for_removal = html::action_token(
+            &app.ctx.auth,
+            &alice.session_id,
+            &Method::POST,
+            &format!("{path}/remove"),
+        );
+        let plain_csrf = html::csrf_token(&app.ctx.auth, &alice.session_id);
+        for token in [
+            String::new(),
+            "invalid".to_string(),
+            for_carol,
+            for_removal,
+            plain_csrf,
+        ] {
+            app.post_form_with_cookie(
+                &path,
+                &alice.cookie,
+                &format!("role=admin&csrf_token={token}"),
+            )
+            .await
+            .assert_forbidden();
+        }
+        let (role,): (String,) = sqlx::query_as(
+            "SELECT role FROM organization_members WHERE organization_id = ? AND user_id = ?",
+        )
+        .bind(&org_id)
+        .bind(&bob)
+        .fetch_one(app.ctx.db.reader())
+        .await
+        .unwrap();
+        assert_eq!(role, "member");
+        assert!(app.enqueued_jobs().await.is_empty());
     }
 }

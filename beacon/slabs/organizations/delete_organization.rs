@@ -1,4 +1,8 @@
-use axum::{extract::State, http::HeaderMap, response::Response};
+use axum::{
+    extract::State,
+    http::{HeaderMap, Method, Uri},
+    response::Response,
+};
 use axum_extra::extract::CookieJar;
 use serde::Deserialize;
 use serde_json::json;
@@ -33,10 +37,18 @@ struct DeleteOrganizationForm {
 async fn handle(
     State(ctx): State<AppCtx>,
     headers: HeaderMap,
+    uri: Uri,
     jar: CookieJar,
     SlabForm(input): SlabForm<DeleteOrganizationForm>,
 ) -> SlabResult<Response> {
     let session = ctx.auth.require_session(&jar).await?;
+    html::verify_action_token(
+        &ctx.auth,
+        &session.id,
+        &Method::POST,
+        uri.path(),
+        &input.csrf_token,
+    )?;
     let org = load_current_organization(&ctx, &jar, &session.user_id, &session.role).await?;
     if !org.can_administer() {
         return Err(SlabError::forbidden(
@@ -50,7 +62,6 @@ async fn handle(
     }
     ctx.rate_limit
         .check_in("org_delete", &session.user_id, 3, 86_400)?;
-    html::verify_csrf(&ctx.auth, &session.id, &input.csrf_token)?;
 
     if input.organization_id.trim() != org.id {
         return Err(SlabError::conflict(
@@ -179,8 +190,9 @@ async fn handle(
 
     cleanup_deleted_organization_assets(&ctx, &cleanup).await;
 
-    Ok(htmx::flash_redirect(
+    Ok(htmx::flash_redirect_for(
         &ctx.auth,
+        &headers,
         jar,
         destination,
         &Flash::success(format!("Organization {} deleted.", org.name)),
@@ -201,7 +213,12 @@ mod tests {
     ) -> (String, String) {
         let (session, cookie) = app.ctx.auth.create_session(user_id, role, 7).await.unwrap();
         let cookie_hdr = format!("{}={}", cookie.name(), cookie.value());
-        let csrf = html::csrf_token(&app.ctx.auth, &session.id);
+        let csrf = html::action_token(
+            &app.ctx.auth,
+            &session.id,
+            &axum::http::Method::POST,
+            "/organization/delete",
+        );
         (cookie_hdr, csrf)
     }
 
@@ -754,7 +771,12 @@ mod tests {
             org_cookie.name(),
             org_cookie.value()
         );
-        let csrf = html::csrf_token(&app.ctx.auth, &session.id);
+        let csrf = html::action_token(
+            &app.ctx.auth,
+            &session.id,
+            &axum::http::Method::POST,
+            "/organization/delete",
+        );
 
         app.post_form_with_cookie(
             "/organization/delete",
@@ -934,5 +956,33 @@ mod tests {
                 .await
                 .unwrap();
         assert_eq!(default_org_count, 1);
+    }
+
+    #[tokio::test]
+    async fn a_plain_csrf_token_cannot_delete_the_organization() {
+        let app = crate::test_app().await;
+        let (org_id, user_ids) = seed_custom_org(&app, "Acme Ops", "acme-ops").await;
+        let (session, cookie) = app
+            .ctx
+            .auth
+            .create_session(&user_ids[0], "admin", 7)
+            .await
+            .unwrap();
+        let cookie_hdr = format!("{}={}", cookie.name(), cookie.value());
+        let plain = html::csrf_token(&app.ctx.auth, &session.id);
+
+        app.post_form_with_cookie(
+            "/organization/delete",
+            &cookie_hdr,
+            &format!("organization_id={org_id}&csrf_token={plain}"),
+        )
+        .await
+        .assert_forbidden();
+        let (orgs,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM organizations WHERE id = ?")
+            .bind(&org_id)
+            .fetch_one(app.ctx.db.reader())
+            .await
+            .unwrap();
+        assert_eq!(orgs, 1);
     }
 }

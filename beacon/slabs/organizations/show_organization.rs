@@ -7,7 +7,7 @@ use crate::discovered_slabs::_layout::{
 };
 
 use super::_helpers::{
-    load_current_organization, render_delete_organization_dialog, role_label,
+    load_current_organization, post_action_token, render_delete_organization_dialog, role_label,
     webhook_scope_for_org, CurrentOrganization, MAX_MONITORS, MAX_PEOPLE,
 };
 
@@ -25,6 +25,11 @@ struct MemberRow {
     name: String,
     email: String,
     role: String,
+    /// Action tokens for this person's forms, set after the query.
+    #[sqlx(skip)]
+    role_token: String,
+    #[sqlx(skip)]
+    remove_token: String,
 }
 
 #[derive(Debug, sqlx::FromRow)]
@@ -46,7 +51,7 @@ struct OrganizationView<'a> {
     monitor_count: i64,
     can_administer: bool,
     remaining_slots: usize,
-    csrf_token: &'a str,
+    delete_token: &'a str,
     now: chrono::DateTime<chrono::Utc>,
 }
 
@@ -61,7 +66,7 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
         .list_for_scope(webhook_scope_for_org(&org.id))
         .await?;
 
-    let members: Vec<MemberRow> = sqlx::query_as(
+    let mut members: Vec<MemberRow> = sqlx::query_as(
         "SELECT u.id, u.name, u.email, m.role \
          FROM organization_members m \
          JOIN users u ON u.id = m.user_id \
@@ -71,6 +76,14 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
     .bind(&org.id)
     .fetch_all(ctx.db.reader())
     .await?;
+    // Each person's forms carry their own tokens.
+    let token_for = |path: &str| post_action_token(&ctx, &session.id, path);
+    for member in &mut members {
+        member.role_token = token_for(&crate::routes::organizations::update_member_role(
+            &member.id,
+        ));
+        member.remove_token = token_for(&crate::routes::organizations::remove_member(&member.id));
+    }
 
     let (monitor_count,): (i64,) =
         sqlx::query_as("SELECT COUNT(*) FROM monitors WHERE organization_id = ?")
@@ -122,7 +135,7 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
     let now = ctx.clock.now();
     let theme = crate::discovered_slabs::_layout::resolve_theme(&ctx, &jar);
     let brand = load_brand_for_org(&ctx, &org).await;
-    let csrf_token = html::csrf_token(&ctx.auth, &session.id);
+    let delete_token = token_for(crate::routes::organizations::delete_organization());
     let page = crate::discovered_slabs::_layout::shell_themed(
         &ctx,
         &brand,
@@ -147,7 +160,7 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
             monitor_count,
             can_administer,
             remaining_slots,
-            csrf_token: &csrf_token,
+            delete_token: &delete_token,
             now,
         }),
     );
@@ -165,7 +178,7 @@ fn render_body(view: &OrganizationView<'_>) -> Markup {
     let monitor_count = view.monitor_count;
     let can_administer = view.can_administer;
     let remaining_slots = view.remaining_slots;
-    let csrf_token = view.csrf_token;
+    let delete_token = view.delete_token;
     let total_subscribers = view.confirmed_subscribers + view.pending_subscribers;
 
     maud! {
@@ -465,6 +478,7 @@ fn render_body(view: &OrganizationView<'_>) -> Markup {
                                 @if can_administer && member.id != current_user_id {
                                     div class="flex flex-wrap items-center gap-2" {
                                         form method="post" action=(crate::routes::organizations::update_member_role(&member.id)) {
+                                            input type="hidden" name="csrf_token" value=(member.role_token);
                                             @if member.role == "admin" {
                                                 input type="hidden" name="role" value="member";
                                                 button type="submit" class="btn-outline btn-sm" { "Make member" }
@@ -474,6 +488,7 @@ fn render_body(view: &OrganizationView<'_>) -> Markup {
                                             }
                                         }
                                         form method="post" action=(crate::routes::organizations::remove_member(&member.id)) {
+                                            input type="hidden" name="csrf_token" value=(member.remove_token);
                                             button type="submit" class="btn-outline btn-sm" { "Remove person" }
                                         }
                                     }
@@ -568,7 +583,7 @@ fn render_body(view: &OrganizationView<'_>) -> Markup {
                         {
                             "Delete organization"
                         }
-                        (render_delete_organization_dialog(org, members.len(), monitor_count, csrf_token))
+                        (render_delete_organization_dialog(org, members.len(), monitor_count, delete_token))
                     }
                 }
             }
@@ -597,18 +612,24 @@ mod tests {
                 name: "Me".into(),
                 email: "me@example.com".into(),
                 role: "admin".into(),
+                role_token: "role-token".into(),
+                remove_token: "remove-token".into(),
             },
             MemberRow {
                 id: "member".into(),
                 name: "Member".into(),
                 email: "member@example.com".into(),
                 role: "member".into(),
+                role_token: "role-token".into(),
+                remove_token: "remove-token".into(),
             },
             MemberRow {
                 id: "admin".into(),
                 name: "Admin".into(),
                 email: "admin@example.com".into(),
                 role: "admin".into(),
+                role_token: "role-token".into(),
+                remove_token: "remove-token".into(),
             },
         ];
         let html = render_body(&OrganizationView {
@@ -624,7 +645,7 @@ mod tests {
             monitor_count: 0,
             can_administer: true,
             remaining_slots: 2,
-            csrf_token: "test-csrf",
+            delete_token: "test-token",
             now: chrono::DateTime::<chrono::Utc>::UNIX_EPOCH,
         })
         .into_string();
@@ -687,7 +708,7 @@ mod tests {
             monitor_count: 0,
             can_administer: true,
             remaining_slots: 0,
-            csrf_token: "test-csrf",
+            delete_token: "test-token",
             now: chrono::DateTime::<chrono::Utc>::UNIX_EPOCH,
         })
         .into_string();
@@ -708,7 +729,7 @@ mod tests {
             monitor_count: 0,
             can_administer: false,
             remaining_slots: 2,
-            csrf_token: "test-csrf",
+            delete_token: "test-token",
             now: chrono::DateTime::<chrono::Utc>::UNIX_EPOCH,
         })
         .into_string();
@@ -743,7 +764,7 @@ mod tests {
             monitor_count: 0,
             can_administer: true,
             remaining_slots: 2,
-            csrf_token: "test-csrf",
+            delete_token: "test-token",
             now: chrono::DateTime::<chrono::Utc>::UNIX_EPOCH,
         })
         .into_string();

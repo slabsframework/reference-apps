@@ -178,6 +178,13 @@ pub fn render_delete_organization_warning(
     }
 }
 
+/// Action token for a `POST` to `path` in the session `session_id`. Render it in the hidden
+/// `csrf_token` field of a form that deletes data or changes permissions; the slab checks it with
+/// `html::verify_action_token`.
+pub fn post_action_token(ctx: &AppCtx, session_id: &str, path: &str) -> String {
+    html::action_token(&ctx.auth, session_id, &axum::http::Method::POST, path)
+}
+
 pub fn render_delete_organization_dialog(
     org: &CurrentOrganization,
     member_count: usize,

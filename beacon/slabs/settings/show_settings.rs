@@ -1,4 +1,5 @@
 use axum::extract::State;
+use axum::http::Method;
 use axum_extra::extract::CookieJar;
 use slabs::prelude::*;
 
@@ -59,6 +60,12 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
     let account_orgs = load_account_organizations(ctx.db.reader(), &session.user_id).await?;
     let delete_impact = DeleteAccountImpact::from_organizations(account_orgs);
     let csrf_token = html::csrf_token(&ctx.auth, &session.id);
+    let delete_token = html::action_token(
+        &ctx.auth,
+        &session.id,
+        &Method::POST,
+        crate::routes::settings::delete_account(),
+    );
 
     let subtitle = if !has_org {
         "Update your display name, manage incident notifications, or open Organizations to create one."
@@ -289,7 +296,7 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
                     {
                         "Delete account"
                     }
-                    (render_delete_account_dialog(&delete_impact, &csrf_token))
+                    (render_delete_account_dialog(&delete_impact, &delete_token))
                 }
             }
         }

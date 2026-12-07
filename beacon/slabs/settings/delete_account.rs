@@ -1,4 +1,8 @@
-use axum::{extract::State, response::Response};
+use axum::{
+    extract::State,
+    http::{HeaderMap, Method, Uri},
+    response::Response,
+};
 use axum_extra::extract::CookieJar;
 use serde::Deserialize;
 use serde_json::json;
@@ -29,13 +33,21 @@ struct DeleteAccountForm {
 
 async fn handle(
     State(ctx): State<AppCtx>,
+    headers: HeaderMap,
+    uri: Uri,
     jar: CookieJar,
     SlabForm(input): SlabForm<DeleteAccountForm>,
 ) -> SlabResult<Response> {
     let session = ctx.auth.require_session(&jar).await?;
+    html::verify_action_token(
+        &ctx.auth,
+        &session.id,
+        &Method::POST,
+        uri.path(),
+        &input.csrf_token,
+    )?;
     ctx.rate_limit
         .check(&format!("account_delete:{}", session.user_id), 10, 300)?;
-    html::verify_csrf(&ctx.auth, &session.id, &input.csrf_token)?;
 
     let mut tx = ctx.db.begin().await?;
 
@@ -155,8 +167,9 @@ async fn handle(
         many => format!("Account and {} organizations deleted.", many.len()),
     };
 
-    Ok(htmx::flash_redirect(
+    Ok(htmx::flash_redirect_for(
         &ctx.auth,
+        &headers,
         jar,
         crate::routes::status::show_home(),
         &Flash::info(message),
@@ -174,7 +187,12 @@ mod tests {
     ) -> (String, String) {
         let (session, cookie) = app.ctx.auth.create_session(user_id, role, 7).await.unwrap();
         let cookie_hdr = format!("{}={}", cookie.name(), cookie.value());
-        let csrf = html::csrf_token(&app.ctx.auth, &session.id);
+        let csrf = html::action_token(
+            &app.ctx.auth,
+            &session.id,
+            &axum::http::Method::POST,
+            "/settings/account/delete",
+        );
         (cookie_hdr, csrf)
     }
 
@@ -678,5 +696,31 @@ mod tests {
         assert!(!audits
             .iter()
             .any(|a| a.action == "organization.deleted" && a.target_id == "org_beacon"));
+    }
+
+    #[tokio::test]
+    async fn a_plain_csrf_token_cannot_delete_the_account() {
+        let app = crate::test_app().await;
+        let (session, cookie) = app
+            .ctx
+            .auth
+            .create_session("usr_member", "member", 7)
+            .await
+            .unwrap();
+        let cookie_hdr = format!("{}={}", cookie.name(), cookie.value());
+        let plain = html::csrf_token(&app.ctx.auth, &session.id);
+
+        app.post_form_with_cookie(
+            "/settings/account/delete",
+            &cookie_hdr,
+            &format!("csrf_token={plain}"),
+        )
+        .await
+        .assert_forbidden();
+        let (users,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM users WHERE id = 'usr_member'")
+            .fetch_one(app.ctx.db.reader())
+            .await
+            .unwrap();
+        assert_eq!(users, 1);
     }
 }

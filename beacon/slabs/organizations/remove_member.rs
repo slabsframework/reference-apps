@@ -1,6 +1,8 @@
 use axum::extract::{Path, State};
+use axum::http::{HeaderMap, Method, Uri};
 use axum::response::Response;
 use axum_extra::extract::CookieJar;
+use serde::Deserialize;
 use serde_json::json;
 use slabs::prelude::*;
 
@@ -12,12 +14,28 @@ pub fn slab() -> SlabDef {
         .summary("Remove someone else from the current organization")
 }
 
+#[derive(Debug, Deserialize)]
+struct RemoveMemberForm {
+    #[serde(default)]
+    csrf_token: String,
+}
+
 async fn handle(
     State(ctx): State<AppCtx>,
+    headers: HeaderMap,
+    uri: Uri,
     jar: CookieJar,
     Path(user_id): Path<String>,
+    SlabForm(input): SlabForm<RemoveMemberForm>,
 ) -> SlabResult<Response> {
     let session = ctx.auth.require_session(&jar).await?;
+    html::verify_action_token(
+        &ctx.auth,
+        &session.id,
+        &Method::POST,
+        uri.path(),
+        &input.csrf_token,
+    )?;
     let org = load_current_organization(&ctx, &jar, &session.user_id, &session.role).await?;
     if !org.can_administer() {
         return Err(SlabError::forbidden(
@@ -112,8 +130,9 @@ async fn handle(
         .await?;
     tx.commit().await?;
 
-    Ok(htmx::flash_redirect(
+    Ok(htmx::flash_redirect_for(
         &ctx.auth,
+        &headers,
         jar,
         crate::routes::organizations::show_organization(),
         &Flash::success("Person removed from the organization."),
@@ -123,6 +142,29 @@ async fn handle(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use slabs::test::{TestApp, TestResponse};
+
+    struct Actor {
+        cookie: String,
+        session_id: String,
+    }
+
+    async fn actor(app: &TestApp, user_id: &str, role: &str) -> Actor {
+        let (session, cookie) = app.ctx.auth.create_session(user_id, role, 7).await.unwrap();
+        Actor {
+            cookie: format!("{}={}", cookie.name(), cookie.value()),
+            session_id: session.id,
+        }
+    }
+
+    /// Submit the remove person form the way the People list renders it, with an action token
+    /// minted for `path`.
+    async fn post_remove(app: &TestApp, actor: &Actor, path: &str) -> TestResponse {
+        let token = html::action_token(&app.ctx.auth, &actor.session_id, &Method::POST, path);
+        app.post_form_with_cookie(path, &actor.cookie, &format!("csrf_token={token}"))
+            .await
+    }
+
     use axum::http::StatusCode;
 
     async fn organization(app: &slabs::test::TestApp) -> String {
@@ -178,14 +220,14 @@ mod tests {
         let app = crate::test_app().await;
         let org_id = organization(&app).await;
         let admin = member(&app, &org_id, "admin").await;
-        let cookie = app.acting_as(&admin, "member").await;
+        let cookie = actor(&app, &admin, "member").await;
         for role in ["member", "admin"] {
             let target = member(&app, &org_id, role).await;
-            let old_cookie = app.acting_as(&target, "admin").await;
-            app.post_form_with_cookie(
-                &format!("/organization/members/{target}/remove"),
+            let old_cookie = actor(&app, &target, "admin").await;
+            post_remove(
+                &app,
                 &cookie,
-                "",
+                &format!("/organization/members/{target}/remove"),
             )
             .await
             .assert_redirect("/organization");
@@ -196,16 +238,16 @@ mod tests {
                 .await
                 .unwrap();
             assert_eq!(accounts, 1);
-            app.get_with_cookie("/organization", &old_cookie)
+            app.get_with_cookie("/organization", &old_cookie.cookie)
                 .await
                 .assert_forbidden();
-            app.get_with_cookie("/monitors", &old_cookie)
+            app.get_with_cookie("/monitors", &old_cookie.cookie)
                 .await
                 .assert_forbidden();
-            app.post_form_with_cookie(
-                &format!("/organization/members/{admin}/remove"),
+            post_remove(
+                &app,
                 &old_cookie,
-                "",
+                &format!("/organization/members/{admin}/remove"),
             )
             .await
             .assert_forbidden();
@@ -236,11 +278,11 @@ mod tests {
             .await
             .assert_ok();
 
-        let cookie = app.acting_as(&admin, "member").await;
-        app.post_form_with_cookie(
-            &format!("/organization/members/{target}/remove"),
+        let cookie = actor(&app, &admin, "member").await;
+        post_remove(
+            &app,
             &cookie,
-            "",
+            &format!("/organization/members/{target}/remove"),
         )
         .await
         .assert_redirect("/organization");
@@ -262,31 +304,31 @@ mod tests {
         let org_id = organization(&app).await;
         let admin = member(&app, &org_id, "admin").await;
         let peer = member(&app, &org_id, "member").await;
-        let admin_cookie = app.acting_as(&admin, "member").await;
-        let peer_cookie = app.acting_as(&peer, "admin").await;
+        let admin_cookie = actor(&app, &admin, "member").await;
+        let peer_cookie = actor(&app, &peer, "admin").await;
         let other_org = organization(&app).await;
         let outsider = member(&app, &other_org, "member").await;
         app.post_form(&format!("/organization/members/{peer}/remove"), "")
             .await
             .assert_unauthorized();
-        app.post_form_with_cookie(
-            &format!("/organization/members/{admin}/remove"),
+        post_remove(
+            &app,
             &admin_cookie,
-            "",
+            &format!("/organization/members/{admin}/remove"),
         )
         .await
         .assert_forbidden();
-        app.post_form_with_cookie(
-            &format!("/organization/members/{admin}/remove"),
+        post_remove(
+            &app,
             &peer_cookie,
-            "",
+            &format!("/organization/members/{admin}/remove"),
         )
         .await
         .assert_forbidden();
-        app.post_form_with_cookie(
-            &format!("/organization/members/{outsider}/remove"),
+        post_remove(
+            &app,
             &admin_cookie,
-            "",
+            &format!("/organization/members/{outsider}/remove"),
         )
         .await
         .assert_status(StatusCode::NOT_FOUND);
@@ -313,23 +355,23 @@ mod tests {
             .bind(&admin).bind(&now).bind(&now)
             .execute(app.ctx.db.writer()).await.unwrap();
         let token = super::super::_helpers::sign_invitation(&app.ctx, &invitation_id).unwrap();
-        let admin_cookie = app.acting_as(&admin, "member").await;
-        let target_cookie = app.acting_as(&target, "member").await;
-        app.post_form_with_cookie(
-            &format!("/organization/members/{target}/remove"),
+        let admin_cookie = actor(&app, &admin, "member").await;
+        let target_cookie = actor(&app, &target, "member").await;
+        post_remove(
+            &app,
             &admin_cookie,
-            "",
+            &format!("/organization/members/{target}/remove"),
         )
         .await
         .assert_redirect("/organization");
-        app.post_form_with_cookie(&format!("/invitations/{token}"), &target_cookie, "")
+        app.post_form_with_cookie(&format!("/invitations/{token}"), &target_cookie.cookie, "")
             .await
             .assert_status(StatusCode::BAD_REQUEST);
         assert_eq!(membership_count(&app, &org_id, &target).await, 0);
         assert_eq!(membership_count(&app, &other_org, &target).await, 1);
         app.post_form_with_cookie(
             "/organization/invitations",
-            &admin_cookie,
+            &admin_cookie.cookie,
             &format!("email={target}@example.com"),
         )
         .await
@@ -348,12 +390,12 @@ mod tests {
             .unwrap();
         let admin = member(&app, &org_id, "admin").await;
         let target = member(&app, &org_id, "member").await;
-        let cookie = app.acting_as(&admin, "member").await;
+        let cookie = actor(&app, &admin, "member").await;
         let path = format!("/organization/members/{target}/remove");
-        app.post_form_with_cookie(&path, &cookie, "")
+        post_remove(&app, &cookie, &path)
             .await
             .assert_redirect("/organization");
-        app.post_form_with_cookie(&path, &cookie, "")
+        post_remove(&app, &cookie, &path)
             .await
             .assert_status(StatusCode::NOT_FOUND);
         assert_eq!(app.drain_jobs().await, 1);
@@ -373,5 +415,90 @@ mod tests {
         assert!(emails[0]
             .text_body
             .contains("contact an admin of Acme  Operations."));
+    }
+
+    #[tokio::test]
+    async fn rejects_missing_wrong_person_and_plain_csrf_tokens() {
+        let app = crate::test_app().await;
+        let org_id = organization(&app).await;
+        let admin = member(&app, &org_id, "admin").await;
+        let target = member(&app, &org_id, "member").await;
+        let other = member(&app, &org_id, "member").await;
+        let admin = actor(&app, &admin, "member").await;
+        let path = format!("/organization/members/{target}/remove");
+
+        let other_path = format!("/organization/members/{other}/remove");
+        let for_other =
+            html::action_token(&app.ctx.auth, &admin.session_id, &Method::POST, &other_path);
+        let plain_csrf = html::csrf_token(&app.ctx.auth, &admin.session_id);
+        for body in [
+            String::new(),
+            "csrf_token=invalid".to_string(),
+            format!("csrf_token={for_other}"),
+            format!("csrf_token={plain_csrf}"),
+        ] {
+            app.post_form_with_cookie(&path, &admin.cookie, &body)
+                .await
+                .assert_forbidden();
+        }
+        assert_eq!(membership_count(&app, &org_id, &target).await, 1);
+        assert!(app.enqueued_jobs().await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn plain_form_removal_redirects_with_see_other_and_htmx_gets_hx_redirect() {
+        let app = crate::test_app().await;
+        let org_id = organization(&app).await;
+        let admin = member(&app, &org_id, "admin").await;
+        let admin = actor(&app, &admin, "member").await;
+        let first = member(&app, &org_id, "member").await;
+        let second = member(&app, &org_id, "member").await;
+
+        let path = format!("/organization/members/{first}/remove");
+        let token = html::action_token(&app.ctx.auth, &admin.session_id, &Method::POST, &path);
+        let res = app
+            .post_plain_form_with_cookie(&path, &admin.cookie, &format!("csrf_token={token}"))
+            .await;
+        res.assert_status(StatusCode::SEE_OTHER)
+            .assert_redirect("/organization");
+
+        let res = post_remove(
+            &app,
+            &admin,
+            &format!("/organization/members/{second}/remove"),
+        )
+        .await;
+        res.assert_status(StatusCode::OK)
+            .assert_redirect("/organization");
+        assert!(res.headers.get("location").is_none());
+    }
+
+    #[tokio::test]
+    async fn the_people_list_renders_tokens_that_the_slab_accepts() {
+        let app = crate::test_app().await;
+        let org_id = organization(&app).await;
+        let admin = member(&app, &org_id, "admin").await;
+        let target = member(&app, &org_id, "member").await;
+        let admin = actor(&app, &admin, "member").await;
+
+        let html = app
+            .get_with_cookie("/organization", &admin.cookie)
+            .await
+            .text();
+        let path = format!("/organization/members/{target}/remove");
+        let form = html
+            .split("<form")
+            .find(|form| form.contains(&format!("action=\"{path}\"")))
+            .expect("remove form");
+        let token = form
+            .split("name=\"csrf_token\" value=\"")
+            .nth(1)
+            .and_then(|rest| rest.split('"').next())
+            .expect("action token");
+
+        app.post_form_with_cookie(&path, &admin.cookie, &format!("csrf_token={token}"))
+            .await
+            .assert_redirect("/organization");
+        assert_eq!(membership_count(&app, &org_id, &target).await, 0);
     }
 }

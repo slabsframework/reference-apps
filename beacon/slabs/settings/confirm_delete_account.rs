@@ -1,4 +1,5 @@
 use axum::extract::State;
+use axum::http::Method;
 use axum_extra::extract::CookieJar;
 use slabs::prelude::*;
 
@@ -26,7 +27,12 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
 
     let orgs = load_account_organizations(ctx.db.reader(), &session.user_id).await?;
     let impact = DeleteAccountImpact::from_organizations(orgs);
-    let csrf_token = html::csrf_token(&ctx.auth, &session.id);
+    let csrf_token = html::action_token(
+        &ctx.auth,
+        &session.id,
+        &Method::POST,
+        crate::routes::settings::delete_account(),
+    );
 
     let body = maud! {
         section class="mx-auto max-w-xl space-y-5" {

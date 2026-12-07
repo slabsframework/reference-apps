@@ -8,8 +8,9 @@ use crate::discovered_slabs::_organizations::{
 
 use super::_helpers::{
     load_account_incident_subscriptions, load_account_organizations, load_account_tokens,
-    render_delete_account_dialog, render_incident_subscriptions_content, render_token_edit_dialog,
-    render_token_row, token_edit_href_template, DeleteAccountImpact,
+    render_change_password_dialog, render_delete_account_dialog,
+    render_incident_subscriptions_content, render_token_edit_dialog, render_token_row,
+    token_edit_href_template, ChangePasswordForm, DeleteAccountImpact, CHANGE_PASSWORD_DIALOG_ID,
 };
 
 pub fn slab() -> SlabDef {
@@ -120,6 +121,32 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
                             "Save name"
                         }
                     }
+                }
+            }
+
+            article id="password-card" class="card min-w-0" {
+                header {
+                    h2 class="text-base font-semibold tracking-[-0.015em]" { "Password" }
+                    p {
+                        "Change the password you use to sign in. Changing it signs you out on your other devices."
+                        @if token_count > 0 {
+                            " You can delete your personal access tokens at the same time."
+                        }
+                    }
+                }
+                section {
+                    a
+                        id="change-password-trigger"
+                        href=(crate::routes::settings::edit_password())
+                        data-dialog-open=(CHANGE_PASSWORD_DIALOG_ID)
+                        class="btn-outline w-full sm:w-auto"
+                    {
+                        "Change password"
+                    }
+                    (render_change_password_dialog(
+                        &ChangePasswordForm { email: &user.email, token_count, revoke_tokens: false },
+                        &csrf_token,
+                    ))
                 }
             }
 
@@ -339,17 +366,23 @@ mod tests {
         );
 
         let profile_pos = main_html.find("id=\"profile-card\"").expect("profile card");
+        let password_pos = main_html
+            .find("id=\"password-card\"")
+            .expect("password card");
         let subs_pos = main_html
             .find("id=\"incident-subscriptions-card\"")
             .expect("incident subscriptions card");
-        let tokens_pos = main_html
-            .find("Personal access tokens")
-            .expect("tokens card");
+        let tokens_pos = main_html.find("id=\"tokens-card\"").expect("tokens card");
         let delete_pos = main_html
             .find("id=\"delete-account-card\"")
             .expect("delete account card");
-        assert!(profile_pos < subs_pos);
+        assert!(profile_pos < password_pos);
+        assert!(password_pos < subs_pos);
         assert!(subs_pos < tokens_pos);
+        assert!(main_html.contains("id=\"change-password-trigger\""));
+        assert!(main_html.contains("href=\"/account/password\""));
+        assert!(main_html.contains("data-dialog-open=\"change-password-dialog\""));
+        assert!(main_html.contains("id=\"change-password-dialog\""));
         assert!(tokens_pos < delete_pos);
         assert!(main_html.contains("id=\"delete-account-trigger\""));
         assert!(main_html.contains("data-dialog-open=\"delete-account-dialog\""));
@@ -586,6 +619,8 @@ mod tests {
             .assert_contains("id=\"no-organization-card\"")
             .assert_contains("Open organizations")
             .assert_contains("id=\"profile-card\"")
+            .assert_contains("id=\"password-card\"")
+            .assert_contains("id=\"change-password-dialog\"")
             .assert_contains("id=\"incident-subscriptions-card\"")
             .assert_contains("id=\"delete-account-card\"")
             .assert_contains("id=\"delete-account-dialog\"")

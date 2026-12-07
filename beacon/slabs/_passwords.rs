@@ -142,6 +142,8 @@ pub fn validate_new_password(v: &mut Validate, new_password: &str, confirm_passw
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PasswordEvent {
+    /// A signed-in user changed their password after entering the current one.
+    Changed,
     /// A user set a new password after confirming a code sent to their email address.
     Reset,
 }
@@ -149,18 +151,23 @@ pub enum PasswordEvent {
 impl PasswordEvent {
     fn audit_action(self) -> &'static str {
         match self {
+            Self::Changed => "account.password_changed",
             Self::Reset => "account.password_reset",
         }
     }
 
     fn verb(self) -> &'static str {
         match self {
+            Self::Changed => "changed",
             Self::Reset => "reset",
         }
     }
 
     fn unrecognized_advice(self) -> &'static str {
         match self {
+            Self::Changed => {
+                "If you did not make this change, reset your password and delete any personal access tokens you do not recognize."
+            }
             // A reset needs a code from this inbox, so whoever made it could read this email account.
             Self::Reset => {
                 "If you did not make this change, someone else can read your email. Secure your email account, then reset your password again."
@@ -318,6 +325,11 @@ mod tests {
 
     #[test]
     fn notice_tells_the_reader_what_to_do_if_they_did_not_make_the_change() {
+        let changed = notice_body(PasswordEvent::Changed, "a@example.test", "now", false);
+        assert!(changed.contains("was changed on now."));
+        assert!(changed.contains("reset your password"));
+        assert!(!changed.contains("deleted your personal access tokens"));
+
         let reset = notice_body(PasswordEvent::Reset, "a@example.test", "now", true);
         assert!(reset.contains("was reset on now."));
         assert!(reset.contains("Secure your email account"));

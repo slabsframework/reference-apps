@@ -630,7 +630,7 @@ pub fn shell_themed_with_seo(
                                             }
                                             div class="bc-account-menu-sep" role="separator" {}
                                         }
-                                        @let on_account_page = matches!(title, "Account" | "Settings" | "Delete account");
+                                        @let on_account_page = matches!(title, "Account" | "Settings" | "Change password" | "Delete account");
                                         a
                                             href=(crate::routes::settings::show_settings())
                                             class=(if on_account_page { "bc-account-menu-item bc-account-menu-item-active" } else { "bc-account-menu-item" })

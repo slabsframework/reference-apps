@@ -1,7 +1,19 @@
+use std::collections::BTreeMap;
+
+use axum_extra::extract::CookieJar;
 use slabs::prelude::*;
 
-use crate::discovered_slabs::_layout::{format_timestamp, icon_alert_triangle, icon_close};
-use crate::discovered_slabs::_organizations::is_default_organization;
+use crate::discovered_slabs::_layout::{
+    format_timestamp, icon_alert_triangle, icon_close, load_brand_for_viewer, resolve_theme,
+    shell_themed, ShellNav,
+};
+use crate::discovered_slabs::_organizations::{
+    is_default_organization, load_optional_organization,
+};
+use crate::discovered_slabs::_passwords::{
+    first_invalid_input, render_password_input, render_revoke_tokens_checkbox, PasswordInput,
+    PASSWORD_LENGTH_HINT,
+};
 
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct AccountOrganizationStatus {
@@ -493,4 +505,209 @@ pub fn render_token_edit_dialog() -> Markup {
             }
         }
     }
+}
+
+pub const CHANGE_PASSWORD_DIALOG_ID: &str = "change-password-dialog";
+const CHANGE_PASSWORD_FORM_ID: &str = "change-password-form";
+const CHANGE_PASSWORD_SUBMIT_ID: &str = "change-password-submit";
+const CHANGE_PASSWORD_NOTE: &str =
+    "Enter your current password, then choose a new one. Changing your password signs you out on your other devices.";
+
+/// What the change-password form shows besides the password fields.
+pub struct ChangePasswordForm<'a> {
+    pub email: &'a str,
+    /// Unexpired personal access tokens. The delete-tokens checkbox appears only when this is above 0.
+    pub token_count: i64,
+    /// Whether the delete-tokens checkbox is ticked, kept across a 422 response.
+    pub revoke_tokens: bool,
+}
+
+const CHANGE_PASSWORD_INPUTS: [PasswordInput; 3] = [
+    PasswordInput {
+        name: "current_password",
+        id: "change-password-current",
+        label: "Current password",
+        autocomplete: "current-password",
+        hint: None,
+        enforce_length: false,
+        confirms: None,
+    },
+    PasswordInput {
+        name: "new_password",
+        id: "change-password-new",
+        label: "New password",
+        autocomplete: "new-password",
+        hint: Some(PASSWORD_LENGTH_HINT),
+        enforce_length: true,
+        confirms: None,
+    },
+    PasswordInput {
+        name: "confirm_password",
+        id: "change-password-confirm",
+        label: "Confirm new password",
+        autocomplete: "new-password",
+        hint: None,
+        enforce_length: false,
+        confirms: Some("change-password-new"),
+    },
+];
+
+/// The change-password fields. The form carries no buttons: the dialog and the
+/// standalone page each render their own Cancel control and point the submit
+/// button at this form, so an HTMX 422 response can replace only the form.
+/// Passwords are never echoed back; on errors the first invalid field gets focus.
+pub fn render_change_password_form(
+    form: &ChangePasswordForm<'_>,
+    csrf_token: &str,
+    errors: &BTreeMap<String, Vec<String>>,
+) -> Markup {
+    let focus_field = first_invalid_input(&CHANGE_PASSWORD_INPUTS, errors);
+    let disabled_elt = format!("#{CHANGE_PASSWORD_SUBMIT_ID}");
+
+    maud! {
+        form
+            id=(CHANGE_PASSWORD_FORM_ID)
+            method="post"
+            action=(crate::routes::settings::update_password())
+            hx-post=(crate::routes::settings::update_password())
+            hx-swap="outerHTML"
+            hx-disabled-elt=(disabled_elt)
+            data-password-form=""
+            class="form grid gap-4"
+        {
+            input type="hidden" name="csrf_token" value=(csrf_token);
+            // Unnamed, so it is never submitted. Password managers use it to file
+            // the new password under this account.
+            input type="text" autocomplete="username" value=(form.email) readonly hidden;
+            @for input in &CHANGE_PASSWORD_INPUTS {
+                (render_password_input(input, errors, input.name == focus_field))
+            }
+            @if form.token_count > 0 {
+                (render_revoke_tokens_checkbox(
+                    "change-password-revoke-tokens",
+                    form.token_count,
+                    form.revoke_tokens,
+                ))
+            }
+            p class="text-sm text-muted-foreground" {
+                a
+                    href=(crate::routes::password_resets::show_forgot())
+                    class="underline underline-offset-4 hover:text-foreground"
+                {
+                    "Forgot your current password?"
+                }
+            }
+        }
+    }
+}
+
+fn render_change_password_submit() -> Markup {
+    maud! {
+        button
+            id=(CHANGE_PASSWORD_SUBMIT_ID)
+            type="submit"
+            form=(CHANGE_PASSWORD_FORM_ID)
+            class="btn w-full sm:w-auto"
+        {
+            "Change password"
+        }
+    }
+}
+
+/// Modal opened by the Account page's Change password link. Without JavaScript
+/// the link opens `GET /account/password` instead.
+pub fn render_change_password_dialog(form: &ChangePasswordForm<'_>, csrf_token: &str) -> Markup {
+    maud! {
+        dialog
+            id=(CHANGE_PASSWORD_DIALOG_ID)
+            aria-labelledby="change-password-dialog-title"
+            aria-describedby="change-password-dialog-desc"
+            class="bc-confirm-dialog"
+        {
+            header class="bc-confirm-dialog-header" {
+                h2
+                    id="change-password-dialog-title"
+                    class="text-base font-semibold tracking-[-0.015em] text-foreground pt-0.5"
+                {
+                    "Change password"
+                }
+                form method="dialog" class="m-0 shrink-0" {
+                    button
+                        type="submit"
+                        class="bc-confirm-dialog-close"
+                        aria-label="Cancel password change"
+                    {
+                        (icon_close("h-4 w-4"))
+                    }
+                }
+            }
+            div class="bc-confirm-dialog-body space-y-4" {
+                p id="change-password-dialog-desc" class="text-sm text-muted-foreground" {
+                    (CHANGE_PASSWORD_NOTE)
+                }
+                (render_change_password_form(form, csrf_token, &BTreeMap::new()))
+            }
+            footer class="bc-confirm-dialog-footer" {
+                form method="dialog" class="m-0" {
+                    button type="submit" class="btn-outline w-full sm:w-auto" { "Cancel" }
+                }
+                (render_change_password_submit())
+            }
+        }
+    }
+}
+
+/// Full change-password page for `GET /account/password` and for 422 responses
+/// to standard (non-HTMX) form submissions.
+pub async fn render_change_password_page(
+    ctx: &AppCtx,
+    jar: &CookieJar,
+    session: &Session,
+    flash: Option<&Flash>,
+    form: &ChangePasswordForm<'_>,
+    errors: &BTreeMap<String, Vec<String>>,
+) -> Markup {
+    let current_org = load_optional_organization(ctx, jar, Some(session)).await;
+    let brand = load_brand_for_viewer(ctx, current_org.as_ref()).await;
+    let theme = resolve_theme(ctx, jar);
+    let csrf_token = html::csrf_token(&ctx.auth, &session.id);
+
+    let body = maud! {
+        section class="mx-auto max-w-xl space-y-5" {
+            article class="card min-w-0" {
+                header class="space-y-1" {
+                    h1 class="text-xl font-semibold tracking-[-0.02em] text-foreground" {
+                        "Change password"
+                    }
+                    p { (CHANGE_PASSWORD_NOTE) }
+                }
+                section class="space-y-5" {
+                    (render_change_password_form(form, &csrf_token, errors))
+                    div class="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2.5 pt-2 border-t border-border" {
+                        a
+                            href=(crate::routes::settings::show_settings())
+                            class="btn-outline w-full sm:w-auto"
+                        {
+                            "Cancel"
+                        }
+                        (render_change_password_submit())
+                    }
+                }
+            }
+        }
+    };
+
+    shell_themed(
+        ctx,
+        &brand,
+        &ShellNav::new(
+            Some(session),
+            current_org.as_ref(),
+            crate::routes::settings::edit_password(),
+        ),
+        theme,
+        "Change password",
+        flash,
+        body,
+    )
 }

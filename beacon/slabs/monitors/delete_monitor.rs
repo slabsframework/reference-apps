@@ -22,6 +22,13 @@ async fn handle(
 ) -> SlabResult<Response> {
     let session = ctx.auth.require_session(&jar).await?;
     let org = load_current_organization(&ctx, &jar, &session.user_id, &session.role).await?;
+    if !org.can_administer() {
+        return Err(SlabError::forbidden(
+            "Only an organization admin can delete a monitor.",
+        ));
+    }
+    ctx.rate_limit
+        .check_in("monitor_delete", &org.id, 20, 300)?;
 
     let mut tx = ctx.db.begin().await?;
     // slabs:allow-unscoped: current organization membership resolved before the query
@@ -99,7 +106,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn member_can_delete_with_htmx_and_admin_can_delete_plain() {
+    async fn only_organization_admin_can_delete_monitors() {
         let app = crate::test_app().await;
         let member_cookie = app.acting_as("usr_member", "member").await;
         let admin_cookie = app.acting_as("usr_admin", "admin").await;
@@ -107,10 +114,14 @@ mod tests {
         let m1 = seed_monitor(&app, "api-one").await;
         let m2 = seed_monitor(&app, "api-two").await;
 
+        app.delete_with_cookie(&format!("/monitors/{m1}"), &member_cookie)
+            .await
+            .assert_forbidden();
+
         let htmx_req = Request::builder()
             .method(Method::DELETE)
             .uri(format!("/monitors/{m1}"))
-            .header(header::COOKIE, &member_cookie)
+            .header(header::COOKIE, &admin_cookie)
             .header("hx-request", "true")
             .body(Body::empty())
             .unwrap();

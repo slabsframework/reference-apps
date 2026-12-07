@@ -31,6 +31,8 @@ async fn handle(
 ) -> SlabResult<Response> {
     let session = ctx.auth.require_session(&jar).await?;
     let org = load_current_organization(&ctx, &jar, &session.user_id, &session.role).await?;
+    ctx.rate_limit
+        .check_in("incident_update", &org.id, 30, 300)?;
 
     let status = input.status.trim().to_ascii_lowercase();
     let severity = input.severity.trim().to_ascii_lowercase();

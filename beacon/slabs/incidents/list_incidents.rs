@@ -104,6 +104,7 @@ fn build_incidents_href(
 
 async fn handle(
     State(ctx): State<AppCtx>,
+    ClientIp(ip): ClientIp,
     jar: CookieJar,
     headers: HeaderMap,
     SlabQuery(query): SlabQuery<IncidentListQuery>,
@@ -118,10 +119,20 @@ async fn handle(
     let cursor = parse_cursor(pagination.cursor.as_deref());
     let ongoing_only = is_ongoing_filter(query.status.as_deref());
 
+    let bounded_q = query
+        .q
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.chars().take(120).collect::<String>());
+    if bounded_q.is_some() {
+        ctx.rate_limit.check_in("incident_search", &ip, 30, 60)?;
+    }
+
     let viewer = resolve_viewer_scope(&ctx, &jar, &headers).await?;
     let scoped_org_id = viewer.organization_id();
 
-    let fts_match = query.q.as_deref().and_then(slabs::db::fts5_query);
+    let fts_match = bounded_q.as_deref().and_then(slabs::db::fts5_query);
 
     let (ongoing_count, rows): (i64, Vec<IncidentRow>) = if let Some(org_id) = scoped_org_id {
         let (ongoing_count,): (i64,) = sqlx::query_as(

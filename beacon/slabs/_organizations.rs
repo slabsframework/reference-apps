@@ -77,6 +77,23 @@ pub fn settings_id_for_org(org_id: &str) -> &str {
     }
 }
 
+/// Return 403 unless `user_id` has verified its email address. `action` finishes the sentence
+/// "Verify your email address before ...".
+pub async fn require_verified_email(ctx: &AppCtx, user_id: &str, action: &str) -> SlabResult<()> {
+    let verified: Option<(Option<String>,)> =
+        sqlx::query_as("SELECT email_verified_at FROM users WHERE id = ?")
+            .bind(user_id)
+            .fetch_optional(ctx.db.reader())
+            .await?;
+    if verified.and_then(|(at,)| at).is_none() {
+        return Err(SlabError::forbidden(format!(
+            "Verify your email address before {action}. To verify it, stay signed in, request a \
+             sign-in code on the login page, and enter it there."
+        )));
+    }
+    Ok(())
+}
+
 pub fn webhook_scope_for_org(org_id: &str) -> &str {
     if org_id == DEFAULT_ORGANIZATION_ID {
         "global"

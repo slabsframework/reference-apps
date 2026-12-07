@@ -41,13 +41,9 @@ async fn handle(
     v.email("email", &email);
     v.finish()?;
 
-    ctx.rate_limit.check_pair(
-        &format!("magic_link:ip:{ip}"),
-        20,
-        &format!("magic_link:email:{email}"),
-        5,
-        300,
-    )?;
+    ctx.rate_limit.check_in("magic_link_ip", &ip, 10, 300)?;
+    ctx.rate_limit
+        .check_in("magic_link_email", &email, 3, 900)?;
 
     let user: Option<(String,)> = sqlx::query_as("SELECT id FROM users WHERE email = ?")
         .bind(&email)
@@ -76,6 +72,7 @@ async fn handle(
                 &mut tx,
                 "send_alert_email",
                 json!({
+                    "is_auth_email": true,
                     "to": email,
                     "subject": "Your Beacon Probes verification code",
                     "headline": "Sign in to Beacon Probes",

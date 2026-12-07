@@ -1,17 +1,21 @@
 use axum::{
     extract::State,
-    http::{HeaderMap, StatusCode, Uri},
+    http::Uri,
     response::{IntoResponse, Response},
-    Json,
 };
 use axum_extra::extract::CookieJar;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use slabs::prelude::*;
+
+use crate::discovered_slabs::_layout::{
+    load_brand_for_viewer, resolve_theme, shell_themed, ShellNav,
+};
+use crate::discovered_slabs::_organizations::load_optional_organization;
 
 pub fn slab() -> SlabDef {
     SlabDef::get("/subscribe/confirm", handle)
         .name("subscribers.confirm")
-        .summary("Confirm a status alert subscription using a signed URL")
+        .summary("Show a confirmation page to activate a status alert subscription")
         .public()
 }
 
@@ -20,16 +24,9 @@ pub struct ConfirmQuery {
     pub id: String,
 }
 
-#[derive(Debug, Serialize)]
-struct ConfirmOutput {
-    id: String,
-    confirmed: bool,
-}
-
 async fn handle(
     State(ctx): State<AppCtx>,
     uri: Uri,
-    headers: HeaderMap,
     jar: CookieJar,
     SlabQuery(q): SlabQuery<ConfirmQuery>,
 ) -> SlabResult<Response> {
@@ -37,38 +34,72 @@ async fn handle(
         return Err(SlabError::forbidden("invalid or expired confirmation link"));
     }
 
-    let now = ctx.clock.now_rfc3339();
-    let res = sqlx::query(
-        "UPDATE subscribers
-         SET confirmed = 1, confirmed_at = COALESCE(confirmed_at, ?)
-         WHERE id = ?",
-    )
-    .bind(&now)
-    .bind(&q.id)
-    .execute(ctx.db.writer())
-    .await?;
-
-    if res.rows_affected() == 0 {
+    let row: Option<(String, i64)> =
+        sqlx::query_as("SELECT email, confirmed FROM subscribers WHERE id = ?")
+            .bind(&q.id)
+            .fetch_optional(ctx.db.reader())
+            .await?;
+    let Some((email, confirmed)) = row else {
         return Err(SlabError::not_found("subscription not found"));
-    }
+    };
 
-    if wants_json(&headers) {
-        return Ok((
-            StatusCode::OK,
-            Json(ConfirmOutput {
-                id: q.id,
-                confirmed: true,
-            }),
-        )
-            .into_response());
-    }
+    let signed_action = uri
+        .path_and_query()
+        .map(axum::http::uri::PathAndQuery::as_str)
+        .unwrap_or(uri.path());
+    let session = ctx.auth.optional_session(&jar).await?;
+    let current_org = load_optional_organization(&ctx, &jar, session.as_ref()).await;
+    let brand = load_brand_for_viewer(&ctx, current_org.as_ref()).await;
+    let theme = resolve_theme(&ctx, &jar);
+    let status_href = crate::routes::status::show_status();
 
-    Ok(htmx::flash_redirect(
-        &ctx.auth,
-        jar,
-        crate::routes::status::show_status(),
-        &Flash::success("Subscription confirmed. You will receive Beacon Probes status alerts."),
-    ))
+    let body = maud! {
+        div class="mx-auto max-w-lg" {
+            section class="card" {
+                header {
+                    h1 class="text-xl font-semibold tracking-[-0.025em]" {
+                        @if confirmed != 0 {
+                            "Subscription already confirmed"
+                        } @else {
+                            "Confirm your subscription"
+                        }
+                    }
+                    p { (email) }
+                }
+                section class="space-y-4 text-sm" {
+                    @if confirmed != 0 {
+                        p class="text-muted-foreground" {
+                            "This email address is already confirmed for Beacon Probes status alerts."
+                        }
+                        div {
+                            a href=(status_href) class="btn-outline btn-sm" { "Open status page" }
+                        }
+                    } @else {
+                        p class="text-muted-foreground" {
+                            "Confirm below to verify your email address and start receiving incident alerts."
+                        }
+                        div class="flex flex-wrap items-center gap-3" {
+                            form method="post" action=(signed_action) class="m-0" {
+                                button type="submit" class="btn" { "Confirm subscription" }
+                            }
+                            a href=(status_href) class="btn-outline btn-sm" { "Cancel" }
+                        }
+                    }
+                }
+            }
+        }
+    };
+
+    Ok(shell_themed(
+        &ctx,
+        &brand,
+        &ShellNav::new(session.as_ref(), current_org.as_ref(), status_href),
+        theme,
+        "Confirm subscription",
+        None,
+        body,
+    )
+    .into_response())
 }
 
 #[cfg(test)]
@@ -77,10 +108,21 @@ mod tests {
     use std::time::Duration;
 
     #[tokio::test]
-    async fn valid_signed_url_confirms_subscriber_and_tampered_url_returns_403() {
+    async fn get_renders_confirmation_without_mutating_and_post_confirms_only_the_subscriber() {
         let app = crate::test_app().await;
         let sub_id = id::new("sub");
+        let user_id = id::new("usr");
         let now = app.ctx.clock.now_rfc3339();
+
+        sqlx::query(
+            "INSERT INTO users (id, email, name, password_hash, role, email_verified_at, created_at)
+             VALUES (?, 'confirm@example.com', 'Confirm User', 'hash', 'admin', NULL, ?)",
+        )
+        .bind(&user_id)
+        .bind(&now)
+        .execute(app.ctx.db.writer())
+        .await
+        .unwrap();
 
         sqlx::query(
             "INSERT INTO subscribers (id, email, confirmed, created_at)
@@ -93,8 +135,11 @@ mod tests {
         .await
         .unwrap();
 
-        // Unsigned URL is forbidden
+        // Unsigned URL is forbidden on both GET and POST
         app.get(&format!("/subscribe/confirm?id={sub_id}"))
+            .await
+            .assert_forbidden();
+        app.post_plain_form(&format!("/subscribe/confirm?id={sub_id}"), "")
             .await
             .assert_forbidden();
 
@@ -109,9 +154,27 @@ mod tests {
             .unwrap();
         let tampered = format!("{signed}0");
         app.get(&tampered).await.assert_forbidden();
+        app.post_plain_form(&tampered, "").await.assert_forbidden();
 
-        // Valid signed URL confirms subscription
-        app.get(&signed).await.assert_redirect("/dashboard");
+        // GET renders confirmation form without mutating DB
+        app.get(&signed)
+            .await
+            .assert_ok()
+            .assert_contains("Confirm subscription")
+            .assert_contains("method=\"post\"");
+
+        let (confirmed_before,): (i64,) =
+            sqlx::query_as("SELECT confirmed FROM subscribers WHERE id = ?")
+                .bind(&sub_id)
+                .fetch_one(app.ctx.db.reader())
+                .await
+                .unwrap();
+        assert_eq!(confirmed_before, 0);
+
+        // POST confirms the subscription but leaves the matching user account unverified
+        app.post_plain_form(&signed, "")
+            .await
+            .assert_redirect("/dashboard");
 
         let (confirmed, confirmed_at): (i64, Option<String>) =
             sqlx::query_as("SELECT confirmed, confirmed_at FROM subscribers WHERE id = ?")
@@ -121,5 +184,13 @@ mod tests {
                 .unwrap();
         assert_eq!(confirmed, 1);
         assert!(confirmed_at.is_some());
+
+        let (verified_at,): (Option<String>,) =
+            sqlx::query_as("SELECT email_verified_at FROM users WHERE id = ?")
+                .bind(&user_id)
+                .fetch_one(app.ctx.db.reader())
+                .await
+                .unwrap();
+        assert!(verified_at.is_none());
     }
 }

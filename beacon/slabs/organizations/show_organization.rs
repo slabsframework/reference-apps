@@ -296,21 +296,24 @@ fn render_body(view: &OrganizationView<'_>) -> Markup {
                                     th { "Endpoint URL" }
                                     th { "Events" }
                                     th { "Status" }
+                                    @if can_administer { th class="text-right" { "Action" } }
                                 }
                             }
                             tbody id="webhooks-tbody" {
                                 @for hook in webhooks {
-                                    tr data-webhook-id=(hook.id) {
+                                    tr id=(format!("webhook-row-{}", hook.id)) data-webhook-id=(hook.id) {
                                         td class="font-medium" { (hook.name) }
                                         td { code class="text-xs font-mono break-all" { (hook.url) } }
                                         td { code class="text-xs font-mono break-all" { (hook.subscribed_actions_json) } }
                                         td {
-                                            @if hook.active {
-                                                span class="status-pill pill-up" { "Active" }
-                                            } @else {
-                                                span class="status-pill pill-pending" { "Paused" }
-                                            }
+                                            @if hook.active { span class="status-pill pill-up" { "Active" } }
+                                            @else { span class="status-pill pill-pending" { "Paused" } }
                                             span class="sr-only" { (hook.created_at) }
+                                        }
+                                        @if can_administer {
+                                            td class="text-right" {
+                                                button type="button" class="btn-destructive btn-sm" hx-delete=(crate::routes::webhooks::delete_webhook(&hook.id)) hx-confirm=(format!("Delete webhook {}?", hook.name)) { "Delete" }
+                                            }
                                         }
                                     }
                                 }

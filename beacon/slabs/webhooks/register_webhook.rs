@@ -4,7 +4,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use slabs::prelude::*;
 
-use crate::discovered_slabs::_organizations::{load_current_organization, webhook_scope_for_org};
+use crate::discovered_slabs::_limits::{ALLOWED_WEBHOOK_ACTIONS, MAX_WEBHOOKS_PER_ORG};
+use crate::discovered_slabs::_organizations::{
+    load_current_organization, require_verified_email, webhook_scope_for_org,
+};
 
 pub fn slab() -> SlabDef {
     SlabDef::post("/api/webhooks", handle)
@@ -40,12 +43,38 @@ async fn handle(
             "Only an organization admin can register outgoing webhooks.",
         ));
     }
+    // A webhook sends this organization's incident events to any URL. Someone who signed up
+    // with another person's address must not be able to leave one behind for the owner.
+    require_verified_email(&ctx, &session.user_id, "adding a webhook").await?;
+    ctx.rate_limit
+        .check_in("webhook_register", &org.id, 10, 600)?;
 
+    let mut v = Validate::new();
+    v.min_len("name", input.name.trim(), 2)
+        .max_len("url", input.url.trim(), 2048);
+    v.finish()?;
+
+    // The framework trims and deduplicates actions, rejects any action outside the
+    // allowlist, and counts existing webhooks in the same transaction as the insert.
+    let options = RegisterWebhookOptions::new()
+        .max_per_scope(MAX_WEBHOOKS_PER_ORG)
+        .allowed_actions(ALLOWED_WEBHOOK_ACTIONS.iter().copied());
     let record = ctx
         .webhooks
         .scoped(webhook_scope_for_org(&org.id))
-        .register(&input.name, &input.url, &input.subscribed_actions)
-        .await?;
+        .register_with_options(&input.name, &input.url, &input.subscribed_actions, &options)
+        .await
+        .map_err(|err| {
+            if err.status_code() == StatusCode::CONFLICT {
+                SlabError::conflict(format!(
+                    "This organization already has {MAX_WEBHOOKS_PER_ORG} webhooks. Delete one before adding another."
+                ))
+            } else {
+                err
+            }
+        })?;
+    let actions: Vec<String> = serde_json::from_str(&record.subscribed_actions_json)
+        .map_err(|e| SlabError::internal(format!("stored webhook actions are invalid: {e}")))?;
 
     let mut tx = ctx.db.begin().await?;
     ctx.audit
@@ -58,7 +87,7 @@ async fn handle(
             &json!({
                 "name": record.name,
                 "url": record.url,
-                "subscribed_actions": input.subscribed_actions,
+                "subscribed_actions": actions,
             }),
         )
         .await?;
@@ -71,7 +100,7 @@ async fn handle(
             name: record.name,
             url: record.url,
             signing_secret: record.signing_secret,
-            subscribed_actions: input.subscribed_actions,
+            subscribed_actions: actions,
         }),
     ))
 }
@@ -137,5 +166,73 @@ mod tests {
 
         let audits = app.audit_entries(10).await;
         assert!(audits.iter().any(|a| a.action == "webhook.registered"));
+    }
+
+    #[tokio::test]
+    async fn rejects_wildcard_actions_and_enforces_five_webhook_cap() {
+        let app = crate::test_app().await;
+        let admin_cookie = app.acting_as("usr_admin", "admin").await;
+
+        app.post_json_with_cookie(
+            "/api/webhooks",
+            &admin_cookie,
+            &json!({
+                "name": "Wildcard hook",
+                "url": "https://hooks.example.com/wildcard",
+                "subscribed_actions": ["*"],
+            }),
+        )
+        .await
+        .assert_unprocessable();
+
+        for idx in 0..5 {
+            app.post_json_with_cookie(
+                "/api/webhooks",
+                &admin_cookie,
+                &json!({
+                    "name": format!("Hook {idx}"),
+                    "url": format!("https://hooks.example.com/hook-{idx}"),
+                    "subscribed_actions": ["incident.created"],
+                }),
+            )
+            .await
+            .assert_created();
+        }
+
+        let sixth = app
+            .post_json_with_cookie(
+                "/api/webhooks",
+                &admin_cookie,
+                &json!({
+                    "name": "Sixth hook",
+                    "url": "https://hooks.example.com/hook-5",
+                    "subscribed_actions": ["incident.created"],
+                }),
+            )
+            .await;
+        assert_eq!(sixth.status, axum::http::StatusCode::CONFLICT);
+    }
+
+    #[tokio::test]
+    async fn unverified_admin_cannot_add_a_webhook() {
+        let app = crate::test_app().await;
+        sqlx::query("UPDATE users SET email_verified_at = NULL WHERE id = 'usr_admin'")
+            .execute(app.ctx.db.writer())
+            .await
+            .unwrap();
+        let admin_cookie = app.acting_as("usr_admin", "admin").await;
+
+        app.post_json_with_cookie(
+            "/api/webhooks",
+            &admin_cookie,
+            &json!({
+                "name": "Early hook",
+                "url": "https://hooks.example.com/early",
+                "subscribed_actions": ["incident.created"],
+            }),
+        )
+        .await
+        .assert_forbidden()
+        .assert_contains("Verify your email address before adding a webhook.");
     }
 }

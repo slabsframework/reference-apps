@@ -7,10 +7,12 @@ use serde::{Deserialize, Serialize};
 use slabs::prelude::*;
 use std::collections::BTreeMap;
 
+use super::_helpers::parse_monitor_auth_header;
 use crate::discovered_slabs::_layout::{
     flash_redirect_for, load_brand_for_org, resolve_theme, set_one_time_heartbeat_secret,
     shell_themed, Brand, ShellNav,
 };
+use crate::discovered_slabs::_limits::max_monitors_global;
 use crate::discovered_slabs::_organizations::{
     load_principal_organization, CurrentOrganization, MAX_MONITORS, STATUS_SUMMARY_CACHE_KEY,
 };
@@ -58,6 +60,8 @@ async fn handle(
             "Only an organization admin can add a monitor.",
         ));
     }
+    ctx.rate_limit
+        .check_in("monitor_create", &org.id, 15, 600)?;
 
     let name = input.name.trim().to_string();
     let url_raw = input.url.trim().to_string();
@@ -88,9 +92,14 @@ async fn handle(
     );
     v.check(
         "interval_secs",
-        (15..=86_400).contains(&interval_secs),
-        "must be between 15 and 86400 seconds",
+        (60..=86_400).contains(&interval_secs),
+        "must be between 60 and 86400 seconds",
     );
+    if let Some(raw_auth) = auth_header {
+        if let Err(err) = parse_monitor_auth_header(raw_auth) {
+            v.push("auth_header", err.to_string());
+        }
+    }
 
     let safe_url = match ctx.webhooks.validate_url(&url_raw) {
         Ok(canonical) => canonical,
@@ -108,6 +117,17 @@ async fn handle(
                 .await?;
         if monitor_count >= MAX_MONITORS {
             v.push("name", "This organization already has 10 monitors.");
+        } else {
+            let (global_enabled,): (i64,) =
+                sqlx::query_as("SELECT COUNT(*) FROM monitors WHERE enabled = 1")
+                    .fetch_one(ctx.db.reader())
+                    .await?;
+            if global_enabled >= max_monitors_global() {
+                v.push(
+                    "name",
+                    "Beacon Probes has reached its active monitor limit right now. Try again later.",
+                );
+            }
         }
     }
 
@@ -179,6 +199,16 @@ async fn handle(
     if monitor_count >= MAX_MONITORS {
         return Err(SlabError::conflict(
             "This organization already has 10 monitors.",
+        ));
+    }
+    let (global_enabled,): (i64,) =
+        sqlx::query_as("SELECT COUNT(*) FROM monitors WHERE enabled = 1")
+            .fetch_one(&mut *tx)
+            .await?;
+    if global_enabled >= max_monitors_global() {
+        return Err(SlabError::too_many_requests(
+            300,
+            "Beacon Probes has reached its active monitor limit right now. Try again later.",
         ));
     }
     sqlx::query(
@@ -267,6 +297,7 @@ fn render_error_partial(errors: &BTreeMap<String, Vec<String>>) -> Markup {
             (field_error(errors, "method"))
             (field_error(errors, "expected_status"))
             (field_error(errors, "interval_secs"))
+            (field_error(errors, "auth_header"))
         }
     }
 }
@@ -535,5 +566,33 @@ mod tests {
         .await
         .assert_unprocessable()
         .assert_contains("This organization already has 10 monitors.");
+    }
+
+    #[tokio::test]
+    async fn rejects_sub_minute_interval_and_disallowed_auth_header_names() {
+        let app = crate::test_app().await;
+        let write_token = crate::org_bearer(&app, "usr_admin", "org_beacon", "write").await;
+
+        let short_interval = Request::builder()
+            .method(Method::POST)
+            .uri("/monitors")
+            .header(header::AUTHORIZATION, format!("Bearer {write_token}"))
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .body(Body::from(
+                "name=Fast+API&url=https%3A%2F%2Fexample.com%2Fhealth&interval_secs=15",
+            ))
+            .unwrap();
+        app.request(short_interval).await.assert_unprocessable();
+
+        let bad_header = Request::builder()
+            .method(Method::POST)
+            .uri("/monitors")
+            .header(header::AUTHORIZATION, format!("Bearer {write_token}"))
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .body(Body::from(
+                "name=Spoof+API&url=https%3A%2F%2Fexample.com%2Fhealth&auth_header=Host%3A+evil.example",
+            ))
+            .unwrap();
+        app.request(bad_header).await.assert_unprocessable();
     }
 }

@@ -1,15 +1,18 @@
 use axum::extract::{Path, State};
 use axum::http::Uri;
-use axum::response::Response;
+use axum::response::{IntoResponse, Response};
 use axum_extra::extract::CookieJar;
 use slabs::prelude::*;
 
-use crate::discovered_slabs::_organizations::STATUS_SUMMARY_CACHE_KEY;
+use crate::discovered_slabs::_layout::{
+    load_brand_for_viewer, resolve_theme, shell_themed, ShellNav,
+};
+use crate::discovered_slabs::_organizations::load_optional_organization;
 
 pub fn slab() -> SlabDef {
     SlabDef::get("/incidents/{incident_id}/ack", handle)
         .name("incidents.acknowledge")
-        .summary("Acknowledge an incident via a time-limited HMAC-signed link")
+        .summary("Show a confirmation page to acknowledge an incident via a signed link")
         .public()
 }
 
@@ -25,52 +28,76 @@ async fn handle(
         ));
     }
 
-    let row: Option<(String,)> =
-        sqlx::query_as("SELECT organization_id FROM status_incidents WHERE id = ?")
+    let row: Option<(String, Option<String>)> =
+        sqlx::query_as("SELECT title, acknowledged_at FROM status_incidents WHERE id = ?")
             .bind(&incident_id)
             .fetch_optional(ctx.db.reader())
             .await?;
-    let Some((organization_id,)) = row else {
+    let Some((title, acknowledged_at)) = row else {
         return Err(SlabError::not_found("incident not found"));
     };
 
-    let now = ctx.clock.now_rfc3339();
-    let res = sqlx::query(
-        "UPDATE status_incidents \
-         SET acknowledged_at = COALESCE(acknowledged_at, ?), \
-             acknowledged_by = COALESCE(acknowledged_by, 'signed_link'), \
-             updated_at = ? \
-         WHERE id = ?",
+    let signed_action = uri
+        .path_and_query()
+        .map(axum::http::uri::PathAndQuery::as_str)
+        .unwrap_or(uri.path());
+    let session = ctx.auth.optional_session(&jar).await?;
+    let current_org = load_optional_organization(&ctx, &jar, session.as_ref()).await;
+    let brand = load_brand_for_viewer(&ctx, current_org.as_ref()).await;
+    let theme = resolve_theme(&ctx, &jar);
+    let incident_href = crate::routes::incidents::show_incident(&incident_id);
+
+    let body = maud! {
+        div class="mx-auto max-w-lg" {
+            section class="card" {
+                header {
+                    h1 class="text-xl font-semibold tracking-[-0.025em]" {
+                        @if acknowledged_at.is_some() {
+                            "Incident already acknowledged"
+                        } @else {
+                            "Acknowledge incident"
+                        }
+                    }
+                    p { (title) }
+                }
+                section class="space-y-4 text-sm" {
+                    @if acknowledged_at.is_some() {
+                        p class="text-muted-foreground" {
+                            "This incident has already been acknowledged."
+                        }
+                        div {
+                            a href=(incident_href) class="btn-outline btn-sm" { "View incident" }
+                        }
+                    } @else {
+                        p class="text-muted-foreground" {
+                            "Confirm below to mark this incident as acknowledged and stop escalation alerts."
+                        }
+                        div class="flex flex-wrap items-center gap-3" {
+                            form method="post" action=(signed_action) class="m-0" {
+                                button type="submit" class="btn" { "Acknowledge incident" }
+                            }
+                            a href=(incident_href) class="btn-outline btn-sm" { "View incident" }
+                        }
+                    }
+                }
+            }
+        }
+    };
+
+    Ok(shell_themed(
+        &ctx,
+        &brand,
+        &ShellNav::new(
+            session.as_ref(),
+            current_org.as_ref(),
+            crate::routes::incidents::list_incidents(),
+        ),
+        theme,
+        "Acknowledge incident",
+        None,
+        body,
     )
-    .bind(&now)
-    .bind(&now)
-    .bind(&incident_id)
-    .execute(ctx.db.writer())
-    .await?;
-
-    if res.rows_affected() == 0 {
-        return Err(SlabError::not_found("incident not found"));
-    }
-
-    if let Err(err) = ctx
-        .scoped(&organization_id)
-        .cache
-        .delete(STATUS_SUMMARY_CACHE_KEY)
-        .await
-    {
-        tracing::warn!(
-            error = %err,
-            incident_id = %incident_id,
-            "failed to invalidate status summary cache"
-        );
-    }
-
-    Ok(htmx::flash_redirect(
-        &ctx.auth,
-        jar,
-        &crate::routes::incidents::show_incident(&incident_id),
-        &Flash::success("Incident acknowledged."),
-    ))
+    .into_response())
 }
 
 #[cfg(test)]
@@ -100,12 +127,13 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn valid_signed_url_acknowledges_while_unsigned_tampered_and_expired_return_403() {
+    async fn get_renders_confirmation_without_mutating_and_post_acknowledges() {
         let app = crate::test_app().await;
         let inc_id = seed_incident(&app).await;
         let base_path = crate::routes::incidents::acknowledge_incident(&inc_id);
 
         app.get(&base_path).await.assert_forbidden();
+        app.post_plain_form(&base_path, "").await.assert_forbidden();
 
         let signed = app
             .ctx
@@ -114,9 +142,26 @@ mod tests {
             .unwrap();
         let tampered = format!("{signed}00");
         app.get(&tampered).await.assert_forbidden();
+        app.post_plain_form(&tampered, "").await.assert_forbidden();
 
-        let ok_resp = app.get(&signed).await;
-        ok_resp
+        // GET renders confirmation form and leaves incident unacknowledged (safe for link scanners)
+        app.get(&signed)
+            .await
+            .assert_ok()
+            .assert_contains("Acknowledge incident")
+            .assert_contains("method=\"post\"");
+
+        let (ack_before,): (Option<String>,) =
+            sqlx::query_as("SELECT acknowledged_at FROM status_incidents WHERE id = ?")
+                .bind(&inc_id)
+                .fetch_one(app.ctx.db.reader())
+                .await
+                .unwrap();
+        assert!(ack_before.is_none());
+
+        // POST executes the acknowledgement
+        app.post_plain_form(&signed, "")
+            .await
             .assert_status(StatusCode::SEE_OTHER)
             .assert_redirect(&format!("/incidents/{inc_id}"));
 
@@ -132,5 +177,6 @@ mod tests {
 
         app.advance_time(Duration::from_secs(90_000));
         app.get(&signed).await.assert_forbidden();
+        app.post_plain_form(&signed, "").await.assert_forbidden();
     }
 }

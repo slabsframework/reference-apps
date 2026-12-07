@@ -141,19 +141,29 @@ async fn handle(
 
     let invites = collect_invites(&input)?;
 
-    ctx.rate_limit.check_pair(
-        &format!("org_invite:ip:{ip}"),
-        30,
-        &format!("org_invite:user:{}", session.user_id),
-        20,
-        3600,
-    )?;
+    let inviter_row: Option<(String, Option<String>)> =
+        sqlx::query_as("SELECT name, email_verified_at FROM users WHERE id = ?")
+            .bind(&session.user_id)
+            .fetch_optional(ctx.db.reader())
+            .await?;
+    let (inviter_name, inviter_verified) =
+        inviter_row.unwrap_or_else(|| ("An admin".to_string(), None));
+    if inviter_verified.is_none() {
+        return Err(SlabError::forbidden(
+            "Verify your email address before inviting teammates. To verify it, stay signed in, request a sign-in code on the login page, and enter it there.",
+        ));
+    }
 
-    let (inviter_name,): (String,) = sqlx::query_as("SELECT name FROM users WHERE id = ?")
-        .bind(&session.user_id)
-        .fetch_optional(ctx.db.reader())
-        .await?
-        .unwrap_or_else(|| ("An admin".to_string(),));
+    let invite_cost = u64::try_from(invites.len()).unwrap_or(u64::MAX);
+    ctx.rate_limit
+        .check_cost_in("org_invite_ip", &ip, invite_cost, 15, 3_600)?;
+    ctx.rate_limit
+        .check_cost_in("org_invite_user", &session.user_id, invite_cost, 10, 3_600)?;
+    for entry in &invites {
+        ctx.rate_limit
+            .check_in("org_invite_target", &entry.email, 2, 86_400)?;
+    }
+
     let inviter_name = inviter_name.replace(['\n', '\r'], " ");
     let org_name = org.name.replace(['\n', '\r'], " ");
 
@@ -263,6 +273,7 @@ async fn handle(
             &mut tx,
             "send_alert_email",
             json!({
+                "organization_id": org.id,
                 "to": email,
                 "subject": format!("Join {org_name} on Beacon Probes"),
                 "headline": format!("Join {org_name}"),
@@ -293,6 +304,48 @@ async fn handle(
 mod tests {
     use axum::http::StatusCode;
 
+    async fn verify_user_email(app: &slabs::test::TestApp, email: &str) {
+        let now = app.ctx.clock.now_rfc3339();
+        sqlx::query("UPDATE users SET email_verified_at = ? WHERE email = ?")
+            .bind(&now)
+            .bind(email)
+            .execute(app.ctx.db.writer())
+            .await
+            .unwrap();
+    }
+
+    async fn count_invitation_jobs(app: &slabs::test::TestApp) -> usize {
+        app.enqueued_jobs()
+            .await
+            .into_iter()
+            .filter(|job| {
+                job.job_name == "send_alert_email" && job.payload_json.contains("Join organization")
+            })
+            .count()
+    }
+
+    #[tokio::test]
+    async fn unverified_admin_cannot_send_invitations() {
+        let app = crate::test_app().await;
+        let signup = app
+            .post_form(
+                "/signup",
+                "name=Unverified&email=unverified@example.com&password=strong-password-1",
+            )
+            .await;
+        let cookie = signup.session_cookie().expect("session cookie");
+
+        app.post_form_with_cookie(
+            "/organization/invitations",
+            &cookie,
+            "email=victim@example.com",
+        )
+        .await
+        .assert_forbidden();
+
+        assert_eq!(count_invitation_jobs(&app).await, 0);
+    }
+
     #[tokio::test]
     async fn admin_can_invite_four_people_and_non_members_cannot() {
         let app = crate::test_app().await;
@@ -312,6 +365,7 @@ mod tests {
                 "name=Alice&email=alice@example.com&password=strong-password-1",
             )
             .await;
+        verify_user_email(&app, "alice@example.com").await;
         let admin_cookie = signup.session_cookie().expect("session cookie");
 
         for n in 1..=4 {
@@ -340,13 +394,7 @@ mod tests {
         .unwrap();
         assert_eq!(pending, 4);
 
-        let jobs = app.enqueued_jobs().await;
-        assert_eq!(
-            jobs.iter()
-                .filter(|job| job.job_name == "send_alert_email")
-                .count(),
-            4
-        );
+        assert_eq!(count_invitation_jobs(&app).await, 4);
     }
 
     #[tokio::test]
@@ -358,6 +406,7 @@ mod tests {
                 "name=Alice&email=alice@example.com&password=strong-password-1",
             )
             .await;
+        verify_user_email(&app, "alice@example.com").await;
         let cookie = signup.session_cookie().unwrap();
         app.post_form_with_cookie(
             "/organization/invitations",
@@ -438,6 +487,7 @@ mod tests {
                 "name=Alice&email=alice@example.com&password=strong-password-1",
             )
             .await;
+        verify_user_email(&app, "alice@example.com").await;
         let cookie = signup.session_cookie().unwrap();
         for role in ["admin", "member"] {
             app.post_form_with_cookie(
@@ -455,6 +505,14 @@ mod tests {
             .unwrap();
             assert_eq!(stored_role, role);
         }
+        // Third invite to the same recipient within 24 hours is rate-limited.
+        app.post_form_with_cookie(
+            "/organization/invitations",
+            &cookie,
+            "email=person@example.com&role=admin",
+        )
+        .await
+        .assert_status(StatusCode::TOO_MANY_REQUESTS);
     }
 
     #[tokio::test]
@@ -466,6 +524,7 @@ mod tests {
                 "name=Alice&email=alice@example.com&password=strong-password-1",
             )
             .await;
+        verify_user_email(&app, "alice@example.com").await;
         let cookie = signup.session_cookie().unwrap();
         app.post_form_with_cookie("/organization/invitations", &cookie,
             "email=ONE@Example.com%20,%20two@example.com;one@example.com%0Athree@example.com%0D%0Afour@example.com&role=admin")
@@ -484,7 +543,7 @@ mod tests {
                 ("two@example.com".to_string(), "admin".to_string()),
             ]
         );
-        assert_eq!(app.enqueued_jobs().await.len(), 4);
+        assert_eq!(count_invitation_jobs(&app).await, 4);
         app.post_form_with_cookie(
             "/organization/invitations",
             &cookie,
@@ -506,7 +565,7 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(role, "member");
-        assert_eq!(app.enqueued_jobs().await.len(), 6);
+        assert_eq!(count_invitation_jobs(&app).await, 6);
     }
 
     #[tokio::test]
@@ -518,6 +577,7 @@ mod tests {
                 "name=Alice&email=alice@example.com&password=strong-password-1",
             )
             .await;
+        verify_user_email(&app, "alice@example.com").await;
         let cookie = signup.session_cookie().unwrap();
         for form in [
             "email=valid@example.com,invalid-address",
@@ -539,7 +599,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(pending, 0);
-        assert!(app.enqueued_jobs().await.is_empty());
+        assert_eq!(count_invitation_jobs(&app).await, 0);
         app.post_form_with_cookie(
             "/organization/invitations",
             &cookie,
@@ -567,7 +627,7 @@ mod tests {
                 ("c@example.com".to_string(), "member".to_string()),
             ]
         );
-        assert_eq!(app.enqueued_jobs().await.len(), 3);
+        assert_eq!(count_invitation_jobs(&app).await, 3);
     }
 
     #[tokio::test]
@@ -579,6 +639,7 @@ mod tests {
                 "name=Alice&email=alice@example.com&password=strong-password-1",
             )
             .await;
+        verify_user_email(&app, "alice@example.com").await;
         let cookie = signup.session_cookie().unwrap();
 
         app.post_form_with_cookie(
@@ -609,6 +670,6 @@ mod tests {
                 ("carol@example.com".to_string(), "member".to_string()),
             ]
         );
-        assert_eq!(app.enqueued_jobs().await.len(), 2);
+        assert_eq!(count_invitation_jobs(&app).await, 2);
     }
 }

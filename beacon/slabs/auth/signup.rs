@@ -9,10 +9,12 @@ use serde_json::json;
 use slabs::prelude::*;
 
 use crate::discovered_slabs::_layout::Brand;
+use crate::discovered_slabs::_limits::max_organizations_global;
 use crate::discovered_slabs::_organizations::{
     accept_invitation_in_tx, apply_bound_session, bind_session_in_tx, default_organization_name,
     invitation_id_from_token, load_invitation, role_label, settings_id_for_org, unique_org_slug,
 };
+use crate::discovered_slabs::_subscriptions::enqueue_confirmation_email_in_tx;
 
 pub fn slab() -> SlabDef {
     SlabDef::post("/signup", handle)
@@ -83,13 +85,8 @@ async fn handle(
     v.max_len("password", &input.password, 128);
     v.finish()?;
 
-    ctx.rate_limit.check_pair(
-        &format!("signup:ip:{ip}"),
-        20,
-        &format!("signup:email:{email}"),
-        5,
-        300,
-    )?;
+    ctx.rate_limit.check_in("signup_ip", &ip, 5, 3_600)?;
+    ctx.rate_limit.check_in("signup_email", &email, 3, 3_600)?;
 
     let invitation_id = if invitation_token.is_empty() {
         None
@@ -99,6 +96,43 @@ async fn handle(
                 .map_err(|_| SlabError::bad_request("This invitation is invalid or expired."))?,
         )
     };
+
+    // Pre-check duplicate email, invitation validity, and global organization cap
+    // BEFORE running Argon2id so invalid or capped signups cannot amplify CPU usage.
+    let pre_existing: Option<(String,)> = sqlx::query_as("SELECT id FROM users WHERE email = ?")
+        .bind(&email)
+        .fetch_optional(ctx.db.reader())
+        .await?;
+    if pre_existing.is_some() {
+        return Err(SlabError::conflict(
+            "an account with that email address already exists",
+        ));
+    }
+    if let Some(inv_id) = invitation_id.as_deref() {
+        let pre_inv = load_invitation(ctx.db.reader(), inv_id)
+            .await?
+            .ok_or_else(|| SlabError::bad_request("This invitation is invalid or expired."))?;
+        if pre_inv.accepted_at.is_some() {
+            return Err(SlabError::conflict(
+                "This invitation has already been used.",
+            ));
+        }
+        if pre_inv.email != email {
+            return Err(SlabError::bad_request(
+                "This invitation is for a different email address.",
+            ));
+        }
+    } else {
+        let (org_count,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM organizations")
+            .fetch_one(ctx.db.reader())
+            .await?;
+        if org_count >= max_organizations_global() {
+            return Err(SlabError::too_many_requests(
+                300,
+                "New organization signups are paused right now because capacity is full.",
+            ));
+        }
+    }
 
     let password_hash = ctx.auth.hash_password(&input.password).await?;
 
@@ -130,22 +164,33 @@ async fn handle(
         }
         Some(invitation)
     } else {
+        let (org_count,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM organizations")
+            .fetch_one(&mut *tx)
+            .await?;
+        if org_count >= max_organizations_global() {
+            return Err(SlabError::too_many_requests(
+                300,
+                "New organization signups are paused right now because capacity is full.",
+            ));
+        }
         None
     };
     let role = invitation.as_ref().map_or("admin", |inv| inv.role.as_str());
 
     let user_id = id::new("usr");
     let created_at = ctx.clock.now_rfc3339();
+    let email_verified_at: Option<&str> = invitation.as_ref().map(|_| created_at.as_str());
 
     sqlx::query(
-        "INSERT INTO users (id, email, name, password_hash, role, created_at)
-         VALUES (?, ?, ?, ?, ?, ?)",
+        "INSERT INTO users (id, email, name, password_hash, role, email_verified_at, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&user_id)
     .bind(&email)
     .bind(&name)
     .bind(&password_hash)
     .bind(role)
+    .bind(email_verified_at)
     .bind(&created_at)
     .execute(&mut *tx)
     .await?;
@@ -240,25 +285,57 @@ async fn handle(
     .await?;
 
     let new_subscriber_id = id::new("sub");
-    sqlx::query(
-        "INSERT INTO subscribers (id, organization_id, email, confirmed, created_at, confirmed_at)
-         VALUES (?, ?, ?, 1, ?, ?)
-         ON CONFLICT(organization_id, email) DO UPDATE SET
-             confirmed = 1,
-             confirmed_at = COALESCE(confirmed_at, excluded.confirmed_at)",
-    )
-    .bind(&new_subscriber_id)
-    .bind(&org_id)
-    .bind(&email)
-    .bind(&created_at)
-    .bind(&created_at)
-    .execute(&mut *tx)
-    .await?;
+    let (subscriber_id, subscriber_note) = if invitation.is_some() {
+        sqlx::query(
+            "INSERT INTO subscribers (id, organization_id, email, confirmed, created_at, confirmed_at)
+             VALUES (?, ?, ?, 1, ?, ?)
+             ON CONFLICT(organization_id, email) DO UPDATE SET
+                 confirmed = 1,
+                 confirmed_at = COALESCE(confirmed_at, excluded.confirmed_at)",
+        )
+        .bind(&new_subscriber_id)
+        .bind(&org_id)
+        .bind(&email)
+        .bind(&created_at)
+        .bind(&created_at)
+        .execute(&mut *tx)
+        .await?;
 
-    let (subscriber_id, subscriber_note) = match existing_subscriber {
-        Some((id, 1)) => (id, "Already confirmed before signup"),
-        Some((id, _)) => (id, "Pending subscription confirmed on signup"),
-        None => (new_subscriber_id, "Subscribed and confirmed on signup"),
+        match existing_subscriber {
+            Some((id, 1)) => (id, "Already confirmed before signup"),
+            Some((id, _)) => (id, "Pending subscription confirmed on signup"),
+            None => (new_subscriber_id, "Subscribed and confirmed on signup"),
+        }
+    } else {
+        sqlx::query(
+            "INSERT INTO subscribers (id, organization_id, email, confirmed, created_at, invitation_sent_at)
+             VALUES (?, ?, ?, 0, ?, ?)
+             ON CONFLICT(organization_id, email) DO UPDATE SET
+                 invitation_sent_at = CASE WHEN confirmed = 0 THEN excluded.invitation_sent_at ELSE invitation_sent_at END",
+        )
+        .bind(&new_subscriber_id)
+        .bind(&org_id)
+        .bind(&email)
+        .bind(&created_at)
+        .bind(&created_at)
+        .execute(&mut *tx)
+        .await?;
+
+        let (sub_id, already_confirmed) = match existing_subscriber {
+            Some((id, 1)) => (id, true),
+            Some((id, _)) => (id, false),
+            None => (new_subscriber_id, false),
+        };
+        if !already_confirmed {
+            enqueue_confirmation_email_in_tx(&ctx, &mut tx, &headers, &org_id, &sub_id, &email)
+                .await?;
+        }
+        let note = if already_confirmed {
+            "Already confirmed before signup"
+        } else {
+            "Pending email verification"
+        };
+        (sub_id, note)
     };
 
     let bound = bind_session_in_tx(&ctx, &mut tx, &jar, &user_id, role, Some(&org_id)).await?;
@@ -276,7 +353,12 @@ async fn handle(
         .await?;
 
     let notify_recipients = crate::signup_notify_emails();
-    if !notify_recipients.is_empty() {
+    if !notify_recipients.is_empty()
+        && ctx
+            .rate_limit
+            .check_in("signup_notify", "global", 10, 3_600)
+            .is_ok()
+    {
         let safe_name = sanitize_line(&name);
         let safe_org_name = sanitize_line(&org_name);
         let mut lines = vec![
@@ -349,7 +431,7 @@ async fn handle(
     let message = if invitation.is_some() {
         "You joined the organization. You are subscribed to incident alerts."
     } else {
-        "Account created. You are subscribed to incident alerts."
+        "Account created. Check your inbox to verify your email and turn on incident alerts."
     };
     let jar = apply_bound_session(&ctx, jar, bound);
     Ok(htmx::flash_redirect(
@@ -378,19 +460,21 @@ mod tests {
         first.assert_redirect("/dashboard");
         assert!(first.session_cookie().is_some());
 
-        let (first_role,): (String,) =
-            sqlx::query_as("SELECT role FROM users WHERE email = 'alice@example.com'")
-                .fetch_one(app.ctx.db.reader())
-                .await
-                .unwrap();
+        let (first_role, first_verified): (String, Option<String>) = sqlx::query_as(
+            "SELECT role, email_verified_at FROM users WHERE email = 'alice@example.com'",
+        )
+        .fetch_one(app.ctx.db.reader())
+        .await
+        .unwrap();
         assert_eq!(first_role, "admin");
+        assert!(first_verified.is_none());
 
         let (alice_sub_confirmed,): (i64,) =
             sqlx::query_as("SELECT confirmed FROM subscribers WHERE email = 'alice@example.com'")
                 .fetch_one(app.ctx.db.reader())
                 .await
                 .unwrap();
-        assert_eq!(alice_sub_confirmed, 1);
+        assert_eq!(alice_sub_confirmed, 0);
 
         let second = app
             .post_form(
@@ -491,8 +575,8 @@ mod tests {
         .await
         .assert_redirect("/dashboard");
 
-        let (role, org_id): (String, String) = sqlx::query_as(
-            "SELECT u.role, m.organization_id \
+        let (role, org_id, verified_at): (String, String, Option<String>) = sqlx::query_as(
+            "SELECT u.role, m.organization_id, u.email_verified_at \
              FROM users u \
              JOIN organization_members m ON m.user_id = u.id \
              WHERE u.email = 'invitee@example.com'",
@@ -502,6 +586,7 @@ mod tests {
         .unwrap();
         assert_eq!(role, "member");
         assert_eq!(org_id, "org_beacon");
+        assert!(verified_at.is_some());
         let (org_count,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM organizations")
             .fetch_one(app.ctx.db.reader())
             .await
@@ -529,11 +614,15 @@ mod tests {
                 ))
                 .unwrap();
             app.request(req).await.assert_redirect("/dashboard");
-            assert_eq!(app.drain_jobs().await, 1);
+            assert_eq!(app.drain_jobs().await, 2);
         })
         .await;
 
-        let email = app.last_sent_email().await.expect("signup email");
+        let emails = app.sent_emails().await;
+        let email = emails
+            .iter()
+            .find(|e| e.to_addr == "owner@example.test")
+            .expect("signup notify email");
         assert_eq!(email.to_addr, "owner@example.test");
         assert_eq!(
             email.subject,
@@ -548,7 +637,7 @@ mod tests {
         assert!(text.contains("slug: jane-s-organization"));
         assert!(text.contains("Organization role: Admin"));
         assert!(text.contains("Signup path: Direct signup (started new organization)"));
-        assert!(text.contains("Incident alerts: Subscribed and confirmed on signup (sub_"));
+        assert!(text.contains("Incident alerts: Pending email verification (sub_"));
         assert!(text.contains("IP address:"));
         assert!(text.contains("User-Agent: BeaconBrowser/1.0"));
         assert!(text.contains("Accept-Language: en-US,en;q=0.9"));
@@ -686,5 +775,25 @@ mod tests {
             .await
             .assert_ok()
             .assert_contains("Elena's Organization");
+    }
+
+    #[tokio::test]
+    async fn rate_limits_repeated_signups_from_same_ip() {
+        let app = crate::test_app().await;
+        for idx in 0..6 {
+            let res = app
+                .post_form(
+                    "/signup",
+                    &format!(
+                        "name=User+{idx}&email=user{idx}@example.com&password=strong-password-1"
+                    ),
+                )
+                .await;
+            if idx < 5 {
+                res.assert_redirect("/dashboard");
+            } else {
+                res.assert_status(StatusCode::TOO_MANY_REQUESTS);
+            }
+        }
     }
 }

@@ -7,5 +7,7 @@
 		health_timeout 3s
 		flush_interval -1
 		header_up X-Forwarded-Proto {scheme}
+		header_up -CF-Connecting-IP
+		header_up -Fly-Client-IP
 	}
 }

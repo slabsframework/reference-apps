@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 use crate::discovered_slabs::_layout::{
     load_brand_for_org, resolve_theme, shell_themed, Brand, ShellNav,
 };
+use crate::discovered_slabs::_limits::{MAX_INCIDENTS_PER_ORG, MAX_OPEN_INCIDENTS_PER_ORG};
 use crate::discovered_slabs::_organizations::{
     load_principal_organization, webhook_scope_for_org, CurrentOrganization, STATUS_REALTIME_TOPIC,
     STATUS_SUMMARY_CACHE_KEY,
@@ -49,6 +50,8 @@ async fn handle(
 ) -> SlabResult<Response> {
     let principal = ctx.auth.require_write_auth(&jar, &headers).await?;
     let org = load_principal_organization(&ctx, &jar, &headers, &principal).await?;
+    ctx.rate_limit
+        .check_in("incident_create", &org.id, 10, 600)?;
 
     let title = input.title.trim().to_string();
     let severity = input.severity.trim().to_ascii_lowercase();
@@ -115,6 +118,27 @@ async fn handle(
     let now = ctx.clock.now_rfc3339();
 
     let mut tx = ctx.db.begin().await?;
+    let (open_count,): (i64,) = sqlx::query_as(
+        "SELECT COUNT(*) FROM status_incidents WHERE organization_id = ? AND status != 'resolved'",
+    )
+    .bind(&org.id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if open_count >= MAX_OPEN_INCIDENTS_PER_ORG {
+        return Err(SlabError::conflict(format!(
+            "This organization already has {MAX_OPEN_INCIDENTS_PER_ORG} open incidents. Resolve an incident before declaring another."
+        )));
+    }
+    let (total_count,): (i64,) =
+        sqlx::query_as("SELECT COUNT(*) FROM status_incidents WHERE organization_id = ?")
+            .bind(&org.id)
+            .fetch_one(&mut *tx)
+            .await?;
+    if total_count >= MAX_INCIDENTS_PER_ORG {
+        return Err(SlabError::conflict(format!(
+            "This organization reached the {MAX_INCIDENTS_PER_ORG}-incident limit."
+        )));
+    }
     sqlx::query(
         "INSERT INTO status_incidents (id, monitor_id, organization_id, title, slug, severity, status, body_md, \
          fingerprint, version, created_by, created_at, updated_at) \
@@ -382,5 +406,38 @@ mod tests {
             ))
             .unwrap();
         app.request(req).await.assert_forbidden();
+    }
+
+    #[tokio::test]
+    async fn enforces_open_incident_cap_per_organization() {
+        let app = crate::test_app().await;
+        let now = app.ctx.clock.now_rfc3339();
+        for idx in 0..MAX_OPEN_INCIDENTS_PER_ORG {
+            let inc_id = id::new("inc");
+            sqlx::query(
+                "INSERT INTO status_incidents (id, organization_id, title, slug, severity, status, \
+                 body_md, fingerprint, version, created_by, created_at, updated_at) \
+                 VALUES (?, 'org_beacon', ?, ?, 'minor', 'investigating', 'Body', ?, 1, 'usr_1', ?, ?)",
+            )
+            .bind(&inc_id)
+            .bind(format!("Open {idx}"))
+            .bind(format!("open-{idx}"))
+            .bind(format!("fp_open_{idx}"))
+            .bind(&now)
+            .bind(&now)
+            .execute(app.ctx.db.writer())
+            .await
+            .unwrap();
+        }
+
+        let cookie = app.acting_as("usr_1", "member").await;
+        let res = app
+            .post_form_with_cookie(
+                "/incidents",
+                &cookie,
+                "title=One+Too+Many&severity=minor&body_md=Exceeds+open+incident+cap",
+            )
+            .await;
+        res.assert_status(StatusCode::CONFLICT);
     }
 }

@@ -19,7 +19,7 @@ pub fn slab() -> SlabDef {
     SlabDef::post("/settings/logo", handle)
         .name("settings.upload_logo")
         .summary("Upload and resize the status page brand logo")
-        .max_body_bytes(5 * 1024 * 1024)
+        .max_body_bytes(2 * 1024 * 1024)
 }
 
 #[derive(Debug, Serialize)]
@@ -41,6 +41,10 @@ async fn handle(
             "Only an organization admin can upload a brand logo.",
         ));
     }
+    ctx.rate_limit
+        .check_in("logo_upload_org", &org.id, 5, 600)?;
+    ctx.rate_limit
+        .check_in("logo_upload_user", &session.user_id, 5, 600)?;
 
     let mut logo_file: Option<(String, Bytes)> = None;
     while let Some(field) = multipart
@@ -78,46 +82,64 @@ async fn handle(
 
     let settings_id = settings_id_for_org(&org.id);
     let now = ctx.clock.now_rfc3339();
-    let mut tx = ctx.db.begin().await?;
-    let previous_logo: Option<String> =
-        sqlx::query_scalar("SELECT logo_blob_id FROM settings WHERE id = ?")
-            .bind(settings_id)
-            .fetch_optional(&mut *tx)
-            .await?
-            .flatten();
+    let persist_result: SlabResult<Option<String>> = async {
+        let mut tx = ctx.db.begin().await?;
+        let previous_logo: Option<String> =
+            sqlx::query_scalar("SELECT logo_blob_id FROM settings WHERE id = ?")
+                .bind(settings_id)
+                .fetch_optional(&mut *tx)
+                .await?
+                .flatten();
 
-    sqlx::query(
-        "INSERT INTO settings (id, site_name, tagline, logo_blob_id, updated_at)
-         VALUES (?, ?, ?, ?, ?)
-         ON CONFLICT(id) DO UPDATE SET
-           logo_blob_id = excluded.logo_blob_id,
-           updated_at = excluded.updated_at",
-    )
-    .bind(settings_id)
-    .bind(&org.name)
-    .bind(Brand::default().tagline)
-    .bind(&blob.id)
-    .bind(&now)
-    .execute(&mut *tx)
-    .await?;
-
-    ctx.audit
-        .record_in_tx(
-            &mut tx,
-            Some(&session.user_id),
-            "settings.logo_uploaded",
-            "settings",
-            settings_id,
-            &json!({
-                "organization_id": org.id,
-                "blob_id": blob.id,
-                "filename": blob.filename,
-                "byte_size": blob.byte_size,
-            }),
+        sqlx::query(
+            "INSERT INTO settings (id, site_name, tagline, logo_blob_id, updated_at)
+             VALUES (?, ?, ?, ?, ?)
+             ON CONFLICT(id) DO UPDATE SET
+               logo_blob_id = excluded.logo_blob_id,
+               updated_at = excluded.updated_at",
         )
+        .bind(settings_id)
+        .bind(&org.name)
+        .bind(Brand::default().tagline)
+        .bind(&blob.id)
+        .bind(&now)
+        .execute(&mut *tx)
         .await?;
 
-    tx.commit().await?;
+        ctx.audit
+            .record_in_tx(
+                &mut tx,
+                Some(&session.user_id),
+                "settings.logo_uploaded",
+                "settings",
+                settings_id,
+                &json!({
+                    "organization_id": org.id,
+                    "blob_id": blob.id,
+                    "filename": blob.filename,
+                    "byte_size": blob.byte_size,
+                }),
+            )
+            .await?;
+
+        tx.commit().await?;
+        Ok(previous_logo)
+    }
+    .await;
+
+    let previous_logo = match persist_result {
+        Ok(prev) => prev,
+        Err(err) => {
+            if let Err(cleanup_err) = ctx.storage.delete(&blob.id).await {
+                tracing::warn!(
+                    error = %cleanup_err,
+                    blob_id = %blob.id,
+                    "failed to delete orphaned logo blob after database error"
+                );
+            }
+            return Err(err);
+        }
+    };
 
     if let Some(old_blob_id) = previous_logo.filter(|old| old != &blob.id) {
         if let Err(err) = delete_org_logo_blob(&ctx, &org.id, &old_blob_id).await {

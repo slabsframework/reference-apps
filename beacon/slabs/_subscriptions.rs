@@ -6,10 +6,15 @@ use std::time::Duration;
 pub const CONFIRMATION_TTL_SECS: u64 = 48 * 3600;
 pub const UNSUBSCRIBE_TTL_SECS: u64 = 365 * 86_400;
 
+/// Enqueue a signed subscriber confirmation email inside an open transaction.
+///
+/// The email counts against the organization's daily email quota, so one
+/// organization cannot spend the whole instance's email budget.
 pub async fn enqueue_confirmation_email_in_tx(
     ctx: &AppCtx,
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     headers: &HeaderMap,
+    organization_id: &str,
     sub_id: &str,
     email: &str,
 ) -> SlabResult<()> {
@@ -30,6 +35,7 @@ pub async fn enqueue_confirmation_email_in_tx(
             tx,
             "send_alert_email",
             json!({
+                "organization_id": organization_id,
                 "to": email,
                 "subject": "Confirm your Beacon Probes status subscription",
                 "headline": "Confirm your subscription",

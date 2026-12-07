@@ -10,6 +10,9 @@ use crate::discovered_slabs::_layout::{
 use crate::discovered_slabs::_organizations::{apply_bound_session, bind_session_in_tx};
 use crate::discovered_slabs::_seo::build_login_seo;
 
+const MAX_LOGIN_ATTEMPTS_PER_EMAIL: u64 = 10;
+const LOGIN_WINDOW_SECS: u64 = 300;
+
 pub fn slab() -> SlabDef {
     SlabDef::post("/login", handle)
         .name("auth.login")
@@ -75,12 +78,15 @@ async fn handle(
         return Ok(render_login_error(&ctx, &headers, &jar, &email, v.errors()).await);
     }
 
-    ctx.rate_limit.check_pair(
-        &format!("login:ip:{ip}"),
-        30,
-        &format!("login:email:{email}"),
-        10,
-        300,
+    ctx.rate_limit.check_in("login_ip", &ip, 30, 300)?;
+    // Every attempt on an account counts, across all IPs, and is charged before the password
+    // check so concurrent guesses cannot slip past the cap. Someone locked out by another
+    // person's guesses can still sign in with an email code.
+    ctx.rate_limit.check_in(
+        "login_email",
+        &email,
+        MAX_LOGIN_ATTEMPTS_PER_EMAIL,
+        LOGIN_WINDOW_SECS,
     )?;
 
     let user: Option<(String, String, String)> =
@@ -190,7 +196,11 @@ mod tests {
 
     #[tokio::test]
     async fn enforces_rate_limit_on_repeated_login_attempts() {
-        let app = crate::test_app().await;
+        let app = crate::test_app_with_config(|c| {
+            c.with_trust_proxy(true)
+                .with_trusted_proxy_header("fly-client-ip")
+        })
+        .await;
 
         for _ in 0..10 {
             let res = app
@@ -210,6 +220,69 @@ mod tests {
             .await;
         limited.assert_status(StatusCode::TOO_MANY_REQUESTS);
         assert!(limited.headers.contains_key("retry-after"));
+    }
+
+    async fn login_from(
+        app: &slabs::test::TestApp,
+        ip: &str,
+        email: &str,
+        password: &str,
+    ) -> slabs::test::TestResponse {
+        let req = axum::http::Request::builder()
+            .method(axum::http::Method::POST)
+            .uri("/login")
+            .header(
+                axum::http::header::CONTENT_TYPE,
+                "application/x-www-form-urlencoded",
+            )
+            .header("fly-client-ip", ip)
+            .body(axum::body::Body::from(format!(
+                "email={email}&password={password}"
+            )))
+            .unwrap();
+        app.request(req).await
+    }
+
+    #[tokio::test]
+    async fn attempts_from_many_ips_lock_only_that_account() {
+        let app = crate::test_app_with_config(|c| {
+            c.with_trust_proxy(true)
+                .with_trusted_proxy_header("fly-client-ip")
+        })
+        .await;
+        seed_user(&app, "victim@example.com", "correct-password-123").await;
+        seed_user(&app, "bystander@example.com", "correct-password-456").await;
+
+        // Ten guesses from ten different IPs exhaust the account's budget.
+        for i in 0..10 {
+            login_from(
+                &app,
+                &format!("203.0.113.{i}"),
+                "victim@example.com",
+                "wrong-password",
+            )
+            .await
+            .assert_unprocessable();
+        }
+        // Password sign-in stays paused for that account until the window ends.
+        login_from(
+            &app,
+            "192.0.2.7",
+            "victim@example.com",
+            "correct-password-123",
+        )
+        .await
+        .assert_status(StatusCode::TOO_MANY_REQUESTS);
+
+        // Other accounts are unaffected.
+        login_from(
+            &app,
+            "203.0.113.9",
+            "bystander@example.com",
+            "correct-password-456",
+        )
+        .await
+        .assert_redirect("/dashboard");
     }
 
     #[tokio::test]

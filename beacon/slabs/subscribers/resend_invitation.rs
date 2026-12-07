@@ -9,11 +9,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use slabs::prelude::*;
 
-use super::_helpers::enqueue_confirmation_email_in_tx;
 use crate::discovered_slabs::_layout::{
     render_subscriber_row, subscriber_invitation_state, SubscriberRow,
 };
 use crate::discovered_slabs::_organizations::load_current_organization;
+use crate::discovered_slabs::_subscriptions::enqueue_confirmation_email_in_tx;
 
 pub fn slab() -> SlabDef {
     SlabDef::post("/settings/subscribers/{subscriber_id}/resend", handle)
@@ -44,7 +44,9 @@ async fn handle(
         ));
     }
     ctx.rate_limit
-        .check(&format!("resend_invitation:{subscriber_id}"), 10, 300)?;
+        .check_in("resend_inv_sub", &subscriber_id, 2, 900)?;
+    ctx.rate_limit
+        .check_in("resend_inv_admin", &admin.user_id, 10, 3_600)?;
 
     let mut tx = ctx.db.begin().await?;
 
@@ -85,7 +87,7 @@ async fn handle(
         return Err(SlabError::conflict("subscriber is already confirmed"));
     }
 
-    enqueue_confirmation_email_in_tx(&ctx, &mut tx, &headers, &sub.id, &sub.email).await?;
+    enqueue_confirmation_email_in_tx(&ctx, &mut tx, &headers, &org.id, &sub.id, &sub.email).await?;
 
     ctx.audit
         .record_in_tx(

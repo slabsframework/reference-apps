@@ -15,6 +15,10 @@ pub struct AlertEmailPayload {
     pub headline: String,
     pub body: String,
     #[serde(default)]
+    pub organization_id: Option<String>,
+    #[serde(default)]
+    pub is_auth_email: bool,
+    #[serde(default)]
     pub cta_label: Option<String>,
     #[serde(default)]
     pub cta_url: Option<String>,
@@ -33,6 +37,8 @@ async fn handle(ctx: AppCtx, payload: Value) -> SlabResult<()> {
     let input: AlertEmailPayload = serde_json::from_value(payload)
         .map_err(|e| SlabError::bad_request(format!("invalid send_alert_email payload: {e}")))?;
 
+    let is_auth =
+        input.is_auth_email || input.code.as_deref().is_some_and(|c| !c.trim().is_empty());
     let base_url = ctx.public_base_url(None);
     let cta = input
         .cta_label
@@ -116,14 +122,25 @@ async fn handle(ctx: AppCtx, payload: Value) -> SlabResult<()> {
         text_body.push_str(&format!("\n{label}: {url}"));
     }
 
+    // Mailer drops the email and logs a warning when the global or per-organization
+    // quota is spent. Auth emails skip the per-organization cap but not the global ones.
+    let organization_scope = input
+        .organization_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|org_id| !org_id.is_empty());
     ctx.mail
-        .send(Email {
-            from: String::new(),
-            to: input.to,
-            subject: input.subject,
-            text_body,
-            html_body: Some(html_doc.into_string()),
-        })
+        .send_with_quota(
+            Email {
+                from: String::new(),
+                to: input.to,
+                subject: input.subject,
+                text_body,
+                html_body: Some(html_doc.into_string()),
+            },
+            organization_scope,
+            is_auth,
+        )
         .await?;
 
     Ok(())
@@ -296,5 +313,41 @@ mod tests {
         let html1 = unsafe_email.html_body.as_deref().expect("html_body");
         assert!(!html1.contains("javascript:"));
         assert!(!html1.contains("evil.example"));
+    }
+
+    #[tokio::test]
+    async fn drops_non_auth_email_once_per_org_daily_quota_is_exhausted() {
+        let app = crate::test_app_with_config(|c| c.with_mail_max_per_scope_day(Some(50))).await;
+
+        for idx in 0..52 {
+            app.run_job_now(
+                "send_alert_email",
+                json!({
+                    "organization_id": "org_beacon",
+                    "to": format!("user{idx}@example.com"),
+                    "subject": format!("Alert {idx}"),
+                    "headline": "Monitor down",
+                    "body": "Check failed.",
+                }),
+            )
+            .await;
+        }
+
+        assert_eq!(app.sent_emails().await.len(), 50);
+
+        // Auth sign-in code emails bypass the per-org quota (subject only to global cap).
+        app.run_job_now(
+            "send_alert_email",
+            json!({
+                "to": "admin@example.com",
+                "subject": "Sign-in code",
+                "headline": "Sign in",
+                "code": "ABC123",
+                "is_auth_email": true,
+                "body": "Code expires in 15 minutes.",
+            }),
+        )
+        .await;
+        assert_eq!(app.sent_emails().await.len(), 51);
     }
 }

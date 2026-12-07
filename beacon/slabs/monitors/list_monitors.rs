@@ -230,7 +230,7 @@ fn render_page(
                     }
                     div class="space-y-1.5" {
                         label for="interval_secs" class="label" { "Check interval in seconds" }
-                        input id="interval_secs" name="interval_secs" type="number" inputmode="numeric" value="60" min="15" max="86400" class="input w-full";
+                        input id="interval_secs" name="interval_secs" type="number" inputmode="numeric" value="60" min="60" max="86400" class="input w-full";
                     }
                     div class="space-y-1.5" {
                         label for="auth_header" class="label" { "Authorization header, optional" }
@@ -348,11 +348,13 @@ fn render_page(
                             div class="flex flex-wrap items-center gap-2" {
                                 a href=(crate::routes::monitors::show_monitor(&m.id)) class="btn-outline btn-sm" { "Inspect" }
                                 (toggle_monitor_form(&m.id, m.enabled, Some("list")))
-                                button type="button"
-                                    class="btn-destructive btn-sm"
-                                    hx-delete=(crate::routes::monitors::delete_monitor(&m.id))
-                                    hx-confirm=(format!("Delete monitor {}?", m.name))
-                                { "Delete" }
+                                @if org.can_administer() {
+                                    button type="button"
+                                        class="btn-destructive btn-sm"
+                                        hx-delete=(crate::routes::monitors::delete_monitor(&m.id))
+                                        hx-confirm=(format!("Delete monitor {}?", m.name))
+                                    { "Delete" }
+                                }
                             }
                         }
                     }

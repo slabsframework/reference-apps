@@ -142,9 +142,10 @@ mod tests {
     async fn member(app: &slabs::test::TestApp, org_id: &str, role: &str) -> String {
         let user_id = id::new("usr");
         let now = app.ctx.clock.now_rfc3339();
-        sqlx::query("INSERT INTO users (id, email, name, password_hash, role, created_at) VALUES (?, ?, 'Person', 'hash', 'member', ?)")
+        sqlx::query("INSERT INTO users (id, email, name, password_hash, role, email_verified_at, created_at) VALUES (?, ?, 'Person', 'hash', 'member', ?, ?)")
             .bind(&user_id)
             .bind(format!("{user_id}@example.com"))
+            .bind(&now)
             .bind(&now)
             .execute(app.ctx.db.writer())
             .await

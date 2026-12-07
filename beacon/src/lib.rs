@@ -181,14 +181,16 @@ pub async fn test_app_with_config(
         ("usr_member", "member"),
         ("usr_admin", "admin"),
     ] {
+        let now = app.ctx.clock.now_rfc3339();
         sqlx::query(
-            "INSERT INTO users (id, email, name, password_hash, role, created_at) VALUES (?, ?, ?, 'hash', ?, ?)",
+            "INSERT INTO users (id, email, name, password_hash, role, email_verified_at, created_at) VALUES (?, ?, ?, 'hash', ?, ?, ?)",
         )
         .bind(user_id)
         .bind(format!("{user_id}@example.test"))
         .bind(user_id)
         .bind(role)
-        .bind(app.ctx.clock.now_rfc3339())
+        .bind(&now)
+        .bind(&now)
         .execute(app.ctx.db.writer())
         .await
         .unwrap();
@@ -367,5 +369,73 @@ mod tests {
             );
         })
         .await;
+    }
+}
+
+#[cfg(test)]
+mod email_verification_migration_tests {
+    const MIGRATION: &str =
+        include_str!("../migrations/20261207184619_user_email_verification.sql");
+
+    #[tokio::test]
+    async fn backfill_verifies_only_accounts_with_an_accepted_invitation() {
+        let app = crate::test_app().await;
+        let now = app.ctx.clock.now_rfc3339();
+        for (id, email) in [
+            ("usr_invited", "invited@example.com"),
+            ("usr_pending", "pending@example.com"),
+            ("usr_plain", "plain@example.com"),
+        ] {
+            sqlx::query(
+                "INSERT INTO users (id, email, name, password_hash, role, created_at) \
+                 VALUES (?, ?, 'Person', 'hash', 'member', ?)",
+            )
+            .bind(id)
+            .bind(email)
+            .bind(&now)
+            .execute(app.ctx.db.writer())
+            .await
+            .unwrap();
+        }
+        for (id, email, accepted_at) in [
+            ("inv_accepted", "Invited@Example.com", Some(now.as_str())),
+            ("inv_pending", "pending@example.com", None),
+        ] {
+            sqlx::query(
+                "INSERT INTO organization_invitations \
+                 (id, organization_id, email, invited_by, created_at, accepted_at) \
+                 VALUES (?, 'org_beacon', ?, 'usr_admin', ?, ?)",
+            )
+            .bind(id)
+            .bind(email)
+            .bind(&now)
+            .bind(accepted_at)
+            .execute(app.ctx.db.writer())
+            .await
+            .unwrap();
+        }
+
+        let backfill = MIGRATION
+            .split(';')
+            .find(|statement| statement.trim_start().contains("UPDATE users"))
+            .expect("backfill statement");
+        sqlx::raw_sql(backfill)
+            .execute(app.ctx.db.writer())
+            .await
+            .unwrap();
+
+        for (id, expected) in [
+            ("usr_invited", true),
+            ("usr_pending", false),
+            ("usr_plain", false),
+        ] {
+            let (verified_at,): (Option<String>,) =
+                sqlx::query_as("SELECT email_verified_at FROM users WHERE id = ?")
+                    .bind(id)
+                    .fetch_one(app.ctx.db.reader())
+                    .await
+                    .unwrap();
+            assert_eq!(verified_at.is_some(), expected, "{id}");
+        }
     }
 }

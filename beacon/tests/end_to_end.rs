@@ -212,11 +212,13 @@ async fn beacon_end_to_end_monitoring_incidents_and_subscriptions_flow() {
         .await;
     sub_res.assert_redirect("/dashboard");
 
-    // Drain only send_alert_email (other delayed/check jobs may exist; run_job_now or drain).
+    // Drain only send_alert_email for watcher@example.com (signup also enqueues a verification email).
     let enqueued = app.enqueued_jobs().await;
     let alert_job = enqueued
         .iter()
-        .find(|j| j.job_name == "send_alert_email")
+        .find(|j| {
+            j.job_name == "send_alert_email" && j.payload_json.contains("watcher@example.com")
+        })
         .expect("confirmation email job should be enqueued");
     let payload: Value = serde_json::from_str(&alert_job.payload_json).expect("valid job payload");
     let confirm_url = payload["cta_url"]
@@ -233,7 +235,12 @@ async fn beacon_end_to_end_monitoring_incidents_and_subscriptions_flow() {
     assert_eq!(sent.len(), 1);
     assert_eq!(sent[0].to_addr, "watcher@example.com");
 
-    let confirm_res = app.get(&confirm_url).await;
+    // GET renders confirmation page safely; POST confirms the subscription.
+    app.get(&confirm_url)
+        .await
+        .assert_ok()
+        .assert_contains("Confirm subscription");
+    let confirm_res = app.post_plain_form(&confirm_url, "").await;
     confirm_res.assert_redirect("/dashboard");
 
     // 6. Verify audit log captured signup, token creation, monitor creation, and incident actions.

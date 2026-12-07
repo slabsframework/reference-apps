@@ -8,9 +8,10 @@ use axum_extra::extract::CookieJar;
 use serde::{Deserialize, Serialize};
 use slabs::prelude::*;
 
-use super::_helpers::enqueue_confirmation_email_in_tx;
 use crate::discovered_slabs::_layout::{flash_toast, icon_check_circle};
+use crate::discovered_slabs::_limits::MAX_SUBSCRIBERS_PER_ORG;
 use crate::discovered_slabs::_organizations::DEFAULT_ORGANIZATION_ID;
+use crate::discovered_slabs::_subscriptions::enqueue_confirmation_email_in_tx;
 
 pub fn slab() -> SlabDef {
     SlabDef::post("/subscribe", handle)
@@ -75,34 +76,74 @@ async fn handle(
         return Err(err);
     }
 
-    ctx.rate_limit.check(&format!("subscribe:{ip}"), 20, 300)?;
+    ctx.rate_limit.check_in("subscribe_ip", &ip, 10, 300)?;
+    ctx.rate_limit
+        .check_in("subscribe_email_short", &email, 1, 300)?;
+    ctx.rate_limit
+        .check_in("subscribe_email_hour", &email, 2, 3_600)?;
 
     let new_id = id::new("sub");
     let now = ctx.clock.now_rfc3339();
 
     let mut tx = ctx.db.begin().await?;
-    sqlx::query(
-        "INSERT INTO subscribers (id, organization_id, email, confirmed, created_at, invitation_sent_at)
-         VALUES (?, ?, ?, 0, ?, ?)
-         ON CONFLICT(organization_id, email) DO UPDATE SET
-             invitation_sent_at = CASE WHEN confirmed = 0 THEN excluded.invitation_sent_at ELSE invitation_sent_at END",
+    let existing: Option<(String, i64)> = sqlx::query_as(
+        "SELECT id, confirmed FROM subscribers WHERE organization_id = ? AND email = ?",
     )
-    .bind(&new_id)
     .bind(DEFAULT_ORGANIZATION_ID)
     .bind(&email)
-    .bind(&now)
-    .bind(&now)
-    .execute(&mut *tx)
+    .fetch_optional(&mut *tx)
     .await?;
 
-    let (sub_id,): (String,) =
-        sqlx::query_as("SELECT id FROM subscribers WHERE organization_id = ? AND email = ?")
+    let (sub_id, should_email) = match existing {
+        Some((id, 1)) => (id, false),
+        Some((id, _)) => {
+            sqlx::query(
+                "UPDATE subscribers SET invitation_sent_at = ? WHERE id = ? AND confirmed = 0",
+            )
+            .bind(&now)
+            .bind(&id)
+            .execute(&mut *tx)
+            .await?;
+            (id, true)
+        }
+        None => {
+            let (subscriber_count,): (i64,) =
+                sqlx::query_as("SELECT COUNT(*) FROM subscribers WHERE organization_id = ?")
+                    .bind(DEFAULT_ORGANIZATION_ID)
+                    .fetch_one(&mut *tx)
+                    .await?;
+            if subscriber_count >= MAX_SUBSCRIBERS_PER_ORG {
+                return Err(SlabError::too_many_requests(
+                    300,
+                    "Status alert subscriptions are full right now. Try again later.",
+                ));
+            }
+            sqlx::query(
+                "INSERT INTO subscribers (id, organization_id, email, confirmed, created_at, invitation_sent_at)
+                 VALUES (?, ?, ?, 0, ?, ?)",
+            )
+            .bind(&new_id)
             .bind(DEFAULT_ORGANIZATION_ID)
             .bind(&email)
-            .fetch_one(&mut *tx)
+            .bind(&now)
+            .bind(&now)
+            .execute(&mut *tx)
             .await?;
+            (new_id, true)
+        }
+    };
 
-    enqueue_confirmation_email_in_tx(&ctx, &mut tx, &headers, &sub_id, &email).await?;
+    if should_email {
+        enqueue_confirmation_email_in_tx(
+            &ctx,
+            &mut tx,
+            &headers,
+            DEFAULT_ORGANIZATION_ID,
+            &sub_id,
+            &email,
+        )
+        .await?;
+    }
 
     tx.commit().await?;
 
@@ -208,5 +249,30 @@ mod tests {
             .assert_contains("Check your inbox to confirm")
             .assert_contains("reader@example.com")
             .assert_contains("data-flash-toast");
+    }
+
+    #[tokio::test]
+    async fn already_confirmed_email_sends_no_duplicate_email_and_rate_limits_repeat_posts() {
+        let app = crate::test_app().await;
+        let now = app.ctx.clock.now_rfc3339();
+        sqlx::query(
+            "INSERT INTO subscribers (id, organization_id, email, confirmed, created_at, confirmed_at)
+             VALUES ('sub_existing', 'org_beacon', 'already@example.com', 1, ?, ?)",
+        )
+        .bind(&now)
+        .bind(&now)
+        .execute(app.ctx.db.writer())
+        .await
+        .unwrap();
+
+        app.post_plain_form("/subscribe", "email=already%40example.com")
+            .await
+            .assert_redirect("/dashboard");
+        assert!(app.enqueued_jobs().await.is_empty());
+
+        let second = app
+            .post_plain_form("/subscribe", "email=already%40example.com")
+            .await;
+        second.assert_status(StatusCode::TOO_MANY_REQUESTS);
     }
 }

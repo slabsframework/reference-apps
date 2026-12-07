@@ -51,10 +51,11 @@ async fn handle(ctx: AppCtx, payload: Value) -> SlabResult<()> {
         return Ok(());
     }
 
-    let creator_email: Option<(String,)> = sqlx::query_as("SELECT email FROM users WHERE id = ?")
-        .bind(&incident.created_by)
-        .fetch_optional(&mut *tx)
-        .await?;
+    let creator_email: Option<(String,)> =
+        sqlx::query_as("SELECT email FROM users WHERE id = ? AND email_verified_at IS NOT NULL")
+            .bind(&incident.created_by)
+            .fetch_optional(&mut *tx)
+            .await?;
 
     let target_email = match creator_email {
         Some((email,)) => Some(email),
@@ -63,7 +64,7 @@ async fn handle(ctx: AppCtx, payload: Value) -> SlabResult<()> {
                 "SELECT u.email \
                  FROM organization_members m \
                  JOIN users u ON u.id = m.user_id \
-                 WHERE m.organization_id = ? AND m.role = 'admin' \
+                 WHERE m.organization_id = ? AND m.role = 'admin' AND u.email_verified_at IS NOT NULL \
                  LIMIT 1",
             )
             .bind(&incident.organization_id)
@@ -100,6 +101,7 @@ async fn handle(ctx: AppCtx, payload: Value) -> SlabResult<()> {
                 "send_alert_email",
                 "alerts",
                 json!({
+                    "organization_id": incident.organization_id,
                     "to": email,
                     "subject": format!("[ESCALATION] Unacknowledged incident: {}", incident.title),
                     "headline": format!("Escalation: {}", incident.title),
@@ -132,10 +134,11 @@ mod tests {
         let now = app.ctx.clock.now_rfc3339();
 
         sqlx::query(
-            "INSERT INTO users (id, email, name, password_hash, role, created_at)
-             VALUES (?, 'oncall@example.com', 'On-Call Admin', 'hash', 'admin', ?)",
+            "INSERT INTO users (id, email, name, password_hash, role, email_verified_at, created_at)
+             VALUES (?, 'oncall@example.com', 'On-Call Admin', 'hash', 'admin', ?, ?)",
         )
         .bind(&user_id)
+        .bind(&now)
         .bind(&now)
         .execute(app.ctx.db.writer())
         .await
@@ -196,8 +199,13 @@ mod tests {
             "href=\"http://127.0.0.1:3000/incidents/{incident_id}\""
         )));
 
-        // Clicking the signed acknowledge URL from the email acknowledges the incident
+        // Opening the signed acknowledge URL renders a confirmation page without mutating;
+        // submitting the POST form completes the acknowledgement.
         app.get(ack_line)
+            .await
+            .assert_ok()
+            .assert_contains("Acknowledge incident");
+        app.post_plain_form(ack_line, "")
             .await
             .assert_redirect(&format!("/incidents/{incident_id}"));
 

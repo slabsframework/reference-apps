@@ -49,7 +49,7 @@ async fn handle(
         ));
     }
     ctx.rate_limit
-        .check(&format!("org_delete:{}", session.user_id), 10, 300)?;
+        .check_in("org_delete", &session.user_id, 3, 86_400)?;
     html::verify_csrf(&ctx.auth, &session.id, &input.csrf_token)?;
 
     if input.organization_id.trim() != org.id {
@@ -86,7 +86,7 @@ async fn handle(
         "SELECT u.email \
          FROM organization_members m \
          JOIN users u ON u.id = m.user_id \
-         WHERE m.organization_id = ? \
+         WHERE m.organization_id = ? AND u.email_verified_at IS NOT NULL \
          ORDER BY m.created_at ASC, u.email ASC",
     )
     .bind(&org.id)
@@ -124,6 +124,7 @@ async fn handle(
                 &mut tx,
                 "send_alert_email",
                 json!({
+                    "organization_id": org.id,
                     "to": member_email,
                     "subject": format!("{safe_org_name} was deleted on Beacon Probes"),
                     "headline": format!("{safe_org_name} was deleted"),
@@ -219,12 +220,13 @@ mod tests {
         ] {
             let user_id = id::new("usr");
             sqlx::query(
-                "INSERT INTO users (id, email, name, password_hash, role, created_at) \
-                 VALUES (?, ?, ?, 'hash', 'member', ?)",
+                "INSERT INTO users (id, email, name, password_hash, role, email_verified_at, created_at) \
+                 VALUES (?, ?, ?, 'hash', 'member', ?, ?)",
             )
             .bind(&user_id)
             .bind(email)
             .bind(display_name)
+            .bind(&now)
             .bind(&now)
             .execute(app.ctx.db.writer())
             .await

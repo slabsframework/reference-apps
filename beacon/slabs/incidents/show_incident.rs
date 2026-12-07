@@ -142,7 +142,9 @@ async fn handle(
                         (severity_badge(&inc.severity))
                     }
                     @if let Some(ref link) = ack_url {
-                        a href=(link) class="btn-outline btn-sm" { "Acknowledge incident" }
+                        form method="post" action=(link) class="m-0" {
+                            button type="submit" class="btn-outline btn-sm" { "Acknowledge incident" }
+                        }
                     }
                 }
             }

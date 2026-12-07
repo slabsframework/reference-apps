@@ -6,26 +6,55 @@ use std::time::Duration;
 pub fn job() -> JobDef {
     JobDef::new("prune_checks", handle)
         .queue("maintenance")
-        .summary("Delete monitor check results older than 30 days")
+        .summary(
+        "Prune old check results, stale unconfirmed subscribers, and old bug report attachments",
+    )
 }
 
 pub fn schedule() -> ScheduleDef {
     ScheduleDef::every(Duration::from_secs(86_400), "prune_checks", json!({}))
 }
 
-async fn handle(ctx: AppCtx, _payload: Value) -> SlabResult<()> {
-    let cutoff =
-        (ctx.clock.now() - chrono::Duration::days(30)).to_rfc3339_opts(SecondsFormat::Micros, true);
+const CHECK_RETENTION_DAYS: i64 = 30;
+const UNCONFIRMED_SUBSCRIBER_RETENTION_DAYS: i64 = 7;
+const BUG_ATTACHMENT_RETENTION_DAYS: u64 = 30;
+const BUG_ATTACHMENT_PURGE_BATCH: i64 = 500;
 
-    let res = sqlx::query("DELETE FROM check_results WHERE checked_at < ?")
-        .bind(&cutoff)
-        .execute(ctx.db.writer())
+/// Framework housekeeping already trims `slabs_audit_log`, `slabs_mail_outbox`, and
+/// `slabs_webhook_deliveries` (`SLABS_*_RETENTION_DAYS`), so this job only covers Beacon's tables.
+async fn handle(ctx: AppCtx, _payload: Value) -> SlabResult<()> {
+    let now = ctx.clock.now();
+    let check_cutoff = (now - chrono::Duration::days(CHECK_RETENTION_DAYS))
+        .to_rfc3339_opts(SecondsFormat::Micros, true);
+    let subscriber_cutoff = (now - chrono::Duration::days(UNCONFIRMED_SUBSCRIBER_RETENTION_DAYS))
+        .to_rfc3339_opts(SecondsFormat::Micros, true);
+
+    let mut tx = ctx.db.begin().await?;
+    let checks = sqlx::query("DELETE FROM check_results WHERE checked_at < ?")
+        .bind(&check_cutoff)
+        .execute(&mut *tx)
+        .await?;
+    let unconfirmed_subscribers =
+        sqlx::query("DELETE FROM subscribers WHERE confirmed = 0 AND created_at < ?")
+            .bind(&subscriber_cutoff)
+            .execute(&mut *tx)
+            .await?;
+    tx.commit().await?;
+
+    let bug_blobs = ctx
+        .storage
+        .purge_scoped_older_than(
+            "bug_report",
+            BUG_ATTACHMENT_RETENTION_DAYS,
+            BUG_ATTACHMENT_PURGE_BATCH,
+        )
         .await?;
 
     tracing::info!(
-        deleted = res.rows_affected(),
-        cutoff = %cutoff,
-        "pruned expired check results"
+        checks = checks.rows_affected(),
+        unconfirmed_subscribers = unconfirmed_subscribers.rows_affected(),
+        bug_blobs,
+        "pruned expired Beacon records"
     );
 
     Ok(())
@@ -112,5 +141,58 @@ mod tests {
             stats.pending == 0 && stats.completed >= 1
         })
         .await;
+    }
+
+    #[tokio::test]
+    async fn prunes_unconfirmed_subscribers_and_old_bug_blobs() {
+        let app = crate::test_app().await;
+        let t0 = app.ctx.clock.now_rfc3339();
+
+        let blob = app
+            .ctx
+            .storage
+            .put_scoped(
+                "bug_report",
+                "shot.png",
+                Some("image/png"),
+                b"\x89PNG\r\n\x1a\n1234",
+            )
+            .await
+            .unwrap();
+        sqlx::query("UPDATE slabs_blobs SET created_at = ? WHERE id = ?")
+            .bind(&t0)
+            .bind(&blob.id)
+            .execute(app.ctx.db.writer())
+            .await
+            .unwrap();
+
+        sqlx::query(
+            "INSERT INTO subscribers (id, organization_id, email, confirmed, created_at)
+             VALUES ('sub_old_unconf', 'org_beacon', 'ghost@example.com', 0, ?),
+                    ('sub_old_conf', 'org_beacon', 'kept@example.com', 1, ?)",
+        )
+        .bind(&t0)
+        .bind(&t0)
+        .execute(app.ctx.db.writer())
+        .await
+        .unwrap();
+
+        app.advance_time(Duration::from_secs(31 * 86_400));
+        app.run_job_now("prune_checks", json!({})).await;
+
+        assert!(app
+            .ctx
+            .storage
+            .get_scoped(&blob.id, Some("bug_report"))
+            .await
+            .unwrap()
+            .is_none());
+
+        let remaining_subs: Vec<(String,)> =
+            sqlx::query_as("SELECT id FROM subscribers ORDER BY id")
+                .fetch_all(app.ctx.db.reader())
+                .await
+                .unwrap();
+        assert_eq!(remaining_subs, vec![("sub_old_conf".to_string(),)]);
     }
 }

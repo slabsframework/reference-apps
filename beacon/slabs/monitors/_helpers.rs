@@ -688,3 +688,73 @@ pub fn paused_badge(monitor_id: &str, enabled: i64, oob: bool) -> Markup {
         }
     }
 }
+
+/// Validate and normalize an optional monitor `Authorization` header value.
+///
+/// Rejects control characters (`\r`, `\n`, `\0`), values over 512 bytes, and
+/// arbitrary non-authorization header names when a colon-separated `Name: Value`
+/// form is supplied.
+pub fn parse_monitor_auth_header(raw: &str) -> SlabResult<(&'static str, String)> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(SlabError::validation(
+            "auth_header",
+            "authorization header cannot be empty",
+        ));
+    }
+    if trimmed.len() > 512 {
+        return Err(SlabError::validation(
+            "auth_header",
+            "authorization header must be 512 bytes or fewer",
+        ));
+    }
+    if trimmed.chars().any(char::is_control) {
+        return Err(SlabError::validation(
+            "auth_header",
+            "authorization header cannot contain control characters",
+        ));
+    }
+    if let Some((name, val)) = trimmed.split_once(':') {
+        let lower_name = name.trim().to_ascii_lowercase();
+        let val = val.trim();
+        if val.is_empty() {
+            return Err(SlabError::validation(
+                "auth_header",
+                "authorization header value cannot be empty",
+            ));
+        }
+        let allowed_name: &'static str = match lower_name.as_str() {
+            "authorization" => "authorization",
+            "x-api-key" => "x-api-key",
+            _ => {
+                return Err(SlabError::validation(
+                    "auth_header",
+                    "only Authorization or X-Api-Key headers are allowed",
+                ));
+            }
+        };
+        return Ok((allowed_name, val.to_string()));
+    }
+    Ok(("authorization", trimmed.to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_monitor_auth_header_restricts_header_names_and_length() {
+        assert_eq!(
+            parse_monitor_auth_header("Bearer secret-123").unwrap(),
+            ("authorization", "Bearer secret-123".to_string())
+        );
+        assert_eq!(
+            parse_monitor_auth_header("X-Api-Key: k_live_999").unwrap(),
+            ("x-api-key", "k_live_999".to_string())
+        );
+        assert!(parse_monitor_auth_header("Host: evil.example").is_err());
+        assert!(parse_monitor_auth_header("User-Agent: spoof").is_err());
+        assert!(parse_monitor_auth_header("Bearer foo\r\nX-Evil: 1").is_err());
+        assert!(parse_monitor_auth_header(&"a".repeat(513)).is_err());
+    }
+}

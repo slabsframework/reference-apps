@@ -44,6 +44,8 @@ async fn handle(
             "Only an organization admin can update site branding.",
         ));
     }
+    ctx.rate_limit
+        .check_in("settings_update", &org.id, 20, 300)?;
 
     let site_name = input.site_name.trim().to_string();
     let tagline = input.tagline.trim().to_string();

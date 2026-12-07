@@ -955,6 +955,11 @@ mod tests {
         assert!(!public_dash.text().contains("Northstar API"));
 
         // Someone joining Northstar via an invitation joins only Northstar, not Beacon Probes
+        sqlx::query("UPDATE users SET email_verified_at = ? WHERE email = 'nora@example.com'")
+            .bind(app.ctx.clock.now_rfc3339())
+            .execute(app.ctx.db.writer())
+            .await
+            .unwrap();
         app.post_form_with_cookie(
             "/organization/invitations",
             &nora_cookie,

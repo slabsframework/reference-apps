@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use slabs::prelude::*;
 
 use super::_helpers::{paused_badge, toggle_monitor_form};
+use crate::discovered_slabs::_limits::max_monitors_global;
 use crate::discovered_slabs::_organizations::{
     load_principal_organization, STATUS_SUMMARY_CACHE_KEY,
 };
@@ -37,22 +38,39 @@ async fn handle(
 ) -> SlabResult<Response> {
     let principal = ctx.auth.require_write_auth(&jar, &headers).await?;
     let org = load_principal_organization(&ctx, &jar, &headers, &principal).await?;
+    ctx.rate_limit
+        .check_in("monitor_toggle", &org.id, 20, 300)?;
 
     let mut tx = ctx.db.begin().await?;
 
     // slabs:allow-unscoped: current organization membership resolved before the query
-    let row: Option<(String, i64)> =
-        sqlx::query_as("SELECT name, enabled FROM monitors WHERE id = ? AND organization_id = ?")
-            .bind(&monitor_id)
-            .bind(&org.id)
-            .fetch_optional(&mut *tx)
-            .await?;
+    let row: Option<(String, i64, Option<String>)> = sqlx::query_as(
+        "SELECT name, enabled, last_checked_at FROM monitors WHERE id = ? AND organization_id = ?",
+    )
+    .bind(&monitor_id)
+    .bind(&org.id)
+    .fetch_optional(&mut *tx)
+    .await?;
 
-    let Some((monitor_name, current_enabled)) = row else {
+    let Some((monitor_name, current_enabled, last_checked_at)) = row else {
         return Err(SlabError::not_found("monitor not found"));
     };
 
     let next_enabled: i64 = if current_enabled == 0 { 1 } else { 0 };
+    if next_enabled == 1 {
+        let (global_enabled,): (i64,) =
+            sqlx::query_as("SELECT COUNT(*) FROM monitors WHERE enabled = 1")
+                .fetch_one(&mut *tx)
+                .await?;
+        if global_enabled >= max_monitors_global() {
+            return Err(SlabError::too_many_requests(
+                300,
+                "Beacon Probes has reached its active monitor limit right now. Try again later.",
+            ));
+        }
+    }
+
+    let now_dt = ctx.clock.now();
     let now = ctx.clock.now_rfc3339();
 
     sqlx::query(
@@ -85,7 +103,13 @@ async fn handle(
         )
         .await?;
 
-    if next_enabled == 1 {
+    let should_enqueue_check = next_enabled == 1
+        && last_checked_at
+            .as_deref()
+            .and_then(|ts| chrono::DateTime::parse_from_rfc3339(ts).ok())
+            .is_none_or(|dt| (now_dt - dt.with_timezone(&chrono::Utc)).num_seconds() >= 60);
+
+    if should_enqueue_check {
         ctx.jobs
             .enqueue_with_options_in_tx(
                 &mut tx,

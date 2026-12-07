@@ -14,6 +14,8 @@ use super::_helpers::{
 use crate::discovered_slabs::_layout::{
     flash_redirect_for, load_brand_for_viewer, resolve_theme, shell_themed, Brand, ShellNav,
 };
+use crate::discovered_slabs::_limits::max_organizations_global;
+use crate::discovered_slabs::_organizations::require_verified_email;
 
 pub fn slab() -> SlabDef {
     SlabDef::post("/organizations", handle)
@@ -34,8 +36,9 @@ async fn handle(
     SlabForm(input): SlabForm<CreateOrganizationInput>,
 ) -> SlabResult<Response> {
     let session = ctx.auth.require_session(&jar).await?;
+    require_verified_email(&ctx, &session.user_id, "creating an organization").await?;
     ctx.rate_limit
-        .check(&format!("org_create:{}", session.user_id), 10, 300)?;
+        .check_in("org_create", &session.user_id, 3, 86_400)?;
 
     let name = input.name.trim().to_string();
     let mut v = Validate::new();
@@ -77,6 +80,15 @@ async fn handle(
     if has_created_organization(&mut *tx, &session.user_id).await? {
         return Err(SlabError::conflict(
             "You already have an active organization that you created.",
+        ));
+    }
+    let (org_count,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM organizations")
+        .fetch_one(&mut *tx)
+        .await?;
+    if org_count >= max_organizations_global() {
+        return Err(SlabError::too_many_requests(
+            300,
+            "New organizations are paused right now because capacity is full.",
         ));
     }
 
@@ -221,6 +233,11 @@ mod tests {
             )
             .await;
         let alice_cookie = signup.session_cookie().expect("alice session");
+        sqlx::query("UPDATE users SET email_verified_at = ? WHERE email = 'alice@example.com'")
+            .bind(app.ctx.clock.now_rfc3339())
+            .execute(app.ctx.db.writer())
+            .await
+            .unwrap();
         app.post_plain_form_with_cookie("/organizations", &alice_cookie, "name=Extra+Org")
             .await
             .assert_status(StatusCode::CONFLICT);

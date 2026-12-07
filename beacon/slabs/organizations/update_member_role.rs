@@ -45,7 +45,7 @@ async fn handle(
     v.finish()?;
 
     ctx.rate_limit
-        .check(&format!("org_role:{}", session.user_id), 30, 300)?;
+        .check_in("org_role", &session.user_id, 30, 300)?;
 
     let mut tx = ctx.db.begin().await?;
     let actor: Option<(String,)> = sqlx::query_as(
@@ -61,15 +61,16 @@ async fn handle(
         ));
     }
 
-    let existing: Option<(String, String)> = sqlx::query_as(
-        "SELECT m.role, u.email FROM organization_members m JOIN users u ON u.id = m.user_id \
+    let existing: Option<(String, String, Option<String>)> = sqlx::query_as(
+        "SELECT m.role, u.email, u.email_verified_at \
+         FROM organization_members m JOIN users u ON u.id = m.user_id \
          WHERE m.organization_id = ? AND m.user_id = ?",
     )
     .bind(&org.id)
     .bind(&user_id)
     .fetch_optional(&mut *tx)
     .await?;
-    let Some((previous_role, email)) = existing else {
+    let Some((previous_role, email, email_verified_at)) = existing else {
         return Err(SlabError::not_found("member not found"));
     };
 
@@ -112,28 +113,36 @@ async fn handle(
                 }),
             )
             .await?;
-        let org_name = org.name.replace(['\n', '\r'], " ");
-        let org_url = ctx.public_url(
-            Some(&headers),
-            crate::routes::organizations::show_organization(),
-        );
-        ctx.jobs
-            .enqueue_in_tx(
-                &mut tx,
-                "send_alert_email",
-                json!({
-                    "to": email,
-                    "subject": format!("Your role in {org_name} changed"),
-                    "headline": "Your organization role changed",
-                    "body": format!(
-                        "An administrator changed your role in {org_name} from {} to {}.\nIf you did not expect this change, contact an administrator of {org_name}.",
-                        role_label(&previous_role), role_label(&role),
-                    ),
-                    "cta_label": "View organization",
-                    "cta_url": org_url,
-                }),
-            )
-            .await?;
+        if email_verified_at.is_some()
+            && ctx
+                .rate_limit
+                .check_in("org_role_email", &user_id, 3, 3_600)
+                .is_ok()
+        {
+            let org_name = org.name.replace(['\n', '\r'], " ");
+            let org_url = ctx.public_url(
+                Some(&headers),
+                crate::routes::organizations::show_organization(),
+            );
+            ctx.jobs
+                .enqueue_in_tx(
+                    &mut tx,
+                    "send_alert_email",
+                    json!({
+                        "organization_id": org.id,
+                        "to": email,
+                        "subject": format!("Your role in {org_name} changed"),
+                        "headline": "Your organization role changed",
+                        "body": format!(
+                            "An administrator changed your role in {org_name} from {} to {}.\nIf you did not expect this change, contact an administrator of {org_name}.",
+                            role_label(&previous_role), role_label(&role),
+                        ),
+                        "cta_label": "View organization",
+                        "cta_url": org_url,
+                    }),
+                )
+                .await?;
+        }
     }
 
     tx.commit().await?;
@@ -155,11 +164,12 @@ mod tests {
         let user_id = id::new("usr");
         let now = app.ctx.clock.now_rfc3339();
         sqlx::query(
-            "INSERT INTO users (id, email, name, password_hash, role, created_at) \
-             VALUES (?, ?, 'Operator', 'hash', 'member', ?)",
+            "INSERT INTO users (id, email, name, password_hash, role, email_verified_at, created_at) \
+             VALUES (?, ?, 'Operator', 'hash', 'member', ?, ?)",
         )
         .bind(&user_id)
         .bind(format!("{user_id}@example.com"))
+        .bind(&now)
         .bind(&now)
         .execute(app.ctx.db.writer())
         .await

@@ -1,6 +1,6 @@
 # Beacon Probes
 
-A self-hosted uptime monitor and public status page built on [`slabsframework/slabs`](https://github.com/slabsframework/slabs) (`v0.15.6`). Every HTTP route lives in a self-contained slab under [`slabs/`](slabs/) with raw SQL, explicit SQLite transactions, Light/Dark/System theme switching, and co-located tests.
+A self-hosted uptime monitor and public status page built on [`slabsframework/slabs`](https://github.com/slabsframework/slabs) (`v0.16.1`). Every HTTP route lives in a self-contained slab under [`slabs/`](slabs/) with raw SQL, explicit SQLite transactions, Light/Dark/System theme switching, and co-located tests.
 
 - **Live deployment:** [beaconprobes.com](https://beaconprobes.com/)
 
@@ -10,11 +10,12 @@ A self-hosted uptime monitor and public status page built on [`slabsframework/sl
 - **Monitors & SSRF-safe HTTP checks:** Create, pause/resume, reorder (`position::between`), inspect, and delete HTTP monitors via cookie sessions or Bearer Personal Access Tokens (`require_auth` / `require_write_auth`). Each token only reaches the organization it was created in, and each user can hold 5 tokens across all their organizations. Optional monitor `Authorization` headers and heartbeat webhook secrets are encrypted at rest with purpose-bound AES-256-GCM (`encrypt_str` / `decrypt_str`), and outbound probes run through `ctx.http_client()`.
 - **Incidents, optimistic locking & war rooms:** Full-text FTS5 incident search (`fts5_query`), sanitized Markdown bodies (`render_markdown`), optimistic offline locking (`WHERE id = ? AND version = ?` → `409 Conflict`), one-click signed acknowledgement links (`sign_url` / `verify_signed_url`), managed WebSocket responder presence (`ws_stream` + `presence` + `validate_ws_origin`), and delayed 15-minute escalation jobs (`enqueue_with_options_in_tx`).
 - **Subscribers, webhooks & branding:** Double opt-in email subscriptions with signed confirm/unsubscribe links, responsive HTML alert emails (`email_layout`) via Resend or SMTP, outgoing signed webhooks (`register` + `dispatch_in_tx`), incoming timestamped HMAC heartbeats with idempotency (`verify_signed_timestamped_webhook` + `claim_idempotency_in_tx`), resized PNG brand logos (`put_resized_image` + `get_scoped_stream`), and built-in bug reports (`slabs/support/report_bug.rs`).
-- **Authentication & security:** Organization signup (a new account starts an organization and becomes its admin, unless the person is joining from an invitation), constant-time password verification, session rotation on login, passwordless magic links, per-IP + per-account rate limiting (`check_pair`), progressive-enhancement HTMX 422 form errors (`form_error_response` / `form_error_retarget`), and transactional audit logging.
+- **Authentication & security:** Organization signup (a new account starts an organization and becomes its admin, unless the person is joining from an invitation), constant-time password verification, session rotation on login, passwordless magic links, per-IP and per-account rate limits in separate namespaces (`check_in`, `check_pair`), progressive-enhancement HTMX 422 form errors (`form_error_response` / `form_error_retarget`), and transactional audit logging.
+- **Abuse and cost limits.** Each IP can hold 5 live status streams, and each user can hold 5 war-room sockets. Outbound email stops at 200 messages per hour, 1,000 per day, and 50 per organization per day. Each organization can register 5 webhooks, and bug report attachments share 250 MiB of storage. Framework housekeeping deletes audit log rows after 90 days, sent email records after 30 days, and webhook deliveries after 14 days.
 
 ## Structure
 
-- **62 slabs** across `auth`, `docs`, `incidents`, `monitors`, `organizations`, `pwa`, `realtime`, `seo`, `settings`, `status`, `subscribers`, `support`, and `webhooks`, plus shared `html::Page` shells in [`slabs/_layout.rs`](slabs/_layout.rs).
+- **66 slabs** across `auth`, `docs`, `incidents`, `monitors`, `organizations`, `pwa`, `realtime`, `seo`, `settings`, `status`, `subscribers`, `support`, and `webhooks`, plus shared `html::Page` shells in [`slabs/_layout.rs`](slabs/_layout.rs).
 - **4 background jobs:** `jobs/check_monitors.rs` (60s schedule), `jobs/send_alert_email.rs`, `jobs/escalate_incident.rs`, and `jobs/prune_checks.rs` (daily 30-day retention schedule).
 - **Schema snapshot:** [`schema.sql`](schema.sql) and [`migrations/`](migrations/).
 

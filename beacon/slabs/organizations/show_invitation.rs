@@ -182,6 +182,11 @@ mod tests {
             )
             .await;
         let admin_cookie = signup.session_cookie().expect("session cookie");
+        sqlx::query("UPDATE users SET email_verified_at = ? WHERE email = 'alice@example.com'")
+            .bind(app.ctx.clock.now_rfc3339())
+            .execute(app.ctx.db.writer())
+            .await
+            .unwrap();
         app.post_form_with_cookie(
             "/organization/invitations",
             &admin_cookie,
@@ -193,7 +198,9 @@ mod tests {
         let jobs = app.enqueued_jobs().await;
         let invite = jobs
             .iter()
-            .find(|job| job.job_name == "send_alert_email")
+            .find(|job| {
+                job.job_name == "send_alert_email" && job.payload_json.contains("Join organization")
+            })
             .expect("invite email");
         let payload: Value = serde_json::from_str(&invite.payload_json).unwrap();
         let link = payload["cta_url"].as_str().expect("cta url");

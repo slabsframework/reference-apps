@@ -5,6 +5,8 @@ use axum_extra::extract::CookieJar;
 use serde::Deserialize;
 use slabs::prelude::*;
 
+use super::_helpers::parse_monitor_auth_header;
+use crate::discovered_slabs::_limits::try_begin_manual_check;
 use crate::discovered_slabs::_organizations::{
     load_current_organization, STATUS_REALTIME_TOPIC, STATUS_SUMMARY_CACHE_KEY,
 };
@@ -61,6 +63,11 @@ async fn handle(
     .await?
     .ok_or_else(|| SlabError::not_found("monitor not found"))?;
 
+    ctx.rate_limit
+        .check_in("run_check_mon", &monitor.id, 1, 15)?;
+    ctx.rate_limit.check_in("run_check_org", &org.id, 10, 300)?;
+    let _check_guard = try_begin_manual_check(&ctx, &monitor.id)?;
+
     let decrypted_auth = match monitor.auth_header_enc.as_deref() {
         Some(enc) => Some(ctx.auth.decrypt_str("monitor_auth", enc)?),
         None => None,
@@ -76,10 +83,12 @@ async fn handle(
         "user-agent",
         "BeaconUptimeMonitor/0.1 (+https://github.com/slabsframework/slabs)",
     )
-    .timeout(Duration::from_secs(10));
+    .timeout(Duration::from_secs(5));
 
     if let Some(ref auth_val) = decrypted_auth {
-        req = req.header("authorization", auth_val);
+        if let Ok((h_name, h_val)) = parse_monitor_auth_header(auth_val) {
+            req = req.header(h_name, h_val);
+        }
     }
 
     let (status, status_code, error_message) = match req.send().await {
@@ -314,5 +323,39 @@ mod tests {
         app.post_empty_with_cookie("/monitors/mon_missing/check", &cookie)
             .await
             .assert_not_found();
+    }
+
+    #[tokio::test]
+    async fn enforces_per_monitor_cooldown_on_manual_checks() {
+        let app = crate::test_app().await;
+        let cookie = app.acting_as("usr_1", "member").await;
+
+        let monitor_id = id::new("mon");
+        let now = app.ctx.clock.now_rfc3339();
+        sqlx::query(
+            "INSERT INTO monitors (id, name, slug, url, method, expected_status, interval_secs, \
+             position, status, consecutive_failures, enabled, created_by, created_at, updated_at) \
+             VALUES (?, 'Cooldown Test', 'cooldown-test', 'https://localhost/health', 'GET', 200, 60, \
+             1.0, 'pending', 0, 1, 'usr_1', ?, ?)",
+        )
+        .bind(&monitor_id)
+        .bind(&now)
+        .bind(&now)
+        .execute(app.ctx.db.writer())
+        .await
+        .unwrap();
+
+        let uri = format!("/monitors/{monitor_id}/check");
+        app.post_empty_with_cookie(&uri, &cookie)
+            .await
+            .assert_redirect(&format!("/monitors/{monitor_id}"));
+
+        let second = app.post_empty_with_cookie(&uri, &cookie).await;
+        assert_eq!(second.status, StatusCode::TOO_MANY_REQUESTS);
+
+        app.advance_time(Duration::from_secs(16));
+        app.post_empty_with_cookie(&uri, &cookie)
+            .await
+            .assert_redirect(&format!("/monitors/{monitor_id}"));
     }
 }

@@ -1,7 +1,7 @@
 use axum::{
     body::Bytes,
     extract::{Multipart, State},
-    http::{header, HeaderMap, StatusCode, Uri},
+    http::{header, HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     Json,
 };
@@ -13,7 +13,13 @@ use slabs::prelude::*;
 use crate::discovered_slabs::_layout::{
     load_brand_for_viewer, resolve_theme, shell_themed, ShellNav,
 };
+use crate::discovered_slabs::_limits::max_bug_storage_bytes;
 use crate::discovered_slabs::_organizations::{load_optional_organization, CurrentOrganization};
+
+use super::_helpers::{
+    format_byte_size, resolve_attachment_content_type, sanitize_line, sanitize_multiline,
+    sanitize_referer_path, sanitize_source_file, verify_attachment_magic_bytes,
+};
 
 const MIN_DESCRIPTION_CHARS: usize = 3;
 const MAX_DESCRIPTION_CHARS: usize = 4_000;
@@ -23,6 +29,7 @@ const MAX_ATTACHMENT_BYTES: usize = 5 * 1024 * 1024;
 const MAX_TOTAL_ATTACHMENT_BYTES: usize = 10 * 1024 * 1024;
 const RATE_LIMIT_MAX_REPORTS: u32 = 5;
 const RATE_LIMIT_WINDOW_SECS: u64 = 900;
+const MAX_BUG_REPORTS_PER_DAY_GLOBAL: u64 = 100;
 
 pub fn slab() -> SlabDef {
     SlabDef::post("/support/report_bug", handle)
@@ -50,130 +57,6 @@ struct PendingAttachment {
     filename: String,
     content_type: &'static str,
     bytes: Bytes,
-}
-
-fn resolve_attachment_content_type(
-    content_type: Option<&str>,
-    filename: &str,
-) -> SlabResult<&'static str> {
-    let essence = content_type
-        .and_then(|ct| ct.split(';').next())
-        .map(|ct| ct.trim().to_ascii_lowercase())
-        .filter(|ct| !ct.is_empty() && ct != "application/octet-stream");
-
-    if let Some(ct) = essence {
-        return match ct.as_str() {
-            "image/png" => Ok("image/png"),
-            "image/jpeg" | "image/jpg" => Ok("image/jpeg"),
-            "image/webp" => Ok("image/webp"),
-            "image/gif" => Ok("image/gif"),
-            "text/plain" => Ok("text/plain"),
-            _ => Err(SlabError::bad_request(
-                "Unsupported attachment type. Allowed formats: PNG, JPEG, WebP, GIF, TXT, and LOG.",
-            )),
-        };
-    }
-
-    let ext = std::path::Path::new(filename)
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(str::to_ascii_lowercase);
-
-    match ext.as_deref() {
-        Some("png") => Ok("image/png"),
-        Some("jpg" | "jpeg") => Ok("image/jpeg"),
-        Some("webp") => Ok("image/webp"),
-        Some("gif") => Ok("image/gif"),
-        Some("txt" | "log") => Ok("text/plain"),
-        _ => Err(SlabError::bad_request(
-            "Unsupported attachment type. Allowed formats: PNG, JPEG, WebP, GIF, TXT, and LOG.",
-        )),
-    }
-}
-
-fn verify_attachment_magic_bytes(content_type: &str, bytes: &[u8]) -> SlabResult<()> {
-    let valid = match content_type {
-        "image/png" => bytes.starts_with(b"\x89PNG\r\n\x1a\n"),
-        "image/jpeg" => bytes.starts_with(&[0xFF, 0xD8, 0xFF]),
-        "image/gif" => bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a"),
-        "image/webp" => {
-            bytes.len() >= 12 && bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP")
-        }
-        "text/plain" => std::str::from_utf8(bytes).is_ok() && !bytes.contains(&0),
-        _ => false,
-    };
-
-    if valid {
-        Ok(())
-    } else {
-        Err(SlabError::bad_request(
-            "Attachment contents do not match the declared file type.",
-        ))
-    }
-}
-
-fn sanitize_referer_path(headers: &HeaderMap) -> Option<String> {
-    let raw = headers.get(header::REFERER)?.to_str().ok()?.trim();
-    if raw.is_empty() {
-        return None;
-    }
-    let path_only = if raw.starts_with("http://") || raw.starts_with("https://") {
-        raw.parse::<Uri>()
-            .ok()
-            .map_or_else(|| "/".to_string(), |uri| uri.path().to_string())
-    } else {
-        raw.split(['?', '#']).next().unwrap_or("/").to_string()
-    };
-    let clean: String = path_only
-        .trim()
-        .chars()
-        .filter(|&c| !c.is_control())
-        .take(256)
-        .collect();
-    if clean.is_empty() {
-        None
-    } else {
-        Some(clean)
-    }
-}
-
-fn sanitize_line(value: &str) -> String {
-    let cleaned: String = value
-        .chars()
-        .map(|c| {
-            if matches!(c, '\n' | '\r' | '\t') || c.is_control() {
-                ' '
-            } else {
-                c
-            }
-        })
-        .collect();
-    let trimmed = cleaned.trim();
-    if trimmed.chars().count() > 256 {
-        let mut out: String = trimmed.chars().take(253).collect();
-        out.push_str("...");
-        out
-    } else {
-        trimmed.to_string()
-    }
-}
-
-fn sanitize_multiline(value: &str) -> String {
-    let normalized = value.replace("\r\n", "\n").replace('\r', "\n");
-    normalized
-        .chars()
-        .map(|c| {
-            if c == '\n' {
-                '\n'
-            } else if c == '\t' || c.is_control() {
-                ' '
-            } else {
-                c
-            }
-        })
-        .collect::<String>()
-        .trim()
-        .to_string()
 }
 
 /// Build the incident detail shown in `SLABS_INCIDENT_NOTIFY_EMAIL` alerts and
@@ -228,35 +111,6 @@ fn bug_report_detail(
     lines.join("\n")
 }
 
-fn format_byte_size(byte_size: i64) -> String {
-    let bytes = u64::try_from(byte_size).unwrap_or(0);
-    if bytes < 1024 {
-        format!("{bytes} B")
-    } else if bytes < 1024 * 1024 {
-        format!("{:.1} KiB", bytes as f64 / 1024.0)
-    } else {
-        format!("{:.1} MiB", bytes as f64 / (1024.0 * 1024.0))
-    }
-}
-
-fn sanitize_source_file(raw: Option<&str>) -> String {
-    let Some(value) = raw else {
-        return "browser".to_string();
-    };
-    let clean: String = value
-        .trim()
-        .chars()
-        .filter(|&c| !c.is_ascii_control() && c != '\\')
-        .take(200)
-        .collect();
-    let trimmed = clean.trim();
-    if trimmed.is_empty() || trimmed.contains("..") {
-        "browser".to_string()
-    } else {
-        trimmed.to_string()
-    }
-}
-
 async fn handle(
     State(ctx): State<AppCtx>,
     jar: CookieJar,
@@ -272,6 +126,8 @@ async fn handle(
         RATE_LIMIT_MAX_REPORTS,
         RATE_LIMIT_WINDOW_SECS,
     )?;
+    ctx.rate_limit
+        .check_in("bug_report_day", &session.user_id, 20, 86_400)?;
 
     let mut title: Option<String> = None;
     let mut description = String::new();
@@ -362,9 +218,31 @@ async fn handle(
     }
     v.finish()?;
 
-    let mut stored_attachments = Vec::with_capacity(pending_attachments.len());
+    // Each report emails the operators through Slabs incident alerts, which share the global
+    // mail quota with subscriber alerts and sign-in codes. Cap valid reports across the instance
+    // so a pool of fresh accounts cannot spend that quota.
+    ctx.rate_limit.check_in(
+        "bug_report_instance_day",
+        "all",
+        MAX_BUG_REPORTS_PER_DAY_GLOBAL,
+        86_400,
+    )?;
+
+    if !pending_attachments.is_empty() {
+        let used_bytes = ctx.storage.scope_usage_bytes("bug_report").await?;
+        let pending_i64 = i64::try_from(total_attachment_bytes).unwrap_or(i64::MAX);
+        if used_bytes.saturating_add(pending_i64) > max_bug_storage_bytes() {
+            return Err(SlabError::too_many_requests(
+                3_600,
+                "Bug report attachment storage is full right now. Submit the report without attachments or try again later.",
+            ));
+        }
+    }
+
+    let mut stored_attachments: Vec<StoredAttachment> =
+        Vec::with_capacity(pending_attachments.len());
     for att in pending_attachments {
-        let meta = ctx
+        let meta = match ctx
             .storage
             .put_scoped(
                 "bug_report",
@@ -372,7 +250,22 @@ async fn handle(
                 Some(att.content_type),
                 &att.bytes,
             )
-            .await?;
+            .await
+        {
+            Ok(meta) => meta,
+            Err(err) => {
+                for saved in &stored_attachments {
+                    if let Err(cleanup_err) = ctx.storage.delete(&saved.blob_id).await {
+                        tracing::warn!(
+                            error = %cleanup_err,
+                            blob_id = %saved.blob_id,
+                            "failed to clean up bug report attachment after upload failure"
+                        );
+                    }
+                }
+                return Err(err);
+            }
+        };
         stored_attachments.push(StoredAttachment {
             blob_id: meta.id,
             filename: meta.filename,
@@ -418,7 +311,7 @@ async fn handle(
     // Recording the incident sends the alert email: Slabs emails
     // SLABS_INCIDENT_NOTIFY_EMAIL (or BEACON_SIGNUP_NOTIFY_EMAIL through
     // `with_incident_notify_fallback`) when an incident opens.
-    let (record, _) = ctx
+    let (record, _) = match ctx
         .incidents
         .record(IncidentInput {
             kind: "user_bug_report".to_string(),
@@ -441,7 +334,22 @@ async fn handle(
             git_sha: ctx.config.git_sha.clone(),
             custom_fingerprint: None,
         })
-        .await?;
+        .await
+    {
+        Ok(recorded) => recorded,
+        Err(err) => {
+            for saved in &stored_attachments {
+                if let Err(cleanup_err) = ctx.storage.delete(&saved.blob_id).await {
+                    tracing::warn!(
+                        error = %cleanup_err,
+                        blob_id = %saved.blob_id,
+                        "failed to clean up bug report attachment after incident write failure"
+                    );
+                }
+            }
+            return Err(err);
+        }
+    };
 
     tracing::info!(
         incident_id = %record.id,
@@ -1075,5 +983,84 @@ mod tests {
             .unwrap();
         let res = app.request(req).await;
         assert_eq!(res.status, StatusCode::TOO_MANY_REQUESTS);
+    }
+
+    #[tokio::test]
+    async fn instance_wide_daily_cap_stops_reports_from_fresh_accounts() {
+        let app = crate::test_app().await;
+        app.ctx
+            .rate_limit
+            .check_cost_in(
+                "bug_report_instance_day",
+                "all",
+                super::MAX_BUG_REPORTS_PER_DAY_GLOBAL,
+                super::MAX_BUG_REPORTS_PER_DAY_GLOBAL,
+                86_400,
+            )
+            .unwrap();
+        let (_session, cookie) = app
+            .ctx
+            .auth
+            .create_session("usr_fresh", "member", 1)
+            .await
+            .unwrap();
+        let boundary = "SLABSINSTANCE";
+        let req = Request::builder()
+            .method(Method::POST)
+            .uri("/support/report_bug")
+            .header(
+                header::COOKIE,
+                format!("{SESSION_COOKIE_NAME}={}", cookie.value()),
+            )
+            .header(header::ACCEPT, "application/json")
+            .header(
+                header::CONTENT_TYPE,
+                format!("multipart/form-data; boundary={boundary}"),
+            )
+            .body(Body::from(build_multipart(boundary, &[])))
+            .unwrap();
+        let res = app.request(req).await;
+        assert_eq!(res.status, StatusCode::TOO_MANY_REQUESTS);
+        let (count,): (i64,) =
+            sqlx::query_as("SELECT COUNT(*) FROM slabs_incidents WHERE kind = 'user_bug_report'")
+                .fetch_one(app.ctx.db.reader())
+                .await
+                .unwrap();
+        assert_eq!(count, 0);
+    }
+
+    #[tokio::test]
+    async fn ignores_malicious_referer_schemes_and_protocol_relative_paths() {
+        let app = crate::test_app().await;
+        let cookie = app.acting_as("usr_member", "member").await;
+        let boundary = "SLABSREF";
+
+        for bad_referer in [
+            "//evil.example/phish",
+            "javascript:alert(1)",
+            "/\\evil.test",
+        ] {
+            let body = format!(
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"description\"\r\n\r\nChecking referer sanitization.\r\n--{boundary}--\r\n"
+            );
+            let req = Request::builder()
+                .method(Method::POST)
+                .uri("/support/report_bug")
+                .header(header::COOKIE, &cookie)
+                .header(header::ACCEPT, "text/html")
+                .header(header::REFERER, bad_referer)
+                .header(
+                    header::CONTENT_TYPE,
+                    format!("multipart/form-data; boundary={boundary}"),
+                )
+                .body(Body::from(body))
+                .unwrap();
+            let res = app.request(req).await;
+            assert_eq!(res.status, StatusCode::CREATED);
+            let html = res.text();
+            assert!(html.contains("href=\"/\""));
+            assert!(!html.contains("evil.example"));
+            assert!(!html.contains("javascript:alert"));
+        }
     }
 }

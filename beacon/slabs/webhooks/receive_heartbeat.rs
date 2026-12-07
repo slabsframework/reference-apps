@@ -14,6 +14,7 @@ pub fn slab() -> SlabDef {
     SlabDef::post("/webhooks/heartbeat/{monitor_id}", handle)
         .name("webhooks.receive_heartbeat")
         .summary("Receive a timestamped HMAC-signed inbound heartbeat for a monitor")
+        .max_body_bytes(16 * 1024)
         .public()
         .skip_csrf()
 }
@@ -36,9 +37,12 @@ fn required_header<'a>(headers: &'a HeaderMap, name: &str) -> SlabResult<&'a str
 async fn handle(
     State(ctx): State<AppCtx>,
     Path(monitor_id): Path<String>,
+    ClientIp(ip): ClientIp,
     headers: HeaderMap,
     body: Bytes,
 ) -> SlabResult<(StatusCode, Json<HeartbeatOutput>)> {
+    ctx.rate_limit.check_in("heartbeat_ip", &ip, 60, 60)?;
+
     let signature = required_header(&headers, "x-beacon-signature")?;
     let timestamp_raw = required_header(&headers, "x-beacon-timestamp")?;
     let delivery_id = required_header(&headers, "x-beacon-delivery")?;
@@ -60,13 +64,9 @@ async fn handle(
     .fetch_optional(ctx.db.reader())
     .await?;
 
-    let Some((monitor_name, organization_id, heartbeat_secret_enc)) = row else {
-        return Err(SlabError::not_found("monitor not found"));
-    };
-
-    let Some(enc) = heartbeat_secret_enc else {
+    let Some((monitor_name, organization_id, Some(enc))) = row else {
         return Err(SlabError::unauthorized(
-            "heartbeat authentication is not configured for this monitor",
+            "invalid or expired heartbeat signature",
         ));
     };
 
@@ -84,6 +84,9 @@ async fn handle(
             "invalid or expired heartbeat signature",
         ));
     }
+
+    ctx.rate_limit
+        .check_in("heartbeat_mon", &monitor_id, 4, 60)?;
 
     let mut tx = ctx.db.begin().await?;
     let first = ctx
@@ -302,5 +305,42 @@ mod tests {
         ))
         .await
         .assert_unauthorized();
+
+        // Unknown monitor_id returns uniform 401 (no existence oracle)
+        app.request(signed_heartbeat_req(
+            "mon_does_not_exist",
+            secret,
+            now_ts,
+            "deliv_missing",
+            payload,
+        ))
+        .await
+        .assert_unauthorized();
+    }
+
+    #[tokio::test]
+    async fn enforces_per_monitor_heartbeat_rate_limit() {
+        let app = crate::test_app().await;
+        let secret = "hb_secret_rate_limit_test";
+        let monitor_id = insert_heartbeat_monitor(&app, secret).await;
+        let ts = Utc::now().timestamp();
+        let payload = r#"{"ok":true}"#;
+
+        for idx in 0..5 {
+            let resp = app
+                .request(signed_heartbeat_req(
+                    &monitor_id,
+                    secret,
+                    ts,
+                    &format!("deliv_rate_{idx}"),
+                    payload,
+                ))
+                .await;
+            if idx < 4 {
+                resp.assert_ok();
+            } else {
+                assert_eq!(resp.status, axum::http::StatusCode::TOO_MANY_REQUESTS);
+            }
+        }
     }
 }

@@ -112,7 +112,7 @@ CREATE TABLE users (
     password_hash TEXT NOT NULL,
     role TEXT NOT NULL DEFAULT 'member',
     created_at TEXT NOT NULL
-);
+, email_verified_at TEXT);
 
 CREATE INDEX idx_check_results_checked_at ON check_results (checked_at);
 
@@ -171,6 +171,10 @@ CREATE INDEX idx_subscribers_email
 
 CREATE INDEX idx_subscribers_org_confirmed
     ON subscribers (organization_id, confirmed, created_at DESC);
+
+CREATE INDEX idx_subscribers_unconfirmed_created
+    ON subscribers (created_at)
+    WHERE confirmed = 0;
 
 CREATE TRIGGER trg_organizations_ad AFTER DELETE ON organizations BEGIN
     DELETE FROM monitors WHERE organization_id = old.id;

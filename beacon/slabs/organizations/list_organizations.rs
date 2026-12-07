@@ -77,10 +77,11 @@ mod tests {
         let now = app.ctx.clock.now_rfc3339();
         let user_id = id::new("usr");
         sqlx::query(
-            "INSERT INTO users (id, email, name, password_hash, role, created_at) \
-             VALUES (?, 'multi@example.com', 'Multi', 'hash', 'member', ?)",
+            "INSERT INTO users (id, email, name, password_hash, role, email_verified_at, created_at) \
+             VALUES (?, 'multi@example.com', 'Multi', 'hash', 'member', ?, ?)",
         )
         .bind(&user_id)
+        .bind(&now)
         .bind(&now)
         .execute(app.ctx.db.writer())
         .await
@@ -146,10 +147,11 @@ mod tests {
         let now = app.ctx.clock.now_rfc3339();
         let user_id = id::new("usr");
         sqlx::query(
-            "INSERT INTO users (id, email, name, password_hash, role, created_at) \
-             VALUES (?, 'noorg@example.com', 'No Org', 'hash', 'member', ?)",
+            "INSERT INTO users (id, email, name, password_hash, role, email_verified_at, created_at) \
+             VALUES (?, 'noorg@example.com', 'No Org', 'hash', 'member', ?, ?)",
         )
         .bind(&user_id)
+        .bind(&now)
         .bind(&now)
         .execute(app.ctx.db.writer())
         .await

@@ -34,6 +34,8 @@ async fn handle(
 ) -> SlabResult<Json<ReorderResponse>> {
     let session = ctx.auth.require_session(&jar).await?;
     let org = load_current_organization(&ctx, &jar, &session.user_id, &session.role).await?;
+    ctx.rate_limit
+        .check_in("monitor_reorder", &org.id, 60, 300)?;
 
     // slabs:allow-unscoped: current organization membership resolved before the query
     let exists: Option<(String,)> =

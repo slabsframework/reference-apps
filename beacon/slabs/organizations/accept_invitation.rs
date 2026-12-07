@@ -30,13 +30,20 @@ async fn handle(
     Path(token): Path<String>,
     SlabForm(input): SlabForm<AcceptInput>,
 ) -> SlabResult<Response> {
+    ctx.rate_limit.check_in("org_accept_ip", &ip, 20, 300)?;
+
     let invitation_id = invitation_id_from_token(&ctx, &token)
         .map_err(|_| SlabError::bad_request("This invitation is invalid or expired."))?;
     let invitation = load_invitation(ctx.db.reader(), &invitation_id)
         .await?
         .ok_or_else(|| SlabError::bad_request("This invitation is invalid or expired."))?;
 
-    ctx.rate_limit.check(&format!("org_accept:{ip}"), 20, 300)?;
+    ctx.rate_limit.check_in(
+        "org_accept_pair",
+        &format!("{ip}:{}", invitation.email),
+        10,
+        300,
+    )?;
 
     let session = ctx.auth.optional_session(&jar).await?;
     let user_id = if let Some(session) = session.as_ref() {
@@ -80,9 +87,13 @@ async fn handle(
     .bind(&user_id)
     .fetch_optional(&mut *tx)
     .await?;
-    let org_id =
-        accept_invitation_in_tx(&mut tx, &invitation.id, &user_id, &ctx.clock.now_rfc3339())
-            .await?;
+    let now = ctx.clock.now_rfc3339();
+    let org_id = accept_invitation_in_tx(&mut tx, &invitation.id, &user_id, &now).await?;
+    sqlx::query("UPDATE users SET email_verified_at = COALESCE(email_verified_at, ?) WHERE id = ?")
+        .bind(&now)
+        .bind(&user_id)
+        .execute(&mut *tx)
+        .await?;
     if already.is_none() {
         ctx.audit
             .record_in_tx(
@@ -136,6 +147,12 @@ mod tests {
                 .fetch_one(app.ctx.db.reader())
                 .await
                 .unwrap();
+        sqlx::query("UPDATE users SET email_verified_at = ? WHERE id = ?")
+            .bind(app.ctx.clock.now_rfc3339())
+            .bind(&alice_id)
+            .execute(app.ctx.db.writer())
+            .await
+            .unwrap();
         let alice_cookie = app.acting_as(&alice_id, "admin").await;
         app.post_form_with_cookie(
             "/organization/invitations",
@@ -148,7 +165,9 @@ mod tests {
         let jobs = app.enqueued_jobs().await;
         let invite = jobs
             .iter()
-            .find(|job| job.job_name == "send_alert_email")
+            .find(|job| {
+                job.job_name == "send_alert_email" && job.payload_json.contains("Join organization")
+            })
             .expect("invite email");
         let payload: serde_json::Value = serde_json::from_str(&invite.payload_json).unwrap();
         let link = payload["cta_url"].as_str().expect("cta url");
@@ -193,6 +212,11 @@ mod tests {
             )
             .await;
         let alice_cookie = alice.session_cookie().expect("alice cookie");
+        sqlx::query("UPDATE users SET email_verified_at = ? WHERE email = 'alice@example.com'")
+            .bind(app.ctx.clock.now_rfc3339())
+            .execute(app.ctx.db.writer())
+            .await
+            .unwrap();
 
         app.post_form(
             "/signup",

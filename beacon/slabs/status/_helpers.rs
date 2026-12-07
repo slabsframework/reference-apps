@@ -108,9 +108,8 @@ pub async fn load_or_build_snapshot(
     organization_id: &str,
 ) -> SlabResult<StatusSnapshot> {
     let scoped_cache = ctx.scoped(organization_id).cache;
-    if let Some(cached) = scoped_cache
-        .get_json::<StatusSnapshot>(STATUS_SUMMARY_CACHE_KEY)
-        .await?
+    if let Some(cached) =
+        scoped_cache.get_memory_json::<StatusSnapshot>(STATUS_SUMMARY_CACHE_KEY)?
     {
         return Ok(cached);
     }
@@ -196,9 +195,7 @@ pub async fn load_or_build_snapshot(
         active_incidents,
     };
 
-    scoped_cache
-        .set_json(STATUS_SUMMARY_CACHE_KEY, &snapshot, STATUS_CACHE_TTL_SECS)
-        .await?;
+    scoped_cache.set_memory_json(STATUS_SUMMARY_CACHE_KEY, &snapshot, STATUS_CACHE_TTL_SECS)?;
 
     Ok(snapshot)
 }

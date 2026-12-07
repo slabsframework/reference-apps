@@ -2,9 +2,19 @@ use serde_json::{json, Value};
 use slabs::prelude::*;
 use std::time::{Duration, Instant};
 
+use crate::discovered_slabs::_limits::try_begin_scheduled_check;
 use crate::discovered_slabs::_organizations::{
     webhook_scope_for_org, STATUS_REALTIME_TOPIC, STATUS_SUMMARY_CACHE_KEY,
 };
+use crate::discovered_slabs::monitors::_helpers::parse_monitor_auth_header;
+
+const MAX_CONCURRENT_CHECKS: usize = 16;
+const CHECK_TIMEOUT: Duration = Duration::from_secs(5);
+const SWEEP_DEADLINE: Duration = Duration::from_secs(45);
+const MIN_SCHEDULED_INTERVAL_SECS: i64 = 60;
+const BACKOFF_FAILURE_THRESHOLD: i64 = 10;
+const BACKOFF_INTERVAL_SECS: i64 = 600;
+const AUTO_PAUSE_FAILURE_THRESHOLD: i64 = 60;
 
 pub fn job() -> JobDef {
     JobDef::new("check_monitors", handle)
@@ -16,7 +26,7 @@ pub fn schedule() -> ScheduleDef {
     ScheduleDef::every(Duration::from_secs(60), "check_monitors", json!({}))
 }
 
-#[derive(Debug, sqlx::FromRow)]
+#[derive(Debug, Clone, sqlx::FromRow)]
 struct MonitorTarget {
     id: String,
     organization_id: String,
@@ -25,8 +35,27 @@ struct MonitorTarget {
     url: String,
     method: String,
     expected_status: i64,
+    interval_secs: i64,
+    last_checked_at: Option<String>,
+    consecutive_failures: i64,
     auth_header_enc: Option<String>,
     created_by: String,
+}
+
+fn is_monitor_due(monitor: &MonitorTarget, now: chrono::DateTime<chrono::Utc>) -> bool {
+    let Some(raw_last) = monitor.last_checked_at.as_deref() else {
+        return true;
+    };
+    let Ok(last_dt) = chrono::DateTime::parse_from_rfc3339(raw_last) else {
+        return true;
+    };
+    let effective_interval = if monitor.consecutive_failures >= BACKOFF_FAILURE_THRESHOLD {
+        monitor.interval_secs.max(BACKOFF_INTERVAL_SECS)
+    } else {
+        monitor.interval_secs.max(MIN_SCHEDULED_INTERVAL_SECS)
+    };
+    let elapsed_secs = (now - last_dt.with_timezone(&chrono::Utc)).num_seconds();
+    elapsed_secs + 5 >= effective_interval
 }
 
 async fn handle(ctx: AppCtx, payload: Value) -> SlabResult<()> {
@@ -36,30 +65,93 @@ async fn handle(ctx: AppCtx, payload: Value) -> SlabResult<()> {
         .map(str::trim)
         .filter(|s| !s.is_empty());
 
-    let monitors: Vec<MonitorTarget> = if let Some(monitor_id) = target_monitor_id {
-        sqlx::query_as(
-            "SELECT id, organization_id, name, slug, url, method, expected_status, auth_header_enc,
-                    created_by
+    if let Some(monitor_id) = target_monitor_id {
+        let monitor: Option<MonitorTarget> = sqlx::query_as(
+            "SELECT id, organization_id, name, slug, url, method, expected_status,
+                    interval_secs, last_checked_at, consecutive_failures,
+                    auth_header_enc, created_by
              FROM monitors
              WHERE id = ? AND enabled = 1",
         )
         .bind(monitor_id)
-        .fetch_all(ctx.db.reader())
-        .await?
-    } else {
-        sqlx::query_as(
-            "SELECT id, organization_id, name, slug, url, method, expected_status, auth_header_enc,
-                    created_by
-             FROM monitors
-             WHERE enabled = 1
-             ORDER BY position ASC, id ASC",
-        )
-        .fetch_all(ctx.db.reader())
-        .await?
+        .fetch_optional(ctx.db.reader())
+        .await?;
+
+        if let Some(monitor) = monitor {
+            check_one_monitor(&ctx, &monitor).await?;
+        }
+        return Ok(());
+    }
+
+    let Some(_sweep_guard) = try_begin_scheduled_check(&ctx) else {
+        tracing::info!("skipping overlapping scheduled monitor sweep");
+        return Ok(());
     };
 
-    for monitor in monitors {
-        check_one_monitor(&ctx, &monitor).await?;
+    let monitors: Vec<MonitorTarget> = sqlx::query_as(
+        "SELECT id, organization_id, name, slug, url, method, expected_status,
+                interval_secs, last_checked_at, consecutive_failures,
+                auth_header_enc, created_by
+         FROM monitors
+         WHERE enabled = 1
+         ORDER BY position ASC, id ASC",
+    )
+    .fetch_all(ctx.db.reader())
+    .await?;
+
+    let now = ctx.clock.now();
+    let due_monitors: Vec<MonitorTarget> = monitors
+        .into_iter()
+        .filter(|m| is_monitor_due(m, now))
+        .collect();
+
+    if due_monitors.is_empty() {
+        return Ok(());
+    }
+
+    let deadline = tokio::time::Instant::now() + SWEEP_DEADLINE;
+    let mut join_set = tokio::task::JoinSet::new();
+    let mut pending = due_monitors.into_iter();
+
+    loop {
+        while join_set.len() < MAX_CONCURRENT_CHECKS {
+            let Some(monitor) = pending.next() else {
+                break;
+            };
+            let task_ctx = ctx.clone();
+            join_set.spawn(async move {
+                let monitor_id = monitor.id.clone();
+                let res = check_one_monitor(&task_ctx, &monitor).await;
+                (monitor_id, res)
+            });
+        }
+
+        if join_set.is_empty() {
+            break;
+        }
+
+        match tokio::time::timeout_at(deadline, join_set.join_next()).await {
+            Ok(Some(Ok((monitor_id, Err(err))))) => {
+                tracing::warn!(
+                    monitor_id = %monitor_id,
+                    error = %err,
+                    "monitor check failed during scheduled sweep"
+                );
+            }
+            Ok(Some(Ok((_, Ok(()))))) => {}
+            Ok(Some(Err(join_err))) => {
+                tracing::warn!(error = %join_err, "monitor check task exited unexpectedly");
+            }
+            Ok(None) => break,
+            Err(_) => {
+                tracing::warn!(
+                    in_flight = join_set.len(),
+                    "scheduled monitor sweep reached wall-clock deadline"
+                );
+                join_set.abort_all();
+                break;
+            }
+        }
     }
 
     Ok(())
@@ -69,32 +161,28 @@ async fn check_one_monitor(ctx: &AppCtx, monitor: &MonitorTarget) -> SlabResult<
     let client = ctx.http_client();
     let mut req = match monitor.method.trim().to_ascii_uppercase().as_str() {
         "HEAD" => client.head(&monitor.url),
-        "POST" => client.post(&monitor.url),
-        "PUT" => client.put(&monitor.url),
-        "PATCH" => client.patch(&monitor.url),
-        "DELETE" => client.delete(&monitor.url),
         _ => client.get(&monitor.url),
     }
     .header(
         "user-agent",
         "BeaconUptimeMonitor/0.1 (+https://github.com/slabsframework/slabs)",
     )
-    .timeout(Duration::from_secs(10));
+    .timeout(CHECK_TIMEOUT);
 
     if let Some(ref enc) = monitor.auth_header_enc {
         match ctx.auth.decrypt_str("monitor_auth", enc) {
-            Ok(raw_header) => {
-                let trimmed = raw_header.trim();
-                if let Some((name, val)) = trimmed.split_once(':') {
-                    let h_name = name.trim();
-                    let h_val = val.trim();
-                    if !h_name.is_empty() && !h_val.is_empty() {
-                        req = req.header(h_name, h_val);
-                    }
-                } else if !trimmed.is_empty() {
-                    req = req.header("authorization", trimmed);
+            Ok(raw_header) => match parse_monitor_auth_header(&raw_header) {
+                Ok((h_name, h_val)) => {
+                    req = req.header(h_name, h_val);
                 }
-            }
+                Err(err) => {
+                    tracing::warn!(
+                        monitor_id = %monitor.id,
+                        error = %err,
+                        "ignoring disallowed monitor auth header"
+                    );
+                }
+            },
             Err(err) => {
                 tracing::warn!(
                     monitor_id = %monitor.id,
@@ -155,6 +243,7 @@ async fn check_one_monitor(ctx: &AppCtx, monitor: &MonitorTarget) -> SlabResult<
     } else {
         current_failures.saturating_add(1)
     };
+    let should_auto_pause = new_status == "down" && next_failures >= AUTO_PAUSE_FAILURE_THRESHOLD;
 
     sqlx::query(
         "INSERT INTO check_results
@@ -178,6 +267,7 @@ async fn check_one_monitor(ctx: &AppCtx, monitor: &MonitorTarget) -> SlabResult<
              last_latency_ms = ?,
              last_checked_at = ?,
              consecutive_failures = ?,
+             enabled = CASE WHEN ? THEN 0 ELSE enabled END,
              updated_at = ?
          WHERE id = ?",
     )
@@ -186,10 +276,19 @@ async fn check_one_monitor(ctx: &AppCtx, monitor: &MonitorTarget) -> SlabResult<
     .bind(latency_ms)
     .bind(&now)
     .bind(next_failures)
+    .bind(should_auto_pause)
     .bind(&now)
     .bind(&monitor.id)
     .execute(&mut *tx)
     .await?;
+
+    if should_auto_pause {
+        tracing::warn!(
+            monitor_id = %monitor.id,
+            consecutive_failures = next_failures,
+            "auto-paused monitor after repeated consecutive failures"
+        );
+    }
 
     if new_status == "down" && next_failures >= 2 {
         let existing_open: Option<(String,)> = sqlx::query_as(
@@ -288,6 +387,7 @@ async fn check_one_monitor(ctx: &AppCtx, monitor: &MonitorTarget) -> SlabResult<
                         "send_alert_email",
                         "alerts",
                         json!({
+                            "organization_id": monitor.organization_id,
                             "to": email,
                             "subject": format!("[Incident] {title}"),
                             "headline": title,
@@ -509,5 +609,100 @@ mod tests {
                 .await
                 .unwrap();
         assert_eq!(check_count, 0);
+    }
+
+    #[tokio::test]
+    async fn scheduled_sweep_respects_interval_and_failure_backoff() {
+        let app = crate::test_app().await;
+        let monitor_id = id::new("mon");
+        let t0 = app.ctx.clock.now_rfc3339();
+
+        sqlx::query(
+            "INSERT INTO monitors
+                (id, name, slug, url, method, expected_status, interval_secs,
+                 auth_header_enc, heartbeat_secret_enc, position, status,
+                 last_checked_at, consecutive_failures, enabled, created_by, created_at, updated_at)
+             VALUES (?, 'Slow Poll API', 'slow-poll-api', 'http://127.0.0.1:1/health', 'GET', 200, 300,
+                     NULL, NULL, 1.0, 'up', ?, 0, 1, 'usr_admin', ?, ?)",
+        )
+        .bind(&monitor_id)
+        .bind(&t0)
+        .bind(&t0)
+        .bind(&t0)
+        .execute(app.ctx.db.writer())
+        .await
+        .unwrap();
+
+        // 60 seconds later: not yet due for a 300s interval monitor.
+        app.advance_time(std::time::Duration::from_secs(60));
+        app.run_job_now("check_monitors", json!({})).await;
+        let (count_early,): (i64,) =
+            sqlx::query_as("SELECT COUNT(*) FROM check_results WHERE monitor_id = ?")
+                .bind(&monitor_id)
+                .fetch_one(app.ctx.db.reader())
+                .await
+                .unwrap();
+        assert_eq!(count_early, 0);
+
+        // 300 seconds after t0: monitor is due and gets checked once.
+        app.advance_time(std::time::Duration::from_secs(240));
+        app.run_job_now("check_monitors", json!({})).await;
+        let (count_due,): (i64,) =
+            sqlx::query_as("SELECT COUNT(*) FROM check_results WHERE monitor_id = ?")
+                .bind(&monitor_id)
+                .fetch_one(app.ctx.db.reader())
+                .await
+                .unwrap();
+        assert_eq!(count_due, 1);
+
+        // After 10 consecutive failures, backoff stretches to 600s.
+        sqlx::query("UPDATE monitors SET consecutive_failures = 10 WHERE id = ?")
+            .bind(&monitor_id)
+            .execute(app.ctx.db.writer())
+            .await
+            .unwrap();
+        app.advance_time(std::time::Duration::from_secs(300));
+        app.run_job_now("check_monitors", json!({})).await;
+        let (count_backed_off,): (i64,) =
+            sqlx::query_as("SELECT COUNT(*) FROM check_results WHERE monitor_id = ?")
+                .bind(&monitor_id)
+                .fetch_one(app.ctx.db.reader())
+                .await
+                .unwrap();
+        assert_eq!(count_backed_off, 1);
+    }
+
+    #[tokio::test]
+    async fn auto_pauses_monitor_after_60_consecutive_failures() {
+        let app = crate::test_app().await;
+        let monitor_id = id::new("mon");
+        let now = app.ctx.clock.now_rfc3339();
+
+        sqlx::query(
+            "INSERT INTO monitors
+                (id, name, slug, url, method, expected_status, interval_secs,
+                 auth_header_enc, heartbeat_secret_enc, position, status,
+                 consecutive_failures, enabled, created_by, created_at, updated_at)
+             VALUES (?, 'Dead Endpoint', 'dead-endpoint', 'http://127.0.0.1:1/health', 'GET', 200, 60,
+                     NULL, NULL, 1.0, 'down', 59, 1, 'usr_admin', ?, ?)",
+        )
+        .bind(&monitor_id)
+        .bind(&now)
+        .bind(&now)
+        .execute(app.ctx.db.writer())
+        .await
+        .unwrap();
+
+        app.run_job_now("check_monitors", json!({ "monitor_id": monitor_id }))
+            .await;
+
+        let (enabled, failures): (i64, i64) =
+            sqlx::query_as("SELECT enabled, consecutive_failures FROM monitors WHERE id = ?")
+                .bind(&monitor_id)
+                .fetch_one(app.ctx.db.reader())
+                .await
+                .unwrap();
+        assert_eq!(failures, 60);
+        assert_eq!(enabled, 0);
     }
 }

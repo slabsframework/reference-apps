@@ -9,11 +9,19 @@ use slabs::prelude::*;
 
 use super::_helpers::{load_or_build_snapshot, summarize_snapshot};
 use crate::discovered_slabs::_layout::{
-    render_marketing_bento, render_marketing_hero, resolve_theme, shell_themed, Brand, ShellNav,
+    render_marketing_bento, render_marketing_hero, resolve_theme, shell_themed_with_seo, Brand,
+    ShellNav,
 };
 use crate::discovered_slabs::_organizations::{
     load_optional_organization, DEFAULT_ORGANIZATION_ID,
 };
+use crate::discovered_slabs::_seo::{
+    absolute_url, homepage_json_ld, og_image_url, public_alternates, PageSeo, OG_IMAGE_ALT,
+    ROBOTS_INDEX,
+};
+
+const HOME_TITLE: &str = "Beacon Probes · Uptime monitor and live status page";
+const HOME_DESCRIPTION: &str = "Beacon Probes checks HTTP endpoints every 60 seconds, publishes a live status page, and sends email or signed webhook alerts. Use the hosted instance or self-host it.";
 
 pub fn slab() -> SlabDef {
     SlabDef::get("/", handle)
@@ -40,7 +48,23 @@ async fn handle(
     let brand = Brand::app_default();
     let current_org = load_optional_organization(&ctx, &jar, session.as_ref()).await;
 
-    let page = shell_themed(
+    let canonical_url = absolute_url(&ctx, Some(&headers), crate::routes::status::show_home());
+    let seo = PageSeo {
+        full_title: HOME_TITLE.to_string(),
+        description: HOME_DESCRIPTION.to_string(),
+        canonical_url: Some(canonical_url.clone()),
+        robots: ROBOTS_INDEX,
+        og_type: "website",
+        og_site_name: brand.site_name.clone(),
+        og_image_url: Some(og_image_url(&ctx, Some(&headers))),
+        og_image_alt: OG_IMAGE_ALT.to_string(),
+        article_published_time: None,
+        article_modified_time: None,
+        alternates: public_alternates(&ctx, Some(&headers), Some(&canonical_url)),
+        json_ld: vec![homepage_json_ld(&ctx, Some(&headers), HOME_DESCRIPTION)],
+    };
+
+    let page = shell_themed_with_seo(
         &ctx,
         &brand,
         &ShellNav::new(
@@ -49,7 +73,7 @@ async fn handle(
             crate::routes::status::show_home(),
         ),
         theme,
-        "",
+        &seo,
         flash.as_ref(),
         maud! {
             (render_marketing_hero(
@@ -95,8 +119,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn root_renders_marketing_landing_and_hides_login_when_signed_in() {
-        let app = crate::test_app().await;
+    async fn root_renders_marketing_landing_with_seo_aeo_and_hides_login_when_signed_in() {
+        let app =
+            crate::test_app_with_config(|c| c.with_public_url("https://beaconprobes.com")).await;
         let _mon_id = seed_monitor(&app, "up").await;
 
         let html_res = app.get("/").await;
@@ -104,10 +129,23 @@ mod tests {
             .assert_ok()
             .assert_contains("data-theme=\"system\"")
             .assert_contains("All systems operational")
-            .assert_contains("Check your URLs")
-            .assert_contains("on a live page")
-            .assert_contains("How Beacon Probes runs")
-            .assert_contains("<title>Beacon Probes</title>")
+            .assert_contains("Uptime monitoring")
+            .assert_contains("on a live status page")
+            .assert_contains("How Beacon Probes monitors endpoints")
+            .assert_contains("Technical specifications")
+            .assert_contains("Frequently asked questions")
+            .assert_contains("<title>Beacon Probes · Uptime monitor and live status page</title>")
+            .assert_contains("rel=\"canonical\" href=\"https://beaconprobes.com/\"")
+            .assert_contains("property=\"og:title\" content=\"Beacon Probes · Uptime monitor and live status page\"")
+            .assert_contains("name=\"twitter:card\" content=\"summary_large_image\"")
+            .assert_contains("rel=\"alternate\" type=\"text/markdown\" href=\"https://beaconprobes.com/llms.txt\"")
+            .assert_contains("rel=\"sitemap\" type=\"application/xml\" href=\"/sitemap.xml\"")
+            .assert_contains("rel=\"manifest\" href=\"/manifest.webmanifest\"")
+            .assert_contains("type=\"application/ld+json\"")
+            .assert_contains("\"@type\":\"SoftwareApplication\"")
+            .assert_contains("\"@type\":\"FAQPage\"")
+            .assert_contains("\"@type\":\"Organization\"")
+            .assert_contains("\"@type\":\"WebSite\"")
             .assert_contains("https://github.com/slabsframework/reference-apps/tree/main/beacon")
             .assert_contains("href=\"/dashboard\"")
             .assert_contains("View the dashboard")
@@ -125,15 +163,23 @@ mod tests {
         assert!(!anon_html.contains("id=\"subscriber-email\""));
         assert!(!anon_html.to_ascii_lowercase().contains("sqlite"));
 
+        // Verify the OG image asset referenced by og:image is served cleanly
+        let og_url = app.ctx.assets.url("og-image.png");
+        assert!(anon_html.contains(&format!("https://beaconprobes.com{og_url}")));
+        app.get(&og_url)
+            .await
+            .assert_ok()
+            .assert_header("content-type", "image/png");
+
         // Logged-in users can still view / with login/create-account buttons hidden
         let authed_cookie = app.acting_as("usr_member", "member").await;
         let authed_res = app.get_with_cookie("/", &authed_cookie).await;
         authed_res
             .assert_ok()
-            .assert_contains("Check your URLs")
-            .assert_contains("on a live page")
-            .assert_contains("How Beacon Probes runs")
-            .assert_contains("<title>Beacon Probes</title>")
+            .assert_contains("Uptime monitoring")
+            .assert_contains("on a live status page")
+            .assert_contains("How Beacon Probes monitors endpoints")
+            .assert_contains("<title>Beacon Probes · Uptime monitor and live status page</title>")
             .assert_contains("Open dashboard");
         let authed_html = authed_res.text();
         assert!(authed_html.contains("href=\"/docs\""));
@@ -200,7 +246,9 @@ mod tests {
                 .assert_ok()
                 .text(),
         ] {
-            assert!(html.contains("<title>Beacon Probes</title>"));
+            assert!(
+                html.contains("<title>Beacon Probes · Uptime monitor and live status page</title>")
+            );
             assert!(html.contains("Live endpoint checks and incident updates."));
             assert!(!html.contains("Renamed Probes"));
             assert!(!html.contains("Edited default tagline"));

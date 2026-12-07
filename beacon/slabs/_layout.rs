@@ -4,6 +4,9 @@ use axum_extra::extract::CookieJar;
 use slabs::prelude::*;
 
 use crate::discovered_slabs::_organizations::CurrentOrganization;
+use crate::discovered_slabs::_seo::{
+    homepage_faq_items, homepage_spec_items, render_seo_head_tags, PageSeo, BEACON_REPO_URL,
+};
 
 const HEARTBEAT_SECRET_COOKIE_NAME: &str = "beacon_hb_secret";
 
@@ -148,8 +151,6 @@ pub async fn load_brand_for_viewer(
         None => Brand::app_default(),
     }
 }
-
-const BEACON_REPO_URL: &str = "https://github.com/slabsframework/reference-apps/tree/main/beacon";
 
 pub fn status_badge(status: &str) -> Markup {
     let (label, pill_cls, dot_cls) = match status {
@@ -384,10 +385,13 @@ pub fn format_timestamp(raw: &str) -> Markup {
     }
 }
 
+#[derive(Clone, Copy)]
 pub struct ShellNav<'a> {
     pub session: Option<&'a Session>,
     pub org: Option<&'a CurrentOrganization>,
     pub current_path: &'a str,
+    /// Header nav section to highlight (`"Dashboard"`, `"Incidents"`, ...); empty for none.
+    pub active_section: &'a str,
 }
 
 impl<'a> ShellNav<'a> {
@@ -401,7 +405,15 @@ impl<'a> ShellNav<'a> {
             session,
             org,
             current_path,
+            active_section: "",
         }
+    }
+
+    /// Highlight `section` in the header navigation.
+    #[must_use]
+    pub const fn section(mut self, section: &'a str) -> Self {
+        self.active_section = section;
+        self
     }
 }
 
@@ -422,14 +434,29 @@ pub fn shell_themed(
     flash: Option<&Flash>,
     body: Markup,
 ) -> Markup {
-    let session = nav.session;
-    let org = nav.org;
-    let current_path = nav.current_path;
     let page_title = if title.is_empty() {
         brand.site_name.clone()
     } else {
         format!("{title} · {}", brand.site_name)
     };
+    let seo = PageSeo::private_default(page_title, brand.tagline.clone(), brand.site_name.clone());
+    shell_themed_with_seo(ctx, brand, &nav.section(title), theme, &seo, flash, body)
+}
+
+pub fn shell_themed_with_seo(
+    ctx: &AppCtx,
+    brand: &Brand,
+    nav: &ShellNav<'_>,
+    theme: Theme,
+    seo: &PageSeo,
+    flash: Option<&Flash>,
+    body: Markup,
+) -> Markup {
+    let session = nav.session;
+    let org = nav.org;
+    let current_path = nav.current_path;
+    let title = nav.active_section;
+    let page_title = seo.full_title.clone();
 
     let nav_pill = |active: bool| -> &'static str {
         if active {
@@ -642,19 +669,30 @@ pub fn shell_themed(
                 }
 
                 footer class="bc-footer" {
-                    div class="mx-auto w-full max-w-4xl px-4 sm:px-6 py-5 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground" {
+                    div class="mx-auto w-full max-w-4xl px-4 sm:px-6 py-5 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 text-xs text-muted-foreground" {
                         div class="flex items-center gap-2" {
                             span class="beacon-dot beacon-dot-up" aria-hidden="true" {}
                             span { (brand.site_name) " · " (brand.tagline) }
                         }
-                        span class="font-mono" { "Powered by Slabs v0.15.6" }
+                        nav aria-label="Footer" class="bc-footer-nav" {
+                            a href=(crate::routes::status::show_home()) class="hover:text-foreground transition-colors" { "Home" }
+                            a href=(crate::routes::status::show_status()) class="hover:text-foreground transition-colors" { "Dashboard" }
+                            a href=(crate::routes::incidents::list_incidents()) class="hover:text-foreground transition-colors" { "Incidents" }
+                            a
+                                href=(BEACON_REPO_URL)
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                class="hover:text-foreground transition-colors"
+                            { "GitHub" }
+                            span class="font-mono" { "Slabs v0.15.6" }
+                        }
                     }
                 }
             }
         },
     )
     .theme(theme)
-    .description(brand.tagline.clone())
+    .description(seo.description.clone())
     // Beacon Probes does not use `morph` swaps; idiomorph-ext's `isInlineSwap` treats
     // non-morph OOB swap styles (`beforeend`, `afterbegin`) as inline swaps,
     // which causes HTMX to insert wrapper `<tbody>` elements instead of their
@@ -664,17 +702,12 @@ pub fn shell_themed(
     .scripts(&ctx.assets.behavior_urls())
     .render();
 
-    let favicon_links = maud! {
-        link rel="icon" href=(crate::routes::pwa::favicon()) sizes="32x32";
-        link rel="icon" type="image/svg+xml" href=(ctx.assets.url("icon.svg"));
-        link rel="apple-touch-icon" sizes="180x180" href=(ctx.assets.url("apple-touch-icon.png"));
-    };
-    let head_injected = rendered.into_string().replacen(
-        "</head>",
-        &format!("{}</head>", favicon_links.into_string()),
-        1,
-    );
-    // slabs:allow-raw-html: injects compile-time maud! favicon link tags into html::Page <head>
+    let head_tags = render_seo_head_tags(ctx, seo);
+    let head_injected =
+        rendered
+            .into_string()
+            .replacen("</head>", &format!("{head_tags}</head>"), 1);
+    // slabs:allow-raw-html: injects compile-time maud! SEO, Open Graph, JSON-LD, and favicon tags into html::Page <head>
     slabs::html::PreEscaped(head_injected)
 }
 
@@ -929,20 +962,20 @@ pub fn render_marketing_hero(
                 }
 
                 h1 class="bc-mkt-headline" {
-                    "Check your URLs"
+                    "Uptime monitoring"
                     br;
-                    span class="bc-mkt-headline-muted" { "on a live page" }
+                    span class="bc-mkt-headline-muted" { "on a live status page" }
                 }
 
                 p class="bc-mkt-subhead" {
-                    "Beacon Probes checks your URLs every 60 seconds and sends email or webhook alerts when a check fails. Use this hosted instance now, or "
+                    "Beacon Probes is an open-source uptime monitor and public status page. It checks your HTTP endpoints every 60 seconds, opens incidents after two consecutive failures, and sends email or signed webhook alerts. Use this hosted instance now, or "
                     a
                         href=(BEACON_REPO_URL)
                         target="_blank"
                         rel="noopener noreferrer"
                         class="font-medium text-foreground underline underline-offset-4 hover:opacity-80 transition-opacity"
                     {
-                        "self-host your own"
+                        "self-host your own copy"
                     }
                     "."
                 }
@@ -968,13 +1001,13 @@ pub fn render_marketing_hero(
     }
 }
 
-/// Render the product feature and benefit cards shown on the landing page.
+/// Render the product feature, specification, and FAQ sections shown on the landing page.
 #[must_use]
 pub fn render_marketing_bento() -> Markup {
     maud! {
-        section class="space-y-3" aria-label="How Beacon Probes runs" {
+        section id="monitoring" class="space-y-3" aria-labelledby="heading-monitoring" {
             div class="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1" {
-                h2 class="text-base font-semibold tracking-[-0.015em]" { "How Beacon Probes runs" }
+                h2 id="heading-monitoring" class="text-base font-semibold tracking-[-0.015em]" { "How Beacon Probes monitors endpoints" }
                 span class="text-xs text-muted-foreground" {
                     "Hosted here, or "
                     a
@@ -996,7 +1029,7 @@ pub fn render_marketing_bento() -> Markup {
                     }
                     h3 class="text-sm font-semibold text-foreground" { "Scheduled HTTP checks" }
                     p class="text-xs leading-relaxed text-muted-foreground" {
-                        "Beacon Probes checks each URL every 60 seconds and blocks private network addresses. It encrypts saved access headers and accepts check-ins from background jobs."
+                        "Beacon Probes checks each URL every 60 seconds over GET or HEAD and blocks private network addresses. It encrypts saved access headers with AES-256-GCM and accepts check-ins from background jobs."
                     }
                 }
                 article class="bc-bento-card" {
@@ -1008,7 +1041,7 @@ pub fn render_marketing_bento() -> Markup {
                     }
                     h3 class="text-sm font-semibold text-foreground" { "Email and webhook alerts" }
                     p class="text-xs leading-relaxed text-muted-foreground" {
-                        "Two consecutive failed checks open an incident and notify your webhooks. Subscribers confirm by email. Responders see who is viewing the same incident live."
+                        "Two consecutive failed checks open an incident automatically and dispatch signed HMAC-SHA256 webhooks. Email subscribers confirm before receiving alerts. Responders see who is viewing the same incident live."
                     }
                 }
                 article class="bc-bento-card" {
@@ -1019,7 +1052,7 @@ pub fn render_marketing_bento() -> Markup {
                             path d="m14 15 3-3-3-3" {}
                         }
                     }
-                    h3 class="text-sm font-semibold text-foreground" { "Managed or self-hosted" }
+                    h3 class="text-sm font-semibold text-foreground" { "Hosted or self-hosted" }
                     p class="text-xs leading-relaxed text-muted-foreground" {
                         "Run your monitors on this hosted instance, or "
                         a
@@ -1030,16 +1063,16 @@ pub fn render_marketing_bento() -> Markup {
                         {
                             "self-host your own copy"
                         }
-                        ". Beacon Probes runs as a single server with automatic backups and no separate database or queue to manage."
+                        " under the MIT license. Beacon Probes runs as a single server with automatic backups and no separate database or queue to manage."
                     }
                 }
             }
         }
 
-        section class="space-y-3" aria-label="Status pages and incident tracking" {
+        section id="status-pages" class="space-y-3" aria-labelledby="heading-status-pages" {
             div class="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1" {
-                h2 class="text-base font-semibold tracking-[-0.015em]" { "Status pages and incident tracking" }
-                span class="text-xs text-muted-foreground" { "Public uptime history and team coordination" }
+                h2 id="heading-status-pages" class="text-base font-semibold tracking-[-0.015em]" { "Public status pages and incident response" }
+                span class="text-xs text-muted-foreground" { "Live uptime history and team coordination" }
             }
             div class="bc-bento-grid" {
                 article class="bc-bento-card" {
@@ -1051,7 +1084,11 @@ pub fn render_marketing_bento() -> Markup {
                     }
                     h3 class="text-sm font-semibold text-foreground" { "Live status page and history" }
                     p class="text-xs leading-relaxed text-muted-foreground" {
-                        "Publish a status page with the last 60 checks, response times, and a live check stream. New results appear as each check finishes."
+                        "Publish a "
+                        a href=(crate::routes::status::show_status()) class="font-medium text-foreground underline underline-offset-4 hover:opacity-80 transition-opacity" {
+                            "public status page"
+                        }
+                        " with the last 60 checks, millisecond response times, and a live Server-Sent Events stream. New results appear as each check finishes."
                     }
                 }
                 article class="bc-bento-card" {
@@ -1063,7 +1100,11 @@ pub fn render_marketing_bento() -> Markup {
                     }
                     h3 class="text-sm font-semibold text-foreground" { "Coordinated incident workflow" }
                     p class="text-xs leading-relaxed text-muted-foreground" {
-                        "Post incident updates and acknowledge alerts in one click. Beacon Probes blocks conflicting edits from teammates and escalates unacknowledged outages after 15 minutes."
+                        "Publish "
+                        a href=(crate::routes::incidents::list_incidents()) class="font-medium text-foreground underline underline-offset-4 hover:opacity-80 transition-opacity" {
+                            "incident reports"
+                        }
+                        " and acknowledge alerts in one click. Beacon Probes blocks conflicting edits from teammates and escalates unacknowledged outages after 15 minutes."
                     }
                 }
                 article class="bc-bento-card" {
@@ -1076,6 +1117,47 @@ pub fn render_marketing_bento() -> Markup {
                     h3 class="text-sm font-semibold text-foreground" { "Branded and scriptable" }
                     p class="text-xs leading-relaxed text-muted-foreground" {
                         "Upload your logo and tagline, with light and dark themes built in. Manage monitors and incidents through the JSON API with scoped tokens, or connect signed webhooks. Every change goes into an audit log."
+                    }
+                }
+            }
+        }
+
+        section id="specifications" class="space-y-3" aria-labelledby="heading-specifications" {
+            div class="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1" {
+                h2 id="heading-specifications" class="text-base font-semibold tracking-[-0.015em]" { "Technical specifications" }
+                span class="text-xs text-muted-foreground" { "Defaults and operational limits" }
+            }
+            div class="bc-panel overflow-hidden" {
+                table class="bc-spec-table" {
+                    caption class="sr-only" { "Beacon Probes technical specifications" }
+                    thead {
+                        tr {
+                            th scope="col" { "Capability" }
+                            th scope="col" { "Details" }
+                        }
+                    }
+                    tbody {
+                        @for spec in homepage_spec_items() {
+                            tr {
+                                th scope="row" { (spec.capability) }
+                                td { (spec.detail) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        section id="faq" class="space-y-3" aria-labelledby="heading-faq" {
+            div class="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1" {
+                h2 id="heading-faq" class="text-base font-semibold tracking-[-0.015em]" { "Frequently asked questions" }
+                span class="text-xs text-muted-foreground" { "Monitoring, alerts, and self-hosting" }
+            }
+            div class="bc-faq-grid" {
+                @for item in homepage_faq_items() {
+                    article class="bc-faq-item" {
+                        h3 class="text-sm font-semibold text-foreground" { (item.question) }
+                        p class="text-xs leading-relaxed text-muted-foreground" { (item.answer) }
                     }
                 }
             }

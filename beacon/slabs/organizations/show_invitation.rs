@@ -62,16 +62,22 @@ async fn handle(
     let current_org = load_optional_organization(&ctx, &jar, session.as_ref()).await;
     let brand =
         crate::discovered_slabs::_layout::load_brand_for_viewer(&ctx, current_org.as_ref()).await;
-    let page = crate::discovered_slabs::_layout::shell_themed(
+    let seo = crate::discovered_slabs::_seo::PageSeo::private_default(
+        format!("Organization invitation · {}", brand.site_name),
+        "Accept your organization invitation on Beacon Probes to collaborate on uptime monitors and incident response.".to_string(),
+        brand.site_name.clone(),
+    );
+    let page = crate::discovered_slabs::_layout::shell_themed_with_seo(
         &ctx,
         &brand,
         &crate::discovered_slabs::_layout::ShellNav::new(
             session.as_ref(),
             current_org.as_ref(),
             crate::routes::status::show_status(),
-        ),
+        )
+        .section("Invitation"),
         theme,
-        "Invitation",
+        &seo,
         None,
         render_invitation(
             invitation.as_ref(),
@@ -166,6 +172,7 @@ mod tests {
         app.get("/invitations/not-a-token")
             .await
             .assert_ok()
+            .assert_contains("name=\"robots\" content=\"noindex, nofollow\"")
             .assert_contains("This invitation is invalid or expired.");
 
         let signup = app

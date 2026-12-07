@@ -395,6 +395,105 @@ button.badge-outline:hover {
   margin-top: 3rem;
 }
 
+.bc-footer-nav {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem 1rem;
+}
+
+.bc-breadcrumb {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  font-size: 0.8125rem;
+  color: var(--muted-foreground);
+}
+
+.bc-breadcrumb li {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.bc-spec-table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+  font-size: 0.8125rem;
+}
+
+.bc-spec-table thead th {
+  padding: 0.7rem 1rem;
+  font-size: 0.72rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted-foreground);
+  background-color: var(--bc-surface-subtle);
+  border-bottom: 1px solid var(--bc-hairline);
+}
+
+.bc-spec-table tbody th,
+.bc-spec-table tbody td {
+  padding: 0.72rem 1rem;
+  border-bottom: 1px solid var(--bc-hairline);
+  vertical-align: top;
+}
+
+.bc-spec-table tbody tr:last-child th,
+.bc-spec-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.bc-spec-table tbody th {
+  width: 32%;
+  font-weight: 600;
+  color: var(--foreground);
+}
+
+.bc-spec-table tbody td {
+  color: var(--muted-foreground);
+}
+
+@media (max-width: 640px) {
+  .bc-spec-table tbody th {
+    width: 40%;
+    padding: 0.65rem 0.75rem;
+  }
+  .bc-spec-table tbody td,
+  .bc-spec-table thead th {
+    padding: 0.65rem 0.75rem;
+  }
+}
+
+.bc-faq-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.85rem;
+}
+
+@media (max-width: 768px) {
+  .bc-faq-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.bc-faq-item {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  padding: 1.15rem 1.25rem;
+  border-radius: 0.85rem;
+  border: 1px solid var(--bc-hairline);
+  background-color: var(--bc-surface);
+  box-shadow: var(--bc-shadow-sm);
+}
+
 .bc-brand-mark {
   display: inline-flex;
   align-items: center;

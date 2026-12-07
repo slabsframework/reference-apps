@@ -10,11 +10,12 @@ use super::_helpers::{
 use crate::discovered_slabs::_layout::{
     format_timestamp, icon_alert_triangle, icon_check, icon_chevron_down, icon_close, load_brand,
     load_brand_for_org, render_probe_terminal, render_subscribe_cta, resolve_theme, severity_badge,
-    shell_themed, status_badge, Brand, SeedProbe, ShellNav,
+    shell_themed_with_seo, status_badge, Brand, SeedProbe, ShellNav,
 };
 use crate::discovered_slabs::_organizations::{
     resolve_viewer_scope, CurrentOrganization, ViewerScope,
 };
+use crate::discovered_slabs::_seo::{build_dashboard_seo, DashboardSeoInput, PageSeo};
 
 pub fn slab() -> SlabDef {
     SlabDef::get("/dashboard", handle)
@@ -50,6 +51,27 @@ async fn handle(
     };
     let data_script = json_script("beacon-status-data", &snapshot)?;
 
+    let stats = summarize_snapshot(&snapshot);
+    let service_pairs: Vec<(&str, &str)> = snapshot
+        .monitors
+        .iter()
+        .map(|m| (m.name.as_str(), m.url.as_str()))
+        .collect();
+    let seo = build_dashboard_seo(
+        &ctx,
+        &headers,
+        &DashboardSeoInput {
+            site_name: &brand.site_name,
+            tagline: &brand.tagline,
+            overall_label: &snapshot.overall_label,
+            generated_at: &snapshot.generated_at,
+            up_count: stats.up_count,
+            total_count: stats.total_count,
+            services: &service_pairs,
+            is_authenticated: viewer.session().is_some(),
+        },
+    );
+
     let nav = ShellNav::new(
         viewer.session(),
         viewer.org(),
@@ -60,12 +82,15 @@ async fn handle(
         || {
             render_status_page(
                 &ctx,
-                &brand,
-                &nav,
-                flash.as_ref(),
-                theme,
-                &snapshot,
-                data_script,
+                &StatusPageView {
+                    brand: &brand,
+                    nav: &nav,
+                    flash: flash.as_ref(),
+                    theme,
+                    seo: &seo,
+                    snapshot: &snapshot,
+                    data_script,
+                },
             )
         },
         || snapshot.clone(),
@@ -191,15 +216,24 @@ fn build_probe_terminal(snapshot: &StatusSnapshot) -> Markup {
     render_probe_terminal(&seeded)
 }
 
-fn render_status_page(
-    ctx: &AppCtx,
-    brand: &Brand,
-    nav: &ShellNav<'_>,
-    flash: Option<&Flash>,
+struct StatusPageView<'a> {
+    brand: &'a Brand,
+    nav: &'a ShellNav<'a>,
+    flash: Option<&'a Flash>,
     theme: Theme,
-    snapshot: &StatusSnapshot,
+    seo: &'a PageSeo,
+    snapshot: &'a StatusSnapshot,
     data_script: Markup,
-) -> Markup {
+}
+
+fn render_status_page(ctx: &AppCtx, view: &StatusPageView<'_>) -> Markup {
+    let brand = view.brand;
+    let nav = view.nav;
+    let flash = view.flash;
+    let theme = view.theme;
+    let seo = view.seo;
+    let snapshot = view.snapshot;
+    let data_script = &view.data_script;
     let (hero_cls, emblem_cls) = match snapshot.overall_status.as_str() {
         "major_outage" => (
             "bc-hero bc-hero-outage",
@@ -219,15 +253,27 @@ fn render_status_page(
     let session = nav.session;
     let is_authenticated = session.is_some();
 
-    shell_themed(
+    shell_themed_with_seo(
         ctx,
         brand,
-        nav,
+        &nav.section("Dashboard"),
         theme,
-        "Dashboard",
+        seo,
         flash,
         maud! {
             (data_script)
+
+            @if !is_authenticated {
+                nav aria-label="Breadcrumb" {
+                    ol class="bc-breadcrumb" {
+                        li {
+                            a href=(crate::routes::status::show_home()) class="hover:text-foreground transition-colors" { "Home" }
+                        }
+                        li aria-hidden="true" { "/" }
+                        li aria-current="page" class="text-foreground font-medium" { "Status dashboard" }
+                    }
+                }
+            }
 
             @if is_authenticated && nav.org.is_none() {
                 div class="bc-panel px-6 py-8 text-center space-y-1 text-sm text-muted-foreground" {
@@ -289,18 +335,31 @@ fn render_status_page(
 
             section id="live-status" class="space-y-3" {
                 div class="flex flex-wrap items-center justify-between gap-3" {
-                    div class="flex items-center gap-2.5" {
-                        @if is_authenticated {
-                            h2 class="text-base font-semibold tracking-[-0.015em]" { "Monitored services" }
-                        } @else {
-                            h1 class="text-base font-semibold tracking-[-0.015em]" { "Monitored services" }
-                            a
-                                href="#probe-terminal"
-                                class="status-pill pill-info hover:opacity-90 transition-opacity"
-                                data-live-badge=""
-                            {
-                                span class="beacon-dot beacon-dot-up" aria-hidden="true" {}
-                                span data-live-badge-label="" { "Live" }
+                    div class="flex flex-col gap-1" {
+                        div class="flex items-center gap-2.5" {
+                            @if is_authenticated {
+                                h2 class="text-base font-semibold tracking-[-0.015em]" { "Monitored services" }
+                            } @else {
+                                h1 class="text-base font-semibold tracking-[-0.015em]" { "Monitored services" }
+                                a
+                                    href="#probe-terminal"
+                                    class="status-pill pill-info hover:opacity-90 transition-opacity"
+                                    data-live-badge=""
+                                {
+                                    span class="beacon-dot beacon-dot-up" aria-hidden="true" {}
+                                    span data-live-badge-label="" { "Live" }
+                                }
+                            }
+                        }
+                        @if !is_authenticated {
+                            p class="text-xs text-muted-foreground" {
+                                (snapshot.overall_label)
+                                @if stats.total_count > 0 {
+                                    " · " (stats.up_count) " of " (stats.total_count) " healthy"
+                                }
+                                @if let Some(ms) = stats.avg_latency {
+                                    " · " (ms) " ms average latency"
+                                }
                             }
                         }
                     }
@@ -527,11 +586,15 @@ mod tests {
             .assert_contains("data-service-card=\"\"")
             .assert_contains("class=\"uptime-axis\"");
         let anon_html = html_res.text();
+        assert!(anon_html.contains("<title>Live status dashboard · Beacon Probes</title>"));
+        assert!(anon_html.contains("rel=\"canonical\""));
+        assert!(anon_html.contains("name=\"robots\" content=\"index, follow"));
+        assert!(anon_html.contains("\"@type\":\"BreadcrumbList\""));
+        assert!(anon_html.contains("\"@type\":\"ItemList\""));
         assert_eq!(anon_html.matches("class=\"uptime-axis-tick").count(), 5);
         assert!(!anon_html.contains("name=\"density\""));
-        assert!(!anon_html.contains("Check your URLs"));
-        assert!(!anon_html.contains("on a live page"));
-        assert!(!anon_html.contains("How Beacon Probes runs"));
+        assert!(!anon_html.contains("Uptime monitoring"));
+        assert!(!anon_html.contains("How Beacon Probes monitors endpoints"));
         let services_pos = anon_html.find("id=\"live-status\"").unwrap();
         let incidents_pos = anon_html.find("id=\"ongoing-incidents\"").unwrap();
         let terminal_pos = anon_html.find("id=\"probe-terminal\"").unwrap();
@@ -563,9 +626,9 @@ mod tests {
             "authenticated dashboard should render ongoing incidents below monitored services"
         );
         assert!(!authed_html.contains("name=\"density\""));
-        assert!(!authed_html.contains("Check your URLs"));
-        assert!(!authed_html.contains("on a live page"));
-        assert!(!authed_html.contains("How Beacon Probes runs"));
+        assert!(authed_html.contains("name=\"robots\" content=\"noindex, nofollow\""));
+        assert!(!authed_html.contains("Uptime monitoring"));
+        assert!(!authed_html.contains("How Beacon Probes monitors endpoints"));
         assert!(!authed_html.contains("id=\"probe-terminal\""));
         assert!(!authed_html.contains("data-probe-terminal"));
         assert!(!authed_html.contains("data-sse-url=\"/stream/status\""));

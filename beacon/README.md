@@ -6,7 +6,7 @@ A self-hosted uptime monitor and public status page built on [`slabsframework/sl
 
 ## Key features
 
-- **Public landing, status dashboard & content negotiation:** Dedicated landing page (`GET /`) and cached (`ctx.cache`) live status dashboard (`GET /dashboard`) serving responsive Maud HTML or JSON (`HtmlOrJson`), live Server-Sent Events (`slabs/realtime/status_sse.rs`), signed Light/Dark/System theme preference cookies (`Theme` + `sign_cookie` / `verify_cookie`), safe external redirects (`redirect_external`), and embedded `json_script` payloads.
+- **Public landing, status dashboard & SEO/AEO discovery:** Dedicated landing page (`GET /`) with answer-first specifications, FAQ, Open Graph/Twitter cards, and JSON-LD `@graph` (`Organization`, `WebSite`, `SoftwareApplication`, `FAQPage`), cached (`ctx.cache`) live status dashboard (`GET /dashboard`) serving responsive Maud HTML or JSON (`HtmlOrJson`), dynamic `/robots.txt`, `/sitemap.xml`, and `/llms.txt`, live Server-Sent Events (`slabs/realtime/status_sse.rs`), signed Light/Dark/System theme preference cookies (`Theme` + `sign_cookie` / `verify_cookie`), safe external redirects (`redirect_external`), and embedded `json_script` payloads.
 - **Monitors & SSRF-safe HTTP checks:** Create, pause/resume, reorder (`position::between`), inspect, and delete HTTP monitors via cookie sessions or Bearer Personal Access Tokens (`require_auth` / `require_write_auth`). Each token only reaches the organization it was created in, and each user can hold 5 tokens across all their organizations. Optional monitor `Authorization` headers and heartbeat webhook secrets are encrypted at rest with purpose-bound AES-256-GCM (`encrypt_str` / `decrypt_str`), and outbound probes run through `ctx.http_client()`.
 - **Incidents, optimistic locking & war rooms:** Full-text FTS5 incident search (`fts5_query`), sanitized Markdown bodies (`render_markdown`), optimistic offline locking (`WHERE id = ? AND version = ?` → `409 Conflict`), one-click signed acknowledgement links (`sign_url` / `verify_signed_url`), managed WebSocket responder presence (`ws_stream` + `presence` + `validate_ws_origin`), and delayed 15-minute escalation jobs (`enqueue_with_options_in_tx`).
 - **Subscribers, webhooks & branding:** Double opt-in email subscriptions with signed confirm/unsubscribe links, responsive HTML alert emails (`email_layout`) via Resend or SMTP, outgoing signed webhooks (`register` + `dispatch_in_tx`), incoming timestamped HMAC heartbeats with idempotency (`verify_signed_timestamped_webhook` + `claim_idempotency_in_tx`), resized PNG brand logos (`put_resized_image` + `get_scoped_stream`), and built-in bug reports (`slabs/support/report_bug.rs`).
@@ -14,7 +14,7 @@ A self-hosted uptime monitor and public status page built on [`slabsframework/sl
 
 ## Structure
 
-- **59 slabs** across `auth`, `docs`, `incidents`, `monitors`, `organizations`, `pwa`, `realtime`, `settings`, `status`, `subscribers`, `support`, and `webhooks`, plus shared `html::Page` shells in [`slabs/_layout.rs`](slabs/_layout.rs).
+- **62 slabs** across `auth`, `docs`, `incidents`, `monitors`, `organizations`, `pwa`, `realtime`, `seo`, `settings`, `status`, `subscribers`, `support`, and `webhooks`, plus shared `html::Page` shells in [`slabs/_layout.rs`](slabs/_layout.rs).
 - **4 background jobs:** `jobs/check_monitors.rs` (60s schedule), `jobs/send_alert_email.rs`, `jobs/escalate_incident.rs`, and `jobs/prune_checks.rs` (daily 30-day retention schedule).
 - **Schema snapshot:** [`schema.sql`](schema.sql) and [`migrations/`](migrations/).
 

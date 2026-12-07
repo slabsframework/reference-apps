@@ -1,14 +1,19 @@
 use axum::extract::{Path, State};
 use axum::http::HeaderMap;
 use axum_extra::extract::CookieJar;
+use serde_json::json;
 use slabs::prelude::*;
 use std::time::Duration;
 
 use crate::discovered_slabs::_layout::{
     format_timestamp, icon_check, load_brand, load_brand_for_org, resolve_theme, severity_badge,
-    shell_themed, status_badge, Brand, ShellNav,
+    shell_themed_with_seo, status_badge, Brand, ShellNav,
 };
 use crate::discovered_slabs::_organizations::{resolve_viewer_scope, ViewerScope};
+use crate::discovered_slabs::_seo::{
+    absolute_url, breadcrumb_entity, og_image_url, organization_entity, public_alternates,
+    strip_markdown_excerpt, truncate_words, website_entity, PageSeo, OG_IMAGE_ALT, ROBOTS_INDEX,
+};
 
 pub fn slab() -> SlabDef {
     SlabDef::get("/incidents/{incident_id}", handle)
@@ -115,10 +120,18 @@ async fn handle(
     let body = maud! {
         div class="space-y-4" {
             div class="space-y-2" {
-                div class="flex flex-wrap items-center gap-2 text-sm text-muted-foreground" {
-                    a href=(crate::routes::incidents::list_incidents()) class="hover:text-foreground" { "Incidents" }
-                    span { "/" }
-                    span class="font-mono text-xs" { (inc.id) }
+                nav aria-label="Breadcrumb" {
+                    ol class="bc-breadcrumb" {
+                        li {
+                            a href=(crate::routes::status::show_home()) class="hover:text-foreground transition-colors" { "Home" }
+                        }
+                        li aria-hidden="true" { "/" }
+                        li {
+                            a href=(crate::routes::incidents::list_incidents()) class="hover:text-foreground transition-colors" { "Incidents" }
+                        }
+                        li aria-hidden="true" { "/" }
+                        li aria-current="page" class="font-mono text-xs text-foreground" { (inc.id) }
+                    }
                 }
                 div class="flex flex-wrap items-center justify-between gap-3" {
                     div class="flex flex-wrap items-center gap-2.5 min-w-0" {
@@ -326,14 +339,114 @@ async fn handle(
     };
 
     let current_path = crate::routes::incidents::show_incident(&inc.id);
+    let page_title = format!(
+        "{} · Incidents · {}",
+        truncate_words(&inc.title, 48),
+        brand.site_name
+    );
+    let excerpt = strip_markdown_excerpt(&inc.body_md, 130);
+    let affected_service = inc
+        .monitor_name
+        .as_deref()
+        .map(|name| format!(" affecting {name}"))
+        .unwrap_or_default();
+    let mut status_label = inc.status.clone();
+    if let Some(first) = status_label.get_mut(0..1) {
+        first.make_ascii_uppercase();
+    }
+    let description = truncate_words(
+        &format!(
+            "{status_label} {} incident{affected_service}. {excerpt}",
+            inc.severity
+        ),
+        160,
+    );
+
+    let seo = if session.is_some() {
+        PageSeo::private_default(page_title, description, brand.site_name.clone())
+    } else {
+        let home_url = absolute_url(&ctx, Some(&headers), crate::routes::status::show_home());
+        let incidents_url = absolute_url(
+            &ctx,
+            Some(&headers),
+            crate::routes::incidents::list_incidents(),
+        );
+        let canonical = absolute_url(&ctx, Some(&headers), &current_path);
+        let breadcrumb_id = format!("{canonical}#breadcrumb");
+        let og_img = og_image_url(&ctx, Some(&headers));
+
+        let mut article = json!({
+            "@type": "Article",
+            "@id": format!("{canonical}#article"),
+            "headline": inc.title,
+            "description": description,
+            "url": canonical,
+            "mainEntityOfPage": canonical,
+            "image": og_img,
+            "datePublished": inc.created_at,
+            "dateModified": inc.updated_at,
+            "inLanguage": "en-US",
+            "author": {
+                "@type": "Organization",
+                "name": brand.site_name
+            },
+            "publisher": {
+                "@id": format!("{home_url}#organization")
+            }
+        });
+        if let Some(ref service_name) = inc.monitor_name {
+            if let Some(obj) = article.as_object_mut() {
+                obj.insert(
+                    "about".to_string(),
+                    json!({
+                        "@type": "Service",
+                        "name": service_name
+                    }),
+                );
+            }
+        }
+
+        let json_ld = json!({
+            "@context": "https://schema.org",
+            "@graph": [
+                organization_entity(&ctx, Some(&headers), &brand.site_name),
+                website_entity(&ctx, Some(&headers), &brand.site_name, &brand.tagline),
+                article,
+                breadcrumb_entity(
+                    &breadcrumb_id,
+                    &[
+                        ("Home", home_url),
+                        ("Incidents", incidents_url),
+                        (inc.title.as_str(), canonical.clone()),
+                    ],
+                )
+            ]
+        });
+
+        PageSeo {
+            full_title: page_title,
+            description,
+            canonical_url: Some(canonical),
+            robots: ROBOTS_INDEX,
+            og_type: "article",
+            og_site_name: brand.site_name.clone(),
+            og_image_url: Some(og_img),
+            og_image_alt: OG_IMAGE_ALT.to_string(),
+            article_published_time: Some(inc.created_at.clone()),
+            article_modified_time: Some(inc.updated_at.clone()),
+            alternates: public_alternates(&ctx, Some(&headers), None),
+            json_ld: vec![json_ld],
+        }
+    };
+
     Ok((
         jar,
-        shell_themed(
+        shell_themed_with_seo(
             &ctx,
             &brand,
-            &ShellNav::new(session, viewer.org(), &current_path),
+            &ShellNav::new(session, viewer.org(), &current_path).section("Incidents"),
             theme,
-            &inc.title,
+            &seo,
             flash.as_ref(),
             body,
         ),
@@ -387,6 +500,16 @@ mod tests {
             .assert_contains("class=\"bc-timeline\"")
             .assert_contains("Operators viewing this incident.");
         let public_html = public_resp.text();
+        assert!(public_html.contains("<title>API Outage · Incidents · Beacon Probes</title>"));
+        assert!(public_html.contains("property=\"og:type\" content=\"article\""));
+        assert!(public_html.contains(
+            "name=\"description\" content=\"Investigating critical incident. Root cause found."
+        ));
+        assert!(public_html.contains("property=\"article:published_time\""));
+        assert!(public_html.contains("name=\"robots\" content=\"index, follow"));
+        assert!(public_html.contains("\"@type\":\"Article\""));
+        assert!(public_html.contains("\"@type\":\"BreadcrumbList\""));
+        assert!(public_html.contains("aria-label=\"Breadcrumb\""));
         assert!(!public_html.contains("<script>alert"));
         assert!(!public_html.contains("name=\"version\""));
         assert!(!public_html.to_ascii_lowercase().contains("websocket"));
@@ -397,6 +520,7 @@ mod tests {
             .await;
         auth_resp
             .assert_ok()
+            .assert_contains("name=\"robots\" content=\"noindex, nofollow\"")
             .assert_contains("name=\"version\"")
             .assert_contains("value=\"1\"")
             .assert_contains("Acknowledge incident")

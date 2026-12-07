@@ -6,11 +6,12 @@ use slabs::prelude::*;
 
 use crate::discovered_slabs::_layout::{
     format_timestamp, icon_minus, icon_plus, load_brand, load_brand_for_org, resolve_theme,
-    severity_badge, shell_themed, status_badge, Brand, ShellNav,
+    severity_badge, shell_themed_with_seo, status_badge, Brand, ShellNav,
 };
 use crate::discovered_slabs::_organizations::{
     resolve_viewer_scope, CurrentOrganization, ViewerScope,
 };
+use crate::discovered_slabs::_seo::{build_incidents_list_seo, IncidentsListSeoInput};
 
 pub fn slab() -> SlabDef {
     SlabDef::get("/incidents", handle)
@@ -266,6 +267,7 @@ async fn handle(
     };
 
     let view = IncidentListView {
+        headers: &headers,
         query: &query,
         ongoing_only,
         ongoing_count,
@@ -291,6 +293,7 @@ async fn handle(
 }
 
 struct IncidentListView<'a> {
+    headers: &'a HeaderMap,
     query: &'a IncidentListQuery,
     ongoing_only: bool,
     ongoing_count: i64,
@@ -317,11 +320,50 @@ fn render_page(
         .as_deref()
         .map(|cur| build_incidents_href(ongoing_only, Some(search_val), Some(cur)));
 
+    let has_cursor = view
+        .query
+        .cursor
+        .as_deref()
+        .map(str::trim)
+        .is_some_and(|s| !s.is_empty());
+    let incident_items: Vec<(&str, &str)> = page
+        .items
+        .iter()
+        .map(|inc| (inc.id.as_str(), inc.title.as_str()))
+        .collect();
+    let seo = build_incidents_list_seo(
+        ctx,
+        view.headers,
+        &IncidentsListSeoInput {
+            site_name: &brand.site_name,
+            tagline: &brand.tagline,
+            ongoing_only,
+            has_search: !search_val.trim().is_empty(),
+            has_cursor,
+            ongoing_count,
+            items: &incident_items,
+            is_authenticated: session.is_some(),
+        },
+    );
+
     let body = maud! {
-        div {
-            h1 class="text-2xl font-semibold tracking-[-0.025em]" { "Incidents" }
-            p class="text-sm text-muted-foreground mt-1" {
-                "Open and resolved incident reports."
+        div class="space-y-2" {
+            @if session.is_none() {
+                nav aria-label="Breadcrumb" {
+                    ol class="bc-breadcrumb" {
+                        li {
+                            a href=(crate::routes::status::show_home()) class="hover:text-foreground transition-colors" { "Home" }
+                        }
+                        li aria-hidden="true" { "/" }
+                        li aria-current="page" class="text-foreground font-medium" { "Incidents" }
+                    }
+                }
+            }
+            div {
+                h1 class="text-2xl font-semibold tracking-[-0.025em]" { "Incidents" }
+                p class="text-sm text-muted-foreground mt-1" {
+                    "Open and resolved incident reports."
+                }
             }
         }
 
@@ -441,8 +483,10 @@ fn render_page(
                         article class=(row_cls) data-incident-status=(inc.status) {
                             div class="space-y-1.5 min-w-0 flex-1" {
                                 div class="flex flex-wrap items-center gap-2" {
-                                    a href=(crate::routes::incidents::show_incident(&inc.id)) class="font-semibold text-foreground hover:underline break-words" {
-                                        (inc.title)
+                                    h2 class="text-sm font-semibold text-foreground break-words" {
+                                        a href=(crate::routes::incidents::show_incident(&inc.id)) class="hover:underline" {
+                                            (inc.title)
+                                        }
                                     }
                                     @if is_ongoing {
                                         (status_badge(&inc.status))
@@ -494,12 +538,13 @@ fn render_page(
         }
     };
 
-    shell_themed(
+    shell_themed_with_seo(
         ctx,
         brand,
-        &ShellNav::new(session, org, crate::routes::incidents::list_incidents()),
+        &ShellNav::new(session, org, crate::routes::incidents::list_incidents())
+            .section("Incidents"),
         theme,
-        "Incidents",
+        &seo,
         flash,
         body,
     )
@@ -943,5 +988,39 @@ mod tests {
             .body(Body::empty())
             .unwrap();
         app.request(bad_req).await.assert_unauthorized();
+    }
+
+    #[tokio::test]
+    async fn incidents_list_sets_canonical_only_on_the_indexable_base_view() {
+        let app =
+            crate::test_app_with_config(|c| c.with_public_url("https://beaconprobes.com")).await;
+        seed_incident(
+            &app,
+            "inc_seo_1",
+            "CDN cache stall",
+            "Edge POP cache stalled for 4 minutes.",
+        )
+        .await;
+
+        let base_html = app.get("/incidents").await.assert_ok().text();
+        assert!(base_html.contains("<title>Incident history · Beacon Probes</title>"));
+        assert!(base_html.contains("rel=\"canonical\" href=\"https://beaconprobes.com/incidents\""));
+        assert!(base_html.contains("name=\"robots\" content=\"index, follow"));
+        assert!(base_html.contains("\"@type\":\"CollectionPage\""));
+        assert!(base_html.contains("\"@type\":\"BreadcrumbList\""));
+        assert!(base_html.contains("\"@type\":\"ItemList\""));
+
+        let search_html = app.get("/incidents?q=CDN").await.assert_ok().text();
+        assert!(!search_html.contains("rel=\"canonical\""));
+        assert!(!search_html.contains("property=\"og:url\""));
+        assert!(search_html.contains("name=\"robots\" content=\"noindex, follow\""));
+
+        let ongoing_html = app
+            .get("/incidents?status=ongoing")
+            .await
+            .assert_ok()
+            .text();
+        assert!(!ongoing_html.contains("rel=\"canonical\""));
+        assert!(ongoing_html.contains("name=\"robots\" content=\"noindex, follow\""));
     }
 }

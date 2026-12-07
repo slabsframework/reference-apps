@@ -5,9 +5,10 @@ use slabs::prelude::*;
 
 use super::_helpers::login_form;
 use crate::discovered_slabs::_layout::{
-    flash_redirect_for, resolve_theme, shell_themed, Brand, ShellNav,
+    flash_redirect_for, resolve_theme, shell_themed_with_seo, Brand, ShellNav,
 };
 use crate::discovered_slabs::_organizations::{apply_bound_session, bind_session_in_tx};
+use crate::discovered_slabs::_seo::build_login_seo;
 
 pub fn slab() -> SlabDef {
     SlabDef::post("/login", handle)
@@ -34,12 +35,13 @@ async fn render_login_error(
     let partial = login_form(email, errors, true);
     let brand = Brand::app_default();
     let theme = resolve_theme(ctx, jar);
-    let full_page = shell_themed(
+    let seo = build_login_seo(ctx, headers, &brand.site_name);
+    let full_page = shell_themed_with_seo(
         ctx,
         &brand,
-        &ShellNav::new(None, None, crate::routes::status::show_status()),
+        &ShellNav::new(None, None, crate::routes::status::show_status()).section("Sign in"),
         theme,
-        "Sign in",
+        &seo,
         None,
         maud! {
             div class="mx-auto max-w-md" {

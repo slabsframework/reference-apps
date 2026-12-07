@@ -1,11 +1,13 @@
 use axum::extract::State;
+use axum::http::HeaderMap;
 use axum_extra::extract::CookieJar;
 use slabs::prelude::*;
 use std::collections::BTreeMap;
 
 use super::_helpers::login_form;
-use crate::discovered_slabs::_layout::{resolve_theme, shell_themed, Brand, ShellNav};
+use crate::discovered_slabs::_layout::{resolve_theme, shell_themed_with_seo, Brand, ShellNav};
 use crate::discovered_slabs::_organizations::load_optional_organization;
+use crate::discovered_slabs::_seo::build_login_seo;
 
 pub fn slab() -> SlabDef {
     SlabDef::get("/login", handle)
@@ -14,7 +16,11 @@ pub fn slab() -> SlabDef {
         .public()
 }
 
-async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(CookieJar, Markup)> {
+async fn handle(
+    State(ctx): State<AppCtx>,
+    headers: HeaderMap,
+    jar: CookieJar,
+) -> SlabResult<(CookieJar, Markup)> {
     let session = ctx.auth.optional_session(&jar).await?;
     let (jar, flash) = htmx::take_flash(&ctx.auth, jar);
     let theme = resolve_theme(&ctx, &jar);
@@ -22,16 +28,19 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
     let current_org = load_optional_organization(&ctx, &jar, session.as_ref()).await;
     let empty_errors = BTreeMap::new();
 
-    let page = shell_themed(
+    let seo = build_login_seo(&ctx, &headers, &brand.site_name);
+
+    let page = shell_themed_with_seo(
         &ctx,
         &brand,
         &ShellNav::new(
             session.as_ref(),
             current_org.as_ref(),
             crate::routes::status::show_status(),
-        ),
+        )
+        .section("Sign in"),
         theme,
-        "Sign in",
+        &seo,
         flash.as_ref(),
         maud! {
             div
@@ -46,7 +55,7 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
                     }
 
                     header class="space-y-1" data-auth-header="signup" hidden {
-                        h1 class="text-xl font-semibold tracking-[-0.025em]" { "Create an account" }
+                        h2 class="text-xl font-semibold tracking-[-0.025em]" { "Create an account" }
                         p { "Create your organization and become its admin." }
                     }
 
@@ -210,6 +219,7 @@ mod tests {
         let app = crate::test_app().await;
         let res = app.get("/login").await;
         res.assert_ok()
+            .assert_contains("name=\"robots\" content=\"noindex, follow\"")
             .assert_contains("data-auth-flow=\"\"")
             .assert_contains("action=\"/login\"")
             .assert_contains("action=\"/signup\"")
@@ -220,5 +230,6 @@ mod tests {
             .assert_contains("No account?")
             .assert_contains("Have an account?");
         assert!(!res.text().contains("name=\"organization_name\""));
+        assert!(!res.text().contains("rel=\"canonical\""));
     }
 }

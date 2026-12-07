@@ -2123,9 +2123,9 @@ checksum = "0c790de23124f9ab44544d7ac05d60440adc586479ce501c1d6d7da3cd8c9cf5"
 
 [[package]]
 name = "slabs-assets"
-version = "0.17.0"
+version = "0.18.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6a3ec311cbfa8c9e0340b91c969e77e2cddbac9627d77ad3bcc8ceccc883c06e"
+checksum = "899b72965a8aae1f0a8323d7505b678567ea6e253512763936f5a1fe466d3b16"
 dependencies = [
  "bytes",
  "hex",
@@ -2136,9 +2136,9 @@ dependencies = [
 
 [[package]]
 name = "slabs-auth"
-version = "0.17.0"
+version = "0.18.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d9557be487aa6d2787bbd59e07d67852e337432e2febf5758f54fe65cabc11b3"
+checksum = "b5b53da09d05757b8f76af5cec7ef8322d45d53514dabc5d8f24a7a7fe1ab714"
 dependencies = [
  "argon2",
  "axum-extra",
@@ -2160,15 +2160,15 @@ dependencies = [
 
 [[package]]
 name = "slabs-build"
-version = "0.17.0"
+version = "0.18.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "72b400d2ac6169a3395cd00f734e7eb1b77f652e25a37882410e1d28ec6f5fa8"
+checksum = "6477c77ceb232db4dc0538dfeb9f4055ad885c4cab99b109205ae5e56197f42a"
 
 [[package]]
 name = "slabs-cache"
-version = "0.17.0"
+version = "0.18.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "361abe2e8dbd5bd9d9b8fbc89abca5f86ed6c2514f05ea65605f6ee190b70ff1"
+checksum = "1b033e73ff53a4242093323b52a0ea4b17b7f98bb8a3f21a4fda121da223aa6b"
 dependencies = [
  "chrono",
  "serde",
@@ -2180,9 +2180,9 @@ dependencies = [
 
 [[package]]
 name = "slabs-core"
-version = "0.17.0"
+version = "0.18.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b12c5bef5ad078ffe6329e7497cd6f45b530fe8e5431727c4ae7703a5b389d15"
+checksum = "87420831f4c982dcd0983c02bfd63bf80f14a213ed8ed9eea5f86caca97a9754"
 dependencies = [
  "axum",
  "chrono",
@@ -2201,9 +2201,9 @@ dependencies = [
 
 [[package]]
 name = "slabs-db"
-version = "0.17.0"
+version = "0.18.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d7f4495c5f3f9bfa854e4f865b73ee5e21f6810b08671ba0f280e2059a169a66"
+checksum = "730a02f803918c896024f42bc253528c6d380b2bb861208f06c4191b8700110c"
 dependencies = [
  "chrono",
  "serde",
@@ -2216,9 +2216,9 @@ dependencies = [
 
 [[package]]
 name = "slabs-framework"
-version = "0.17.0"
+version = "0.18.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "59e3d5fab6c877f21d7e4235e828fd36640ff5f52e02a7f2a8710253bf2aeca0"
+checksum = "5eff4bbc78ecdccd180c2e72febab9d9dad33cab6d692cb7a5541c1abb168d75"
 dependencies = [
  "axum",
  "serde_json",
@@ -2243,9 +2243,9 @@ dependencies = [
 
 [[package]]
 name = "slabs-html"
-version = "0.17.0"
+version = "0.18.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1007dbff0bc3bed80a55fb94d12bd47f5ab2454b0226c94deaf82a59c73f1083"
+checksum = "714d4a6201b7604c6f1b1d04d89d8b2005158445bb0dca1780032aedc255cc22"
 dependencies = [
  "axum",
  "axum-extra",
@@ -2266,9 +2266,9 @@ dependencies = [
 
 [[package]]
 name = "slabs-http"
-version = "0.17.0"
+version = "0.18.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3f987716a2d8e64e38703bef32a0aae12ca582b060892f7e6710143c740fbafa"
+checksum = "a5651610bb4d80258bec7749ee280d5ab8037d06035e54a9b277568d7a5077b7"
 dependencies = [
  "axum",
  "chrono",
@@ -2300,9 +2300,9 @@ dependencies = [
 
 [[package]]
 name = "slabs-jobs"
-version = "0.17.0"
+version = "0.18.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "93a8a15444aa44978eaee2c266afcacd631c4982a97c43b6599f575499fee970"
+checksum = "fd2dc652dd3cfda91c5100bed8bdb3f8ff9cb7cf0dd225968366475c80906723"
 dependencies = [
  "chrono",
  "futures-util",
@@ -2317,9 +2317,9 @@ dependencies = [
 
 [[package]]
 name = "slabs-mail"
-version = "0.17.0"
+version = "0.18.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5e740c0e671da482035feb9bf325ec0c176c2c6f4d2ca6a4a3b40f46db29f38e"
+checksum = "471a5ed5cba35fa34d5068183f208e2f3d0f9511751550636385da76feeb1129"
 dependencies = [
  "chrono",
  "lettre",
@@ -2334,9 +2334,9 @@ dependencies = [
 
 [[package]]
 name = "slabs-realtime"
-version = "0.17.0"
+version = "0.18.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "938fa949e3bfde2a324d38d182b86b087c5cd426bbc623f697c6583a322d6a62"
+checksum = "68ef9941c9214e6484a2483ec48bafe9bdfc09b9673ba2ce6523e5a44e8350b9"
 dependencies = [
  "axum",
  "futures-util",
@@ -2349,9 +2349,9 @@ dependencies = [
 
 [[package]]
 name = "slabs-storage"
-version = "0.17.0"
+version = "0.18.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "aa7cf53dd173d7a64e892e43a731b8e6a7bac90e9b8f19cc30f1b316028fc7b7"
+checksum = "f69cdaa5bab9e9e5f9db93d329b47181fe4323a390d45f1613f591c42cf97d12"
 dependencies = [
  "axum",
  "bytes",
@@ -2372,9 +2372,9 @@ dependencies = [
 
 [[package]]
 name = "slabs-test"
-version = "0.17.0"
+version = "0.18.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e4b9987f20c30e4cc29721c9eb7686690c020ff5051cd06263966c034197bc97"
+checksum = "dcf01abb1284982194a0373d63bcab5c9c059e4ba7c2c2d0a3935f5116c205f9"
 dependencies = [
  "axum",
  "bytes",
@@ -2394,9 +2394,9 @@ dependencies = [
 
 [[package]]
 name = "slabs-webhooks"
-version = "0.17.0"
+version = "0.18.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "278f2a49996ebca5c901db87eed84c6d3a81f173e8ad28c245dcdd2082b99309"
+checksum = "b4cefe4e7b258a8306700ba41a1bf73885d0dbe2bee6ec33b27b293b4bc9b299"
 dependencies = [
  "chrono",
  "hex",
@@ -2411,6 +2411,7 @@ dependencies = [
  "slabs-jobs",
  "sqlx",
  "tokio",
+ "tracing",
  "url",
 ]
 

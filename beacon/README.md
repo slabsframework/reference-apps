@@ -2,7 +2,7 @@
 
 A self-hosted uptime monitor and public status page built on [`slabsframework/slabs`](https://github.com/slabsframework/slabs) (`v0.15.3`). Every HTTP route lives in a self-contained slab under [`slabs/`](slabs/) with raw SQL, explicit SQLite transactions, Light/Dark/System theme switching, and co-located tests.
 
-- **Live deployment:** [slabs-beacon.fly.dev](https://slabs-beacon.fly.dev/)
+- **Live deployment:**  [https://slabs-beacon.fly.dev/](https://beaconprobes.com/)
 
 ## Key features
 

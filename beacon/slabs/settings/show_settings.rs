@@ -848,7 +848,7 @@ mod tests {
             .text();
         assert!(solo_html.contains("Delete your account and organization?"));
         assert!(solo_html.contains("Your organization will also be deleted."));
-        assert!(solo_html.contains("North Ops"));
+        assert!(solo_html.contains("North's Organization"));
         assert!(solo_html.contains("Delete account and organization"));
 
         // Sole member of two organizations sees both listed in the warning modal
@@ -884,7 +884,7 @@ mod tests {
             .text();
         assert!(multi_solo_html.contains("Delete your account and organizations?"));
         assert!(multi_solo_html.contains("These organizations will also be deleted."));
-        assert!(multi_solo_html.contains("North Ops"));
+        assert!(multi_solo_html.contains("North's Organization"));
         assert!(multi_solo_html.contains("South Ops"));
         assert!(multi_solo_html.contains("Delete account and organizations"));
     }
@@ -974,7 +974,7 @@ mod tests {
         let signup = app
             .post_form(
                 "/signup",
-                "name=Nora+Ops&organization_name=Northstar&email=nora@example.com&password=strong-password-1",
+                "name=Nora+Ops&email=nora@example.com&password=strong-password-1",
             )
             .await;
         let nora_cookie = signup.session_cookie().expect("session cookie");
@@ -982,7 +982,7 @@ mod tests {
         let nora_settings = app.get_with_cookie("/settings", &nora_cookie).await;
         nora_settings
             .assert_ok()
-            .assert_contains("value=\"Northstar\"")
+            .assert_contains("value=\"Nora's Organization\"")
             .assert_contains("nora@example.com");
         let html = nora_settings.text();
         assert!(!html.contains("Probes Default Hook"));

@@ -126,7 +126,7 @@ mod tests {
         solo.assert_ok()
             .assert_contains("Delete your account and organization?")
             .assert_contains("Your organization will also be deleted.")
-            .assert_contains("Solo Ops")
+            .assert_contains("Solo's Organization")
             .assert_contains("Delete account and organization");
 
         // GET never mutates the user or organization

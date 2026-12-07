@@ -144,19 +144,6 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
                                     class="input w-full";
                             }
                             div class="space-y-1.5" {
-                                label for="signup-organization-name" class="label" { "Organization name" }
-                                input
-                                    id="signup-organization-name"
-                                    type="text"
-                                    name="organization_name"
-                                    autocomplete="organization"
-                                    required
-                                    minlength="2"
-                                    maxlength="100"
-                                    placeholder="Acme Ops"
-                                    class="input w-full";
-                            }
-                            div class="space-y-1.5" {
                                 label for="signup-email" class="label" { "Email" }
                                 input
                                     id="signup-email"
@@ -226,12 +213,12 @@ mod tests {
             .assert_contains("data-auth-flow=\"\"")
             .assert_contains("action=\"/login\"")
             .assert_contains("action=\"/signup\"")
-            .assert_contains("name=\"organization_name\"")
             .assert_contains("data-magic-link-url=\"/auth/magic-link\"")
             .assert_contains("action=\"/auth/magic-link/verify\"")
             .assert_contains("Get sign-in code instead")
             .assert_contains("Sign in with password")
             .assert_contains("No account?")
             .assert_contains("Have an account?");
+        assert!(!res.text().contains("name=\"organization_name\""));
     }
 }

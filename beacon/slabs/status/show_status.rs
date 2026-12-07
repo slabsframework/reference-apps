@@ -854,7 +854,7 @@ mod tests {
         let signup = app
             .post_form(
                 "/signup",
-                "name=Nora+Ops&organization_name=Northstar+Ops&email=nora@example.com&password=strong-password-1",
+                "name=Nora+Ops&email=nora@example.com&password=strong-password-1",
             )
             .await;
         signup.assert_redirect("/dashboard");
@@ -863,7 +863,7 @@ mod tests {
         let nora_dash = app.get_with_cookie("/dashboard", &nora_cookie).await;
         nora_dash
             .assert_ok()
-            .assert_contains("Northstar Ops")
+            .assert_contains("Nora's Organization")
             .assert_contains("No services are configured yet.")
             .assert_contains("Add a monitor")
             .assert_contains("No ongoing incidents");
@@ -922,7 +922,7 @@ mod tests {
         let sam_dash = app.get_with_cookie("/dashboard", &sam_cookie).await;
         sam_dash
             .assert_ok()
-            .assert_contains("Northstar Ops")
+            .assert_contains("Nora's Organization")
             .assert_contains("Northstar API");
         assert!(!sam_dash.text().contains("Core API"));
         assert!(!sam_dash.text().contains("Default org outage"));
@@ -939,7 +939,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             sam_orgs,
-            vec![("Northstar Ops".to_string(), "member".to_string())]
+            vec![("Nora's Organization".to_string(), "member".to_string())]
         );
     }
 }

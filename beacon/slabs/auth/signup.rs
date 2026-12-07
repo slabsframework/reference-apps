@@ -10,8 +10,8 @@ use slabs::prelude::*;
 
 use crate::discovered_slabs::_layout::Brand;
 use crate::discovered_slabs::_organizations::{
-    accept_invitation_in_tx, apply_bound_session, bind_session_in_tx, invitation_id_from_token,
-    load_invitation, role_label, settings_id_for_org, unique_org_slug,
+    accept_invitation_in_tx, apply_bound_session, bind_session_in_tx, default_organization_name,
+    invitation_id_from_token, load_invitation, role_label, settings_id_for_org, unique_org_slug,
 };
 
 pub fn slab() -> SlabDef {
@@ -27,8 +27,6 @@ pub fn slab() -> SlabDef {
 struct SignupInput {
     #[serde(default)]
     name: String,
-    #[serde(default)]
-    organization_name: String,
     #[serde(default)]
     email: String,
     #[serde(default)]
@@ -74,17 +72,12 @@ async fn handle(
     SlabForm(input): SlabForm<SignupInput>,
 ) -> SlabResult<Response> {
     let name = input.name.trim().to_string();
-    let organization_name = input.organization_name.trim().to_string();
     let email = input.email.trim().to_lowercase();
     let invitation_token = input.invitation.trim().to_string();
 
     let mut v = Validate::new();
     v.min_len("name", &name, 2);
     v.max_len("name", &name, 100);
-    if invitation_token.is_empty() && !organization_name.is_empty() {
-        v.min_len("organization_name", &organization_name, 2);
-        v.max_len("organization_name", &organization_name, 100);
-    }
     v.email("email", &email);
     v.min_len("password", &input.password, 8);
     v.max_len("password", &input.password, 128);
@@ -193,11 +186,7 @@ async fn handle(
             )
         } else {
             let org_id = id::new("org");
-            let org_name = if organization_name.is_empty() {
-                name.clone()
-            } else {
-                organization_name
-            };
+            let org_name = default_organization_name(&name);
             let slug = unique_org_slug(&mut *tx, &org_name, &org_id).await?;
             sqlx::query(
                 "INSERT INTO organizations (id, name, slug, created_at, created_by) \
@@ -555,8 +544,8 @@ mod tests {
         assert!(text.contains("Email: jane@example.com"));
         assert!(text.contains("User ID: usr_"));
         assert!(text.contains("Account role: Admin"));
-        assert!(text.contains("Organization: Jane Doe (org_"));
-        assert!(text.contains("slug: jane-doe"));
+        assert!(text.contains("Organization: Jane's Organization (org_"));
+        assert!(text.contains("slug: jane-s-organization"));
         assert!(text.contains("Organization role: Admin"));
         assert!(text.contains("Signup path: Direct signup (started new organization)"));
         assert!(text.contains("Incident alerts: Subscribed and confirmed on signup (sub_"));
@@ -614,7 +603,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn signup_uses_organization_name_and_never_joins_default_probes_org() {
+    async fn signup_creates_first_name_organization_and_never_joins_default_probes_org() {
         let app = crate::test_app().await;
         let stale_org_cookie = app
             .ctx
@@ -631,7 +620,7 @@ mod tests {
             .post_form_with_cookie(
                 "/signup",
                 &stale_header,
-                "name=Dana+Ops&organization_name=Acme+Ops&email=dana@example.com&password=strong-password-1",
+                "name=Dana+Ops&email=dana@example.com&password=strong-password-1",
             )
             .await;
         signup.assert_redirect("/dashboard");
@@ -651,7 +640,7 @@ mod tests {
             memberships[0].0,
             crate::discovered_slabs::_organizations::DEFAULT_ORGANIZATION_ID
         );
-        assert_eq!(memberships[0].1, "Acme Ops");
+        assert_eq!(memberships[0].1, "Dana's Organization");
         assert_eq!(memberships[0].2, "admin");
 
         let (sub_org_id,): (String,) = sqlx::query_as(
@@ -667,7 +656,7 @@ mod tests {
             .fetch_one(app.ctx.db.reader())
             .await
             .unwrap();
-        assert_eq!(site_name, "Acme Ops");
+        assert_eq!(site_name, "Dana's Organization");
 
         let (default_site_name,): (String,) =
             sqlx::query_as("SELECT site_name FROM settings WHERE id = 'default'")

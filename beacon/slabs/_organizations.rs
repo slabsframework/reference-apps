@@ -52,6 +52,15 @@ pub struct BoundSession {
     pub org_cookie: Option<Cookie<'static>>,
 }
 
+pub fn default_organization_name(full_name: &str) -> String {
+    let first_name = full_name.split_whitespace().next().unwrap_or("").trim();
+    if first_name.is_empty() {
+        "My Organization".to_string()
+    } else {
+        format!("{first_name}'s Organization")
+    }
+}
+
 pub fn settings_id_for_org(org_id: &str) -> &str {
     if org_id == DEFAULT_ORGANIZATION_ID {
         "default"
@@ -341,19 +350,26 @@ pub async fn accept_invitation_in_tx(
                 "This invitation is invalid or expired.",
             ));
         }
+        if existing_member.is_none() {
+            return Err(SlabError::conflict(
+                "This invitation has already been used.",
+            ));
+        }
     }
 
-    sqlx::query(
-        "INSERT INTO organization_members (organization_id, user_id, role, created_at) \
-         VALUES (?, ?, ?, ?) \
-         ON CONFLICT(organization_id, user_id) DO NOTHING",
-    )
-    .bind(&org_id)
-    .bind(user_id)
-    .bind(&role)
-    .bind(now)
-    .execute(&mut **tx)
-    .await?;
+    if existing_member.is_none() {
+        sqlx::query(
+            "INSERT INTO organization_members (organization_id, user_id, role, created_at) \
+             VALUES (?, ?, ?, ?) \
+             ON CONFLICT(organization_id, user_id) DO NOTHING",
+        )
+        .bind(&org_id)
+        .bind(user_id)
+        .bind(&role)
+        .bind(now)
+        .execute(&mut **tx)
+        .await?;
+    }
 
     Ok(org_id)
 }
@@ -414,6 +430,23 @@ fn choose_membership<'a>(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn default_organization_name_uses_first_name_pattern() {
+        assert_eq!(
+            super::default_organization_name("Jane Doe"),
+            "Jane's Organization"
+        );
+        assert_eq!(
+            super::default_organization_name("Alice"),
+            "Alice's Organization"
+        );
+        assert_eq!(
+            super::default_organization_name("  Carlos   Gomez  "),
+            "Carlos's Organization"
+        );
+        assert_eq!(super::default_organization_name("   "), "My Organization");
+    }
+
     #[tokio::test]
     async fn accepting_invitations_cannot_exceed_five_members() {
         let app = crate::test_app().await;

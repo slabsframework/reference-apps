@@ -156,7 +156,7 @@ mod tests {
 
         let page = app.get(link).await;
         page.assert_ok()
-            .assert_contains("Join Alice")
+            .assert_contains("Join Alice's Organization")
             .assert_contains("Password");
 
         app.post_plain_form(link, "password=strong-password-2")
@@ -177,9 +177,79 @@ mod tests {
         assert_eq!(
             rows,
             vec![
-                ("Carol".to_string(), "admin".to_string()),
-                ("Alice".to_string(), "member".to_string()),
+                ("Carol's Organization".to_string(), "admin".to_string()),
+                ("Alice's Organization".to_string(), "member".to_string()),
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn spent_invitation_cannot_be_replayed_after_member_leaves() {
+        let app = crate::test_app().await;
+        let alice = app
+            .post_form(
+                "/signup",
+                "name=Alice+Owner&email=alice@example.com&password=strong-password-1",
+            )
+            .await;
+        let alice_cookie = alice.session_cookie().expect("alice cookie");
+
+        app.post_form(
+            "/signup",
+            "name=Carol+Member&email=carol@example.com&password=strong-password-2",
+        )
+        .await
+        .assert_redirect("/dashboard");
+
+        app.post_form_with_cookie(
+            "/organization/invitations",
+            &alice_cookie,
+            "email=carol@example.com",
+        )
+        .await
+        .assert_redirect("/organization");
+
+        let (invitation_id,): (String,) = sqlx::query_as(
+            "SELECT id FROM organization_invitations WHERE email = 'carol@example.com'",
+        )
+        .fetch_one(app.ctx.db.reader())
+        .await
+        .unwrap();
+        let token =
+            crate::discovered_slabs::_organizations::sign_invitation(&app.ctx, &invitation_id)
+                .unwrap();
+        let link = format!("/invitations/{token}");
+
+        // Carol joins Alice's Organization via password sign-in on the invitation
+        app.post_plain_form(&link, "password=strong-password-2")
+            .await
+            .assert_redirect("/organization");
+
+        // Remove Carol from Alice's Organization without deleting the accepted invitation row
+        sqlx::query(
+            "DELETE FROM organization_members \
+             WHERE user_id = (SELECT id FROM users WHERE email = 'carol@example.com') \
+               AND organization_id = (SELECT organization_id FROM organization_invitations WHERE id = ?)",
+        )
+        .bind(&invitation_id)
+        .execute(app.ctx.db.writer())
+        .await
+        .unwrap();
+
+        // Replaying the already-used invitation must fail and must not re-add membership
+        app.post_plain_form(&link, "password=strong-password-2")
+            .await
+            .assert_status(axum::http::StatusCode::CONFLICT);
+
+        let (rejoined,): (i64,) = sqlx::query_as(
+            "SELECT COUNT(*) FROM organization_members \
+             WHERE user_id = (SELECT id FROM users WHERE email = 'carol@example.com') \
+               AND organization_id = (SELECT organization_id FROM organization_invitations WHERE id = ?)",
+        )
+        .bind(&invitation_id)
+        .fetch_one(app.ctx.db.reader())
+        .await
+        .unwrap();
+        assert_eq!(rejoined, 0);
     }
 }

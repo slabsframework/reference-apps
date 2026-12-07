@@ -44,6 +44,20 @@ async fn handle(
         false
     };
 
+    let already_member =
+        if let (Some(session), Some(invitation)) = (session.as_ref(), invitation.as_ref()) {
+            let row: Option<(i64,)> = sqlx::query_as(
+                "SELECT 1 FROM organization_members WHERE organization_id = ? AND user_id = ?",
+            )
+            .bind(&invitation.organization_id)
+            .bind(&session.user_id)
+            .fetch_optional(ctx.db.reader())
+            .await?;
+            row.is_some()
+        } else {
+            false
+        };
+
     let theme = crate::discovered_slabs::_layout::resolve_theme(&ctx, &jar);
     let brand = crate::discovered_slabs::_layout::load_brand(&ctx).await;
     let current_org = load_optional_organization(&ctx, &jar, session.as_ref()).await;
@@ -61,6 +75,7 @@ async fn handle(
         render_invitation(
             invitation.as_ref(),
             session_email.as_deref(),
+            already_member,
             account_exists,
             &token,
         ),
@@ -71,6 +86,7 @@ async fn handle(
 fn render_invitation(
     invitation: Option<&Invitation>,
     session_email: Option<&str>,
+    already_member: bool,
     account_exists: bool,
     token: &str,
 ) -> Markup {
@@ -96,7 +112,7 @@ fn render_invitation(
                         "This invitation was sent to " (invitation.email) "."
                     }
                 }
-                @if invitation.accepted_at.is_some() && session_email != Some(invitation.email.as_str()) {
+                @if invitation.accepted_at.is_some() && !already_member {
                     p class="text-sm text-muted-foreground" { "This invitation has already been used." }
                 } @else if session_email.is_some() && session_email != Some(invitation.email.as_str()) {
                     p class="text-sm text-muted-foreground" {
@@ -177,7 +193,7 @@ mod tests {
 
         let page = app.get(link).await;
         page.assert_ok()
-            .assert_contains("Join Alice")
+            .assert_contains("Join Alice's Organization")
             .assert_contains("new-person@example.com")
             .assert_contains("Create account");
         assert_ne!(page.status, StatusCode::UNAUTHORIZED);

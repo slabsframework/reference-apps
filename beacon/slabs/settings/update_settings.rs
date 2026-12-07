@@ -162,7 +162,7 @@ mod tests {
         let signup = app
             .post_form(
                 "/signup",
-                "name=Nora+Ops&organization_name=Northstar&email=nora@example.com&password=strong-password-1",
+                "name=Nora+Ops&email=nora@example.com&password=strong-password-1",
             )
             .await;
         signup.assert_redirect("/dashboard");

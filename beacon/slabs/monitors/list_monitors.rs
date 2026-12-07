@@ -81,7 +81,7 @@ async fn handle(
         None => None,
     };
 
-    let mut qb: QueryBuilder<'_, sqlx::Sqlite> = QueryBuilder::new(
+    let mut qb: QueryBuilder<sqlx::Sqlite> = QueryBuilder::new(
         "SELECT id, name, slug, url, method, expected_status, interval_secs, \
                 position, status, last_status_code, last_latency_ms, last_checked_at, \
                 consecutive_failures, enabled, created_by, created_at, updated_at \

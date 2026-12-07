@@ -46,15 +46,17 @@ async fn handle(
     };
 
     let existing: Option<(String,)> =
-        sqlx::query_as("SELECT id FROM pins WHERE card_id = ? AND user_id = ?")
+        sqlx::query_as("SELECT id FROM pins WHERE card_id = ? AND user_id = ? AND account_id = ?")
             .bind(&card_id)
             .bind(&principal.user_id)
+            .bind(&account_id)
             .fetch_optional(&mut *tx)
             .await?;
 
     let pinned = if let Some((pin_id,)) = existing {
-        sqlx::query("DELETE FROM pins WHERE id = ?")
+        sqlx::query("DELETE FROM pins WHERE id = ? AND account_id = ?")
             .bind(&pin_id)
+            .bind(&account_id)
             .execute(&mut *tx)
             .await?;
         false

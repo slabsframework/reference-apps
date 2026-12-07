@@ -35,7 +35,7 @@ async fn handle(
         return Err(SlabError::forbidden("no access to this board"));
     }
 
-    Ok(ctx.realtime.sse_stream(&format!("board:{board_id}")))
+    Ok(ctx.realtime.scoped(&board_id).sse_stream("events"))
 }
 
 #[cfg(test)]

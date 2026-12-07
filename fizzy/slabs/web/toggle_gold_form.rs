@@ -38,14 +38,16 @@ async fn handle(
     };
 
     let existing: Option<(String,)> =
-        sqlx::query_as("SELECT id FROM card_goldnesses WHERE card_id = ?")
+        sqlx::query_as("SELECT id FROM card_goldnesses WHERE card_id = ? AND account_id = ?")
             .bind(&card_id)
+            .bind(&account_id)
             .fetch_optional(&mut *tx)
             .await?;
 
     if let Some((gid,)) = existing {
-        sqlx::query("DELETE FROM card_goldnesses WHERE id = ?")
+        sqlx::query("DELETE FROM card_goldnesses WHERE id = ? AND account_id = ?")
             .bind(&gid)
+            .bind(&account_id)
             .execute(&mut *tx)
             .await?;
     } else {
@@ -61,9 +63,10 @@ async fn handle(
     }
 
     let columns: Vec<ColInfo> = sqlx::query_as(
-        "SELECT id, name, color FROM columns WHERE board_id = ? ORDER BY position ASC, created_at ASC",
+        "SELECT id, name, color FROM columns WHERE board_id = ? AND account_id = ? ORDER BY position ASC, created_at ASC",
     )
     .bind(&board_id)
+    .bind(&account_id)
     .fetch_all(&mut *tx)
     .await?;
 
@@ -85,11 +88,9 @@ async fn handle(
         true,
     );
 
-    ctx.realtime.publish_html(
-        &format!("board:{board_id}"),
-        "board-oob",
-        oob.clone().into_string(),
-    );
+    ctx.realtime
+        .scoped(&board_id)
+        .publish_html("events", "board-oob", oob.clone().into_string());
     Ok(oob)
 }
 
@@ -147,7 +148,7 @@ mod tests {
             .json();
         let card_id = card["id"].as_str().unwrap();
 
-        let mut rx = app.ctx.realtime.subscribe(&format!("board:{board_id}"));
+        let mut rx = app.ctx.realtime.scoped(&board_id).subscribe("events");
         let on = app
             .post_form_with_cookie(&format!("/web/cards/{card_id}/goldness"), &cookie, "")
             .await;

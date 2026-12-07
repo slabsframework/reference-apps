@@ -76,12 +76,15 @@ async fn handle(
     .execute(&mut *tx)
     .await?;
 
-    sqlx::query("UPDATE cards SET last_active_at = ?, updated_at = ? WHERE id = ?")
-        .bind(&now_str)
-        .bind(&now_str)
-        .bind(&card_id)
-        .execute(&mut *tx)
-        .await?;
+    sqlx::query(
+        "UPDATE cards SET last_active_at = ?, updated_at = ? WHERE id = ? AND account_id = ?",
+    )
+    .bind(&now_str)
+    .bind(&now_str)
+    .bind(&card_id)
+    .bind(&account_id)
+    .execute(&mut *tx)
+    .await?;
 
     sqlx::query(
         "INSERT INTO events (id, account_id, board_id, card_id, creator_id, action, particulars_json, created_at)
@@ -112,26 +115,29 @@ async fn handle(
         )
         .await?;
 
-    ctx.webhooks
+    let board_scope = ctx.scoped(&board_id);
+    board_scope
+        .webhooks
         .dispatch_in_tx(
             &mut tx,
-            &board_id,
             "comment_created",
             &json!({ "card_id": card_id, "comment_id": comment_id, "number": number, "body": body }),
         )
         .await?;
 
     let comment: Output = sqlx::query_as(
-        "SELECT id, card_id, creator_id, body, created_at FROM comments WHERE id = ?",
+        "SELECT id, card_id, creator_id, body, created_at FROM comments WHERE id = ? AND account_id = ?",
     )
     .bind(&comment_id)
+    .bind(&account_id)
     .fetch_one(&mut *tx)
     .await?;
 
     tx.commit().await?;
 
-    ctx.realtime
-        .publish_json(&format!("board:{board_id}"), "comment.created", &comment);
+    board_scope
+        .realtime
+        .publish_json("events", "comment.created", &comment);
 
     Ok((StatusCode::CREATED, Json(comment)))
 }

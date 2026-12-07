@@ -59,11 +59,13 @@ async fn handle(
         return Err(SlabError::not_found("card not found or no access"));
     };
 
-    let (position,): (i64,) =
-        sqlx::query_as("SELECT COALESCE(MAX(position) + 1, 0) FROM steps WHERE card_id = ?")
-            .bind(&card_id)
-            .fetch_one(&mut *tx)
-            .await?;
+    let (position,): (i64,) = sqlx::query_as(
+        "SELECT COALESCE(MAX(position) + 1, 0) FROM steps WHERE card_id = ? AND account_id = ?",
+    )
+    .bind(&card_id)
+    .bind(&account_id)
+    .fetch_one(&mut *tx)
+    .await?;
 
     let step_id = id::new("stp");
     sqlx::query(

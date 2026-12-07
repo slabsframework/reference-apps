@@ -326,18 +326,9 @@ mod tests {
             )
             .await;
         ok.assert_redirect("/");
-        let session_cookie = ok.session_cookie().expect("session cookie");
-        let flash_cookie = ok
-            .headers
-            .get_all(axum::http::header::SET_COOKIE)
-            .iter()
-            .filter_map(|v| v.to_str().ok())
-            .find_map(|raw| {
-                let pair = raw.split(';').next()?;
-                pair.starts_with("slabs_flash=").then(|| pair.to_string())
-            })
-            .expect("flash cookie");
-        let combined = format!("{session_cookie}; {flash_cookie}");
+        let combined = ok.cookies();
+        assert!(ok.cookie("slabs_flash").is_some(), "flash cookie");
+        assert!(ok.session_cookie().is_some(), "session cookie");
         let home_redirect = app.get_with_cookie("/", &combined).await;
         assert_eq!(home_redirect.status, StatusCode::SEE_OTHER);
         let board_url = home_redirect

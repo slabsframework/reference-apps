@@ -54,12 +54,14 @@ async fn handle(
     };
 
     let (action, col_name) = if let Some(col_id) = &input.column_id {
-        let col: Option<(String,)> =
-            sqlx::query_as("SELECT name FROM columns WHERE id = ? AND board_id = ?")
-                .bind(col_id)
-                .bind(&board_id)
-                .fetch_optional(&mut *tx)
-                .await?;
+        let col: Option<(String,)> = sqlx::query_as(
+            "SELECT name FROM columns WHERE id = ? AND board_id = ? AND account_id = ?",
+        )
+        .bind(col_id)
+        .bind(&board_id)
+        .bind(&account_id)
+        .fetch_optional(&mut *tx)
+        .await?;
         let Some((name,)) = col else {
             return Err(SlabError::validation(
                 "column_id",
@@ -74,22 +76,27 @@ async fn handle(
     let now_str = ctx.clock.now_rfc3339();
 
     // Resuming from Not Now or Closed mirrors Fizzy's Card::Triageable#triage_into
-    sqlx::query("DELETE FROM card_not_nows WHERE card_id = ?")
+    sqlx::query("DELETE FROM card_not_nows WHERE card_id = ? AND account_id = ?")
         .bind(&card_id)
+        .bind(&account_id)
         .execute(&mut *tx)
         .await?;
-    sqlx::query("DELETE FROM closures WHERE card_id = ?")
+    sqlx::query("DELETE FROM closures WHERE card_id = ? AND account_id = ?")
         .bind(&card_id)
+        .bind(&account_id)
         .execute(&mut *tx)
         .await?;
 
-    sqlx::query("UPDATE cards SET column_id = ?, last_active_at = ?, updated_at = ? WHERE id = ?")
-        .bind(&input.column_id)
-        .bind(&now_str)
-        .bind(&now_str)
-        .bind(&card_id)
-        .execute(&mut *tx)
-        .await?;
+    sqlx::query(
+        "UPDATE cards SET column_id = ?, last_active_at = ?, updated_at = ? WHERE id = ? AND account_id = ?",
+    )
+    .bind(&input.column_id)
+    .bind(&now_str)
+    .bind(&now_str)
+    .bind(&card_id)
+    .bind(&account_id)
+    .execute(&mut *tx)
+    .await?;
 
     let event_id = id::new("evt");
     let particulars = json!({ "column": col_name }).to_string();
@@ -126,10 +133,11 @@ async fn handle(
     .execute(&mut *tx)
     .await?;
 
-    ctx.webhooks
+    let board_scope = ctx.scoped(&board_id);
+    board_scope
+        .webhooks
         .dispatch_in_tx(
             &mut tx,
-            &board_id,
             action,
             &json!({ "card_id": card_id, "number": number, "title": title, "column": col_name }),
         )
@@ -142,8 +150,9 @@ async fn handle(
         column_id: input.column_id,
         action: action.to_string(),
     };
-    ctx.realtime
-        .publish_json(&format!("board:{board_id}"), "card.triaged", &output);
+    board_scope
+        .realtime
+        .publish_json("events", "card.triaged", &output);
 
     Ok((StatusCode::OK, Json(output)))
 }

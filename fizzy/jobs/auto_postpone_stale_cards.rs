@@ -89,9 +89,9 @@ async fn run(ctx: AppCtx, payload: Value) -> SlabResult<()> {
         .await?;
 
         ctx.webhooks
+            .scoped(&card.board_id)
             .dispatch_in_tx(
                 &mut tx,
-                &card.board_id,
                 "card_auto_postponed",
                 &json!({ "card_id": card.id, "number": card.number, "title": card.title }),
             )

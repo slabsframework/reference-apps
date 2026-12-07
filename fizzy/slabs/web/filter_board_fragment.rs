@@ -36,8 +36,8 @@ async fn handle(
     let session = ctx.auth.require_session(&jar).await?;
 
     // Verify board access BEFORE querying columns or cards
-    let allowed: Option<(String,)> = sqlx::query_as(
-        "SELECT b.name FROM boards b
+    let allowed: Option<(String, String)> = sqlx::query_as(
+        "SELECT b.account_id, b.name FROM boards b
          JOIN users u ON u.id = ?
          LEFT JOIN accesses a ON a.board_id = b.id AND a.user_id = u.id
          WHERE b.id = ? AND b.account_id = u.account_id AND (b.all_access = 1 OR a.id IS NOT NULL)",
@@ -47,14 +47,15 @@ async fn handle(
     .fetch_optional(ctx.db.reader())
     .await?;
 
-    let Some((board_name,)) = allowed else {
+    let Some((account_id, board_name)) = allowed else {
         return Err(SlabError::forbidden("board not found or no access"));
     };
 
     let columns: Vec<ColInfo> = sqlx::query_as(
-        "SELECT id, name, color FROM columns WHERE board_id = ? ORDER BY position ASC, created_at ASC",
+        "SELECT id, name, color FROM columns WHERE board_id = ? AND account_id = ? ORDER BY position ASC, created_at ASC",
     )
     .bind(&board_id)
+    .bind(&account_id)
     .fetch_all(ctx.db.reader())
     .await?;
 
@@ -90,10 +91,11 @@ async fn handle(
              LEFT JOIN card_not_nows nn ON nn.card_id = c.id
              LEFT JOIN users nnu ON nnu.id = nn.user_id
              LEFT JOIN card_goldnesses g ON g.card_id = c.id
-             WHERE c.board_id = ? AND c.status = 'published'
+             WHERE c.board_id = ? AND c.account_id = ? AND c.status = 'published'
              ORDER BY c.last_active_at DESC, c.id DESC",
         )
         .bind(&board_id)
+        .bind(&account_id)
         .fetch_all(ctx.db.reader())
         .await?;
 
@@ -269,7 +271,7 @@ mod tests {
         assert!(!page_html.contains("onclick="));
 
         // Create card via HTMX form -> returns & broadcasts standard hx-swap-oob HTML
-        let mut rx = app.ctx.realtime.subscribe(&format!("board:{board_id}"));
+        let mut rx = app.ctx.realtime.scoped(board_id).subscribe("events");
         let created = app
             .post_form_with_cookie(
                 &format!("/web/boards/{board_id}/cards"),

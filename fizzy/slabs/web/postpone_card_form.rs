@@ -41,19 +41,20 @@ async fn handle(
         .bind(&now_str)
         .execute(&mut *tx)
         .await?;
-    sqlx::query("UPDATE cards SET column_id = NULL, updated_at = ? WHERE id = ?")
-        .bind(&now_str)
-        .bind(&card_id)
-        .execute(&mut *tx)
-        .await?;
+    sqlx::query(
+        "UPDATE cards SET column_id = NULL, updated_at = ? WHERE id = ? AND account_id = ?",
+    )
+    .bind(&now_str)
+    .bind(&card_id)
+    .bind(&account_id)
+    .execute(&mut *tx)
+    .await?;
     tx.commit().await?;
 
     let oob = htmx::oob_delete(&format!("card-{card_id}"));
-    ctx.realtime.publish_html(
-        &format!("board:{board_id}"),
-        "board-oob",
-        oob.clone().into_string(),
-    );
+    ctx.realtime
+        .scoped(&board_id)
+        .publish_html("events", "board-oob", oob.clone().into_string());
     Ok(oob)
 }
 
@@ -111,7 +112,7 @@ mod tests {
             .json();
         let card_id = card["id"].as_str().unwrap();
 
-        let mut rx = app.ctx.realtime.subscribe(&format!("board:{board_id}"));
+        let mut rx = app.ctx.realtime.scoped(&board_id).subscribe("events");
         let res = app
             .post_form_with_cookie(&format!("/web/cards/{card_id}/not-now"), &cookie, "")
             .await;

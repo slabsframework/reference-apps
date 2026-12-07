@@ -47,8 +47,9 @@ async fn handle(
     };
 
     let now_str = ctx.clock.now_rfc3339();
-    sqlx::query("DELETE FROM closures WHERE card_id = ?")
+    sqlx::query("DELETE FROM closures WHERE card_id = ? AND account_id = ?")
         .bind(&card_id)
+        .bind(&account_id)
         .execute(&mut *tx)
         .await?;
 
@@ -65,13 +66,15 @@ async fn handle(
     .await?
     .rows_affected();
 
+    let board_scope = ctx.scoped(&board_id);
     if inserted > 0 {
         sqlx::query(
-            "UPDATE cards SET column_id = NULL, last_active_at = ?, updated_at = ? WHERE id = ?",
+            "UPDATE cards SET column_id = NULL, last_active_at = ?, updated_at = ? WHERE id = ? AND account_id = ?",
         )
         .bind(&now_str)
         .bind(&now_str)
         .bind(&card_id)
+        .bind(&account_id)
         .execute(&mut *tx)
         .await?;
 
@@ -88,10 +91,10 @@ async fn handle(
         .execute(&mut *tx)
         .await?;
 
-        ctx.webhooks
+        board_scope
+            .webhooks
             .dispatch_in_tx(
                 &mut tx,
-                &board_id,
                 "card_postponed",
                 &json!({ "card_id": card_id, "number": number, "title": title }),
             )
@@ -104,8 +107,9 @@ async fn handle(
         card_id,
         not_now: true,
     };
-    ctx.realtime
-        .publish_json(&format!("board:{board_id}"), "card.postponed", &output);
+    board_scope
+        .realtime
+        .publish_json("events", "card.postponed", &output);
 
     Ok((StatusCode::OK, Json(output)))
 }

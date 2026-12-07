@@ -75,11 +75,13 @@ async fn handle(
         return Err(SlabError::forbidden("board not found or no access"));
     };
 
-    let (next_pos,): (i64,) =
-        sqlx::query_as("SELECT COALESCE(MAX(position) + 1, 0) FROM columns WHERE board_id = ?")
-            .bind(&board_id)
-            .fetch_one(&mut *tx)
-            .await?;
+    let (next_pos,): (i64,) = sqlx::query_as(
+        "SELECT COALESCE(MAX(position) + 1, 0) FROM columns WHERE board_id = ? AND account_id = ?",
+    )
+    .bind(&board_id)
+    .bind(&account_id)
+    .fetch_one(&mut *tx)
+    .await?;
 
     let col_id = id::new("col");
     sqlx::query(

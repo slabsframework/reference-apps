@@ -40,20 +40,25 @@ async fn handle(
     };
 
     let now_str = ctx.clock.now_rfc3339();
-    sqlx::query("DELETE FROM closures WHERE card_id = ?")
+    sqlx::query("DELETE FROM closures WHERE card_id = ? AND account_id = ?")
         .bind(&card_id)
+        .bind(&account_id)
         .execute(&mut *tx)
         .await?;
-    sqlx::query("DELETE FROM card_not_nows WHERE card_id = ?")
+    sqlx::query("DELETE FROM card_not_nows WHERE card_id = ? AND account_id = ?")
         .bind(&card_id)
+        .bind(&account_id)
         .execute(&mut *tx)
         .await?;
-    sqlx::query("UPDATE cards SET last_active_at = ?, updated_at = ? WHERE id = ?")
-        .bind(&now_str)
-        .bind(&now_str)
-        .bind(&card_id)
-        .execute(&mut *tx)
-        .await?;
+    sqlx::query(
+        "UPDATE cards SET last_active_at = ?, updated_at = ? WHERE id = ? AND account_id = ?",
+    )
+    .bind(&now_str)
+    .bind(&now_str)
+    .bind(&card_id)
+    .bind(&account_id)
+    .execute(&mut *tx)
+    .await?;
     sqlx::query(
         "INSERT INTO events (id, account_id, board_id, card_id, creator_id, action, particulars_json, created_at)
          VALUES (?, ?, ?, ?, ?, 'card_reopened', '{}', ?)",
@@ -69,9 +74,10 @@ async fn handle(
     tx.commit().await?;
 
     let columns: Vec<ColInfo> = sqlx::query_as(
-        "SELECT id, name, color FROM columns WHERE board_id = ? ORDER BY position ASC, created_at ASC",
+        "SELECT id, name, color FROM columns WHERE board_id = ? AND account_id = ? ORDER BY position ASC, created_at ASC",
     )
     .bind(&board_id)
+    .bind(&account_id)
     .fetch_all(ctx.db.reader())
     .await?;
 
@@ -95,11 +101,9 @@ async fn handle(
         (htmx::oob_delete(&format!("card-{card_id}")))
         (htmx::oob(&target_col, "afterbegin", card_html))
     };
-    ctx.realtime.publish_html(
-        &format!("board:{board_id}"),
-        "board-oob",
-        oob.clone().into_string(),
-    );
+    ctx.realtime
+        .scoped(&board_id)
+        .publish_html("events", "board-oob", oob.clone().into_string());
 
     let dialog = render_card_dialog(&ctx, &card_id).await?;
     Ok(maud! {
@@ -158,7 +162,7 @@ mod tests {
         app.post_form_with_cookie(&format!("/web/cards/{card_id}/closure"), &cookie, "")
             .await;
 
-        let mut rx = app.ctx.realtime.subscribe(&format!("board:{board_id}"));
+        let mut rx = app.ctx.realtime.scoped(&board_id).subscribe("events");
         let res = app
             .post_form_with_cookie(&format!("/web/cards/{card_id}/reopen"), &cookie, "")
             .await;

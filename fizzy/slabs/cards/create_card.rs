@@ -96,12 +96,14 @@ async fn handle(
     };
 
     if let Some(col_id) = &input.column_id {
-        let valid_col: Option<(i64,)> =
-            sqlx::query_as("SELECT 1 FROM columns WHERE id = ? AND board_id = ?")
-                .bind(col_id)
-                .bind(&board_id)
-                .fetch_optional(&mut *tx)
-                .await?;
+        let valid_col: Option<(i64,)> = sqlx::query_as(
+            "SELECT 1 FROM columns WHERE id = ? AND board_id = ? AND account_id = ?",
+        )
+        .bind(col_id)
+        .bind(&board_id)
+        .bind(&account_id)
+        .fetch_optional(&mut *tx)
+        .await?;
         if valid_col.is_none() {
             return Err(SlabError::validation(
                 "column_id",
@@ -172,10 +174,11 @@ async fn handle(
         )
         .await?;
 
-    ctx.webhooks
+    let board_scope = ctx.scoped(&board_id);
+    board_scope
+        .webhooks
         .dispatch_in_tx(
             &mut tx,
-            &board_id,
             "card_published",
             &json!({ "card_id": card_id, "number": number, "title": title }),
         )
@@ -195,16 +198,18 @@ async fn handle(
     let card: Output = sqlx::query_as(
         "SELECT id, account_id, board_id, column_id, creator_id, number, status, title,
                 description, due_on, last_active_at, created_at
-         FROM cards WHERE id = ?",
+         FROM cards WHERE id = ? AND account_id = ?",
     )
     .bind(&card_id)
+    .bind(&account_id)
     .fetch_one(&mut *tx)
     .await?;
 
     tx.commit().await?;
 
-    ctx.realtime
-        .publish_json(&format!("board:{board_id}"), "card.created", &card);
+    board_scope
+        .realtime
+        .publish_json("events", "card.created", &card);
 
     Ok((StatusCode::CREATED, Json(card)))
 }
@@ -275,7 +280,7 @@ mod tests {
             .await;
         assert_eq!(bad_board.status, StatusCode::FORBIDDEN);
 
-        let mut rx = app.ctx.realtime.subscribe(&format!("board:{board_id}"));
+        let mut rx = app.ctx.realtime.scoped(&board_id).subscribe("events");
         let c1_res = app
             .post_json_with_cookie(
                 &format!("/api/boards/{board_id}/cards"),

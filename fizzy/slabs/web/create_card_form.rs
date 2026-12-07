@@ -115,9 +115,10 @@ async fn handle(
     .await?;
 
     let columns: Vec<ColInfo> = sqlx::query_as(
-        "SELECT id, name, color FROM columns WHERE board_id = ? ORDER BY position ASC, created_at ASC",
+        "SELECT id, name, color FROM columns WHERE board_id = ? AND account_id = ? ORDER BY position ASC, created_at ASC",
     )
     .bind(&board_id)
+    .bind(&account_id)
     .fetch_all(&mut *tx)
     .await?;
 
@@ -135,11 +136,9 @@ async fn handle(
     );
 
     let oob = htmx::oob("col-triage-cards", "afterbegin", card_html);
-    ctx.realtime.publish_html(
-        &format!("board:{board_id}"),
-        "board-oob",
-        oob.clone().into_string(),
-    );
+    ctx.realtime
+        .scoped(&board_id)
+        .publish_html("events", "board-oob", oob.clone().into_string());
 
     Ok(oob.into_response())
 }
@@ -207,7 +206,7 @@ mod tests {
         assert_eq!(long_res.status, StatusCode::UNPROCESSABLE_ENTITY);
         assert!(long_res.text().contains("data-field-error=\"title\""));
 
-        let mut rx = app.ctx.realtime.subscribe(&format!("board:{board_id}"));
+        let mut rx = app.ctx.realtime.scoped(&board_id).subscribe("events");
         let res = app
             .post_form_with_cookie(
                 &format!("/web/boards/{board_id}/cards"),

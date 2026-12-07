@@ -46,14 +46,16 @@ async fn handle(
     };
 
     let existing: Option<(String,)> =
-        sqlx::query_as("SELECT id FROM card_goldnesses WHERE card_id = ?")
+        sqlx::query_as("SELECT id FROM card_goldnesses WHERE card_id = ? AND account_id = ?")
             .bind(&card_id)
+            .bind(&account_id)
             .fetch_optional(&mut *tx)
             .await?;
 
     let golden = if let Some((gid,)) = existing {
-        sqlx::query("DELETE FROM card_goldnesses WHERE id = ?")
+        sqlx::query("DELETE FROM card_goldnesses WHERE id = ? AND account_id = ?")
             .bind(&gid)
+            .bind(&account_id)
             .execute(&mut *tx)
             .await?;
         false
@@ -74,7 +76,8 @@ async fn handle(
 
     let output = Output { card_id, golden };
     ctx.realtime
-        .publish_json(&format!("board:{board_id}"), "card.golden", &output);
+        .scoped(&board_id)
+        .publish_json("events", "card.golden", &output);
 
     Ok((StatusCode::OK, Json(output)))
 }

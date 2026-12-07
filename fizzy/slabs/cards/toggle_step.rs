@@ -38,8 +38,18 @@ async fn handle(
     let principal = ctx.auth.require_write_auth(&jar, &headers).await?;
     let mut tx = ctx.db.begin().await?;
 
-    let existing: Option<Output> = sqlx::query_as(
-        "SELECT s.id, s.card_id, s.content, s.completed, s.position
+    #[derive(sqlx::FromRow)]
+    struct StepRow {
+        id: String,
+        account_id: String,
+        card_id: String,
+        content: String,
+        completed: bool,
+        position: i64,
+    }
+
+    let existing: Option<StepRow> = sqlx::query_as(
+        "SELECT s.id, s.account_id, s.card_id, s.content, s.completed, s.position
          FROM steps s
          JOIN cards c ON c.id = s.card_id
          JOIN boards b ON b.id = c.board_id
@@ -69,15 +79,25 @@ async fn handle(
         step.content = trimmed.to_string();
     }
 
-    sqlx::query("UPDATE steps SET content = ?, completed = ? WHERE id = ?")
+    sqlx::query("UPDATE steps SET content = ?, completed = ? WHERE id = ? AND account_id = ?")
         .bind(&step.content)
         .bind(step.completed)
         .bind(&step.id)
+        .bind(&step.account_id)
         .execute(&mut *tx)
         .await?;
 
     tx.commit().await?;
-    Ok((StatusCode::OK, Json(step)))
+    Ok((
+        StatusCode::OK,
+        Json(Output {
+            id: step.id,
+            card_id: step.card_id,
+            content: step.content,
+            completed: step.completed,
+            position: step.position,
+        }),
+    ))
 }
 
 #[cfg(test)]

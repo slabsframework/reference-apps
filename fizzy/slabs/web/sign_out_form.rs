@@ -64,14 +64,7 @@ mod tests {
         res.assert_redirect("/");
 
         let flash_cookie = res
-            .headers
-            .get_all(header::SET_COOKIE)
-            .iter()
-            .filter_map(|v| v.to_str().ok())
-            .find_map(|raw| {
-                let pair = raw.split(';').next()?;
-                pair.starts_with("slabs_flash=").then(|| pair.to_string())
-            })
+            .cookie("slabs_flash")
             .expect("flash cookie should be set on sign-out");
 
         let home = app.get_with_cookie("/", &flash_cookie).await;

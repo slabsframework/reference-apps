@@ -18,8 +18,8 @@ async fn handle(
     let session = ctx.auth.require_session(&jar).await?;
 
     let mut tx = ctx.db.begin().await?;
-    let existing: Option<(bool,)> = sqlx::query_as(
-        "SELECT s.completed FROM steps s
+    let existing: Option<(String, bool)> = sqlx::query_as(
+        "SELECT s.account_id, s.completed FROM steps s
          JOIN cards c ON c.id = s.card_id
          JOIN boards b ON b.id = c.board_id
          JOIN users u ON u.id = ?
@@ -32,13 +32,14 @@ async fn handle(
     .fetch_optional(&mut *tx)
     .await?;
 
-    let Some((completed,)) = existing else {
+    let Some((account_id, completed)) = existing else {
         return Err(SlabError::not_found("step not found"));
     };
 
-    sqlx::query("UPDATE steps SET completed = ? WHERE id = ?")
+    sqlx::query("UPDATE steps SET completed = ? WHERE id = ? AND account_id = ?")
         .bind(!completed)
         .bind(&step_id)
+        .bind(&account_id)
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;

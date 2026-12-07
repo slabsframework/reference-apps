@@ -91,12 +91,15 @@ async fn handle(
     .execute(&mut *tx)
     .await?;
 
-    sqlx::query("UPDATE cards SET last_active_at = ?, updated_at = ? WHERE id = ?")
-        .bind(&now_str)
-        .bind(&now_str)
-        .bind(&card_id)
-        .execute(&mut *tx)
-        .await?;
+    sqlx::query(
+        "UPDATE cards SET last_active_at = ?, updated_at = ? WHERE id = ? AND account_id = ?",
+    )
+    .bind(&now_str)
+    .bind(&now_str)
+    .bind(&card_id)
+    .bind(&account_id)
+    .execute(&mut *tx)
+    .await?;
     tx.commit().await?;
 
     // Re-render authoritative card modal; Idiomorph morphs only the newly appended comment!

@@ -77,16 +77,19 @@ async fn handle(
         tid
     };
 
-    let existing_tagging: Option<(String,)> =
-        sqlx::query_as("SELECT id FROM taggings WHERE card_id = ? AND tag_id = ?")
-            .bind(&card_id)
-            .bind(&tag_id)
-            .fetch_optional(&mut *tx)
-            .await?;
+    let existing_tagging: Option<(String,)> = sqlx::query_as(
+        "SELECT id FROM taggings WHERE card_id = ? AND tag_id = ? AND account_id = ?",
+    )
+    .bind(&card_id)
+    .bind(&tag_id)
+    .bind(&account_id)
+    .fetch_optional(&mut *tx)
+    .await?;
 
     let tagged = if let Some((tg_id,)) = existing_tagging {
-        sqlx::query("DELETE FROM taggings WHERE id = ?")
+        sqlx::query("DELETE FROM taggings WHERE id = ? AND account_id = ?")
             .bind(&tg_id)
+            .bind(&account_id)
             .execute(&mut *tx)
             .await?;
         false

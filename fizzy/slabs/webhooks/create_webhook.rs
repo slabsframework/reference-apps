@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use slabs::prelude::*;
 
-const MAX_WEBHOOKS_PER_BOARD: i64 = 20;
+const MAX_WEBHOOKS_PER_BOARD: usize = 20;
 
 pub fn slab() -> SlabDef {
     SlabDef::post("/api/boards/{board_id}/webhooks", handle)
@@ -85,22 +85,16 @@ async fn handle(
         ));
     }
 
-    let (existing_count,): (i64,) =
-        sqlx::query_as("SELECT COUNT(*) FROM slabs_webhooks WHERE scope_id = ?")
-            .bind(&board_id)
-            .fetch_one(ctx.db.reader())
-            .await?;
-
-    if existing_count >= MAX_WEBHOOKS_PER_BOARD {
+    let board_webhooks = ctx.webhooks.scoped(&board_id);
+    if board_webhooks.list().await?.len() >= MAX_WEBHOOKS_PER_BOARD {
         return Err(SlabError::validation(
             "board_id",
             "maximum of 20 webhooks per board reached",
         ));
     }
 
-    let hook = ctx
-        .webhooks
-        .register(&board_id, name, &input.url, &input.subscribed_actions)
+    let hook = board_webhooks
+        .register(name, &input.url, &input.subscribed_actions)
         .await?;
 
     let mut tx = ctx.db.begin().await?;

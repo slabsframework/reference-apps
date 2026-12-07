@@ -57,6 +57,7 @@ pub struct Output {
 #[derive(sqlx::FromRow)]
 struct CardRow {
     id: String,
+    account_id: String,
     board_id: String,
     column_id: Option<String>,
     number: i64,
@@ -76,7 +77,7 @@ async fn handle(
     let principal = ctx.auth.require_auth(&jar, &headers).await?;
 
     let card: Option<CardRow> = sqlx::query_as(
-        "SELECT c.id, c.board_id, c.column_id, c.number, c.title, c.description,
+        "SELECT c.id, c.account_id, c.board_id, c.column_id, c.number, c.title, c.description,
                 (cl.id IS NOT NULL) AS is_closed,
                 (nn.id IS NOT NULL) AS is_not_now,
                 (g.id IS NOT NULL) AS is_golden
@@ -99,23 +100,26 @@ async fn handle(
     };
 
     let tags: Vec<(String,)> = sqlx::query_as(
-        "SELECT t.title FROM taggings tg JOIN tags t ON t.id = tg.tag_id WHERE tg.card_id = ? ORDER BY t.title ASC",
+        "SELECT t.title FROM taggings tg JOIN tags t ON t.id = tg.tag_id WHERE tg.card_id = ? AND tg.account_id = ? ORDER BY t.title ASC",
     )
     .bind(&card_id)
+    .bind(&card.account_id)
     .fetch_all(ctx.db.reader())
     .await?;
 
     let assignees: Vec<AssigneeItem> = sqlx::query_as(
-        "SELECT u.id, u.handle, u.name FROM assignments asg JOIN users u ON u.id = asg.assignee_id WHERE asg.card_id = ? ORDER BY u.name ASC",
+        "SELECT u.id, u.handle, u.name FROM assignments asg JOIN users u ON u.id = asg.assignee_id WHERE asg.card_id = ? AND asg.account_id = ? ORDER BY u.name ASC",
     )
     .bind(&card_id)
+    .bind(&card.account_id)
     .fetch_all(ctx.db.reader())
     .await?;
 
     let steps: Vec<StepItem> = sqlx::query_as(
-        "SELECT id, content, completed, position FROM steps WHERE card_id = ? ORDER BY position ASC, created_at ASC",
+        "SELECT id, content, completed, position FROM steps WHERE card_id = ? AND account_id = ? ORDER BY position ASC, created_at ASC",
     )
     .bind(&card_id)
+    .bind(&card.account_id)
     .fetch_all(ctx.db.reader())
     .await?;
 
@@ -123,10 +127,11 @@ async fn handle(
         "SELECT cm.id, u.name AS author_name, cm.body, cm.is_system, cm.created_at
          FROM comments cm
          LEFT JOIN users u ON u.id = cm.creator_id
-         WHERE cm.card_id = ?
+         WHERE cm.card_id = ? AND cm.account_id = ?
          ORDER BY cm.created_at ASC",
     )
     .bind(&card_id)
+    .bind(&card.account_id)
     .fetch_all(ctx.db.reader())
     .await?;
 

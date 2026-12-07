@@ -46,20 +46,25 @@ async fn handle(
         return Err(SlabError::not_found("card not found or no access"));
     };
 
-    let deleted = sqlx::query("DELETE FROM closures WHERE card_id = ?")
+    let deleted = sqlx::query("DELETE FROM closures WHERE card_id = ? AND account_id = ?")
         .bind(&card_id)
+        .bind(&account_id)
         .execute(&mut *tx)
         .await?
         .rows_affected();
 
+    let board_scope = ctx.scoped(&board_id);
     if deleted > 0 {
         let now_str = ctx.clock.now_rfc3339();
-        sqlx::query("UPDATE cards SET last_active_at = ?, updated_at = ? WHERE id = ?")
-            .bind(&now_str)
-            .bind(&now_str)
-            .bind(&card_id)
-            .execute(&mut *tx)
-            .await?;
+        sqlx::query(
+            "UPDATE cards SET last_active_at = ?, updated_at = ? WHERE id = ? AND account_id = ?",
+        )
+        .bind(&now_str)
+        .bind(&now_str)
+        .bind(&card_id)
+        .bind(&account_id)
+        .execute(&mut *tx)
+        .await?;
 
         sqlx::query(
             "INSERT INTO events (id, account_id, board_id, card_id, creator_id, action, particulars_json, created_at)
@@ -74,10 +79,10 @@ async fn handle(
         .execute(&mut *tx)
         .await?;
 
-        ctx.webhooks
+        board_scope
+            .webhooks
             .dispatch_in_tx(
                 &mut tx,
-                &board_id,
                 "card_reopened",
                 &json!({ "card_id": card_id, "number": number, "title": title }),
             )
@@ -90,8 +95,9 @@ async fn handle(
         card_id,
         closed: false,
     };
-    ctx.realtime
-        .publish_json(&format!("board:{board_id}"), "card.reopened", &output);
+    board_scope
+        .realtime
+        .publish_json("events", "card.reopened", &output);
 
     Ok((StatusCode::OK, Json(output)))
 }

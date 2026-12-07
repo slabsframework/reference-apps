@@ -7,6 +7,9 @@ license-file = "LICENSE.md"
 repository = "https://github.com/slabsframework/reference-apps"
 description = "Full-stack Kanban issue tracker (inspired by basecamp/fizzy) built on Slabs Transaction Scripts"
 
+[package.metadata.slabs.tenancy]
+column = "account_id"
+
 [profile.dev]
 debug = "line-tables-only"
 

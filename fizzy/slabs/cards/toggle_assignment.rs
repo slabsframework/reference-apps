@@ -53,17 +53,20 @@ async fn handle(
         return Err(SlabError::not_found("card not found or no access"));
     };
 
-    let existing: Option<(String,)> =
-        sqlx::query_as("SELECT id FROM assignments WHERE card_id = ? AND assignee_id = ?")
-            .bind(&card_id)
-            .bind(&input.assignee_id)
-            .fetch_optional(&mut *tx)
-            .await?;
+    let existing: Option<(String,)> = sqlx::query_as(
+        "SELECT id FROM assignments WHERE card_id = ? AND assignee_id = ? AND account_id = ?",
+    )
+    .bind(&card_id)
+    .bind(&input.assignee_id)
+    .bind(&account_id)
+    .fetch_optional(&mut *tx)
+    .await?;
 
     let now_str = ctx.clock.now_rfc3339();
     let (assigned, action) = if let Some((asg_id,)) = existing {
-        sqlx::query("DELETE FROM assignments WHERE id = ?")
+        sqlx::query("DELETE FROM assignments WHERE id = ? AND account_id = ?")
             .bind(&asg_id)
+            .bind(&account_id)
             .execute(&mut *tx)
             .await?;
         (false, "card_unassigned")
@@ -106,12 +109,15 @@ async fn handle(
         (true, "card_assigned")
     };
 
-    sqlx::query("UPDATE cards SET last_active_at = ?, updated_at = ? WHERE id = ?")
-        .bind(&now_str)
-        .bind(&now_str)
-        .bind(&card_id)
-        .execute(&mut *tx)
-        .await?;
+    sqlx::query(
+        "UPDATE cards SET last_active_at = ?, updated_at = ? WHERE id = ? AND account_id = ?",
+    )
+    .bind(&now_str)
+    .bind(&now_str)
+    .bind(&card_id)
+    .bind(&account_id)
+    .execute(&mut *tx)
+    .await?;
 
     let particulars = json!({ "assignee_id": input.assignee_id }).to_string();
     sqlx::query(
@@ -130,9 +136,9 @@ async fn handle(
     .await?;
 
     ctx.webhooks
+        .scoped(&board_id)
         .dispatch_in_tx(
             &mut tx,
-            &board_id,
             action,
             &json!({ "card_id": card_id, "number": number, "title": title, "assignee_id": input.assignee_id }),
         )

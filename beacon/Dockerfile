@@ -29,7 +29,8 @@ RUN cargo chef cook --release --recipe-path recipe.json
 COPY . .
 RUN mkdir -p /app/assets/styles \
     && /usr/local/bin/tailwindcss -i /app/assets/input.css -o /app/assets/styles/app.css --minify
-RUN cargo build --release --locked \
+RUN mkdir -p /app/public \
+    && cargo build --release --locked \
     && strip /app/target/release/beacon
 
 FROM debian:bookworm-slim AS runtime
@@ -43,8 +44,9 @@ COPY --from=builder /usr/local/bin/litestream /usr/local/bin/litestream
 COPY --from=builder /app/litestream.yml /etc/litestream.yml
 COPY --from=builder /app/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 COPY --from=builder --chown=root:root /app/assets /app/assets
+COPY --from=builder --chown=root:root /app/public /app/public
 RUN chmod +x /usr/local/bin/docker-entrypoint.sh \
-    && chmod -R a-w /app/assets \
+    && chmod -R a-w /app/assets /app/public \
     && mkdir -p /data /data/storage \
     && chown -R slabs:slabs /data
 
@@ -59,6 +61,7 @@ ENV PORT=3000
 ENV DATABASE_URL=sqlite:///data/beacon.db?mode=rwc
 ENV SLABS_STORAGE_DIR=/data/storage
 ENV SLABS_ASSETS_DIR=/app/assets
+ENV SLABS_PUBLIC_DIR=/app/public
 ENV SLABS_LOG_FORMAT=json
 ENV SLABS_GIT_SHA=${SLABS_GIT_SHA}
 EXPOSE 3000

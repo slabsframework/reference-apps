@@ -33,7 +33,7 @@ Inspect every added or modified file in `slabs/` and `jobs/` against this checkl
 - State-changing HTML form endpoints rely on Slabs Fetch Metadata CSRF checks and do not disable origin protections.
 - User-authored Markdown is rendered with `html::render_markdown(&text)` rather than `PreEscaped(`. Any legitimate `PreEscaped(` outside `#[cfg(test)]` has a justifying `// slabs:allow-raw-html: <reason>` comment on the same or preceding line.
 - Blob download slabs set safe `Content-Disposition` headers for untrusted uploads and do not serve user HTML or SVG inline under the app origin.
-- No hardcoded secrets (`sk_live_`, `re_` API keys, PEM `-----BEGIN ` headers, or `dev-only-change-me-in-production`) exist anywhere in source or config files.
+- No hardcoded secrets (Stripe live keys, Resend API keys, PEM private keys, or production placeholder secrets) exist anywhere in source or config files.
 - `Cargo.toml` enforces `unsafe_code = "forbid"`, and no `unsafe {`, `unsafe fn`, or `#![allow(unsafe_code)]` appears in the codebase.
 - Shared form edits that risk overwriting concurrent updates use an opt-in Optimistic Offline Lock (`version INTEGER NOT NULL DEFAULT 1`, `WHERE id = ? AND version = ?`, returning `SlabError::conflict(...)` `409 Conflict` when `rows_affected() == 0`) or a `fingerprint` check. Skip optimistic locks on append-only rows, hot counters, and CRDT collaborative documents.
 

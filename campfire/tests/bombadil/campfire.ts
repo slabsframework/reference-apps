@@ -213,6 +213,7 @@ const keyControls = extract((state): ClickTarget[] => {
 const SERVER_ERROR_PATTERNS = [
   "internal server error",
   "500 internal",
+  "something went wrong on our side",
   "panicked at",
   "rust_backtrace",
   "application error",

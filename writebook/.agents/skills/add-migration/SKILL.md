@@ -29,6 +29,7 @@ slabs new migration <name>
 This creates `migrations/<YYYYMMDDHHMMSS>_<slug>.sql` using a UTC timestamp so parallel agents never collide on migration numbers.
 
 - Use explicit `NOT NULL`, `PRIMARY KEY`, `FOREIGN KEY (...) REFERENCES ... ON DELETE CASCADE`, and indexes for common `WHERE` and `ORDER BY` columns.
+- Never `ALTER TABLE ... ADD COLUMN` with both `REFERENCES` and a non-NULL `DEFAULT`. SQLite 3.46 rejects that on a non-empty table (`Cannot add a REFERENCES column with non-NULL default value`) even though an empty test database accepts it. `slabs check` reports `sqlite-add-column-fk`. Add `NOT NULL DEFAULT` without `REFERENCES`, or add a nullable column and backfill.
 - Avoid colliding with the 12 framework system tables (`slabs_sessions`, `slabs_magic_links`, `slabs_access_tokens`, `slabs_jobs`, `slabs_mail_outbox`, `slabs_blobs`, `slabs_cache`, `slabs_webhooks`, `slabs_webhook_deliveries`, `slabs_idempotency_keys`, `slabs_audit_log`, `slabs_incidents`).
 - For full-text search tables, use SQLite `CREATE VIRTUAL TABLE ... USING fts5(...)` and update the index inside the same `BEGIN IMMEDIATE` transaction.
 

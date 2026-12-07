@@ -8,8 +8,8 @@ use std::time::Duration;
 pub const DEFAULT_ORGANIZATION_ID: &str = "org_beacon";
 pub const ORG_COOKIE: &str = "beacon_org";
 pub const MAX_MONITORS: i64 = 10;
-/// Founder plus five invited people, including invitations that are still open.
-pub const MAX_PEOPLE: i64 = 6;
+/// Five people total, including the creator and invitations that are still open.
+pub const MAX_PEOPLE: i64 = 5;
 
 const SESSION_TTL_DAYS: i64 = 30;
 const COOKIE_TTL: Duration = Duration::from_secs(30 * 24 * 60 * 60);
@@ -187,6 +187,26 @@ pub async fn accept_invitation_in_tx(
             "This invitation is invalid or expired.",
         ));
     };
+
+    let existing_member: Option<(i64,)> = sqlx::query_as(
+        "SELECT 1 FROM organization_members WHERE organization_id = ? AND user_id = ?",
+    )
+    .bind(&org_id)
+    .bind(user_id)
+    .fetch_optional(&mut **tx)
+    .await?;
+    if existing_member.is_none() {
+        let (people,): (i64,) =
+            sqlx::query_as("SELECT COUNT(*) FROM organization_members WHERE organization_id = ?")
+                .bind(&org_id)
+                .fetch_one(&mut **tx)
+                .await?;
+        if people >= MAX_PEOPLE {
+            return Err(SlabError::conflict(
+                "This organization has reached its limit of 5 people, including its creator.",
+            ));
+        }
+    }
 
     let updated = sqlx::query(
         "UPDATE organization_invitations \
@@ -379,6 +399,59 @@ fn public_base_url(ctx: &AppCtx, headers: &HeaderMap) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[tokio::test]
+    async fn accepting_invitations_cannot_exceed_five_members() {
+        let app = crate::test_app().await;
+        let now = app.ctx.clock.now_rfc3339();
+        sqlx::query("INSERT INTO organizations (id, name, slug, created_at) VALUES ('org_limit', 'Limit', 'limit', ?)")
+            .bind(&now).execute(app.ctx.db.writer()).await.unwrap();
+        for n in 0..4 {
+            let user_id = format!("limit_user_{n}");
+            sqlx::query("INSERT INTO users (id, email, name, password_hash, role, created_at) VALUES (?, ?, 'Person', 'hash', 'member', ?)")
+                .bind(&user_id).bind(format!("person{n}@example.com")).bind(&now)
+                .execute(app.ctx.db.writer()).await.unwrap();
+            sqlx::query("INSERT INTO organization_members (organization_id, user_id, role, created_at) VALUES ('org_limit', ?, 'admin', ?)")
+                .bind(&user_id).bind(&now).execute(app.ctx.db.writer()).await.unwrap();
+        }
+        for (invitation_id, email) in [
+            ("limit_fifth", "usr_member@example.test"),
+            ("limit_sixth", "usr_1@example.test"),
+        ] {
+            sqlx::query("INSERT INTO organization_invitations (id, organization_id, email, invited_by, created_at) VALUES (?, 'org_limit', ?, 'limit_user_0', ?)")
+                .bind(invitation_id).bind(email).bind(&now).execute(app.ctx.db.writer()).await.unwrap();
+        }
+        let mut tx = app.ctx.db.begin().await.unwrap();
+        super::accept_invitation_in_tx(&mut tx, "limit_fifth", "usr_member", &now)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        let mut tx = app.ctx.db.begin().await.unwrap();
+        assert!(matches!(
+            super::accept_invitation_in_tx(&mut tx, "limit_sixth", "usr_1", &now).await,
+            Err(slabs::prelude::SlabError::Conflict(_))
+        ));
+        tx.rollback().await.unwrap();
+        let (count,): (i64,) = sqlx::query_as(
+            "SELECT COUNT(*) FROM organization_members WHERE organization_id = 'org_limit'",
+        )
+        .fetch_one(app.ctx.db.reader())
+        .await
+        .unwrap();
+        assert_eq!(count, 5);
+        let (accepted,): (Option<String>,) = sqlx::query_as(
+            "SELECT accepted_at FROM organization_invitations WHERE id = 'limit_sixth'",
+        )
+        .fetch_one(app.ctx.db.reader())
+        .await
+        .unwrap();
+        assert!(accepted.is_none());
+        let mut tx = app.ctx.db.begin().await.unwrap();
+        super::accept_invitation_in_tx(&mut tx, "limit_fifth", "usr_member", &now)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+    }
+
     #[tokio::test]
     async fn removed_user_cannot_reuse_a_session_for_organization_access() {
         let app = crate::test_app().await;

@@ -131,7 +131,7 @@ async fn handle(
         .await?;
         if people >= MAX_PEOPLE {
             return Err(SlabError::conflict(
-                "This organization already includes 5 other people.",
+                "This organization has reached its limit of 5 people, including its creator.",
             ));
         }
         let id = id::new("inv");
@@ -194,7 +194,7 @@ mod tests {
     use axum::http::StatusCode;
 
     #[tokio::test]
-    async fn admin_can_invite_five_people_and_a_member_cannot() {
+    async fn admin_can_invite_four_people_and_a_member_cannot() {
         let app = crate::test_app().await;
 
         let stranger = app.acting_as("usr_stranger", "admin").await;
@@ -214,7 +214,7 @@ mod tests {
             .await;
         let admin_cookie = signup.session_cookie().expect("session cookie");
 
-        for n in 1..=5 {
+        for n in 1..=4 {
             app.post_form_with_cookie(
                 "/organization/invitations",
                 &admin_cookie,
@@ -227,7 +227,7 @@ mod tests {
         app.post_form_with_cookie(
             "/organization/invitations",
             &admin_cookie,
-            "email=person6@example.com",
+            "email=person5@example.com",
         )
         .await
         .assert_status(StatusCode::CONFLICT);
@@ -238,14 +238,14 @@ mod tests {
         .fetch_one(app.ctx.db.reader())
         .await
         .unwrap();
-        assert_eq!(pending, 5);
+        assert_eq!(pending, 4);
 
         let jobs = app.enqueued_jobs().await;
         assert_eq!(
             jobs.iter()
                 .filter(|job| job.job_name == "send_alert_email")
                 .count(),
-            5
+            4
         );
     }
 

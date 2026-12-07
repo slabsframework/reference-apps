@@ -120,7 +120,7 @@ fn render_body(
                         }
                         div class="space-y-0.5 min-w-0" {
                             p class="text-base font-semibold leading-snug tracking-[-0.015em] text-foreground" { "Invite person" }
-                            p class="text-xs font-normal text-muted-foreground" { "Invite by email. An organization can include 5 other people." }
+                            p class="text-xs font-normal text-muted-foreground" { "Invite by email. Each organization can have 5 people, including its creator." }
                         }
                     }
                     section {
@@ -144,7 +144,7 @@ fn render_body(
                     }
                 }
             } @else if can_administer {
-                p class="text-sm text-muted-foreground" { "This organization already includes 5 other people." }
+                p class="text-sm text-muted-foreground" { "All 5 places are filled or reserved by pending invitations. The creator counts toward this limit." }
             } @else {
                 p class="text-sm text-muted-foreground" { "Only admins can invite or remove people and change roles." }
             }

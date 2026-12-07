@@ -4,7 +4,10 @@ use serde::Deserialize;
 use serde_json::json;
 use slabs::prelude::*;
 
-use crate::discovered_slabs::_organizations::clear_org_cookie;
+use crate::discovered_slabs::_organizations::{
+    clear_org_cookie, settings_id_for_org, status_cache_key, webhook_scope_for_org,
+    DEFAULT_ORGANIZATION_ID,
+};
 
 use super::_helpers::{load_account_organizations, DeleteAccountImpact};
 
@@ -57,6 +60,32 @@ async fn handle(
                 .await?;
             if mon_res.rows_affected() > 0 {
                 deleted_monitors = true;
+            }
+
+            // slabs:allow-unscoped: user is verified as the sole member of this organization in this transaction
+            sqlx::query("DELETE FROM status_incidents WHERE organization_id = ?")
+                .bind(&org.organization_id)
+                .execute(&mut *tx)
+                .await?;
+
+            // slabs:allow-unscoped: user is verified as the sole member of this organization in this transaction
+            sqlx::query("DELETE FROM subscribers WHERE organization_id = ?")
+                .bind(&org.organization_id)
+                .execute(&mut *tx)
+                .await?;
+
+            if org.organization_id != DEFAULT_ORGANIZATION_ID {
+                // slabs:allow-unscoped: user is verified as the sole member of this organization in this transaction
+                sqlx::query("DELETE FROM settings WHERE id = ?")
+                    .bind(settings_id_for_org(&org.organization_id))
+                    .execute(&mut *tx)
+                    .await?;
+
+                // slabs:allow-unscoped: user is verified as the sole member of this organization in this transaction
+                sqlx::query("DELETE FROM slabs_webhooks WHERE scope_id = ?")
+                    .bind(webhook_scope_for_org(&org.organization_id))
+                    .execute(&mut *tx)
+                    .await?;
             }
 
             // slabs:allow-unscoped: user is verified as the sole member of this organization in this transaction
@@ -134,13 +163,16 @@ async fn handle(
 
     tx.commit().await?;
 
-    if deleted_monitors {
-        if let Err(err) = ctx.cache.delete("beacon:status_summary").await {
-            tracing::warn!(
-                error = %err,
-                user_id = %session.user_id,
-                "failed to invalidate status summary cache after account deletion"
-            );
+    if deleted_monitors || !deleted_org_ids.is_empty() {
+        for deleted_org_id in &deleted_org_ids {
+            if let Err(err) = ctx.cache.delete(&status_cache_key(deleted_org_id)).await {
+                tracing::warn!(
+                    error = %err,
+                    user_id = %session.user_id,
+                    organization_id = %deleted_org_id,
+                    "failed to invalidate status summary cache after account deletion"
+                );
+            }
         }
     }
 
@@ -342,9 +374,10 @@ mod tests {
         .await
         .unwrap();
 
+        let org_cache_key = super::status_cache_key(&org_id);
         app.ctx
             .cache
-            .set("beacon:status_summary", "stale", 300)
+            .set(&org_cache_key, "stale", 300)
             .await
             .unwrap();
 
@@ -396,14 +429,8 @@ mod tests {
         .unwrap();
         assert_eq!(invitations, 0);
 
-        // Status summary cache invalidated because a monitor was removed
-        assert!(app
-            .ctx
-            .cache
-            .get("beacon:status_summary")
-            .await
-            .unwrap()
-            .is_none());
+        // Status summary cache for the deleted organization was invalidated
+        assert!(app.ctx.cache.get(&org_cache_key).await.unwrap().is_none());
 
         let audits = app.audit_entries(10).await;
         assert!(audits

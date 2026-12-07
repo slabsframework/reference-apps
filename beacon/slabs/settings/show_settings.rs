@@ -4,7 +4,7 @@ use slabs::prelude::*;
 
 use crate::discovered_slabs::_layout::{format_timestamp, render_subscriber_row, SubscriberRow};
 use crate::discovered_slabs::_organizations::{
-    load_optional_organization, MAX_PERSONAL_ACCESS_TOKENS,
+    load_optional_organization, webhook_scope_for_org, MAX_PERSONAL_ACCESS_TOKENS,
 };
 
 use super::_helpers::{
@@ -45,15 +45,19 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
     let (jar, flash) = htmx::take_flash(&ctx.auth, jar);
     let theme = crate::discovered_slabs::_layout::resolve_theme(&ctx, &jar);
 
-    let brand = crate::discovered_slabs::_layout::load_brand(&ctx).await;
+    let brand = match current_org.as_ref() {
+        Some(org) => crate::discovered_slabs::_layout::load_brand_for_org(&ctx, org).await,
+        None => crate::discovered_slabs::_layout::Brand::default(),
+    };
 
-    let webhooks: Vec<WebhookSummary> = if has_org {
+    let webhooks: Vec<WebhookSummary> = if let Some(org) = current_org.as_ref() {
         sqlx::query_as(
             "SELECT id, name, url, subscribed_actions_json, active, created_at
              FROM slabs_webhooks
-             WHERE scope_id = 'global'
+             WHERE scope_id = ?
              ORDER BY created_at DESC",
         )
+        .bind(webhook_scope_for_org(&org.id))
         .fetch_all(ctx.db.reader())
         .await?
     } else {
@@ -940,5 +944,48 @@ mod tests {
         assert!(!html.contains("secret-sub@example.com"));
         assert!(!html.contains("href=\"/monitors\""));
         assert!(!html.contains("href=\"/docs\""));
+    }
+
+    #[tokio::test]
+    async fn new_organization_settings_do_not_leak_default_org_webhooks_or_subscribers() {
+        let app = crate::test_app().await;
+        let now = app.ctx.clock.now_rfc3339();
+        app.ctx
+            .webhooks
+            .register(
+                "global",
+                "Probes Default Hook",
+                "https://hooks.example.com/default",
+                &["incident.created".to_string()],
+            )
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO subscribers (id, organization_id, email, confirmed, created_at, confirmed_at)
+             VALUES (?, 'org_beacon', 'probes-watcher@example.com', 1, ?, ?)",
+        )
+        .bind(id::new("sub"))
+        .bind(&now)
+        .bind(&now)
+        .execute(app.ctx.db.writer())
+        .await
+        .unwrap();
+
+        let signup = app
+            .post_form(
+                "/signup",
+                "name=Nora+Ops&organization_name=Northstar&email=nora@example.com&password=strong-password-1",
+            )
+            .await;
+        let nora_cookie = signup.session_cookie().expect("session cookie");
+
+        let nora_settings = app.get_with_cookie("/settings", &nora_cookie).await;
+        nora_settings
+            .assert_ok()
+            .assert_contains("value=\"Northstar\"")
+            .assert_contains("nora@example.com");
+        let html = nora_settings.text();
+        assert!(!html.contains("Probes Default Hook"));
+        assert!(!html.contains("probes-watcher@example.com"));
     }
 }

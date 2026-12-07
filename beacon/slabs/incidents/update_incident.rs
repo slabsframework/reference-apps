@@ -4,6 +4,10 @@ use axum_extra::extract::CookieJar;
 use serde::Deserialize;
 use slabs::prelude::*;
 
+use crate::discovered_slabs::_organizations::{
+    load_current_organization, status_cache_key, webhook_scope_for_org, DEFAULT_ORGANIZATION_ID,
+};
+
 pub fn slab() -> SlabDef {
     SlabDef::post("/incidents/{incident_id}/edit", handle)
         .name("incidents.update")
@@ -25,6 +29,7 @@ async fn handle(
     SlabForm(input): SlabForm<UpdateIncidentInput>,
 ) -> SlabResult<Response> {
     let session = ctx.auth.require_session(&jar).await?;
+    let org = load_current_organization(&ctx, &jar, &session.user_id, &session.role).await?;
 
     let status = input.status.trim().to_ascii_lowercase();
     let severity = input.severity.trim().to_ascii_lowercase();
@@ -47,7 +52,7 @@ async fn handle(
     let next_version = input.version.saturating_add(1);
 
     let mut tx = ctx.db.begin().await?;
-    // slabs:allow-unscoped: shared team resource
+    // slabs:allow-unscoped: current organization membership resolved before the query
     let res = sqlx::query(
         "UPDATE status_incidents \
          SET status = ?, \
@@ -56,7 +61,7 @@ async fn handle(
              version = version + 1, \
              resolved_at = CASE WHEN ? = 'resolved' THEN COALESCE(resolved_at, ?) ELSE NULL END, \
              updated_at = ? \
-         WHERE id = ? AND version = ?",
+         WHERE id = ? AND organization_id = ? AND version = ?",
     )
     .bind(&status)
     .bind(&severity)
@@ -65,14 +70,16 @@ async fn handle(
     .bind(&now)
     .bind(&now)
     .bind(&incident_id)
+    .bind(&org.id)
     .bind(input.version)
     .execute(&mut *tx)
     .await?;
 
     if res.rows_affected() == 0 {
         let exists: Option<(String,)> =
-            sqlx::query_as("SELECT id FROM status_incidents WHERE id = ?")
+            sqlx::query_as("SELECT id FROM status_incidents WHERE id = ? AND organization_id = ?")
                 .bind(&incident_id)
+                .bind(&org.id)
                 .fetch_optional(&mut *tx)
                 .await?;
         if exists.is_some() {
@@ -93,7 +100,7 @@ async fn handle(
         .webhooks
         .dispatch_in_tx(
             &mut tx,
-            "global",
+            webhook_scope_for_org(&org.id),
             webhook_action,
             &serde_json::json!({
                 "id": incident_id,
@@ -121,7 +128,7 @@ async fn handle(
 
     tx.commit().await?;
 
-    if let Err(err) = ctx.cache.delete("beacon:status_summary").await {
+    if let Err(err) = ctx.cache.delete(&status_cache_key(&org.id)).await {
         tracing::warn!(
             error = %err,
             incident_id = %incident_id,
@@ -129,18 +136,20 @@ async fn handle(
         );
     }
 
-    let sse_payload = serde_json::json!({
-        "kind": "incident",
-        "incident_id": incident_id,
-        "status": status,
-        "severity": severity,
-        "version": next_version,
-        "updated_at": now,
-    })
-    .to_string();
-    let _sse_subs = ctx
-        .realtime
-        .publish_text("status:global", "status_update", sse_payload);
+    if org.id == DEFAULT_ORGANIZATION_ID {
+        let sse_payload = serde_json::json!({
+            "kind": "incident",
+            "incident_id": incident_id,
+            "status": status,
+            "severity": severity,
+            "version": next_version,
+            "updated_at": now,
+        })
+        .to_string();
+        let _sse_subs = ctx
+            .realtime
+            .publish_text("status:global", "status_update", sse_payload);
+    }
 
     let _ws_subs = ctx.realtime.publish_json(
         &format!("incident:{incident_id}"),

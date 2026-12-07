@@ -2,7 +2,12 @@ use axum::{
     extract::{Path, State},
     response::Response,
 };
+use axum_extra::extract::CookieJar;
 use slabs::prelude::*;
+
+use crate::discovered_slabs::_organizations::{
+    load_optional_organization, settings_id_for_org, DEFAULT_ORGANIZATION_ID,
+};
 
 pub fn slab() -> SlabDef {
     SlabDef::get("/brand/logo/{blob_id}", handle)
@@ -11,15 +16,35 @@ pub fn slab() -> SlabDef {
         .public()
 }
 
-async fn handle(State(ctx): State<AppCtx>, Path(blob_id): Path<String>) -> SlabResult<Response> {
-    let active: Option<(Option<String>,)> =
+async fn handle(
+    State(ctx): State<AppCtx>,
+    jar: CookieJar,
+    Path(blob_id): Path<String>,
+) -> SlabResult<Response> {
+    let default_active: Option<(Option<String>,)> =
         sqlx::query_as("SELECT logo_blob_id FROM settings WHERE id = 'default'")
             .fetch_optional(ctx.db.reader())
             .await?;
 
-    let is_active_logo = active
+    let mut is_active_logo = default_active
         .and_then(|(logo_id,)| logo_id)
         .is_some_and(|active_id| active_id == blob_id);
+
+    if !is_active_logo {
+        let session = ctx.auth.optional_session(&jar).await?;
+        if let Some(org) = load_optional_organization(&ctx, &jar, session.as_ref()).await {
+            if org.id != DEFAULT_ORGANIZATION_ID {
+                let org_active: Option<(Option<String>,)> =
+                    sqlx::query_as("SELECT logo_blob_id FROM settings WHERE id = ?")
+                        .bind(settings_id_for_org(&org.id))
+                        .fetch_optional(ctx.db.reader())
+                        .await?;
+                is_active_logo = org_active
+                    .and_then(|(logo_id,)| logo_id)
+                    .is_some_and(|active_id| active_id == blob_id);
+            }
+        }
+    }
 
     if !is_active_logo {
         return Err(SlabError::not_found("brand logo not found"));

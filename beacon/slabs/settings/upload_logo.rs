@@ -10,7 +10,10 @@ use serde::Serialize;
 use serde_json::json;
 use slabs::prelude::*;
 
-use crate::discovered_slabs::_organizations::load_current_organization;
+use crate::discovered_slabs::_layout::Brand;
+use crate::discovered_slabs::_organizations::{
+    load_current_organization, settings_id_for_org, status_cache_key,
+};
 
 pub fn slab() -> SlabDef {
     SlabDef::post("/settings/logo", handle)
@@ -72,13 +75,23 @@ async fn handle(
         .put_resized_image(&filename, data, 128, 128)
         .await?;
 
+    let settings_id = settings_id_for_org(&org.id);
     let now = ctx.clock.now_rfc3339();
     let mut tx = ctx.db.begin().await?;
-    sqlx::query("UPDATE settings SET logo_blob_id = ?, updated_at = ? WHERE id = 'default'")
-        .bind(&blob.id)
-        .bind(&now)
-        .execute(&mut *tx)
-        .await?;
+    sqlx::query(
+        "INSERT INTO settings (id, site_name, tagline, logo_blob_id, updated_at)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET
+           logo_blob_id = excluded.logo_blob_id,
+           updated_at = excluded.updated_at",
+    )
+    .bind(settings_id)
+    .bind(&org.name)
+    .bind(Brand::default().tagline)
+    .bind(&blob.id)
+    .bind(&now)
+    .execute(&mut *tx)
+    .await?;
 
     ctx.audit
         .record_in_tx(
@@ -86,8 +99,9 @@ async fn handle(
             Some(&session.user_id),
             "settings.logo_uploaded",
             "settings",
-            "default",
+            settings_id,
             &json!({
+                "organization_id": org.id,
                 "blob_id": blob.id,
                 "filename": blob.filename,
                 "byte_size": blob.byte_size,
@@ -97,7 +111,7 @@ async fn handle(
 
     tx.commit().await?;
 
-    if let Err(err) = ctx.cache.delete("beacon:status_summary").await {
+    if let Err(err) = ctx.cache.delete(&status_cache_key(&org.id)).await {
         tracing::warn!(error = %err, "failed to invalidate status summary cache");
     }
 

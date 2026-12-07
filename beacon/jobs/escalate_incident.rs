@@ -3,6 +3,8 @@ use serde_json::{json, Value};
 use slabs::prelude::*;
 use std::time::Duration;
 
+use crate::discovered_slabs::_organizations::webhook_scope_for_org;
+
 pub fn job() -> JobDef {
     JobDef::new("escalate_incident", handle)
         .queue("alerts")
@@ -17,6 +19,7 @@ pub struct EscalateIncidentPayload {
 #[derive(Debug, sqlx::FromRow)]
 struct IncidentRow {
     id: String,
+    organization_id: String,
     title: String,
     status: String,
     acknowledged_at: Option<String>,
@@ -32,7 +35,7 @@ async fn handle(ctx: AppCtx, payload: Value) -> SlabResult<()> {
     let mut tx = ctx.db.begin().await?;
 
     let row: Option<IncidentRow> = sqlx::query_as(
-        "SELECT id, title, status, acknowledged_at, created_by
+        "SELECT id, organization_id, title, status, acknowledged_at, created_by
          FROM status_incidents
          WHERE id = ?",
     )
@@ -56,11 +59,16 @@ async fn handle(ctx: AppCtx, payload: Value) -> SlabResult<()> {
     let target_email = match creator_email {
         Some((email,)) => Some(email),
         None => {
-            let admin_row: Option<(String,)> =
-                // slabs:allow-scan: small users table fallback for admin escalation
-                sqlx::query_as("SELECT email FROM users WHERE role = 'admin' LIMIT 1")
-                    .fetch_optional(&mut *tx)
-                    .await?;
+            let admin_row: Option<(String,)> = sqlx::query_as(
+                "SELECT u.email \
+                 FROM organization_members m \
+                 JOIN users u ON u.id = m.user_id \
+                 WHERE m.organization_id = ? AND m.role = 'admin' \
+                 LIMIT 1",
+            )
+            .bind(&incident.organization_id)
+            .fetch_optional(&mut *tx)
+            .await?;
             admin_row.map(|(email,)| email)
         }
     };
@@ -68,7 +76,7 @@ async fn handle(ctx: AppCtx, payload: Value) -> SlabResult<()> {
     ctx.webhooks
         .dispatch_in_tx(
             &mut tx,
-            "global",
+            webhook_scope_for_org(&incident.organization_id),
             "incident.escalated",
             &json!({
                 "incident_id": incident.id,

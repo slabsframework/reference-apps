@@ -5,7 +5,9 @@ use serde_json::json;
 use slabs::prelude::*;
 
 use super::_helpers::{
-    bind_session_in_tx, clear_org_cookie, list_memberships, load_current_organization,
+    apply_bound_session, bind_session_in_tx, clear_org_cookie, list_memberships,
+    load_current_organization, settings_id_for_org, status_cache_key, webhook_scope_for_org,
+    DEFAULT_ORGANIZATION_ID,
 };
 
 const SESSION_TTL_DAYS: i64 = 30;
@@ -85,11 +87,36 @@ async fn handle(
     .await?;
 
     // slabs:allow-unscoped: actor verified as admin of this organization in this transaction
-    let mon_res = sqlx::query("DELETE FROM monitors WHERE organization_id = ?")
+    sqlx::query("DELETE FROM monitors WHERE organization_id = ?")
         .bind(&org.id)
         .execute(&mut *tx)
         .await?;
-    let deleted_monitors = mon_res.rows_affected() > 0;
+
+    // slabs:allow-unscoped: actor verified as admin of this organization in this transaction
+    sqlx::query("DELETE FROM status_incidents WHERE organization_id = ?")
+        .bind(&org.id)
+        .execute(&mut *tx)
+        .await?;
+
+    // slabs:allow-unscoped: actor verified as admin of this organization in this transaction
+    sqlx::query("DELETE FROM subscribers WHERE organization_id = ?")
+        .bind(&org.id)
+        .execute(&mut *tx)
+        .await?;
+
+    if org.id != DEFAULT_ORGANIZATION_ID {
+        // slabs:allow-unscoped: actor verified as admin of this organization in this transaction
+        sqlx::query("DELETE FROM settings WHERE id = ?")
+            .bind(settings_id_for_org(&org.id))
+            .execute(&mut *tx)
+            .await?;
+
+        // slabs:allow-unscoped: actor verified as admin of this organization in this transaction
+        sqlx::query("DELETE FROM slabs_webhooks WHERE scope_id = ?")
+            .bind(webhook_scope_for_org(&org.id))
+            .execute(&mut *tx)
+            .await?;
+    }
 
     // Deleting the organization cascades memberships and invitations, while leaving all user rows intact.
     // slabs:allow-unscoped: actor verified as admin of this organization in this transaction
@@ -161,7 +188,7 @@ async fn handle(
             )
             .await?;
             (
-                jar.add(bound.session_cookie).add(bound.org_cookie),
+                apply_bound_session(&ctx, jar, bound),
                 crate::routes::status::show_status(),
             )
         }
@@ -169,7 +196,7 @@ async fn handle(
             let bound =
                 bind_session_in_tx(&ctx, &mut tx, &jar, &session.user_id, "member", None).await?;
             (
-                jar.add(bound.session_cookie).add(bound.org_cookie),
+                apply_bound_session(&ctx, jar, bound),
                 crate::routes::organizations::list_organizations(),
             )
         }
@@ -177,14 +204,12 @@ async fn handle(
 
     tx.commit().await?;
 
-    if deleted_monitors {
-        if let Err(err) = ctx.cache.delete("beacon:status_summary").await {
-            tracing::warn!(
-                error = %err,
-                organization_id = %org.id,
-                "failed to invalidate status summary cache after organization deletion"
-            );
-        }
+    if let Err(err) = ctx.cache.delete(&status_cache_key(&org.id)).await {
+        tracing::warn!(
+            error = %err,
+            organization_id = %org.id,
+            "failed to invalidate status summary cache after organization deletion"
+        );
     }
 
     Ok(htmx::flash_redirect(

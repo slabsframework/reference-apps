@@ -7,8 +7,13 @@ use serde::{Deserialize, Serialize};
 use slabs::prelude::*;
 use std::collections::BTreeMap;
 
-use crate::discovered_slabs::_layout::{load_brand, resolve_theme, shell_themed, Brand, ShellNav};
-use crate::discovered_slabs::_organizations::{load_optional_organization, CurrentOrganization};
+use crate::discovered_slabs::_layout::{
+    load_brand_for_org, resolve_theme, shell_themed, Brand, ShellNav,
+};
+use crate::discovered_slabs::_organizations::{
+    load_current_organization, status_cache_key, webhook_scope_for_org, CurrentOrganization,
+    DEFAULT_ORGANIZATION_ID,
+};
 
 pub fn slab() -> SlabDef {
     SlabDef::post("/incidents", handle)
@@ -43,6 +48,7 @@ async fn handle(
     SlabForm(input): SlabForm<CreateIncidentInput>,
 ) -> SlabResult<Response> {
     let principal = ctx.auth.require_write_auth(&jar, &headers).await?;
+    let org = load_current_organization(&ctx, &jar, &principal.user_id, &principal.role).await?;
 
     let title = input.title.trim().to_string();
     let severity = input.severity.trim().to_ascii_lowercase();
@@ -64,10 +70,12 @@ async fn handle(
         .max_len("body_md", &body_md, 10_000);
 
     if let Some(ref mid) = monitor_id {
-        let exists: Option<(i64,)> = sqlx::query_as("SELECT 1 FROM monitors WHERE id = ?")
-            .bind(mid)
-            .fetch_optional(ctx.db.reader())
-            .await?;
+        let exists: Option<(i64,)> =
+            sqlx::query_as("SELECT 1 FROM monitors WHERE id = ? AND organization_id = ?")
+                .bind(mid)
+                .bind(&org.id)
+                .fetch_optional(ctx.db.reader())
+                .await?;
         if exists.is_none() {
             v.push("monitor_id", "selected monitor does not exist");
         }
@@ -78,15 +86,14 @@ async fn handle(
             return Err(SlabError::ValidationErrors(v.errors().clone()));
         }
         let session = ctx.auth.optional_session(&jar).await?;
-        let current_org = load_optional_organization(&ctx, &jar, session.as_ref()).await;
         let theme = resolve_theme(&ctx, &jar);
-        let brand = load_brand(&ctx).await;
+        let brand = load_brand_for_org(&ctx, &org).await;
         let partial = render_error_partial(v.errors());
         let full_page = render_error_page(
             &ctx,
             &brand,
             session.as_ref(),
-            current_org.as_ref(),
+            Some(&org),
             theme,
             v.errors(),
             &SubmittedIncidentFields {
@@ -109,12 +116,13 @@ async fn handle(
 
     let mut tx = ctx.db.begin().await?;
     sqlx::query(
-        "INSERT INTO status_incidents (id, monitor_id, title, slug, severity, status, body_md, \
+        "INSERT INTO status_incidents (id, monitor_id, organization_id, title, slug, severity, status, body_md, \
          fingerprint, version, created_by, created_at, updated_at) \
-         VALUES (?, ?, ?, ?, ?, 'investigating', ?, ?, 1, ?, ?, ?)",
+         VALUES (?, ?, ?, ?, ?, ?, 'investigating', ?, ?, 1, ?, ?, ?)",
     )
     .bind(&inc_id)
     .bind(&monitor_id)
+    .bind(&org.id)
     .bind(&title)
     .bind(&slug_val)
     .bind(&severity)
@@ -137,6 +145,7 @@ async fn handle(
                 "title": title,
                 "severity": severity,
                 "monitor_id": monitor_id,
+                "organization_id": org.id,
             }),
         )
         .await?;
@@ -145,7 +154,7 @@ async fn handle(
         .webhooks
         .dispatch_in_tx(
             &mut tx,
-            "global",
+            webhook_scope_for_org(&org.id),
             "incident.created",
             &serde_json::json!({
                 "id": inc_id,
@@ -169,7 +178,7 @@ async fn handle(
 
     tx.commit().await?;
 
-    if let Err(err) = ctx.cache.delete("beacon:status_summary").await {
+    if let Err(err) = ctx.cache.delete(&status_cache_key(&org.id)).await {
         tracing::warn!(
             error = %err,
             incident_id = %inc_id,
@@ -177,18 +186,20 @@ async fn handle(
         );
     }
 
-    let event_payload = serde_json::json!({
-        "kind": "incident",
-        "incident_id": inc_id,
-        "title": title,
-        "severity": severity,
-        "status": "investigating",
-        "checked_at": now,
-    })
-    .to_string();
-    let _subscribers = ctx
-        .realtime
-        .publish_text("status:global", "status_update", event_payload);
+    if org.id == DEFAULT_ORGANIZATION_ID {
+        let event_payload = serde_json::json!({
+            "kind": "incident",
+            "incident_id": inc_id,
+            "title": title,
+            "severity": severity,
+            "status": "investigating",
+            "checked_at": now,
+        })
+        .to_string();
+        let _subscribers =
+            ctx.realtime
+                .publish_text("status:global", "status_update", event_payload);
+    }
 
     if principal.auth_kind == "bearer" || wants_json(&headers) {
         let created = CreatedIncident {

@@ -5,10 +5,12 @@ use serde::{Deserialize, Serialize};
 use slabs::prelude::*;
 
 use crate::discovered_slabs::_layout::{
-    format_timestamp, icon_minus, icon_plus, load_brand, resolve_theme, severity_badge,
-    shell_themed, status_badge, Brand, ShellNav,
+    format_timestamp, icon_minus, icon_plus, load_brand, load_brand_for_org, resolve_theme,
+    severity_badge, shell_themed, status_badge, Brand, ShellNav,
 };
-use crate::discovered_slabs::_organizations::{load_optional_organization, CurrentOrganization};
+use crate::discovered_slabs::_organizations::{
+    load_optional_organization, CurrentOrganization, DEFAULT_ORGANIZATION_ID,
+};
 
 pub fn slab() -> SlabDef {
     SlabDef::get("/incidents", handle)
@@ -115,129 +117,158 @@ async fn handle(
     let cursor = parse_cursor(pagination.cursor.as_deref());
     let ongoing_only = is_ongoing_filter(query.status.as_deref());
 
+    let session = ctx.auth.optional_session(&jar).await?;
+    let current_org = load_optional_organization(&ctx, &jar, session.as_ref()).await;
+    let scoped_org_id = match (session.is_some(), current_org.as_ref()) {
+        (true, Some(org)) => Some(org.id.as_str()),
+        (true, None) => None,
+        (false, _) => Some(DEFAULT_ORGANIZATION_ID),
+    };
+
     let fts_match = query.q.as_deref().and_then(slabs::db::fts5_query);
 
-    let (ongoing_count,): (i64,) =
-        sqlx::query_as("SELECT COUNT(*) FROM status_incidents WHERE status != 'resolved'")
-            .fetch_one(ctx.db.reader())
-            .await?;
+    let (ongoing_count, rows): (i64, Vec<IncidentRow>) = if let Some(org_id) = scoped_org_id {
+        let (ongoing_count,): (i64,) = sqlx::query_as(
+            "SELECT COUNT(*) FROM status_incidents WHERE organization_id = ? AND status != 'resolved'",
+        )
+        .bind(org_id)
+        .fetch_one(ctx.db.reader())
+        .await?;
 
-    let rows: Vec<IncidentRow> = match (fts_match.as_deref(), ongoing_only, cursor) {
-        (Some(fts_q), true, cursor_pair) => {
-            let cursor_updated = cursor_pair.as_ref().map(|(u, _)| u.as_str());
-            let cursor_id = cursor_pair.as_ref().map(|(_, id)| id.as_str());
-            // slabs:allow-scan: FTS5 virtual table index lookup
-            sqlx::query_as(
-                "SELECT i.id, i.monitor_id, i.title, i.slug, i.severity, i.status, i.body_md, \
-                        i.version, i.acknowledged_by, i.acknowledged_at, i.resolved_at, \
-                        i.created_by, i.created_at, i.updated_at \
-                 FROM status_incidents i \
-                 INNER JOIN status_incidents_fts ON status_incidents_fts.incident_id = i.id \
-                 WHERE status_incidents_fts MATCH ? \
-                   AND i.status != 'resolved' \
-                   AND (? IS NULL OR (i.updated_at, i.id) < (?, ?)) \
-                 ORDER BY i.updated_at DESC, i.id DESC \
-                 LIMIT ?",
-            )
-            .bind(fts_q)
-            .bind(cursor_updated)
-            .bind(cursor_updated)
-            .bind(cursor_id)
-            .bind(fetch_limit)
-            .fetch_all(ctx.db.reader())
-            .await?
-        }
-        (Some(fts_q), false, cursor_pair) => {
-            let cursor_updated = cursor_pair.as_ref().map(|(u, _)| u.as_str());
-            let cursor_id = cursor_pair.as_ref().map(|(_, id)| id.as_str());
-            // slabs:allow-scan: FTS5 virtual table index lookup
-            sqlx::query_as(
-                "SELECT i.id, i.monitor_id, i.title, i.slug, i.severity, i.status, i.body_md, \
-                        i.version, i.acknowledged_by, i.acknowledged_at, i.resolved_at, \
-                        i.created_by, i.created_at, i.updated_at \
-                 FROM status_incidents i \
-                 INNER JOIN status_incidents_fts ON status_incidents_fts.incident_id = i.id \
-                 WHERE status_incidents_fts MATCH ? \
-                   AND (? IS NULL OR (i.updated_at, i.id) < (?, ?)) \
-                 ORDER BY i.updated_at DESC, i.id DESC \
-                 LIMIT ?",
-            )
-            .bind(fts_q)
-            .bind(cursor_updated)
-            .bind(cursor_updated)
-            .bind(cursor_id)
-            .bind(fetch_limit)
-            .fetch_all(ctx.db.reader())
-            .await?
-        }
-        (None, true, Some((cursor_updated, cursor_id))) => {
-            sqlx::query_as(
-                "SELECT id, monitor_id, title, slug, severity, status, body_md, \
-                        version, acknowledged_by, acknowledged_at, resolved_at, \
-                        created_by, created_at, updated_at \
-                 FROM status_incidents \
-                 WHERE status != 'resolved' \
-                   AND (updated_at, id) < (?, ?) \
-                 ORDER BY updated_at DESC, id DESC \
-                 LIMIT ?",
-            )
-            .bind(&cursor_updated)
-            .bind(&cursor_id)
-            .bind(fetch_limit)
-            .fetch_all(ctx.db.reader())
-            .await?
-        }
-        (None, true, None) => {
-            sqlx::query_as(
-                "SELECT id, monitor_id, title, slug, severity, status, body_md, \
-                        version, acknowledged_by, acknowledged_at, resolved_at, \
-                        created_by, created_at, updated_at \
-                 FROM status_incidents \
-                 WHERE status != 'resolved' \
-                 ORDER BY updated_at DESC, id DESC \
-                 LIMIT ?",
-            )
-            .bind(fetch_limit)
-            .fetch_all(ctx.db.reader())
-            .await?
-        }
-        (None, false, Some((cursor_updated, cursor_id))) => {
-            sqlx::query_as(
-                "SELECT id, monitor_id, title, slug, severity, status, body_md, \
-                        version, acknowledged_by, acknowledged_at, resolved_at, \
-                        created_by, created_at, updated_at \
-                 FROM status_incidents \
-                 WHERE (updated_at, id) < (?, ?) \
-                 ORDER BY updated_at DESC, id DESC \
-                 LIMIT ?",
-            )
-            .bind(&cursor_updated)
-            .bind(&cursor_id)
-            .bind(fetch_limit)
-            .fetch_all(ctx.db.reader())
-            .await?
-        }
-        (None, false, None) => {
-            sqlx::query_as(
-                "SELECT id, monitor_id, title, slug, severity, status, body_md, \
-                        version, acknowledged_by, acknowledged_at, resolved_at, \
-                        created_by, created_at, updated_at \
-                 FROM status_incidents \
-                 ORDER BY updated_at DESC, id DESC \
-                 LIMIT ?",
-            )
-            .bind(fetch_limit)
-            .fetch_all(ctx.db.reader())
-            .await?
-        }
+        let rows: Vec<IncidentRow> = match (fts_match.as_deref(), ongoing_only, cursor) {
+            (Some(fts_q), true, cursor_pair) => {
+                let cursor_updated = cursor_pair.as_ref().map(|(u, _)| u.as_str());
+                let cursor_id = cursor_pair.as_ref().map(|(_, id)| id.as_str());
+                // slabs:allow-scan: FTS5 virtual table index lookup
+                sqlx::query_as(
+                    "SELECT i.id, i.monitor_id, i.title, i.slug, i.severity, i.status, i.body_md, \
+                            i.version, i.acknowledged_by, i.acknowledged_at, i.resolved_at, \
+                            i.created_by, i.created_at, i.updated_at \
+                     FROM status_incidents i \
+                     INNER JOIN status_incidents_fts ON status_incidents_fts.incident_id = i.id \
+                     WHERE status_incidents_fts MATCH ? \
+                       AND i.organization_id = ? \
+                       AND i.status != 'resolved' \
+                       AND (? IS NULL OR (i.updated_at, i.id) < (?, ?)) \
+                     ORDER BY i.updated_at DESC, i.id DESC \
+                     LIMIT ?",
+                )
+                .bind(fts_q)
+                .bind(org_id)
+                .bind(cursor_updated)
+                .bind(cursor_updated)
+                .bind(cursor_id)
+                .bind(fetch_limit)
+                .fetch_all(ctx.db.reader())
+                .await?
+            }
+            (Some(fts_q), false, cursor_pair) => {
+                let cursor_updated = cursor_pair.as_ref().map(|(u, _)| u.as_str());
+                let cursor_id = cursor_pair.as_ref().map(|(_, id)| id.as_str());
+                // slabs:allow-scan: FTS5 virtual table index lookup
+                sqlx::query_as(
+                    "SELECT i.id, i.monitor_id, i.title, i.slug, i.severity, i.status, i.body_md, \
+                            i.version, i.acknowledged_by, i.acknowledged_at, i.resolved_at, \
+                            i.created_by, i.created_at, i.updated_at \
+                     FROM status_incidents i \
+                     INNER JOIN status_incidents_fts ON status_incidents_fts.incident_id = i.id \
+                     WHERE status_incidents_fts MATCH ? \
+                       AND i.organization_id = ? \
+                       AND (? IS NULL OR (i.updated_at, i.id) < (?, ?)) \
+                     ORDER BY i.updated_at DESC, i.id DESC \
+                     LIMIT ?",
+                )
+                .bind(fts_q)
+                .bind(org_id)
+                .bind(cursor_updated)
+                .bind(cursor_updated)
+                .bind(cursor_id)
+                .bind(fetch_limit)
+                .fetch_all(ctx.db.reader())
+                .await?
+            }
+            (None, true, Some((cursor_updated, cursor_id))) => {
+                sqlx::query_as(
+                    "SELECT id, monitor_id, title, slug, severity, status, body_md, \
+                            version, acknowledged_by, acknowledged_at, resolved_at, \
+                            created_by, created_at, updated_at \
+                     FROM status_incidents \
+                     WHERE organization_id = ? \
+                       AND status != 'resolved' \
+                       AND (updated_at, id) < (?, ?) \
+                     ORDER BY updated_at DESC, id DESC \
+                     LIMIT ?",
+                )
+                .bind(org_id)
+                .bind(&cursor_updated)
+                .bind(&cursor_id)
+                .bind(fetch_limit)
+                .fetch_all(ctx.db.reader())
+                .await?
+            }
+            (None, true, None) => {
+                sqlx::query_as(
+                    "SELECT id, monitor_id, title, slug, severity, status, body_md, \
+                            version, acknowledged_by, acknowledged_at, resolved_at, \
+                            created_by, created_at, updated_at \
+                     FROM status_incidents \
+                     WHERE organization_id = ? \
+                       AND status != 'resolved' \
+                     ORDER BY updated_at DESC, id DESC \
+                     LIMIT ?",
+                )
+                .bind(org_id)
+                .bind(fetch_limit)
+                .fetch_all(ctx.db.reader())
+                .await?
+            }
+            (None, false, Some((cursor_updated, cursor_id))) => {
+                sqlx::query_as(
+                    "SELECT id, monitor_id, title, slug, severity, status, body_md, \
+                            version, acknowledged_by, acknowledged_at, resolved_at, \
+                            created_by, created_at, updated_at \
+                     FROM status_incidents \
+                     WHERE organization_id = ? \
+                       AND (updated_at, id) < (?, ?) \
+                     ORDER BY updated_at DESC, id DESC \
+                     LIMIT ?",
+                )
+                .bind(org_id)
+                .bind(&cursor_updated)
+                .bind(&cursor_id)
+                .bind(fetch_limit)
+                .fetch_all(ctx.db.reader())
+                .await?
+            }
+            (None, false, None) => {
+                sqlx::query_as(
+                    "SELECT id, monitor_id, title, slug, severity, status, body_md, \
+                            version, acknowledged_by, acknowledged_at, resolved_at, \
+                            created_by, created_at, updated_at \
+                     FROM status_incidents \
+                     WHERE organization_id = ? \
+                     ORDER BY updated_at DESC, id DESC \
+                     LIMIT ?",
+                )
+                .bind(org_id)
+                .bind(fetch_limit)
+                .fetch_all(ctx.db.reader())
+                .await?
+            }
+        };
+        (ongoing_count, rows)
+    } else {
+        (0, Vec::new())
     };
 
     let page = CursorPage::from_rows(rows, limit_usize, encode_cursor);
-    let session = ctx.auth.optional_session(&jar).await?;
     let (jar, flash) = htmx::take_flash(&ctx.auth, jar);
     let theme = resolve_theme(&ctx, &jar);
-    let brand = load_brand(&ctx).await;
-    let current_org = load_optional_organization(&ctx, &jar, session.as_ref()).await;
+    let brand = match current_org.as_ref() {
+        Some(org) => load_brand_for_org(&ctx, org).await,
+        None if session.is_some() => Brand::default(),
+        None => load_brand(&ctx).await,
+    };
 
     let view = IncidentListView {
         query: &query,
@@ -299,7 +330,7 @@ fn render_page(
             }
         }
 
-        @if session.is_some() {
+        @if session.is_some() && org.is_some() {
             details class="card bc-disclosure" {
                 summary class="cursor-pointer flex items-center gap-3.5" {
                     span class="bc-disclosure-icon" aria-hidden="true" {

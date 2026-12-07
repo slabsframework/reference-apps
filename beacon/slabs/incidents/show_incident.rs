@@ -4,10 +4,12 @@ use slabs::prelude::*;
 use std::time::Duration;
 
 use crate::discovered_slabs::_layout::{
-    format_timestamp, icon_check, load_brand, resolve_theme, severity_badge, shell_themed,
-    status_badge, ShellNav,
+    format_timestamp, icon_check, load_brand, load_brand_for_org, resolve_theme, severity_badge,
+    shell_themed, status_badge, ShellNav,
 };
-use crate::discovered_slabs::_organizations::load_optional_organization;
+use crate::discovered_slabs::_organizations::{
+    load_optional_organization, DEFAULT_ORGANIZATION_ID,
+};
 
 pub fn slab() -> SlabDef {
     SlabDef::get("/incidents/{incident_id}", handle)
@@ -65,15 +67,24 @@ async fn handle(
     jar: CookieJar,
     Path(incident_id): Path<String>,
 ) -> SlabResult<(CookieJar, Markup)> {
+    let session = ctx.auth.optional_session(&jar).await?;
+    let current_org = load_optional_organization(&ctx, &jar, session.as_ref()).await;
+    let scoped_org_id = match (session.is_some(), current_org.as_ref()) {
+        (true, Some(org)) => org.id.as_str(),
+        (true, None) => return Err(SlabError::not_found("incident not found")),
+        (false, _) => DEFAULT_ORGANIZATION_ID,
+    };
+
     let inc: IncidentDetail = sqlx::query_as(
         "SELECT i.id, i.monitor_id, m.name AS monitor_name, i.title, i.severity, i.status, \
                 i.body_md, i.version, i.acknowledged_by, i.acknowledged_at, i.resolved_at, \
                 i.created_at, i.updated_at \
          FROM status_incidents i \
          LEFT JOIN monitors m ON m.id = i.monitor_id \
-         WHERE i.id = ?",
+         WHERE i.id = ? AND i.organization_id = ?",
     )
     .bind(&incident_id)
+    .bind(scoped_org_id)
     .fetch_optional(ctx.db.reader())
     .await?
     .ok_or_else(|| SlabError::not_found("incident not found"))?;
@@ -81,7 +92,6 @@ async fn handle(
     let rendered_body = open_external_links_in_new_tab(slabs::html::render_markdown(&inc.body_md));
     let responders = ctx.realtime.list_presence(&format!("incident:{}", inc.id));
 
-    let session = ctx.auth.optional_session(&jar).await?;
     let ack_url = if session.is_some() && inc.acknowledged_at.is_none() {
         Some(ctx.auth.sign_url(
             &crate::routes::incidents::acknowledge_incident(&inc.id),
@@ -93,7 +103,10 @@ async fn handle(
 
     let (jar, flash) = htmx::take_flash(&ctx.auth, jar);
     let theme = resolve_theme(&ctx, &jar);
-    let brand = load_brand(&ctx).await;
+    let brand = match current_org.as_ref() {
+        Some(org) => load_brand_for_org(&ctx, org).await,
+        None => load_brand(&ctx).await,
+    };
     let ws_endpoint = crate::routes::realtime::incident_ws(&inc.id);
 
     let show_updated_step = inc.updated_at != inc.created_at
@@ -313,7 +326,6 @@ async fn handle(
         }
     };
 
-    let current_org = load_optional_organization(&ctx, &jar, session.as_ref()).await;
     let current_path = crate::routes::incidents::show_incident(&inc.id);
     Ok((
         jar,
@@ -448,5 +460,37 @@ mod tests {
     async fn unknown_incident_returns_404() {
         let app = crate::test_app().await;
         app.get("/incidents/inc_missing").await.assert_not_found();
+    }
+
+    #[tokio::test]
+    async fn new_organization_cannot_view_or_update_default_org_incidents() {
+        let app = crate::test_app().await;
+        let inc_id = seed_incident(&app, "Default org outage details.").await;
+
+        let signup = app
+            .post_form(
+                "/signup",
+                "name=Nora+Ops&organization_name=Northstar&email=nora@example.com&password=strong-password-1",
+            )
+            .await;
+        let nora_cookie = signup.session_cookie().expect("session cookie");
+
+        app.get_with_cookie(&format!("/incidents/{inc_id}"), &nora_cookie)
+            .await
+            .assert_not_found();
+
+        app.post_form_with_cookie(
+            &format!("/incidents/{inc_id}/edit"),
+            &nora_cookie,
+            "status=resolved&severity=minor&body_md=Should+fail&version=1",
+        )
+        .await
+        .assert_not_found();
+
+        let nora_list = app.get_with_cookie("/incidents", &nora_cookie).await;
+        nora_list
+            .assert_ok()
+            .assert_contains("No incidents recorded");
+        assert!(!nora_list.text().contains("API Outage"));
     }
 }

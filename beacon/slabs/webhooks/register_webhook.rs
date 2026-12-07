@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use slabs::prelude::*;
 
-use crate::discovered_slabs::_organizations::load_current_organization;
+use crate::discovered_slabs::_organizations::{load_current_organization, webhook_scope_for_org};
 
 pub fn slab() -> SlabDef {
     SlabDef::post("/api/webhooks", handle)
@@ -43,7 +43,12 @@ async fn handle(
 
     let record = ctx
         .webhooks
-        .register("global", &input.name, &input.url, &input.subscribed_actions)
+        .register(
+            webhook_scope_for_org(&org.id),
+            &input.name,
+            &input.url,
+            &input.subscribed_actions,
+        )
         .await?;
 
     let mut tx = ctx.db.begin().await?;

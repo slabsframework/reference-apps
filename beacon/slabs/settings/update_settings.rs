@@ -9,7 +9,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use slabs::prelude::*;
 
-use crate::discovered_slabs::_organizations::load_current_organization;
+use crate::discovered_slabs::_organizations::{
+    load_current_organization, settings_id_for_org, status_cache_key,
+};
 
 pub fn slab() -> SlabDef {
     SlabDef::post("/settings", handle)
@@ -54,16 +56,18 @@ async fn handle(
         .max_len("tagline", &tagline, 200);
     v.finish()?;
 
+    let settings_id = settings_id_for_org(&org.id);
     let now = ctx.clock.now_rfc3339();
     let mut tx = ctx.db.begin().await?;
     sqlx::query(
         "INSERT INTO settings (id, site_name, tagline, updated_at)
-         VALUES ('default', ?, ?, ?)
+         VALUES (?, ?, ?, ?)
          ON CONFLICT(id) DO UPDATE SET
            site_name = excluded.site_name,
            tagline = excluded.tagline,
            updated_at = excluded.updated_at",
     )
+    .bind(settings_id)
     .bind(&site_name)
     .bind(&tagline)
     .bind(&now)
@@ -76,8 +80,9 @@ async fn handle(
             Some(&session.user_id),
             "settings.updated",
             "settings",
-            "default",
+            settings_id,
             &json!({
+                "organization_id": org.id,
                 "site_name": site_name,
                 "tagline": tagline,
             }),
@@ -86,7 +91,7 @@ async fn handle(
 
     tx.commit().await?;
 
-    if let Err(err) = ctx.cache.delete("beacon:status_summary").await {
+    if let Err(err) = ctx.cache.delete(&status_cache_key(&org.id)).await {
         tracing::warn!(error = %err, "failed to invalidate status summary cache");
     }
 
@@ -149,5 +154,39 @@ mod tests {
 
         let audits = app.audit_entries(10).await;
         assert!(audits.iter().any(|a| a.action == "settings.updated"));
+    }
+
+    #[tokio::test]
+    async fn new_organization_branding_edit_does_not_overwrite_default_probes_branding() {
+        let app = crate::test_app().await;
+        let signup = app
+            .post_form(
+                "/signup",
+                "name=Nora+Ops&organization_name=Northstar&email=nora@example.com&password=strong-password-1",
+            )
+            .await;
+        signup.assert_redirect("/dashboard");
+        let nora_cookie = signup.session_cookie().expect("session cookie");
+
+        app.post_plain_form_with_cookie(
+            "/settings",
+            &nora_cookie,
+            "site_name=Northstar+Status&tagline=Northstar+uptime",
+        )
+        .await
+        .assert_redirect("/settings");
+
+        let (default_site_name,): (String,) =
+            sqlx::query_as("SELECT site_name FROM settings WHERE id = 'default'")
+                .fetch_one(app.ctx.db.reader())
+                .await
+                .unwrap();
+        assert_eq!(default_site_name, "Beacon Probes");
+
+        app.get_with_cookie("/settings", &nora_cookie)
+            .await
+            .assert_ok()
+            .assert_contains("Northstar Status")
+            .assert_contains("Northstar uptime");
     }
 }

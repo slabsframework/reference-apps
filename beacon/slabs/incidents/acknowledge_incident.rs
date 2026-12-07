@@ -4,6 +4,8 @@ use axum::response::Response;
 use axum_extra::extract::CookieJar;
 use slabs::prelude::*;
 
+use crate::discovered_slabs::_organizations::status_cache_key;
+
 pub fn slab() -> SlabDef {
     SlabDef::get("/incidents/{incident_id}/ack", handle)
         .name("incidents.acknowledge")
@@ -23,6 +25,15 @@ async fn handle(
         ));
     }
 
+    let row: Option<(String,)> =
+        sqlx::query_as("SELECT organization_id FROM status_incidents WHERE id = ?")
+            .bind(&incident_id)
+            .fetch_optional(ctx.db.reader())
+            .await?;
+    let Some((organization_id,)) = row else {
+        return Err(SlabError::not_found("incident not found"));
+    };
+
     let now = ctx.clock.now_rfc3339();
     let res = sqlx::query(
         "UPDATE status_incidents \
@@ -41,7 +52,7 @@ async fn handle(
         return Err(SlabError::not_found("incident not found"));
     }
 
-    if let Err(err) = ctx.cache.delete("beacon:status_summary").await {
+    if let Err(err) = ctx.cache.delete(&status_cache_key(&organization_id)).await {
         tracing::warn!(
             error = %err,
             incident_id = %incident_id,

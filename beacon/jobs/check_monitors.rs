@@ -2,6 +2,10 @@ use serde_json::{json, Value};
 use slabs::prelude::*;
 use std::time::{Duration, Instant};
 
+use crate::discovered_slabs::_organizations::{
+    status_cache_key, webhook_scope_for_org, DEFAULT_ORGANIZATION_ID,
+};
+
 pub fn job() -> JobDef {
     JobDef::new("check_monitors", handle)
         .queue("checks")
@@ -214,12 +218,13 @@ async fn check_one_monitor(ctx: &AppCtx, monitor: &MonitorTarget) -> SlabResult<
 
             sqlx::query(
                 "INSERT INTO status_incidents
-                    (id, monitor_id, title, slug, severity, status, body_md, fingerprint,
+                    (id, monitor_id, organization_id, title, slug, severity, status, body_md, fingerprint,
                      version, created_by, created_at, updated_at)
-                 VALUES (?, ?, ?, ?, 'major', 'investigating', ?, ?, 1, ?, ?, ?)",
+                 VALUES (?, ?, ?, ?, ?, 'major', 'investigating', ?, ?, 1, ?, ?, ?)",
             )
             .bind(&incident_id)
             .bind(&monitor.id)
+            .bind(&monitor.organization_id)
             .bind(&title)
             .bind(&inc_slug)
             .bind(&body_md)
@@ -233,7 +238,7 @@ async fn check_one_monitor(ctx: &AppCtx, monitor: &MonitorTarget) -> SlabResult<
             ctx.webhooks
                 .dispatch_in_tx(
                     &mut tx,
-                    "global",
+                    webhook_scope_for_org(&monitor.organization_id),
                     "incident.created",
                     &json!({
                         "incident_id": incident_id,
@@ -327,7 +332,7 @@ async fn check_one_monitor(ctx: &AppCtx, monitor: &MonitorTarget) -> SlabResult<
             ctx.webhooks
                 .dispatch_in_tx(
                     &mut tx,
-                    "global",
+                    webhook_scope_for_org(&monitor.organization_id),
                     "incident.resolved",
                     &json!({
                         "incident_id": inc_id,
@@ -343,24 +348,30 @@ async fn check_one_monitor(ctx: &AppCtx, monitor: &MonitorTarget) -> SlabResult<
 
     tx.commit().await?;
 
-    if let Err(err) = ctx.cache.delete("beacon:status_summary").await {
+    if let Err(err) = ctx
+        .cache
+        .delete(&status_cache_key(&monitor.organization_id))
+        .await
+    {
         tracing::warn!(error = %err, "failed to invalidate status summary cache");
     }
 
-    let _subs = ctx.realtime.publish_json(
-        "status:global",
-        "status_update",
-        &json!({
-            "kind": "probe",
-            "monitor_id": monitor.id,
-            "monitor_name": monitor.name,
-            "url": monitor.url,
-            "status": new_status,
-            "status_code": status_code,
-            "latency_ms": latency_ms,
-            "checked_at": now,
-        }),
-    );
+    if monitor.organization_id == DEFAULT_ORGANIZATION_ID {
+        let _subs = ctx.realtime.publish_json(
+            "status:global",
+            "status_update",
+            &json!({
+                "kind": "probe",
+                "monitor_id": monitor.id,
+                "monitor_name": monitor.name,
+                "url": monitor.url,
+                "status": new_status,
+                "status_code": status_code,
+                "latency_ms": latency_ms,
+                "checked_at": now,
+            }),
+        );
+    }
 
     Ok(())
 }

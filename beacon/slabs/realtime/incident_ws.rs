@@ -10,6 +10,8 @@ use axum_extra::extract::CookieJar;
 use serde_json::json;
 use slabs::prelude::*;
 
+use crate::discovered_slabs::_organizations::load_current_organization;
+
 pub fn slab() -> SlabDef {
     SlabDef::get("/ws/incidents/{incident_id}", handle)
         .name("realtime.incident_ws")
@@ -24,16 +26,19 @@ async fn handle(
     ws: Result<WebSocketUpgrade, WebSocketUpgradeRejection>,
 ) -> SlabResult<Response> {
     let session = ctx.auth.require_session(&jar).await?;
+    let org = load_current_organization(&ctx, &jar, &session.user_id, &session.role).await?;
 
     if !validate_ws_origin(&headers, &ctx.config.cors_origins) {
         return Err(SlabError::forbidden("invalid WebSocket origin"));
     }
 
-    // slabs:allow-unscoped: shared incident war room
-    let exists: Option<(String,)> = sqlx::query_as("SELECT id FROM status_incidents WHERE id = ?")
-        .bind(&incident_id)
-        .fetch_optional(ctx.db.reader())
-        .await?;
+    // slabs:allow-unscoped: current organization membership resolved before the query
+    let exists: Option<(String,)> =
+        sqlx::query_as("SELECT id FROM status_incidents WHERE id = ? AND organization_id = ?")
+            .bind(&incident_id)
+            .bind(&org.id)
+            .fetch_optional(ctx.db.reader())
+            .await?;
 
     if exists.is_none() {
         return Err(SlabError::not_found("incident not found"));

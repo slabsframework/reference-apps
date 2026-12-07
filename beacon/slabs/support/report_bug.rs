@@ -117,6 +117,64 @@ fn sanitize_referer_path(headers: &HeaderMap) -> Option<String> {
     }
 }
 
+fn sanitize_line(value: &str) -> String {
+    let cleaned: String = value
+        .chars()
+        .map(|c| {
+            if matches!(c, '\n' | '\r' | '\t') || c.is_control() {
+                ' '
+            } else {
+                c
+            }
+        })
+        .collect();
+    let trimmed = cleaned.trim();
+    if trimmed.chars().count() > 256 {
+        let mut out: String = trimmed.chars().take(253).collect();
+        out.push_str("...");
+        out
+    } else {
+        trimmed.to_string()
+    }
+}
+
+fn sanitize_multiline(value: &str) -> String {
+    let normalized = value.replace("\r\n", "\n").replace('\r', "\n");
+    normalized
+        .chars()
+        .map(|c| {
+            if c == '\n' {
+                '\n'
+            } else if c == '\t' || c.is_control() {
+                ' '
+            } else {
+                c
+            }
+        })
+        .collect::<String>()
+        .trim()
+        .to_string()
+}
+
+fn header_value(headers: &HeaderMap, name: &str) -> Option<String> {
+    headers
+        .get(name)
+        .and_then(|v| v.to_str().ok())
+        .map(sanitize_line)
+        .filter(|v| !v.is_empty())
+}
+
+fn format_byte_size(byte_size: i64) -> String {
+    let bytes = u64::try_from(byte_size).unwrap_or(0);
+    if bytes < 1024 {
+        format!("{bytes} B")
+    } else if bytes < 1024 * 1024 {
+        format!("{:.1} KiB", bytes as f64 / 1024.0)
+    } else {
+        format!("{:.1} MiB", bytes as f64 / (1024.0 * 1024.0))
+    }
+}
+
 fn sanitize_source_file(raw: Option<&str>) -> String {
     let Some(value) = raw else {
         return "browser".to_string();
@@ -280,11 +338,11 @@ async fn handle(
         .incidents
         .record(IncidentInput {
             kind: "user_bug_report".to_string(),
-            source_file: resolved_source_file,
+            source_file: resolved_source_file.clone(),
             route_pattern: referer_path.clone(),
             status_code: None,
-            error_message: summary,
-            detail: Some(description),
+            error_message: summary.clone(),
+            detail: Some(description.clone()),
             context_json: json!({
                 "title": title,
                 "reporter_user_id": session.user_id,
@@ -306,6 +364,126 @@ async fn handle(
         attachments = stored_attachments.len(),
         "recorded user bug report"
     );
+
+    let notify_recipients = crate::bug_report_notify_emails();
+    let mut cached_org = None;
+    let mut org_loaded = false;
+    if !notify_recipients.is_empty() {
+        let reporter: Option<(String, String)> =
+            sqlx::query_as("SELECT name, email FROM users WHERE id = ?")
+                .bind(&session.user_id)
+                .fetch_optional(ctx.db.reader())
+                .await?;
+        cached_org = crate::discovered_slabs::_organizations::load_optional_organization(
+            &ctx,
+            &jar,
+            Some(&session),
+        )
+        .await;
+        org_loaded = true;
+
+        let safe_summary = sanitize_line(&summary);
+        let subject_summary: String = if safe_summary.chars().count() > 100 {
+            let mut truncated: String = safe_summary.chars().take(97).collect();
+            truncated.push_str("...");
+            truncated
+        } else {
+            safe_summary.clone()
+        };
+        let mut lines = vec![
+            format!("Reference ID: {}", record.id),
+            format!("Status: {}", record.status),
+            format!("Summary: {safe_summary}"),
+        ];
+        if let Some((reporter_name, reporter_email)) = reporter {
+            lines.push(format!(
+                "Reporter: {} ({}, {})",
+                sanitize_line(&reporter_name),
+                sanitize_line(&reporter_email),
+                session.user_id
+            ));
+        } else {
+            lines.push(format!("Reporter user ID: {}", session.user_id));
+        }
+        lines.push(format!("Account role: {}", sanitize_line(&session.role)));
+        if let Some(org) = cached_org.as_ref() {
+            lines.push(format!(
+                "Organization: {} ({}, role: {})",
+                sanitize_line(&org.name),
+                org.id,
+                sanitize_line(&org.role)
+            ));
+        }
+        if let Some(ref path) = referer_path {
+            lines.push(format!("Page: {}", sanitize_line(path)));
+        }
+        lines.push(format!("Source file: {resolved_source_file}"));
+        lines.push(format!("Environment: {}", ctx.config.env.as_str()));
+        if let Some(ref sha) = ctx.config.git_sha {
+            lines.push(format!("Git SHA: {}", sanitize_line(sha)));
+        }
+        lines.push(format!("IP address: {}", sanitize_line(&ip)));
+        if let Some(ref ua) = user_agent {
+            lines.push(format!("User-Agent: {}", sanitize_line(ua)));
+        }
+        if let Some(host) = header_value(&headers, header::HOST.as_str()) {
+            lines.push(format!("Host: {host}"));
+        }
+        if let Some(region) = header_value(&headers, "fly-region") {
+            lines.push(format!("Fly region: {region}"));
+        }
+        if let Some(country) = header_value(&headers, "cf-ipcountry") {
+            lines.push(format!("Country: {country}"));
+        }
+        if stored_attachments.is_empty() {
+            lines.push("Attachments: None".to_string());
+        } else {
+            lines.push(format!("Attachments ({}):", stored_attachments.len()));
+            for att in &stored_attachments {
+                lines.push(format!(
+                    "- {} ({}, {}, blob {})",
+                    sanitize_line(&att.filename),
+                    sanitize_line(&att.content_type),
+                    format_byte_size(att.byte_size),
+                    att.blob_id
+                ));
+            }
+        }
+        lines.push("Description:".to_string());
+        lines.push(sanitize_multiline(&description));
+        lines.push(format!(
+            "Inspect via CLI: slabs incidents show {}",
+            record.id
+        ));
+
+        let cta_path = referer_path
+            .as_deref()
+            .filter(|p| p.starts_with('/') && !p.starts_with("//"))
+            .unwrap_or(crate::routes::status::show_status());
+        let cta_url = ctx.public_url(Some(&headers), cta_path);
+        let body = lines.join("\n");
+        let subject = format!("New Beacon bug report: {subject_summary}");
+
+        let mut tx = ctx.db.begin().await?;
+        for recipient in notify_recipients {
+            let _job_id = ctx
+                .jobs
+                .enqueue_in_tx(
+                    &mut tx,
+                    "send_alert_email",
+                    json!({
+                        "to": recipient,
+                        "subject": subject,
+                        "headline": "New bug report submitted",
+                        "body": body,
+                        "cta_label": "Open Beacon",
+                        "cta_url": cta_url,
+                    }),
+                )
+                .await?;
+        }
+        tx.commit().await?;
+    }
 
     if htmx::wants_json(&headers) {
         return Ok((
@@ -343,12 +521,16 @@ async fn handle(
     }
 
     let theme = resolve_theme(&ctx, &jar);
-    let current_org = crate::discovered_slabs::_organizations::load_optional_organization(
-        &ctx,
-        &jar,
-        Some(&session),
-    )
-    .await;
+    let current_org = if org_loaded {
+        cached_org
+    } else {
+        crate::discovered_slabs::_organizations::load_optional_organization(
+            &ctx,
+            &jar,
+            Some(&session),
+        )
+        .await
+    };
     let brand = load_brand_for_viewer(&ctx, current_org.as_ref()).await;
     Ok((
         StatusCode::CREATED,
@@ -531,5 +713,190 @@ mod tests {
             .assert_contains("data-bug-close")
             .assert_contains("data-bug-report-form")
             .assert_contains("/support/report_bug");
+    }
+
+    #[tokio::test]
+    async fn notifies_configured_recipient_with_bug_report_details() {
+        let app =
+            crate::test_app_with_config(|c| c.with_public_url("https://beaconprobes.com")).await;
+        let (_session, cookie) = app
+            .ctx
+            .auth
+            .create_session("usr_member", "member", 1)
+            .await
+            .unwrap();
+
+        let boundary = "SLABSBUGNOTIFY";
+        let mut body = Vec::new();
+        body.extend_from_slice(
+            format!(
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"title\"\r\n\r\nDashboard chart freezes\r\n\
+                 --{boundary}\r\nContent-Disposition: form-data; name=\"description\"\r\n\r\nExpected 24h latency chart to render.\nInstead the panel stayed blank.\r\n\
+                 --{boundary}\r\nContent-Disposition: form-data; name=\"source_file\"\r\n\r\nslabs/_layout.rs\r\n\
+                 --{boundary}\r\nContent-Disposition: form-data; name=\"attachments\"; filename=\"chart.png\"\r\nContent-Type: image/png\r\n\r\n"
+            )
+            .as_bytes(),
+        );
+        body.extend_from_slice(b"\x89PNG\r\n\x1a\nfake-png-bytes");
+        body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+
+        let incident_id = crate::with_signup_notify_email(Some("signup@example.test"), async {
+            crate::with_bug_report_notify_email(Some("bugs@example.test"), async {
+                let req = Request::builder()
+                    .method(Method::POST)
+                    .uri("/support/report_bug")
+                    .header(
+                        header::COOKIE,
+                        format!("{SESSION_COOKIE_NAME}={}", cookie.value()),
+                    )
+                    .header(header::ACCEPT, "application/json")
+                    .header(
+                        header::CONTENT_TYPE,
+                        format!("multipart/form-data; boundary={boundary}"),
+                    )
+                    .header(header::HOST, "beaconprobes.com")
+                    .header(
+                        header::REFERER,
+                        "https://beaconprobes.com/dashboard?tab=monitors",
+                    )
+                    .header(header::USER_AGENT, "BeaconBrowser/1.0")
+                    .header("fly-region", "iad")
+                    .body(Body::from(body))
+                    .unwrap();
+
+                let res = app.request(req).await;
+                assert_eq!(res.status, StatusCode::CREATED);
+                let payload: serde_json::Value = serde_json::from_slice(&res.bytes).unwrap();
+                assert_eq!(app.drain_jobs().await, 1);
+                payload["id"].as_str().unwrap().to_string()
+            })
+            .await
+        })
+        .await;
+
+        let email = app.last_sent_email().await.expect("bug report email");
+        assert_eq!(email.to_addr, "bugs@example.test");
+        assert_eq!(
+            email.subject,
+            "New Beacon bug report: Dashboard chart freezes"
+        );
+        let text = &email.text_body;
+        assert!(text.contains(&format!("Reference ID: {incident_id}")));
+        assert!(text.contains("Status: open"));
+        assert!(text.contains("Summary: Dashboard chart freezes"));
+        assert!(text.contains("Reporter: usr_member (usr_member@example.test, usr_member)"));
+        assert!(text.contains("Account role: member"));
+        assert!(text.contains("Organization: Beacon Probes (org_beacon, role: member)"));
+        assert!(text.contains("Page: /dashboard"));
+        assert!(text.contains("Source file: slabs/_layout.rs"));
+        assert!(text.contains("Host: beaconprobes.com"));
+        assert!(text.contains("User-Agent: BeaconBrowser/1.0"));
+        assert!(text.contains("Fly region: iad"));
+        assert!(text.contains("Attachments (1):"));
+        assert!(text.contains("- chart.png (image/png, 22 B, blob blb_"));
+        assert!(text.contains("Expected 24h latency chart to render."));
+        assert!(text.contains("Instead the panel stayed blank."));
+        assert!(text.contains(&format!(
+            "Inspect via CLI: slabs incidents show {incident_id}"
+        )));
+        assert!(text.contains("Open Beacon: https://beaconprobes.com/dashboard"));
+        let html = email.html_body.as_deref().expect("html_body");
+        assert!(html.contains("href=\"https://beaconprobes.com/dashboard\""));
+    }
+
+    #[tokio::test]
+    async fn falls_back_to_signup_notify_email_when_bug_report_email_is_unset() {
+        let app =
+            crate::test_app_with_config(|c| c.with_public_url("https://beaconprobes.com")).await;
+        let (_session, cookie) = app
+            .ctx
+            .auth
+            .create_session("usr_member", "member", 1)
+            .await
+            .unwrap();
+
+        let boundary = "SLABSBUGFALLBACK";
+        let body = format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"description\"\r\n\r\nAlert email link returned 404.\r\n--{boundary}--\r\n"
+        );
+
+        crate::with_signup_notify_email(Some("owner@example.test"), async {
+            crate::with_bug_report_notify_email(None, async {
+                let req = Request::builder()
+                    .method(Method::POST)
+                    .uri("/support/report_bug")
+                    .header(
+                        header::COOKIE,
+                        format!("{SESSION_COOKIE_NAME}={}", cookie.value()),
+                    )
+                    .header(header::ACCEPT, "application/json")
+                    .header(
+                        header::CONTENT_TYPE,
+                        format!("multipart/form-data; boundary={boundary}"),
+                    )
+                    .body(Body::from(body))
+                    .unwrap();
+
+                let res = app.request(req).await;
+                assert_eq!(res.status, StatusCode::CREATED);
+                assert_eq!(app.drain_jobs().await, 1);
+            })
+            .await;
+        })
+        .await;
+
+        let email = app.last_sent_email().await.expect("fallback email");
+        assert_eq!(email.to_addr, "owner@example.test");
+        assert_eq!(
+            email.subject,
+            "New Beacon bug report: Alert email link returned 404."
+        );
+        assert!(email.text_body.contains("Attachments: None"));
+        assert!(email
+            .text_body
+            .contains("Open Beacon: https://beaconprobes.com/dashboard"));
+    }
+
+    #[tokio::test]
+    async fn skips_notification_when_no_notify_email_is_configured() {
+        let app = crate::test_app().await;
+        let (_session, cookie) = app
+            .ctx
+            .auth
+            .create_session("usr_member", "member", 1)
+            .await
+            .unwrap();
+
+        let boundary = "SLABSBUGNONOTIFY";
+        let body = format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"description\"\r\n\r\nMinor alignment glitch.\r\n--{boundary}--\r\n"
+        );
+
+        crate::with_signup_notify_email(None, async {
+            crate::with_bug_report_notify_email(None, async {
+                let req = Request::builder()
+                    .method(Method::POST)
+                    .uri("/support/report_bug")
+                    .header(
+                        header::COOKIE,
+                        format!("{SESSION_COOKIE_NAME}={}", cookie.value()),
+                    )
+                    .header(header::ACCEPT, "application/json")
+                    .header(
+                        header::CONTENT_TYPE,
+                        format!("multipart/form-data; boundary={boundary}"),
+                    )
+                    .body(Body::from(body))
+                    .unwrap();
+
+                let res = app.request(req).await;
+                assert_eq!(res.status, StatusCode::CREATED);
+                assert_eq!(app.drain_jobs().await, 0);
+            })
+            .await;
+        })
+        .await;
+
+        assert!(app.sent_emails().await.is_empty());
     }
 }

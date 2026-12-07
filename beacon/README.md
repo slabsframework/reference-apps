@@ -75,7 +75,8 @@ See [`.env.example`](.env.example) for the full list of variables.
 
 - **Required in production.** `SLABS_SECRET_KEY` must be at least 32 random bytes. Beacon Probes refuses to boot in production without it.
 - **Public URL.** Set `SLABS_PUBLIC_URL` so outbound email links point to your domain.
-- **Signup notifications.** Set `BEACON_SIGNUP_NOTIFY_EMAIL` (one address or a comma-separated list) to receive an email with user and request details whenever a new account signs up.
+- **Signup notifications.** Set `BEACON_SIGNUP_NOTIFY_EMAIL` to one address or a comma-separated list to receive an email with user and request details whenever a new account signs up.
+- **Bug report notifications.** Set `BEACON_BUG_REPORT_NOTIFY_EMAIL` to one address or a comma-separated list to receive an email whenever a signed-in user submits a bug report. When unset, bug report notifications fall back to `BEACON_SIGNUP_NOTIFY_EMAIL`.
 - **Outbound email.** Set `SLABS_MAIL_FROM` with either `SLABS_RESEND_API_KEY` or `SLABS_SMTP_URL`. Without mail credentials, Beacon Probes records messages in the `slabs_mail_outbox` table without sending them.
 - **Continuous SQLite backups.** Set `LITESTREAM_BUCKET`, `LITESTREAM_ENDPOINT`, `LITESTREAM_REGION`, `AWS_ACCESS_KEY_ID`, and `AWS_SECRET_ACCESS_KEY` to stream SQLite WAL frames to S3, Cloudflare R2, Tigris, or Backblaze B2 via [`litestream.yml`](litestream.yml). On a cold boot with an empty `/data` volume, [`docker-entrypoint.sh`](docker-entrypoint.sh) restores `/data/beacon.db` from the replica before starting the server.
 - **Metrics and runtime incidents.** Set `SLABS_METRICS_TOKEN` to protect `/_slabs/metrics` and `/_slabs/incidents/*` with a Bearer token.

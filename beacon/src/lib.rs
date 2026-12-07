@@ -8,6 +8,7 @@ pub static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
 #[cfg(test)]
 tokio::task_local! {
     static TEST_SIGNUP_NOTIFY_EMAIL: Option<String>;
+    static TEST_BUG_REPORT_NOTIFY_EMAIL: Option<String>;
 }
 
 #[cfg(test)]
@@ -20,6 +21,16 @@ where
         .await
 }
 
+#[cfg(test)]
+pub async fn with_bug_report_notify_email<F, T>(email: Option<&str>, fut: F) -> T
+where
+    F: std::future::Future<Output = T>,
+{
+    TEST_BUG_REPORT_NOTIFY_EMAIL
+        .scope(email.map(ToOwned::to_owned), fut)
+        .await
+}
+
 fn configured_signup_notify_email() -> Option<String> {
     #[cfg(test)]
     if let Ok(override_val) = TEST_SIGNUP_NOTIFY_EMAIL.try_with(Clone::clone) {
@@ -28,11 +39,15 @@ fn configured_signup_notify_email() -> Option<String> {
     std::env::var("BEACON_SIGNUP_NOTIFY_EMAIL").ok()
 }
 
-/// Return validated notification recipient email address(es) from `BEACON_SIGNUP_NOTIFY_EMAIL`.
-pub fn signup_notify_emails() -> Vec<String> {
-    let Some(raw) = configured_signup_notify_email() else {
-        return Vec::new();
-    };
+fn configured_bug_report_notify_email() -> Option<String> {
+    #[cfg(test)]
+    if let Ok(override_val) = TEST_BUG_REPORT_NOTIFY_EMAIL.try_with(Clone::clone) {
+        return override_val;
+    }
+    std::env::var("BEACON_BUG_REPORT_NOTIFY_EMAIL").ok()
+}
+
+fn parse_notify_emails(raw: &str, env_var: &str) -> Vec<String> {
     let mut recipients = Vec::new();
     for part in raw.split([',', ';']) {
         let trimmed = part.trim().to_ascii_lowercase();
@@ -46,11 +61,35 @@ pub fn signup_notify_emails() -> Vec<String> {
         } else {
             tracing::warn!(
                 recipient = %trimmed,
-                "ignoring invalid email address in BEACON_SIGNUP_NOTIFY_EMAIL"
+                env_var = %env_var,
+                "ignoring invalid email address in notification env var"
             );
         }
     }
     recipients
+}
+
+/// Return validated notification recipient email address(es) from `BEACON_SIGNUP_NOTIFY_EMAIL`.
+pub fn signup_notify_emails() -> Vec<String> {
+    let Some(raw) = configured_signup_notify_email() else {
+        return Vec::new();
+    };
+    parse_notify_emails(&raw, "BEACON_SIGNUP_NOTIFY_EMAIL")
+}
+
+/// Return validated notification recipient email address(es) for user bug reports.
+/// Uses `BEACON_BUG_REPORT_NOTIFY_EMAIL` when set and non-empty, and otherwise
+/// falls back to `BEACON_SIGNUP_NOTIFY_EMAIL`.
+pub fn bug_report_notify_emails() -> Vec<String> {
+    if let Some(raw) = configured_bug_report_notify_email() {
+        if !raw.trim().is_empty() {
+            return parse_notify_emails(&raw, "BEACON_BUG_REPORT_NOTIFY_EMAIL");
+        }
+    }
+    if let Some(raw) = configured_signup_notify_email() {
+        return parse_notify_emails(&raw, "BEACON_SIGNUP_NOTIFY_EMAIL");
+    }
+    Vec::new()
 }
 
 fn demo_incidents_enabled() -> bool {
@@ -263,6 +302,44 @@ mod tests {
                 );
             },
         )
+        .await;
+    }
+
+    #[tokio::test]
+    async fn bug_report_notify_emails_prefers_dedicated_var_and_falls_back_to_signup_var() {
+        with_signup_notify_email(None, async {
+            with_bug_report_notify_email(None, async {
+                assert!(bug_report_notify_emails().is_empty());
+            })
+            .await;
+        })
+        .await;
+
+        with_signup_notify_email(Some("owner@example.com"), async {
+            with_bug_report_notify_email(None, async {
+                assert_eq!(
+                    bug_report_notify_emails(),
+                    vec!["owner@example.com".to_string()]
+                );
+            })
+            .await;
+
+            with_bug_report_notify_email(Some("   "), async {
+                assert_eq!(
+                    bug_report_notify_emails(),
+                    vec!["owner@example.com".to_string()]
+                );
+            })
+            .await;
+
+            with_bug_report_notify_email(Some("bugs@example.com, QA@example.com"), async {
+                assert_eq!(
+                    bug_report_notify_emails(),
+                    vec!["bugs@example.com".to_string(), "qa@example.com".to_string()]
+                );
+            })
+            .await;
+        })
         .await;
     }
 }

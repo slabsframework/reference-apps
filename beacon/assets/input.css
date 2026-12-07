@@ -767,10 +767,12 @@ button.badge-outline:hover {
   color: var(--muted-foreground);
   margin: 0;
 }
-.card > section > :first-child {
+/* Skip dialogs: they sit in these sections but center in the top layer with
+   auto margins, which this trim would otherwise pin to an edge. */
+.card > section > :first-child:not(dialog) {
   margin-top: 0;
 }
-.card > section > :last-child {
+.card > section > :last-child:not(dialog) {
   margin-bottom: 0;
 }
 /* Flex items default to min-width:auto, so a nowrap table stretches the card
@@ -2921,7 +2923,13 @@ html.dark .bc-danger-callout {
   background-color: var(--bc-surface);
   color: var(--foreground);
   box-shadow: var(--bc-shadow-md);
-  animation: bc-bug-dialog-in 160ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  overscroll-behavior: contain;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .bc-confirm-dialog {
+    animation: bc-bug-dialog-in 160ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
 }
 
 .bc-confirm-dialog::backdrop {
@@ -2974,9 +2982,35 @@ html.dark .bc-danger-callout {
   background-color: color-mix(in oklab, var(--bc-surface-subtle) 55%, var(--bc-surface));
 }
 
+/* Phones get a bottom sheet: full width, attached to the bottom edge, with the
+   stacked actions in thumb reach. */
 @media (max-width: 640px) {
+  .bc-confirm-dialog {
+    width: 100%;
+    max-inline-size: 100%;
+    max-block-size: calc(100dvh - 1rem);
+    margin: auto 0 0;
+    border-block-end: 0;
+    border-radius: 1rem 1rem 0 0;
+  }
+
   .bc-confirm-dialog-footer {
     flex-direction: column-reverse;
     align-items: stretch;
+  }
+}
+
+@media (max-width: 640px) and (prefers-reduced-motion: no-preference) {
+  .bc-confirm-dialog {
+    animation: bc-sheet-in 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+}
+
+@keyframes bc-sheet-in {
+  from {
+    transform: translateY(100%);
+  }
+  to {
+    transform: translateY(0);
   }
 }

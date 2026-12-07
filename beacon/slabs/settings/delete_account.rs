@@ -11,6 +11,8 @@ use crate::discovered_slabs::_organizations::{
 
 use super::_helpers::{load_account_organizations, DeleteAccountImpact};
 
+const REMOVED_REPORTER_LINE: &str = "Reporter: removed when the account was deleted";
+
 pub fn slab() -> SlabDef {
     SlabDef::post("/settings/account/delete", handle)
         .name("settings.delete_account")
@@ -96,6 +98,25 @@ async fn handle(
         .await?;
 
     ctx.auth.revoke_magic_links_in_tx(&mut tx, &email).await?;
+
+    // Bug reports keep their description, page, and attachments for triage, but
+    // lose the reporter's name and email. The first line of the detail written
+    // by `support/report_bug.rs` names the reporter; a placeholder replaces it so
+    // whoever triages the report knows why the reporter is missing.
+    sqlx::query(
+        "UPDATE slabs_incidents \
+         SET detail = CASE WHEN instr(detail, char(10)) > 0 \
+                           THEN ? || substr(detail, instr(detail, char(10))) \
+                           ELSE ? END \
+         WHERE kind = 'user_bug_report' \
+           AND json_extract(context_json, '$.reporter_user_id') = ? \
+           AND detail LIKE 'Reporter%'",
+    )
+    .bind(REMOVED_REPORTER_LINE)
+    .bind(REMOVED_REPORTER_LINE)
+    .bind(&session.user_id)
+    .execute(&mut *tx)
+    .await?;
 
     // slabs:allow-unscoped: removing email subscriptions for the signed-in user's own email address
     sqlx::query("DELETE FROM subscribers WHERE email = ?")
@@ -257,6 +278,75 @@ mod tests {
             .iter()
             .any(|a| a.action == "account.deleted" && a.target_id == "usr_member"));
         assert!(!audits.iter().any(|a| a.action == "organization.deleted"));
+    }
+
+    async fn file_bug_report(app: &slabs::test::TestApp, cookie_hdr: &str, text: &str) -> String {
+        use axum::{
+            body::Body,
+            http::{header, Method, Request, StatusCode},
+        };
+
+        let boundary = "SLABSDELETEBUG";
+        let body = format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"description\"\r\n\r\n{text}\r\n--{boundary}--\r\n"
+        );
+        let req = Request::builder()
+            .method(Method::POST)
+            .uri("/support/report_bug")
+            .header(header::COOKIE, cookie_hdr)
+            .header(header::ACCEPT, "application/json")
+            .header(
+                header::CONTENT_TYPE,
+                format!("multipart/form-data; boundary={boundary}"),
+            )
+            .body(Body::from(body))
+            .unwrap();
+        let res = app.request(req).await;
+        assert_eq!(res.status, StatusCode::CREATED);
+        let payload: serde_json::Value = serde_json::from_slice(&res.bytes).unwrap();
+        payload["id"].as_str().unwrap().to_string()
+    }
+
+    #[tokio::test]
+    async fn removes_reporter_name_and_email_from_the_users_bug_reports() {
+        let app = crate::test_app().await;
+        let (member_cookie, csrf) = session_and_csrf(&app, "usr_member", "member").await;
+        let (admin_cookie, _) = session_and_csrf(&app, "usr_admin", "admin").await;
+
+        let member_report = file_bug_report(&app, &member_cookie, "Chart stays blank.").await;
+        let admin_report = file_bug_report(&app, &admin_cookie, "Logo upload fails.").await;
+
+        app.post_form_with_cookie(
+            "/settings/account/delete",
+            &member_cookie,
+            &format!("csrf_token={csrf}"),
+        )
+        .await
+        .assert_redirect("/");
+
+        let scrubbed = app
+            .ctx
+            .incidents
+            .get(&member_report)
+            .await
+            .unwrap()
+            .unwrap();
+        let detail = scrubbed.detail.as_deref().unwrap();
+        assert!(detail.starts_with(&format!(
+            "{}\nAccount role: member\n",
+            super::REMOVED_REPORTER_LINE
+        )));
+        assert!(!detail.contains("usr_member@example.test"));
+        assert!(detail.ends_with("\n\nChart stays blank."));
+        let context: serde_json::Value = serde_json::from_str(&scrubbed.context_json).unwrap();
+        assert_eq!(context["reporter_user_id"], "usr_member");
+
+        let untouched = app.ctx.incidents.get(&admin_report).await.unwrap().unwrap();
+        assert!(untouched
+            .detail
+            .as_deref()
+            .unwrap()
+            .contains("usr_admin@example.test"));
     }
 
     #[tokio::test]

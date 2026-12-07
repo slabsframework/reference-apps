@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use slabs::prelude::*;
 
+use crate::discovered_slabs::_action_tokens::delete_token;
 use crate::discovered_slabs::_limits::{ALLOWED_WEBHOOK_ACTIONS, MAX_WEBHOOKS_PER_ORG};
 use crate::discovered_slabs::_organizations::{
     load_current_organization, require_verified_email, webhook_scope_for_org,
@@ -29,6 +30,8 @@ pub struct RegisterWebhookOutput {
     pub url: String,
     pub signing_secret: String,
     pub subscribed_actions: Vec<String>,
+    pub delete_url: String,
+    pub delete_token: String,
 }
 
 async fn handle(
@@ -93,6 +96,9 @@ async fn handle(
         .await?;
     tx.commit().await?;
 
+    let delete_url = crate::routes::webhooks::delete_webhook(&record.id);
+    let delete_token = delete_token(&ctx, &session.id, &delete_url);
+
     Ok((
         StatusCode::CREATED,
         Json(RegisterWebhookOutput {
@@ -101,6 +107,8 @@ async fn handle(
             url: record.url,
             signing_secret: record.signing_secret,
             subscribed_actions: actions,
+            delete_url,
+            delete_token,
         }),
     ))
 }
@@ -163,9 +171,72 @@ mod tests {
             .starts_with("whsec_"));
         assert_eq!(body["name"], "PagerDuty");
         assert_eq!(body["url"], "https://hooks.example.com/beacon");
+        let id = body["id"].as_str().unwrap();
+        assert_eq!(body["delete_url"], format!("/api/webhooks/{id}"));
+        assert!(!body["delete_token"].as_str().unwrap().is_empty());
 
         let audits = app.audit_entries(10).await;
         assert!(audits.iter().any(|a| a.action == "webhook.registered"));
+    }
+
+    #[tokio::test]
+    async fn registration_returns_working_session_bound_delete_token() {
+        use crate::discovered_slabs::_action_tokens::ACTION_TOKEN_HEADER;
+        use axum::{
+            body::Body,
+            http::{header, Method, Request},
+        };
+
+        let app = crate::test_app().await;
+        let admin_cookie = app.acting_as("usr_admin", "admin").await;
+        let other_admin_cookie = app.acting_as("usr_admin_two", "admin").await;
+
+        let res = app
+            .post_json_with_cookie(
+                "/api/webhooks",
+                &admin_cookie,
+                &json!({
+                    "name": "Live Delete Hook",
+                    "url": "https://hooks.example.com/live-delete",
+                    "subscribed_actions": ["incident.created"],
+                }),
+            )
+            .await;
+        res.assert_created();
+
+        let body: serde_json::Value = res.json();
+        let hook_id = body["id"].as_str().unwrap();
+        let delete_url = body["delete_url"].as_str().unwrap();
+        let delete_token = body["delete_token"].as_str().unwrap();
+        assert_eq!(delete_url, format!("/api/webhooks/{hook_id}"));
+
+        // Token minted for admin's session must be rejected for a different session.
+        let wrong_session = Request::builder()
+            .method(Method::DELETE)
+            .uri(delete_url)
+            .header(header::COOKIE, &other_admin_cookie)
+            .header(ACTION_TOKEN_HEADER, delete_token)
+            .body(Body::empty())
+            .unwrap();
+        app.request(wrong_session).await.assert_forbidden();
+
+        // Same session can delete the newly registered webhook immediately via HTMX.
+        let delete_req = Request::builder()
+            .method(Method::DELETE)
+            .uri(delete_url)
+            .header(header::COOKIE, &admin_cookie)
+            .header(ACTION_TOKEN_HEADER, delete_token)
+            .header("hx-request", "true")
+            .body(Body::empty())
+            .unwrap();
+        app.request(delete_req)
+            .await
+            .assert_ok()
+            .assert_contains("hx-swap-oob=\"delete\"")
+            .assert_contains(&format!("webhook-row-{hook_id}"));
+
+        let hooks = app.ctx.webhooks.list_for_scope("global").await.unwrap();
+        assert!(hooks.iter().all(|hook| hook.id != hook_id));
     }
 
     #[tokio::test]

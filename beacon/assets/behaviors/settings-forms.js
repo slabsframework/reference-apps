@@ -16,6 +16,7 @@
     if (wrap) wrap.classList.remove("hidden");
 
     const tr = document.createElement("tr");
+    tr.id = `webhook-row-${String(data.id)}`;
     tr.setAttribute("data-webhook-id", String(data.id));
 
     const nameTd = document.createElement("td");
@@ -38,13 +39,48 @@
     tr.appendChild(actionsTd);
 
     const statusTd = document.createElement("td");
+    const statusWrap = document.createElement("span");
+    statusWrap.id = `webhook-status-${String(data.id)}`;
+    statusWrap.className = "inline-flex flex-col items-start gap-1";
     const badge = document.createElement("span");
     badge.className = "status-pill pill-up";
     badge.textContent = "Active";
-    statusTd.appendChild(badge);
+    statusWrap.appendChild(badge);
+    statusTd.appendChild(statusWrap);
     tr.appendChild(statusTd);
 
+    const actionTd = document.createElement("td");
+    actionTd.className = "text-right";
+    if (
+      typeof data.delete_url === "string" &&
+      data.delete_url.startsWith("/") &&
+      typeof data.delete_token === "string" &&
+      data.delete_token.length > 0
+    ) {
+      const actionsWrap = document.createElement("div");
+      actionsWrap.className = "inline-flex flex-wrap items-center justify-end gap-2";
+      const deleteBtn = document.createElement("button");
+      deleteBtn.type = "button";
+      deleteBtn.className = "btn-destructive btn-sm";
+      deleteBtn.setAttribute("hx-delete", data.delete_url);
+      deleteBtn.setAttribute(
+        "hx-headers",
+        JSON.stringify({ "X-CSRF-Token": data.delete_token }),
+      );
+      deleteBtn.setAttribute(
+        "hx-confirm",
+        `Delete webhook ${data.name || ""}?`,
+      );
+      deleteBtn.textContent = "Delete";
+      actionsWrap.appendChild(deleteBtn);
+      actionTd.appendChild(actionsWrap);
+    }
+    tr.appendChild(actionTd);
+
     tbody.prepend(tr);
+    if (window.htmx && typeof window.htmx.process === "function") {
+      window.htmx.process(tr);
+    }
   }
 
   function appendTokenRow(tbodyId, data) {

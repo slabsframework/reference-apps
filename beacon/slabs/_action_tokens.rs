@@ -7,9 +7,14 @@ use slabs::prelude::*;
 /// Header that carries the action token. The framework's CORS allowlist already names it.
 pub const ACTION_TOKEN_HEADER: &str = "x-csrf-token";
 
+/// Action token for a `DELETE` request to `path` in the session `session_id`.
+pub fn delete_token(ctx: &AppCtx, session_id: &str, path: &str) -> String {
+    html::action_token(&ctx.auth, session_id, &Method::DELETE, path)
+}
+
 /// The `hx-headers` value for a button that sends `DELETE` to `path`.
 pub fn delete_token_headers(ctx: &AppCtx, session_id: &str, path: &str) -> String {
-    let token = html::action_token(&ctx.auth, session_id, &Method::DELETE, path);
+    let token = delete_token(ctx, session_id, path);
     serde_json::json!({ "X-CSRF-Token": token }).to_string()
 }
 

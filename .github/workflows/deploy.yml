@@ -94,20 +94,18 @@ jobs:
       # Only the steps that talk to Fly get the deploy token.
       #
       # This job may have waited behind another run's deploy of the same app,
-      # so check again that the release would still move production forward.
+      # so it repeats the plan step's decision against what Fly runs now. That
+      # skips a release that would roll production back, or restart the app
+      # for a commit that does not change its folder.
       - id: guard
-        name: Check that production does not already run this commit or a newer one
+        name: Check again that production needs this release
         env:
           FLY_API_TOKEN: ${{ secrets[matrix.token] }}
         run: |
           live="$(.github/scripts/fly-live-sha.sh "slabs-$APP")"
-          if [ "$live" = "$SHA" ] && [ "$FORCE" != "true" ]; then
-            echo "slabs-$APP already runs $SHA."
-            echo "skip=true" >>"$GITHUB_OUTPUT"
-          elif [[ "$live" =~ ^[0-9a-f]{40}$ ]] && [ "$live" != "$SHA" ] \
-            && git cat-file -e "$live^{commit}" 2>/dev/null \
-            && git merge-base --is-ancestor "$SHA" "$live"; then
-            echo "slabs-$APP already runs $live, which is newer than $SHA."
+          decision="$(.github/scripts/fly-deploy-decision.sh "$APP" "$live" "$SHA" "$FORCE")"
+          echo "slabs-$APP runs ${live//$'\n'/, }: $decision"
+          if [[ "$decision" == skip:* ]]; then
             echo "skip=true" >>"$GITHUB_OUTPUT"
           fi
 

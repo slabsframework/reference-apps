@@ -1,11 +1,9 @@
 #!/usr/bin/env bash
 # Decides which apps deploy.yml deploys, and at which commit.
 #
-# The target is the newest commit on main that passed CI. An app deploys when
-# its folder changed between the commit Fly runs and the target, or when Fly
-# cannot say which commit it runs. A manual run also deploys the app it names,
-# or all of them. An app that already runs the target, or a newer commit, is
-# left alone.
+# The target is the newest commit on main that passed CI. Whether each app
+# deploys is up to fly-deploy-decision.sh. A manual run also deploys the app it
+# names, or all of them.
 #
 # Comparing with what Fly runs, rather than with what a push changed, means a
 # deploy that failed or was cancelled is retried by the next run.
@@ -45,30 +43,13 @@ elif ! is_commit "$target" || ! git merge-base --is-ancestor "$target" origin/ma
   deploy_nothing "The newest commit that passed CI, ${target:0:7}, is not on main as fetched, so nothing deploys this run."
 fi
 
-# Prints "deploy: <reason>" or "skip: <reason>".
-decide() {
-  local app="$1" live="$2"
-  if [ "${FORCE:-}" = "all" ] || [ "${FORCE:-}" = "$app" ]; then
-    echo "deploy: requested by a manual run"
-  elif ! is_commit "$live"; then
-    echo "deploy: the live commit is unknown"
-  elif [ "$live" = "$target" ]; then
-    echo "skip: up to date"
-  elif git merge-base --is-ancestor "$target" "$live"; then
-    echo "skip: production runs a newer commit"
-  elif git merge-base --is-ancestor "$live" "$target" && git diff --quiet "$live" "$target" -- "$app/"; then
-    echo "skip: no changes in $app/"
-  else
-    echo "deploy: $app/ changed"
-  fi
-}
-
 include="[]"
 summary=$'| App | Live commit | Decision |\n| --- | --- | --- |'
 for entry in "${apps[@]}"; do
   read -r app url token <<<"$entry"
+  force="$([ "${FORCE:-}" = "all" ] || [ "${FORCE:-}" = "$app" ] && echo true || echo false)"
   if live="$(FLY_API_TOKEN="${!token:-}" "$(dirname "$0")/fly-live-sha.sh" "slabs-$app")"; then
-    decision="$(decide "$app" "$live")"
+    decision="$("$(dirname "$0")/fly-deploy-decision.sh" "$app" "$live" "$target" "$force")"
   else
     echo "::warning::Could not read which commit slabs-$app runs. The next scheduled run tries again."
     live="unknown"
@@ -78,7 +59,6 @@ for entry in "${apps[@]}"; do
   echo "slabs-$app runs ${live//$'\n'/, }: $decision"
   summary+=$'\n'"| $app | ${live//$'\n'/, } | $decision |"
   if [[ "$decision" == deploy:* ]]; then
-    force="$([ "${FORCE:-}" = "all" ] || [ "${FORCE:-}" = "$app" ] && echo true || echo false)"
     include="$(jq -c --arg app "$app" --arg url "$url" --arg token "$token" --argjson force "$force" \
       '. + [{app: $app, url: $url, token: $token, force: $force}]' <<<"$include")"
   fi

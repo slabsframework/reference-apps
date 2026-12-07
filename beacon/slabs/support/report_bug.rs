@@ -234,7 +234,7 @@ async fn handle(
         if used_bytes.saturating_add(pending_i64) > max_bug_storage_bytes() {
             return Err(SlabError::too_many_requests(
                 3_600,
-                "Bug report attachment storage is full right now. Submit the report without attachments or try again later.",
+                "Bug report attachment storage is full. Submit the report without attachments, or try again later.",
             ));
         }
     }

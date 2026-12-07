@@ -60,6 +60,25 @@ pub fn max_monitors_global() -> i64 {
     env_i64("BEACON_MAX_MONITORS_GLOBAL", DEFAULT_MAX_MONITORS_GLOBAL, 1)
 }
 
+/// Error shown when the instance-wide organization limit stops a new organization.
+#[must_use]
+pub fn organization_limit_message() -> String {
+    format!(
+        "New organizations are paused because Beacon Probes reached its limit of {} \
+         organizations. Try again later.",
+        max_organizations_global()
+    )
+}
+
+/// Error shown when the instance-wide limit stops another monitor from running.
+#[must_use]
+pub fn monitor_limit_message() -> String {
+    format!(
+        "Beacon Probes reached its limit of {} active monitors. Try again later.",
+        max_monitors_global()
+    )
+}
+
 /// Storage budget for bug report attachments in bytes (`BEACON_MAX_BUG_STORAGE_BYTES`).
 #[must_use]
 pub fn max_bug_storage_bytes() -> i64 {

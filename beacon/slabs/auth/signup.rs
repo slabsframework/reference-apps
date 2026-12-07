@@ -9,7 +9,7 @@ use serde_json::json;
 use slabs::prelude::*;
 
 use crate::discovered_slabs::_layout::Brand;
-use crate::discovered_slabs::_limits::max_organizations_global;
+use crate::discovered_slabs::_limits::{max_organizations_global, organization_limit_message};
 use crate::discovered_slabs::_organizations::{
     accept_invitation_in_tx, apply_bound_session, bind_session_in_tx, default_organization_name,
     invitation_id_from_token, load_invitation, role_label, settings_id_for_org, unique_org_slug,
@@ -129,7 +129,7 @@ async fn handle(
         if org_count >= max_organizations_global() {
             return Err(SlabError::too_many_requests(
                 300,
-                "New organization signups are paused right now because capacity is full.",
+                organization_limit_message(),
             ));
         }
     }
@@ -170,7 +170,7 @@ async fn handle(
         if org_count >= max_organizations_global() {
             return Err(SlabError::too_many_requests(
                 300,
-                "New organization signups are paused right now because capacity is full.",
+                organization_limit_message(),
             ));
         }
         None

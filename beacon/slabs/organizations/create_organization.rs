@@ -14,7 +14,7 @@ use super::_helpers::{
 use crate::discovered_slabs::_layout::{
     flash_redirect_for, load_brand_for_viewer, resolve_theme, shell_themed, Brand, ShellNav,
 };
-use crate::discovered_slabs::_limits::max_organizations_global;
+use crate::discovered_slabs::_limits::{max_organizations_global, organization_limit_message};
 use crate::discovered_slabs::_organizations::require_verified_email;
 
 pub fn slab() -> SlabDef {
@@ -88,7 +88,7 @@ async fn handle(
     if org_count >= max_organizations_global() {
         return Err(SlabError::too_many_requests(
             300,
-            "New organizations are paused right now because capacity is full.",
+            organization_limit_message(),
         ));
     }
 

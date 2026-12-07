@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use slabs::prelude::*;
 
 use super::_helpers::{paused_badge, toggle_monitor_form};
-use crate::discovered_slabs::_limits::max_monitors_global;
+use crate::discovered_slabs::_limits::{max_monitors_global, monitor_limit_message};
 use crate::discovered_slabs::_organizations::{
     load_principal_organization, STATUS_SUMMARY_CACHE_KEY,
 };
@@ -63,10 +63,7 @@ async fn handle(
                 .fetch_one(&mut *tx)
                 .await?;
         if global_enabled >= max_monitors_global() {
-            return Err(SlabError::too_many_requests(
-                300,
-                "Beacon Probes has reached its active monitor limit right now. Try again later.",
-            ));
+            return Err(SlabError::too_many_requests(300, monitor_limit_message()));
         }
     }
 

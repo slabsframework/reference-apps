@@ -12,7 +12,7 @@ use crate::discovered_slabs::_layout::{
     flash_redirect_for, load_brand_for_org, resolve_theme, set_one_time_heartbeat_secret,
     shell_themed, Brand, ShellNav,
 };
-use crate::discovered_slabs::_limits::max_monitors_global;
+use crate::discovered_slabs::_limits::{max_monitors_global, monitor_limit_message};
 use crate::discovered_slabs::_organizations::{
     load_principal_organization, CurrentOrganization, MAX_MONITORS, STATUS_SUMMARY_CACHE_KEY,
 };
@@ -123,10 +123,7 @@ async fn handle(
                     .fetch_one(ctx.db.reader())
                     .await?;
             if global_enabled >= max_monitors_global() {
-                v.push(
-                    "name",
-                    "Beacon Probes has reached its active monitor limit right now. Try again later.",
-                );
+                v.push("name", monitor_limit_message());
             }
         }
     }
@@ -206,10 +203,7 @@ async fn handle(
             .fetch_one(&mut *tx)
             .await?;
     if global_enabled >= max_monitors_global() {
-        return Err(SlabError::too_many_requests(
-            300,
-            "Beacon Probes has reached its active monitor limit right now. Try again later.",
-        ));
+        return Err(SlabError::too_many_requests(300, monitor_limit_message()));
     }
     sqlx::query(
         "INSERT INTO monitors (id, name, slug, url, method, expected_status, interval_secs, \

@@ -115,7 +115,7 @@ async fn handle(
             if subscriber_count >= MAX_SUBSCRIBERS_PER_ORG {
                 return Err(SlabError::too_many_requests(
                     300,
-                    "Status alert subscriptions are full right now. Try again later.",
+                    format!("Beacon Probes status alerts are full at {MAX_SUBSCRIBERS_PER_ORG} subscribers. Try again later."),
                 ));
             }
             sqlx::query(

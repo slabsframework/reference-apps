@@ -10,7 +10,9 @@ use std::collections::BTreeMap;
 use crate::discovered_slabs::_layout::{
     load_brand_for_org, resolve_theme, shell_themed, Brand, ShellNav,
 };
-use crate::discovered_slabs::_limits::{MAX_INCIDENTS_PER_ORG, MAX_OPEN_INCIDENTS_PER_ORG};
+use crate::discovered_slabs::_limits::{
+    INCIDENT_LIMIT_WINDOW_DAYS, MAX_INCIDENTS_PER_ORG, MAX_OPEN_INCIDENTS_PER_ORG,
+};
 use crate::discovered_slabs::_organizations::{
     load_principal_organization, webhook_scope_for_org, CurrentOrganization, STATUS_REALTIME_TOPIC,
     STATUS_SUMMARY_CACHE_KEY,
@@ -129,14 +131,20 @@ async fn handle(
             "This organization already has {MAX_OPEN_INCIDENTS_PER_ORG} open incidents. Resolve an incident before declaring another."
         )));
     }
-    let (total_count,): (i64,) =
-        sqlx::query_as("SELECT COUNT(*) FROM status_incidents WHERE organization_id = ?")
-            .bind(&org.id)
-            .fetch_one(&mut *tx)
-            .await?;
-    if total_count >= MAX_INCIDENTS_PER_ORG {
+    let window_start = (ctx.clock.now() - chrono::Duration::days(INCIDENT_LIMIT_WINDOW_DAYS))
+        .to_rfc3339_opts(chrono::SecondsFormat::Micros, true);
+    let (recent_count,): (i64,) = sqlx::query_as(
+        "SELECT COUNT(*) FROM status_incidents WHERE organization_id = ? AND created_at >= ?",
+    )
+    .bind(&org.id)
+    .bind(&window_start)
+    .fetch_one(&mut *tx)
+    .await?;
+    if recent_count >= MAX_INCIDENTS_PER_ORG {
         return Err(SlabError::conflict(format!(
-            "This organization reached the {MAX_INCIDENTS_PER_ORG}-incident limit."
+            "This organization opened {MAX_INCIDENTS_PER_ORG} incidents in the last \
+             {INCIDENT_LIMIT_WINDOW_DAYS} days, the most Beacon allows. Incidents stop counting \
+             toward this limit {INCIDENT_LIMIT_WINDOW_DAYS} days after they open."
         )));
     }
     sqlx::query(
@@ -439,5 +447,54 @@ mod tests {
             )
             .await;
         res.assert_status(StatusCode::CONFLICT);
+    }
+
+    async fn insert_resolved_incidents(app: &slabs::test::TestApp, count: i64, created_at: &str) {
+        let mut tx = app.ctx.db.begin().await.unwrap();
+        for idx in 0..count {
+            sqlx::query(
+                "INSERT INTO status_incidents (id, organization_id, title, slug, severity, status, \
+                 body_md, fingerprint, version, created_by, created_at, updated_at) \
+                 VALUES (?, 'org_beacon', ?, ?, 'minor', 'resolved', 'Body', ?, 1, 'usr_1', ?, ?)",
+            )
+            .bind(id::new("inc"))
+            .bind(format!("Past {idx}"))
+            .bind(format!("past-{idx}"))
+            .bind(id::new("fp"))
+            .bind(created_at)
+            .bind(created_at)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        }
+        tx.commit().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn incident_limit_counts_only_the_last_thirty_days() {
+        let app = crate::test_app().await;
+        let old = (app.ctx.clock.now() - chrono::Duration::days(INCIDENT_LIMIT_WINDOW_DAYS + 1))
+            .to_rfc3339_opts(chrono::SecondsFormat::Micros, true);
+        insert_resolved_incidents(&app, MAX_INCIDENTS_PER_ORG, &old).await;
+
+        let cookie = app.acting_as("usr_1", "member").await;
+        app.post_plain_form_with_cookie(
+            "/incidents",
+            &cookie,
+            "title=After+A+Busy+Month&severity=minor&body_md=Old+incidents+no+longer+count",
+        )
+        .await
+        .assert_status(StatusCode::SEE_OTHER);
+
+        let now = app.ctx.clock.now_rfc3339();
+        insert_resolved_incidents(&app, MAX_INCIDENTS_PER_ORG - 1, &now).await;
+        app.post_plain_form_with_cookie(
+            "/incidents",
+            &cookie,
+            "title=One+Past+The+Limit&severity=minor&body_md=Too+many+recent+incidents",
+        )
+        .await
+        .assert_status(StatusCode::CONFLICT)
+        .assert_contains("in the last 30 days");
     }
 }

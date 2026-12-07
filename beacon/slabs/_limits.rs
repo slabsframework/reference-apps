@@ -15,7 +15,10 @@ use std::sync::{Arc, Mutex, OnceLock};
 pub const MAX_WEBHOOKS_PER_ORG: i64 = 5;
 pub const MAX_SUBSCRIBERS_PER_ORG: i64 = 500;
 pub const MAX_OPEN_INCIDENTS_PER_ORG: i64 = 25;
+/// Incidents an organization can open within `INCIDENT_LIMIT_WINDOW_DAYS`. Incidents cannot be
+/// deleted, so a lifetime cap would lock an organization out of declaring incidents for good.
 pub const MAX_INCIDENTS_PER_ORG: i64 = 500;
+pub const INCIDENT_LIMIT_WINDOW_DAYS: i64 = 30;
 pub const ALLOWED_WEBHOOK_ACTIONS: &[&str] = &[
     "incident.created",
     "incident.updated",

@@ -94,6 +94,50 @@ pub async fn require_verified_email(ctx: &AppCtx, user_id: &str, action: &str) -
     Ok(())
 }
 
+/// Record that someone proved control of `user_id`'s email address with an emailed code.
+/// Returns `true` when this is the account's first verification.
+pub async fn mark_email_verified_in_tx(
+    ctx: &AppCtx,
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    user_id: &str,
+) -> SlabResult<bool> {
+    let verified = sqlx::query(
+        "UPDATE users SET email_verified_at = ? WHERE id = ? AND email_verified_at IS NULL",
+    )
+    .bind(ctx.clock.now_rfc3339())
+    .bind(user_id)
+    .execute(&mut **tx)
+    .await?;
+    Ok(verified.rows_affected() > 0)
+}
+
+/// Undo what someone else could have set up on an unverified account. Anyone can sign up with
+/// an address they do not own, so when the owner first proves control of the inbox, this ends
+/// every session and personal access token and deletes webhooks in organizations the account
+/// created, which may send incident events to someone else. Callers also replace the password.
+/// Returns the number of webhooks deleted.
+pub async fn reclaim_account_in_tx(
+    ctx: &AppCtx,
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    user_id: &str,
+) -> SlabResult<u64> {
+    ctx.auth.revoke_all_for_user_in_tx(tx, user_id).await?;
+    let created_orgs: Vec<(String,)> =
+        sqlx::query_as("SELECT id FROM organizations WHERE created_by = ? AND id != ?")
+            .bind(user_id)
+            .bind(DEFAULT_ORGANIZATION_ID)
+            .fetch_all(&mut **tx)
+            .await?;
+    let mut removed_webhooks = 0;
+    for (org_id,) in &created_orgs {
+        removed_webhooks += ctx
+            .webhooks
+            .delete_for_scope_in_tx(tx, webhook_scope_for_org(org_id))
+            .await?;
+    }
+    Ok(removed_webhooks)
+}
+
 pub fn webhook_scope_for_org(org_id: &str) -> &str {
     if org_id == DEFAULT_ORGANIZATION_ID {
         "global"

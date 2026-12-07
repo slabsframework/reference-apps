@@ -4,7 +4,7 @@ use serde::Deserialize;
 use slabs::prelude::*;
 
 use crate::discovered_slabs::_organizations::{
-    apply_bound_session, bind_session_in_tx, webhook_scope_for_org, DEFAULT_ORGANIZATION_ID,
+    apply_bound_session, bind_session_in_tx, mark_email_verified_in_tx, reclaim_account_in_tx,
 };
 
 const MAGIC_LINK_PURPOSE: &str = "login";
@@ -79,17 +79,8 @@ async fn handle(
         .await?
         .is_some_and(|session| session.user_id == user_id);
 
-    let now = ctx.clock.now_rfc3339();
     let mut tx = ctx.db.begin().await?;
-    let first_verification = sqlx::query(
-        "UPDATE users SET email_verified_at = ? WHERE id = ? AND email_verified_at IS NULL",
-    )
-    .bind(&now)
-    .bind(&user_id)
-    .execute(&mut *tx)
-    .await?
-    .rows_affected()
-        > 0;
+    let first_verification = mark_email_verified_in_tx(&ctx, &mut tx, &user_id).await?;
     // This code is the first proof that someone controls the address. Unless the same browser is
     // already signed in to the account, its password may have been set by someone else who signed
     // up with this email first. Remove that password and end every other session and token.
@@ -101,23 +92,7 @@ async fn handle(
             .bind(&user_id)
             .execute(&mut *tx)
             .await?;
-        ctx.auth
-            .revoke_all_for_user_in_tx(&mut tx, &user_id)
-            .await?;
-        // Webhooks in organizations this account created were added before anyone proved
-        // control of the address, so they may send incident events to someone else.
-        let created_orgs: Vec<(String,)> =
-            sqlx::query_as("SELECT id FROM organizations WHERE created_by = ? AND id != ?")
-                .bind(&user_id)
-                .bind(DEFAULT_ORGANIZATION_ID)
-                .fetch_all(&mut *tx)
-                .await?;
-        for (org_id,) in &created_orgs {
-            removed_webhooks += ctx
-                .webhooks
-                .delete_for_scope_in_tx(&mut tx, webhook_scope_for_org(org_id))
-                .await?;
-        }
+        removed_webhooks = reclaim_account_in_tx(&ctx, &mut tx, &user_id).await?;
     }
     let bound = bind_session_in_tx(&ctx, &mut tx, &jar, &user_id, &role, None).await?;
     tx.commit().await?;

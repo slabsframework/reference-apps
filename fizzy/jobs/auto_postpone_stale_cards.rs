@@ -14,6 +14,7 @@ pub fn schedule() -> ScheduleDef {
         "auto_postpone_stale_cards",
         json!({}),
     )
+    .skip_if_running()
 }
 
 #[derive(sqlx::FromRow)]
@@ -105,6 +106,11 @@ async fn run(ctx: AppCtx, payload: Value) -> SlabResult<()> {
 #[cfg(test)]
 mod tests {
     use serde_json::{json, Value};
+
+    #[test]
+    fn schedule_skips_an_hour_while_a_sweep_is_queued_or_running() {
+        assert!(super::schedule().skip_if_running);
+    }
 
     #[tokio::test]
     async fn auto_postpones_stale_cards_when_clock_advances_past_entropy_window() {

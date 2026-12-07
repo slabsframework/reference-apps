@@ -29,21 +29,11 @@ pub struct AlertEmailPayload {
     pub code: Option<String>,
 }
 
-fn resolve_email_href(ctx: &AppCtx, url: &str) -> Option<String> {
-    let trimmed = url.trim();
-    if trimmed.starts_with("https://") || trimmed.starts_with("http://") {
-        Some(trimmed.to_string())
-    } else if trimmed.starts_with('/') && !trimmed.starts_with("//") {
-        Some(crate::public_url(ctx, None, trimmed))
-    } else {
-        None
-    }
-}
-
 async fn handle(ctx: AppCtx, payload: Value) -> SlabResult<()> {
     let input: AlertEmailPayload = serde_json::from_value(payload)
         .map_err(|e| SlabError::bad_request(format!("invalid send_alert_email payload: {e}")))?;
 
+    let base_url = ctx.public_base_url(None);
     let cta = input
         .cta_label
         .as_deref()
@@ -53,7 +43,7 @@ async fn handle(ctx: AppCtx, payload: Value) -> SlabResult<()> {
             input
                 .cta_url
                 .as_deref()
-                .and_then(|url| resolve_email_href(&ctx, url)),
+                .and_then(|url| resolve_email_url(&base_url, url)),
         );
 
     let footer_link = input
@@ -65,7 +55,7 @@ async fn handle(ctx: AppCtx, payload: Value) -> SlabResult<()> {
             input
                 .footer_link_url
                 .as_deref()
-                .and_then(|url| resolve_email_href(&ctx, url)),
+                .and_then(|url| resolve_email_url(&base_url, url)),
         );
 
     let sign_in_code = input
@@ -100,22 +90,11 @@ async fn handle(ctx: AppCtx, payload: Value) -> SlabResult<()> {
                 }
             }
             @if let Some((label, url)) = cta.as_ref() {
-                p style="margin:20px 0;" {
-                    a
-                        href=(url)
-                        style="display:inline-block;padding:10px 18px;background:#18181b;color:#ffffff;text-decoration:none;border-radius:6px;font-weight:600;font-size:14px;"
-                    {
-                        (label)
-                    }
-                }
-                p style="margin:0 0 12px;font-size:12px;color:#71717a;word-break:break-all;" {
-                    "Or copy and paste this link: "
-                    a href=(url) style="color:#3f3f46;" { (url) }
-                }
+                (email_cta(label, url))
             }
             @if let Some((label, url)) = footer_link.as_ref() {
                 p style="margin:20px 0 0;padding-top:12px;border-top:1px solid #e4e4e7;font-size:12px;color:#71717a;" {
-                    a href=(url) style="color:#71717a;text-decoration:underline;" { (label) }
+                    (email_link(label, url))
                 }
             }
         },
@@ -259,23 +238,8 @@ mod tests {
 
     #[tokio::test]
     async fn upgrades_relative_paths_to_full_urls_and_rejects_unsafe_schemes() {
-        let app = crate::test_app().await;
-
-        crate::with_public_url(Some("https://beaconprobes.com"), async {
-            assert_eq!(
-                super::resolve_email_href(&app.ctx, "/incidents/inc_123").as_deref(),
-                Some("https://beaconprobes.com/incidents/inc_123")
-            );
-            assert_eq!(
-                super::resolve_email_href(&app.ctx, "javascript:alert(1)"),
-                None
-            );
-            assert_eq!(
-                super::resolve_email_href(&app.ctx, "//evil.example/phish"),
-                None
-            );
-        })
-        .await;
+        let app =
+            crate::test_app_with_config(|c| c.with_public_url("https://beaconprobes.com")).await;
 
         app.run_job_now(
             "send_alert_email",
@@ -321,13 +285,13 @@ mod tests {
 
         assert!(upgraded
             .text_body
-            .contains("View incident: http://127.0.0.1:3000/incidents/inc_123"));
+            .contains("View incident: https://beaconprobes.com/incidents/inc_123"));
         assert!(upgraded
             .text_body
-            .contains("Unsubscribe: http://127.0.0.1:3000/subscribe/unsubscribe?id=sub_1"));
+            .contains("Unsubscribe: https://beaconprobes.com/subscribe/unsubscribe?id=sub_1"));
         let html0 = upgraded.html_body.as_deref().expect("html_body");
-        assert!(html0.contains("href=\"http://127.0.0.1:3000/incidents/inc_123\""));
-        assert!(html0.contains("href=\"http://127.0.0.1:3000/subscribe/unsubscribe?id=sub_1\""));
+        assert!(html0.contains("href=\"https://beaconprobes.com/incidents/inc_123\""));
+        assert!(html0.contains("href=\"https://beaconprobes.com/subscribe/unsubscribe?id=sub_1\""));
 
         let html1 = unsafe_email.html_body.as_deref().expect("html_body");
         assert!(!html1.contains("javascript:"));

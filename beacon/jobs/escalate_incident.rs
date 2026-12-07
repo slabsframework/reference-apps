@@ -79,16 +79,13 @@ async fn handle(ctx: AppCtx, payload: Value) -> SlabResult<()> {
         .await?;
 
     if let Some(email) = target_email {
-        let view_url = crate::public_url(
-            &ctx,
-            None,
-            &crate::routes::incidents::show_incident(&incident.id),
-        );
-        let signed_ack_path = ctx.auth.sign_url(
+        let base_url = ctx.public_base_url(None);
+        let view_url = ctx.public_url(None, &crate::routes::incidents::show_incident(&incident.id));
+        let ack_url = ctx.auth.sign_absolute_url(
+            &base_url,
             &crate::routes::incidents::acknowledge_incident(&incident.id),
             Duration::from_secs(24 * 3600),
         )?;
-        let ack_url = crate::public_url(&ctx, None, &signed_ack_path);
         ctx.jobs
             .enqueue_with_options_in_tx(
                 &mut tx,

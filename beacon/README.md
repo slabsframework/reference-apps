@@ -1,6 +1,6 @@
 # Beacon Probes
 
-A self-hosted uptime monitor and public status page built on [`slabsframework/slabs`](https://github.com/slabsframework/slabs) (`v0.15.3`). Every HTTP route lives in a self-contained slab under [`slabs/`](slabs/) with raw SQL, explicit SQLite transactions, Light/Dark/System theme switching, and co-located tests.
+A self-hosted uptime monitor and public status page built on [`slabsframework/slabs`](https://github.com/slabsframework/slabs) (`v0.15.4`). Every HTTP route lives in a self-contained slab under [`slabs/`](slabs/) with raw SQL, explicit SQLite transactions, Light/Dark/System theme switching, and co-located tests.
 
 - **Live deployment:** [beaconprobes.com](https://beaconprobes.com/)
 
@@ -45,7 +45,7 @@ cp .env.example .env
 ```
 
 4. Generate a 32-byte signing key with `openssl rand -hex 32` and set it as `SLABS_SECRET_KEY` in `.env`.
-5. Set `BEACON_PUBLIC_URL` in `.env` to your public HTTPS origin, such as `https://status.example.com`.
+5. Set `SLABS_PUBLIC_URL` in `.env` to your public HTTPS origin, such as `https://status.example.com`.
 6. Export your domain for Caddy and start both containers:
 
 ```bash
@@ -74,7 +74,7 @@ You can also deploy `beacon/` directly to any single-volume Docker host:
 See [`.env.example`](.env.example) for the full list of variables.
 
 - **Required in production.** `SLABS_SECRET_KEY` must be at least 32 random bytes. Beacon Probes refuses to boot in production without it.
-- **Public URL.** Set `BEACON_PUBLIC_URL` so outbound email links point to your domain.
+- **Public URL.** Set `SLABS_PUBLIC_URL` so outbound email links point to your domain.
 - **Signup notifications.** Set `BEACON_SIGNUP_NOTIFY_EMAIL` (one address or a comma-separated list) to receive an email with user and request details whenever a new account signs up.
 - **Outbound email.** Set `SLABS_MAIL_FROM` with either `SLABS_RESEND_API_KEY` or `SLABS_SMTP_URL`. Without mail credentials, Beacon Probes records messages in the `slabs_mail_outbox` table without sending them.
 - **Continuous SQLite backups.** Set `LITESTREAM_BUCKET`, `LITESTREAM_ENDPOINT`, `LITESTREAM_REGION`, `AWS_ACCESS_KEY_ID`, and `AWS_SECRET_ACCESS_KEY` to stream SQLite WAL frames to S3, Cloudflare R2, Tigris, or Backblaze B2 via [`litestream.yml`](litestream.yml). On a cold boot with an empty `/data` volume, [`docker-entrypoint.sh`](docker-entrypoint.sh) restores `/data/beacon.db` from the replica before starting the server.

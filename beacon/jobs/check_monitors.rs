@@ -266,17 +266,15 @@ async fn check_one_monitor(ctx: &AppCtx, monitor: &MonitorTarget) -> SlabResult<
             .fetch_all(&mut *tx)
             .await?;
 
-            let incident_url = crate::public_url(
-                ctx,
-                None,
-                &crate::routes::incidents::show_incident(&incident_id),
-            );
+            let base_url = ctx.public_base_url(None);
+            let incident_url =
+                ctx.public_url(None, &crate::routes::incidents::show_incident(&incident_id));
             for (sub_id, email) in subscribers {
-                let unsub_path = ctx.auth.sign_url(
+                let unsub_url = ctx.auth.sign_absolute_url(
+                    &base_url,
                     &format!("{}?id={sub_id}", crate::routes::subscribers::unsubscribe()),
                     Duration::from_secs(365 * 86_400),
                 )?;
-                let unsub_url = crate::public_url(ctx, None, &unsub_path);
                 ctx.jobs
                     .enqueue_with_options_in_tx(
                         &mut tx,

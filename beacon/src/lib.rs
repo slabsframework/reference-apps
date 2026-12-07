@@ -1,4 +1,3 @@
-use axum::http::{header, HeaderMap};
 use slabs::SlabsApp;
 use sqlx::migrate::Migrator;
 
@@ -8,16 +7,7 @@ pub static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
 
 #[cfg(test)]
 tokio::task_local! {
-    static TEST_PUBLIC_URL: Option<String>;
     static TEST_SIGNUP_NOTIFY_EMAIL: Option<String>;
-}
-
-#[cfg(test)]
-pub async fn with_public_url<F, T>(url: Option<&str>, fut: F) -> T
-where
-    F: std::future::Future<Output = T>,
-{
-    TEST_PUBLIC_URL.scope(url.map(ToOwned::to_owned), fut).await
 }
 
 #[cfg(test)]
@@ -30,134 +20,12 @@ where
         .await
 }
 
-fn configured_public_url() -> Option<String> {
-    #[cfg(test)]
-    if let Ok(override_val) = TEST_PUBLIC_URL.try_with(Clone::clone) {
-        return override_val;
-    }
-    std::env::var("BEACON_PUBLIC_URL").ok()
-}
-
 fn configured_signup_notify_email() -> Option<String> {
     #[cfg(test)]
     if let Ok(override_val) = TEST_SIGNUP_NOTIFY_EMAIL.try_with(Clone::clone) {
         return override_val;
     }
     std::env::var("BEACON_SIGNUP_NOTIFY_EMAIL").ok()
-}
-
-fn is_valid_host_header(host: &str) -> bool {
-    !host.is_empty()
-        && !host
-            .chars()
-            .any(|c| c.is_whitespace() || c.is_control() || matches!(c, '/' | '\\' | '@'))
-}
-
-fn fallback_base_url_from_bind(ctx: &slabs::prelude::AppCtx) -> String {
-    let bind = ctx.config.bind_addr.trim();
-    let host = if bind == "0.0.0.0:0" || bind == "127.0.0.1:0" || bind == "0.0.0.0" {
-        "127.0.0.1:3000".to_string()
-    } else if bind == "[::]:0" || bind == "[::1]:0" || bind == "[::]" || bind == "::" {
-        "[::1]:3000".to_string()
-    } else if let Some(rest) = bind.strip_prefix("0.0.0.0:") {
-        format!("127.0.0.1:{rest}")
-    } else if let Some(rest) = bind.strip_prefix("[::]:") {
-        format!("[::1]:{rest}")
-    } else if is_valid_host_header(bind) {
-        bind.to_string()
-    } else {
-        "127.0.0.1:3000".to_string()
-    };
-
-    let is_loopback =
-        host.starts_with("127.0.0.1") || host.starts_with("localhost") || host.starts_with("[::1]");
-    let proto = if ctx.config.cookie_secure && !is_loopback {
-        "https"
-    } else {
-        "http"
-    };
-    format!("{proto}://{host}")
-}
-
-fn parse_configured_public_url(raw: &str) -> Option<String> {
-    let trimmed = raw.trim().trim_end_matches('/');
-    let rest = trimmed
-        .strip_prefix("https://")
-        .or_else(|| trimmed.strip_prefix("http://"))?;
-    if rest.is_empty() || rest.chars().any(|c| c.is_whitespace() || c.is_control()) {
-        return None;
-    }
-    Some(trimmed.to_string())
-}
-
-/// Resolve Beacon's absolute public origin (scheme + host, without trailing slash)
-/// for clickable links in outbound emails.
-///
-/// Order of precedence:
-/// 1. `BEACON_PUBLIC_URL` (must start with `https://` or `http://`)
-/// 2. Incoming request `X-Forwarded-Host` (when `trust_proxy` is enabled) or `Host` header
-/// 3. Fallback derived from `ctx.config.bind_addr` (normalizing `0.0.0.0` / `[::]` to loopback)
-pub fn public_base_url(ctx: &slabs::prelude::AppCtx, headers: Option<&HeaderMap>) -> String {
-    if let Some(raw) = configured_public_url() {
-        if let Some(parsed) = parse_configured_public_url(&raw) {
-            return parsed;
-        }
-    }
-
-    if let Some(headers) = headers {
-        let forwarded_host = if ctx.config.trust_proxy {
-            headers
-                .get("x-forwarded-host")
-                .and_then(|v| v.to_str().ok())
-                .and_then(|v| v.split(',').next())
-                .map(str::trim)
-                .filter(|h| is_valid_host_header(h))
-        } else {
-            None
-        };
-        let host = forwarded_host.or_else(|| {
-            headers
-                .get(header::HOST)
-                .and_then(|v| v.to_str().ok())
-                .map(str::trim)
-                .filter(|h| is_valid_host_header(h))
-        });
-
-        if let Some(host) = host {
-            let proto = if ctx.config.cookie_secure
-                || headers
-                    .get("x-forwarded-proto")
-                    .and_then(|v| v.to_str().ok())
-                    .and_then(|v| v.split(',').next())
-                    .is_some_and(|p| p.trim().eq_ignore_ascii_case("https"))
-            {
-                "https"
-            } else {
-                "http"
-            };
-            return format!("{proto}://{host}");
-        }
-    }
-
-    fallback_base_url_from_bind(ctx)
-}
-
-/// Convert a relative path (or existing HTTP/HTTPS URL) into a full clickable URL.
-pub fn public_url(
-    ctx: &slabs::prelude::AppCtx,
-    headers: Option<&HeaderMap>,
-    path_or_url: &str,
-) -> String {
-    let trimmed = path_or_url.trim();
-    if trimmed.starts_with("https://") || trimmed.starts_with("http://") {
-        return trimmed.to_string();
-    }
-    let base = public_base_url(ctx, headers);
-    if trimmed.starts_with('/') {
-        format!("{base}{trimmed}")
-    } else {
-        format!("{base}/{trimmed}")
-    }
 }
 
 /// Return validated notification recipient email address(es) from `BEACON_SIGNUP_NOTIFY_EMAIL`.
@@ -272,8 +140,21 @@ pub async fn boot(config: slabs::AppConfig) -> slabs::SlabResult<SlabsApp> {
 
 #[cfg(test)]
 pub async fn test_app() -> slabs::test::TestApp {
-    let app =
-        slabs::test::TestApp::boot("beacon", &MIGRATOR, collect_slabs(), collect_jobs()).await;
+    test_app_with_config(|config| config).await
+}
+
+#[cfg(test)]
+pub async fn test_app_with_config(
+    configure: impl FnOnce(slabs::AppConfig) -> slabs::AppConfig,
+) -> slabs::test::TestApp {
+    let app = slabs::test::TestApp::boot_with_config(
+        "beacon",
+        &MIGRATOR,
+        collect_slabs(),
+        collect_jobs(),
+        configure,
+    )
+    .await;
     for (user_id, role) in [
         ("usr_1", "member"),
         ("usr_member", "member"),
@@ -362,45 +243,6 @@ mod branding_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use axum::http::HeaderValue;
-
-    #[tokio::test]
-    async fn public_url_prefers_configured_url_then_headers_then_bind_addr() {
-        let app = test_app().await;
-
-        // Without config or headers, falls back to bind_addr as a full http:// URL
-        with_public_url(None, async {
-            let url = public_url(&app.ctx, None, "/incidents/inc_1");
-            assert_eq!(url, "http://127.0.0.1:3000/incidents/inc_1");
-
-            // Request Host + X-Forwarded-Proto produces an https:// URL
-            let mut headers = HeaderMap::new();
-            headers.insert(header::HOST, HeaderValue::from_static("beaconprobes.com"));
-            headers.insert("x-forwarded-proto", HeaderValue::from_static("https"));
-            assert_eq!(
-                public_url(&app.ctx, Some(&headers), "/invitations/tok"),
-                "https://beaconprobes.com/invitations/tok"
-            );
-        })
-        .await;
-
-        // Configured BEACON_PUBLIC_URL wins over headers and trims trailing slash
-        with_public_url(Some("https://beaconprobes.com/"), async {
-            let mut headers = HeaderMap::new();
-            headers.insert(header::HOST, HeaderValue::from_static("localhost:3000"));
-            assert_eq!(
-                public_url(&app.ctx, Some(&headers), "/subscribe/confirm?id=sub_1"),
-                "https://beaconprobes.com/subscribe/confirm?id=sub_1"
-            );
-        })
-        .await;
-
-        // Already-absolute URLs pass through unchanged
-        assert_eq!(
-            public_url(&app.ctx, None, "https://status.example.com/dashboard"),
-            "https://status.example.com/dashboard"
-        );
-    }
 
     #[tokio::test]
     async fn signup_notify_emails_parses_valid_addresses_and_skips_invalid_ones() {

@@ -342,7 +342,7 @@ where
 
 pub fn invitation_link(ctx: &AppCtx, headers: &HeaderMap, token: &str) -> String {
     let path = format!("/invitations/{token}");
-    crate::public_url(ctx, Some(headers), &path)
+    ctx.public_url(Some(headers), &path)
 }
 
 pub fn role_label(role: &str) -> &'static str {

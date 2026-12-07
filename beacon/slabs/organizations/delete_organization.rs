@@ -115,8 +115,7 @@ async fn handle(
 
     let safe_org_name = org.name.replace(['\n', '\r'], " ");
     let safe_actor_name = actor_name.replace(['\n', '\r'], " ");
-    let organizations_url = crate::public_url(
-        &ctx,
+    let organizations_url = ctx.public_url(
         Some(&headers),
         crate::routes::organizations::list_organizations(),
     );

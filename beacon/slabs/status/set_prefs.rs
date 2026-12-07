@@ -20,30 +20,6 @@ struct PrefsForm {
     theme: Option<String>,
 }
 
-fn safe_return_path(headers: &HeaderMap) -> String {
-    let Some(raw) = headers.get(header::REFERER).and_then(|v| v.to_str().ok()) else {
-        return crate::routes::status::show_home().to_string();
-    };
-    let path_only = if let Some(rest) = raw
-        .strip_prefix("https://")
-        .or_else(|| raw.strip_prefix("http://"))
-    {
-        rest.find('/')
-            .and_then(|idx| rest.get(idx..))
-            .unwrap_or("/")
-    } else {
-        raw
-    };
-    if path_only.starts_with('/')
-        && !path_only.starts_with("//")
-        && !path_only.chars().any(char::is_control)
-    {
-        path_only.to_string()
-    } else {
-        crate::routes::status::show_home().to_string()
-    }
-}
-
 async fn handle(
     State(ctx): State<AppCtx>,
     headers: HeaderMap,
@@ -77,12 +53,18 @@ async fn handle(
         Some("system") => "Theme set to system.",
         _ => "Preference updated.",
     };
-    let redirect_to = safe_return_path(&headers);
+    let redirect_to = safe_return_path(
+        headers
+            .get(header::REFERER)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or(""),
+        crate::routes::status::show_home(),
+    );
 
     Ok(htmx::flash_redirect(
         &ctx.auth,
         jar,
-        &redirect_to,
+        redirect_to,
         &Flash::success(message),
     ))
 }

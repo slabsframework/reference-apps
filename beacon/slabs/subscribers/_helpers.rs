@@ -6,10 +6,6 @@ use std::time::Duration;
 pub const CONFIRMATION_TTL_SECS: u64 = 48 * 3600;
 pub const UNSUBSCRIBE_TTL_SECS: u64 = 365 * 86_400;
 
-pub fn resolve_public_base_url(ctx: &AppCtx, headers: &HeaderMap) -> String {
-    crate::public_base_url(ctx, Some(headers))
-}
-
 pub async fn enqueue_confirmation_email_in_tx(
     ctx: &AppCtx,
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
@@ -17,16 +13,17 @@ pub async fn enqueue_confirmation_email_in_tx(
     sub_id: &str,
     email: &str,
 ) -> SlabResult<()> {
-    let confirm_path = ctx.auth.sign_url(
+    let base_url = ctx.public_base_url(Some(headers));
+    let confirm_url = ctx.auth.sign_absolute_url(
+        &base_url,
         &format!("{}?id={sub_id}", crate::routes::subscribers::confirm()),
         Duration::from_secs(CONFIRMATION_TTL_SECS),
     )?;
-    let unsub_path = ctx.auth.sign_url(
+    let unsub_url = ctx.auth.sign_absolute_url(
+        &base_url,
         &format!("{}?id={sub_id}", crate::routes::subscribers::unsubscribe()),
         Duration::from_secs(UNSUBSCRIBE_TTL_SECS),
     )?;
-    let confirm_url = crate::public_url(ctx, Some(headers), &confirm_path);
-    let unsub_url = crate::public_url(ctx, Some(headers), &unsub_path);
 
     ctx.jobs
         .enqueue_in_tx(

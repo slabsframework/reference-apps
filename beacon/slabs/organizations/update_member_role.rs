@@ -113,8 +113,7 @@ async fn handle(
             )
             .await?;
         let org_name = org.name.replace(['\n', '\r'], " ");
-        let org_url = crate::public_url(
-            &ctx,
+        let org_url = ctx.public_url(
             Some(&headers),
             crate::routes::organizations::show_organization(),
         );

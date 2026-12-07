@@ -311,8 +311,7 @@ async fn handle(
             lines.push(format!("Country: {country}"));
         }
 
-        let dashboard_url =
-            crate::public_url(&ctx, Some(&headers), crate::routes::status::show_status());
+        let dashboard_url = ctx.public_url(Some(&headers), crate::routes::status::show_status());
         let body = lines.join("\n");
         let subject = format!("New Beacon signup: {safe_name} ({email})");
 
@@ -501,38 +500,35 @@ mod tests {
 
     #[tokio::test]
     async fn notifies_configured_recipient_with_full_user_and_request_details() {
-        let app = crate::test_app().await;
+        let app =
+            crate::test_app_with_config(|c| c.with_public_url("https://beaconprobes.com")).await;
 
-        crate::with_public_url(Some("https://beaconprobes.com"), async {
-            crate::with_signup_notify_email(Some("owner@example.test"), async {
-                let req = axum::http::Request::builder()
-                    .method(axum::http::Method::POST)
-                    .uri("/signup")
-                    .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
-                    .header(header::HOST, "beaconprobes.com")
-                    .header(header::USER_AGENT, "BeaconBrowser/1.0")
-                    .header(header::ACCEPT_LANGUAGE, "en-US,en;q=0.9")
-                    .header(header::REFERER, "https://beaconprobes.com/login")
-                    .header("fly-region", "iad")
-                    .body(axum::body::Body::from(
-                        "name=Jane+Doe&email=jane@example.com&password=strong-password-1",
-                    ))
-                    .unwrap();
-                app.request(req).await.assert_redirect("/dashboard");
-                assert_eq!(app.drain_jobs().await, 1);
-            })
-            .await;
+        crate::with_signup_notify_email(Some("owner@example.test"), async {
+            let req = axum::http::Request::builder()
+                .method(axum::http::Method::POST)
+                .uri("/signup")
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .header(header::HOST, "beaconprobes.com")
+                .header(header::USER_AGENT, "BeaconBrowser/1.0")
+                .header(header::ACCEPT_LANGUAGE, "en-US,en;q=0.9")
+                .header(header::REFERER, "https://beaconprobes.com/login")
+                .header("fly-region", "iad")
+                .body(axum::body::Body::from(
+                    "name=Jane+Doe&email=jane@example.com&password=strong-password-1",
+                ))
+                .unwrap();
+            app.request(req).await.assert_redirect("/dashboard");
+            assert_eq!(app.drain_jobs().await, 1);
         })
         .await;
 
-        let emails = app.sent_emails().await;
-        assert_eq!(emails.len(), 1);
-        assert_eq!(emails[0].to_addr, "owner@example.test");
+        let email = app.last_sent_email().await.expect("signup email");
+        assert_eq!(email.to_addr, "owner@example.test");
         assert_eq!(
-            emails[0].subject,
+            email.subject,
             "New Beacon signup: Jane Doe (jane@example.com)"
         );
-        let text = &emails[0].text_body;
+        let text = &email.text_body;
         assert!(text.contains("Name: Jane Doe"));
         assert!(text.contains("Email: jane@example.com"));
         assert!(text.contains("User ID: usr_"));
@@ -549,7 +545,7 @@ mod tests {
         assert!(text.contains("Host: beaconprobes.com"));
         assert!(text.contains("Fly region: iad"));
         assert!(text.contains("Open Beacon: https://beaconprobes.com/dashboard"));
-        let html = emails[0].html_body.as_deref().expect("html_body");
+        let html = email.html_body.as_deref().expect("html_body");
         assert!(html.contains("href=\"https://beaconprobes.com/dashboard\""));
     }
 

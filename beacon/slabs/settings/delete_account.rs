@@ -5,8 +5,8 @@ use serde_json::json;
 use slabs::prelude::*;
 
 use crate::discovered_slabs::_organizations::{
-    clear_org_cookie, settings_id_for_org, status_cache_key, webhook_scope_for_org,
-    DEFAULT_ORGANIZATION_ID,
+    cleanup_deleted_organization_assets, clear_org_cookie, delete_organization_in_tx,
+    DeletedOrganizationCleanup,
 };
 
 use super::_helpers::{load_account_organizations, DeleteAccountImpact};
@@ -49,50 +49,12 @@ async fn handle(
     let impact = DeleteAccountImpact::from_organizations(orgs.clone());
 
     let mut deleted_org_ids: Vec<String> = Vec::new();
-    let mut deleted_monitors = false;
+    let mut deleted_cleanups: Vec<DeletedOrganizationCleanup> = Vec::new();
 
     for org in &orgs {
         if org.member_count <= 1 {
-            // slabs:allow-unscoped: user is verified as the sole member of this organization in this transaction
-            let mon_res = sqlx::query("DELETE FROM monitors WHERE organization_id = ?")
-                .bind(&org.organization_id)
-                .execute(&mut *tx)
-                .await?;
-            if mon_res.rows_affected() > 0 {
-                deleted_monitors = true;
-            }
-
-            // slabs:allow-unscoped: user is verified as the sole member of this organization in this transaction
-            sqlx::query("DELETE FROM status_incidents WHERE organization_id = ?")
-                .bind(&org.organization_id)
-                .execute(&mut *tx)
-                .await?;
-
-            // slabs:allow-unscoped: user is verified as the sole member of this organization in this transaction
-            sqlx::query("DELETE FROM subscribers WHERE organization_id = ?")
-                .bind(&org.organization_id)
-                .execute(&mut *tx)
-                .await?;
-
-            if org.organization_id != DEFAULT_ORGANIZATION_ID {
-                // slabs:allow-unscoped: user is verified as the sole member of this organization in this transaction
-                sqlx::query("DELETE FROM settings WHERE id = ?")
-                    .bind(settings_id_for_org(&org.organization_id))
-                    .execute(&mut *tx)
-                    .await?;
-
-                // slabs:allow-unscoped: user is verified as the sole member of this organization in this transaction
-                sqlx::query("DELETE FROM slabs_webhooks WHERE scope_id = ?")
-                    .bind(webhook_scope_for_org(&org.organization_id))
-                    .execute(&mut *tx)
-                    .await?;
-            }
-
-            // slabs:allow-unscoped: user is verified as the sole member of this organization in this transaction
-            sqlx::query("DELETE FROM organizations WHERE id = ?")
-                .bind(&org.organization_id)
-                .execute(&mut *tx)
-                .await?;
+            let cleanup = delete_organization_in_tx(&mut tx, &org.organization_id).await?;
+            deleted_cleanups.push(cleanup);
 
             ctx.audit
                 .record_in_tx(
@@ -163,17 +125,8 @@ async fn handle(
 
     tx.commit().await?;
 
-    if deleted_monitors || !deleted_org_ids.is_empty() {
-        for deleted_org_id in &deleted_org_ids {
-            if let Err(err) = ctx.cache.delete(&status_cache_key(deleted_org_id)).await {
-                tracing::warn!(
-                    error = %err,
-                    user_id = %session.user_id,
-                    organization_id = %deleted_org_id,
-                    "failed to invalidate status summary cache after account deletion"
-                );
-            }
-        }
+    for cleanup in &deleted_cleanups {
+        cleanup_deleted_organization_assets(&ctx, cleanup).await;
     }
 
     let cleared = ctx.auth.clear_session_cookie();
@@ -374,7 +327,7 @@ mod tests {
         .await
         .unwrap();
 
-        let org_cache_key = super::status_cache_key(&org_id);
+        let org_cache_key = crate::discovered_slabs::_organizations::status_cache_key(&org_id);
         app.ctx
             .cache
             .set(&org_cache_key, "stale", 300)

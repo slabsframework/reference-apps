@@ -164,6 +164,14 @@ CREATE INDEX idx_subscribers_email
 CREATE INDEX idx_subscribers_org_confirmed
     ON subscribers (organization_id, confirmed, created_at DESC);
 
+CREATE TRIGGER trg_organizations_ad AFTER DELETE ON organizations BEGIN
+    DELETE FROM monitors WHERE organization_id = old.id;
+    DELETE FROM status_incidents WHERE organization_id = old.id;
+    DELETE FROM subscribers WHERE organization_id = old.id;
+    DELETE FROM settings
+    WHERE id = CASE WHEN old.id = 'org_beacon' THEN 'default' ELSE old.id END;
+END;
+
 CREATE TRIGGER trg_status_incidents_ad AFTER DELETE ON status_incidents BEGIN
     DELETE FROM status_incidents_fts WHERE incident_id = old.id;
 END;

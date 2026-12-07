@@ -157,7 +157,7 @@ pub fn render_delete_organization_warning(
                     strong class="text-foreground" { (org_name) }
                     ", its "
                     (monitor_label)
-                    ", its check history, and its pending invitations."
+                    ", check history, incidents, subscribers, webhooks, branding, and pending invitations."
                 }
             }
             p {

@@ -177,6 +177,113 @@ pub async fn resolve_viewer_scope(
     }
 }
 
+pub struct DeletedOrganizationCleanup {
+    pub organization_id: String,
+    pub logo_blob_id: Option<String>,
+}
+
+/// Delete an organization and every domain and framework record scoped to it
+/// inside an active transaction, while preserving member user accounts.
+pub async fn delete_organization_in_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    organization_id: &str,
+) -> SlabResult<DeletedOrganizationCleanup> {
+    // Capture monitor IDs first so inbound heartbeat idempotency keys are cleaned up too.
+    let monitor_ids: Vec<(String,)> =
+        sqlx::query_as("SELECT id FROM monitors WHERE organization_id = ?")
+            .bind(organization_id)
+            .fetch_all(&mut **tx)
+            .await?;
+    for (monitor_id,) in &monitor_ids {
+        let scope = format!("heartbeat:{monitor_id}");
+        sqlx::query("DELETE FROM slabs_idempotency_keys WHERE scope = ?")
+            .bind(&scope)
+            .execute(&mut **tx)
+            .await?;
+    }
+
+    // Deleting monitors cascades check_results via foreign key.
+    sqlx::query("DELETE FROM monitors WHERE organization_id = ?")
+        .bind(organization_id)
+        .execute(&mut **tx)
+        .await?;
+
+    // Deleting status_incidents cascades status_incidents_fts via trigger.
+    sqlx::query("DELETE FROM status_incidents WHERE organization_id = ?")
+        .bind(organization_id)
+        .execute(&mut **tx)
+        .await?;
+
+    sqlx::query("DELETE FROM subscribers WHERE organization_id = ?")
+        .bind(organization_id)
+        .execute(&mut **tx)
+        .await?;
+
+    let settings_id = settings_id_for_org(organization_id);
+    let logo_blob_id: Option<String> =
+        sqlx::query_scalar("SELECT logo_blob_id FROM settings WHERE id = ?")
+            .bind(settings_id)
+            .fetch_optional(&mut **tx)
+            .await?
+            .flatten();
+    sqlx::query("DELETE FROM settings WHERE id = ?")
+        .bind(settings_id)
+        .execute(&mut **tx)
+        .await?;
+
+    // Deleting webhooks cascades slabs_webhook_deliveries via foreign key.
+    sqlx::query("DELETE FROM slabs_webhooks WHERE scope_id = ?")
+        .bind(webhook_scope_for_org(organization_id))
+        .execute(&mut **tx)
+        .await?;
+
+    sqlx::query("DELETE FROM slabs_cache WHERE cache_key = ?")
+        .bind(status_cache_key(organization_id))
+        .execute(&mut **tx)
+        .await?;
+
+    // Deleting the organization cascades organization_members and organization_invitations,
+    // while leaving all member user accounts intact.
+    sqlx::query("DELETE FROM organizations WHERE id = ?")
+        .bind(organization_id)
+        .execute(&mut **tx)
+        .await?;
+
+    Ok(DeletedOrganizationCleanup {
+        organization_id: organization_id.to_string(),
+        logo_blob_id,
+    })
+}
+
+/// Remove post-commit external assets (such as uploaded brand logo blobs) after
+/// `delete_organization_in_tx` has committed.
+pub async fn cleanup_deleted_organization_assets(
+    ctx: &AppCtx,
+    cleanup: &DeletedOrganizationCleanup,
+) {
+    if let Some(ref blob_id) = cleanup.logo_blob_id {
+        if let Err(err) = ctx.storage.delete(blob_id).await {
+            tracing::warn!(
+                error = %err,
+                organization_id = %cleanup.organization_id,
+                blob_id = %blob_id,
+                "failed to delete brand logo blob after organization deletion"
+            );
+        }
+    }
+    if let Err(err) = ctx
+        .cache
+        .delete(&status_cache_key(&cleanup.organization_id))
+        .await
+    {
+        tracing::warn!(
+            error = %err,
+            organization_id = %cleanup.organization_id,
+            "failed to invalidate status summary cache after organization deletion"
+        );
+    }
+}
+
 pub fn apply_bound_session(ctx: &AppCtx, jar: CookieJar, bound: BoundSession) -> CookieJar {
     let jar = jar.add(bound.session_cookie);
     match bound.org_cookie {
@@ -619,5 +726,136 @@ mod tests {
         .assert_forbidden();
         app.get_with_cookie("/dashboard", &cookie).await.assert_ok();
         app.get("/login").await.assert_ok();
+    }
+
+    #[tokio::test]
+    async fn deleting_organization_row_triggers_domain_cascade_without_deleting_users() {
+        let app = crate::test_app().await;
+        let now = app.ctx.clock.now_rfc3339();
+        let org_id = slabs::prelude::id::new("org");
+        let mon_id = slabs::prelude::id::new("mon");
+        let inc_id = slabs::prelude::id::new("inc");
+
+        sqlx::query(
+            "INSERT INTO organizations (id, name, slug, created_at) VALUES (?, 'Trigger Org', 'trigger-org', ?)",
+        )
+        .bind(&org_id)
+        .bind(&now)
+        .execute(app.ctx.db.writer())
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO organization_members (organization_id, user_id, role, created_at) VALUES (?, 'usr_member', 'admin', ?)",
+        )
+        .bind(&org_id)
+        .bind(&now)
+        .execute(app.ctx.db.writer())
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO settings (id, site_name, tagline, updated_at) VALUES (?, 'Trigger Brand', 'Trigger tagline', ?)",
+        )
+        .bind(&org_id)
+        .bind(&now)
+        .execute(app.ctx.db.writer())
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO monitors (id, organization_id, name, slug, url, position, status, enabled, created_by, created_at, updated_at) \
+             VALUES (?, ?, 'Trigger API', 'trigger-api', 'https://example.com', 1.0, 'up', 1, 'usr_member', ?, ?)",
+        )
+        .bind(&mon_id)
+        .bind(&org_id)
+        .bind(&now)
+        .bind(&now)
+        .execute(app.ctx.db.writer())
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO check_results (id, monitor_id, status, status_code, latency_ms, checked_at) \
+             VALUES ('chk_trig', ?, 'up', 200, 10, ?)",
+        )
+        .bind(&mon_id)
+        .bind(&now)
+        .execute(app.ctx.db.writer())
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO status_incidents (id, organization_id, monitor_id, title, slug, severity, status, body_md, fingerprint, version, created_by, created_at, updated_at) \
+             VALUES (?, ?, ?, 'Trigger Outage', 'trigger-outage', 'major', 'investigating', 'Details.', 'fp_trig', 1, 'usr_member', ?, ?)",
+        )
+        .bind(&inc_id)
+        .bind(&org_id)
+        .bind(&mon_id)
+        .bind(&now)
+        .bind(&now)
+        .execute(app.ctx.db.writer())
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO subscribers (id, organization_id, email, confirmed, created_at) \
+             VALUES ('sub_trig', ?, 'trig@example.com', 1, ?)",
+        )
+        .bind(&org_id)
+        .bind(&now)
+        .execute(app.ctx.db.writer())
+        .await
+        .unwrap();
+
+        sqlx::query("DELETE FROM organizations WHERE id = ?")
+            .bind(&org_id)
+            .execute(app.ctx.db.writer())
+            .await
+            .unwrap();
+
+        let remaining_monitors: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM monitors WHERE organization_id = ?")
+                .bind(&org_id)
+                .fetch_one(app.ctx.db.reader())
+                .await
+                .unwrap();
+        let remaining_checks: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM check_results WHERE monitor_id = ?")
+                .bind(&mon_id)
+                .fetch_one(app.ctx.db.reader())
+                .await
+                .unwrap();
+        let remaining_incidents: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM status_incidents WHERE organization_id = ?")
+                .bind(&org_id)
+                .fetch_one(app.ctx.db.reader())
+                .await
+                .unwrap();
+        let remaining_fts: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM status_incidents_fts WHERE incident_id = ?")
+                .bind(&inc_id)
+                .fetch_one(app.ctx.db.reader())
+                .await
+                .unwrap();
+        let remaining_subscribers: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM subscribers WHERE organization_id = ?")
+                .bind(&org_id)
+                .fetch_one(app.ctx.db.reader())
+                .await
+                .unwrap();
+        let remaining_settings: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM settings WHERE id = ?")
+                .bind(&org_id)
+                .fetch_one(app.ctx.db.reader())
+                .await
+                .unwrap();
+        let remaining_users: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM users WHERE id = 'usr_member'")
+                .fetch_one(app.ctx.db.reader())
+                .await
+                .unwrap();
+
+        assert_eq!(remaining_monitors, 0);
+        assert_eq!(remaining_checks, 0);
+        assert_eq!(remaining_incidents, 0);
+        assert_eq!(remaining_fts, 0);
+        assert_eq!(remaining_subscribers, 0);
+        assert_eq!(remaining_settings, 0);
+        assert_eq!(remaining_users, 1);
     }
 }

@@ -221,7 +221,7 @@ pub fn render_delete_account_warning(impact: &DeleteAccountImpact) -> Markup {
                             strong class="text-foreground" { (sole_org.name) }
                             ". Deleting your account also permanently deletes "
                             strong class="text-foreground" { (sole_org.name) }
-                            ", its monitors, its check history, and its pending invitations."
+                            ", its monitors, check history, incidents, subscribers, webhooks, branding, and pending invitations."
                         }
                     }
                 }
@@ -231,7 +231,7 @@ pub fn render_delete_account_warning(impact: &DeleteAccountImpact) -> Markup {
                             "These organizations will also be deleted."
                         }
                         p {
-                            "You are the only member left in the organizations below. Deleting your account also permanently deletes them, their monitors, their check history, and their pending invitations:"
+                            "You are the only member left in the organizations below. Deleting your account also permanently deletes them and their monitors, check history, incidents, subscribers, webhooks, branding, and pending invitations:"
                         }
                         ul class="list-disc pl-5 space-y-1 text-foreground font-medium" {
                             @for org in sole_orgs {

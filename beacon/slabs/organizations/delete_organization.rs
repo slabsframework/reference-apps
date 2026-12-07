@@ -6,8 +6,10 @@ use slabs::prelude::*;
 
 use super::_helpers::{
     apply_bound_session, bind_session_in_tx, clear_org_cookie, list_memberships,
-    load_current_organization, settings_id_for_org, status_cache_key, webhook_scope_for_org,
-    DEFAULT_ORGANIZATION_ID,
+    load_current_organization,
+};
+use crate::discovered_slabs::_organizations::{
+    cleanup_deleted_organization_assets, delete_organization_in_tx,
 };
 
 const SESSION_TTL_DAYS: i64 = 30;
@@ -86,44 +88,9 @@ async fn handle(
     .fetch_all(&mut *tx)
     .await?;
 
-    // slabs:allow-unscoped: actor verified as admin of this organization in this transaction
-    sqlx::query("DELETE FROM monitors WHERE organization_id = ?")
-        .bind(&org.id)
-        .execute(&mut *tx)
-        .await?;
-
-    // slabs:allow-unscoped: actor verified as admin of this organization in this transaction
-    sqlx::query("DELETE FROM status_incidents WHERE organization_id = ?")
-        .bind(&org.id)
-        .execute(&mut *tx)
-        .await?;
-
-    // slabs:allow-unscoped: actor verified as admin of this organization in this transaction
-    sqlx::query("DELETE FROM subscribers WHERE organization_id = ?")
-        .bind(&org.id)
-        .execute(&mut *tx)
-        .await?;
-
-    if org.id != DEFAULT_ORGANIZATION_ID {
-        // slabs:allow-unscoped: actor verified as admin of this organization in this transaction
-        sqlx::query("DELETE FROM settings WHERE id = ?")
-            .bind(settings_id_for_org(&org.id))
-            .execute(&mut *tx)
-            .await?;
-
-        // slabs:allow-unscoped: actor verified as admin of this organization in this transaction
-        sqlx::query("DELETE FROM slabs_webhooks WHERE scope_id = ?")
-            .bind(webhook_scope_for_org(&org.id))
-            .execute(&mut *tx)
-            .await?;
-    }
-
-    // Deleting the organization cascades memberships and invitations, while leaving all user rows intact.
-    // slabs:allow-unscoped: actor verified as admin of this organization in this transaction
-    sqlx::query("DELETE FROM organizations WHERE id = ?")
-        .bind(&org.id)
-        .execute(&mut *tx)
-        .await?;
+    // Cascade-delete every domain and framework record associated with this organization,
+    // while leaving all member user accounts intact.
+    let cleanup = delete_organization_in_tx(&mut tx, &org.id).await?;
 
     ctx.audit
         .record_in_tx(
@@ -156,7 +123,7 @@ async fn handle(
                     "subject": format!("{safe_org_name} was deleted on Beacon Probes"),
                     "headline": format!("{safe_org_name} was deleted"),
                     "body": format!(
-                        "{safe_actor_name} ({actor_email}) deleted {safe_org_name} on Beacon Probes.\nAll monitors, check history, and pending invitations for {safe_org_name} were permanently deleted.\nYour Beacon Probes account still exists."
+                        "{safe_actor_name} ({actor_email}) deleted {safe_org_name} on Beacon Probes.\nAll monitors, check history, incidents, subscribers, webhooks, branding, and pending invitations for {safe_org_name} were permanently deleted.\nYour Beacon Probes account still exists."
                     ),
                     "cta_label": "Open organizations",
                     "cta_url": organizations_url,
@@ -204,13 +171,7 @@ async fn handle(
 
     tx.commit().await?;
 
-    if let Err(err) = ctx.cache.delete(&status_cache_key(&org.id)).await {
-        tracing::warn!(
-            error = %err,
-            organization_id = %org.id,
-            "failed to invalidate status summary cache after organization deletion"
-        );
-    }
+    cleanup_deleted_organization_assets(&ctx, &cleanup).await;
 
     Ok(htmx::flash_redirect(
         &ctx.auth,
@@ -492,5 +453,333 @@ mod tests {
         app.get_with_cookie("/organization/delete", &new_cookie)
             .await
             .assert_forbidden();
+    }
+
+    #[tokio::test]
+    async fn deleting_organization_cascades_all_associated_records_and_preserves_users() {
+        use axum::body::Bytes;
+
+        const PNG_1X1: &[u8] = &[
+            0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48,
+            0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00,
+            0x00, 0x1f, 0x15, 0xc4, 0x89, 0x00, 0x00, 0x00, 0x0b, 0x49, 0x44, 0x41, 0x54, 0x78,
+            0x9c, 0x63, 0x60, 0x00, 0x02, 0x00, 0x00, 0x05, 0x00, 0x01, 0x7a, 0x5e, 0xab, 0x3f,
+            0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+        ];
+
+        let app = crate::test_app().await;
+        let now = app.ctx.clock.now_rfc3339();
+
+        // Create a dedicated organization with 2 members (admin + member) so we can verify
+        // that org_beacon stays intact while every single record of this org is deleted.
+        let org_id = id::new("org");
+        sqlx::query(
+            "INSERT INTO organizations (id, name, slug, created_at, created_by) \
+             VALUES (?, 'Cascade Corp', 'cascade-corp', ?, 'usr_admin')",
+        )
+        .bind(&org_id)
+        .bind(&now)
+        .execute(app.ctx.db.writer())
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO organization_members (organization_id, user_id, role, created_at) \
+             VALUES (?, 'usr_admin', 'admin', ?), (?, 'usr_member', 'member', ?)",
+        )
+        .bind(&org_id)
+        .bind(&now)
+        .bind(&org_id)
+        .bind(&now)
+        .execute(app.ctx.db.writer())
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO organization_invitations (id, organization_id, email, invited_by, created_at) \
+             VALUES (?, ?, 'invitee@cascade.test', 'usr_admin', ?)",
+        )
+        .bind(id::new("inv"))
+        .bind(&org_id)
+        .bind(&now)
+        .execute(app.ctx.db.writer())
+        .await
+        .unwrap();
+
+        // Branding settings + uploaded logo blob
+        let logo = app
+            .ctx
+            .storage
+            .put_resized_image("cascade.png", Bytes::from_static(PNG_1X1), 128, 128)
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO settings (id, site_name, tagline, logo_blob_id, updated_at) \
+             VALUES (?, 'Cascade Status', 'Cascade telemetry.', ?, ?)",
+        )
+        .bind(&org_id)
+        .bind(&logo.id)
+        .bind(&now)
+        .execute(app.ctx.db.writer())
+        .await
+        .unwrap();
+
+        // Monitor + check result + heartbeat idempotency key
+        let monitor_id = id::new("mon");
+        sqlx::query(
+            "INSERT INTO monitors \
+                (id, organization_id, name, slug, url, method, expected_status, interval_secs, \
+                 position, status, consecutive_failures, enabled, created_by, created_at, updated_at) \
+             VALUES (?, ?, 'Cascade API', 'cascade-api', 'https://cascade.example.com/health', 'GET', 200, 60, \
+                     1.0, 'up', 0, 1, 'usr_admin', ?, ?)",
+        )
+        .bind(&monitor_id)
+        .bind(&org_id)
+        .bind(&now)
+        .bind(&now)
+        .execute(app.ctx.db.writer())
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO check_results (id, monitor_id, status, status_code, latency_ms, checked_at) \
+             VALUES (?, ?, 'up', 200, 18, ?)",
+        )
+        .bind(id::new("chk"))
+        .bind(&monitor_id)
+        .bind(&now)
+        .execute(app.ctx.db.writer())
+        .await
+        .unwrap();
+        let hb_scope = format!("heartbeat:{monitor_id}");
+        let mut hb_tx = app.ctx.db.begin().await.unwrap();
+        app.ctx
+            .webhooks
+            .claim_idempotency_in_tx(&mut hb_tx, &hb_scope, "deliv_cascade_1")
+            .await
+            .unwrap();
+        hb_tx.commit().await.unwrap();
+
+        // Incident (populates status_incidents + status_incidents_fts)
+        let inc_id = id::new("inc");
+        sqlx::query(
+            "INSERT INTO status_incidents \
+                (id, organization_id, monitor_id, title, slug, severity, status, body_md, \
+                 fingerprint, version, created_by, created_at, updated_at) \
+             VALUES (?, ?, ?, 'Cascade Unique Outage', 'cascade-unique-outage', 'major', \
+                     'investigating', 'Cascade body text.', 'fp_cascade', 1, 'usr_admin', ?, ?)",
+        )
+        .bind(&inc_id)
+        .bind(&org_id)
+        .bind(&monitor_id)
+        .bind(&now)
+        .bind(&now)
+        .execute(app.ctx.db.writer())
+        .await
+        .unwrap();
+
+        // Subscriber
+        sqlx::query(
+            "INSERT INTO subscribers (id, organization_id, email, confirmed, created_at) \
+             VALUES (?, ?, 'sub@cascade.test', 1, ?)",
+        )
+        .bind(id::new("sub"))
+        .bind(&org_id)
+        .bind(&now)
+        .execute(app.ctx.db.writer())
+        .await
+        .unwrap();
+
+        // Webhook + delivery
+        let hook = app
+            .ctx
+            .webhooks
+            .register(
+                &org_id,
+                "Cascade Hook",
+                "https://hooks.cascade.example.com/events",
+                &["incident.created".to_string()],
+            )
+            .await
+            .unwrap();
+        let mut wh_tx = app.ctx.db.begin().await.unwrap();
+        app.ctx
+            .webhooks
+            .dispatch_in_tx(
+                &mut wh_tx,
+                &org_id,
+                "incident.created",
+                &serde_json::json!({ "id": inc_id }),
+            )
+            .await
+            .unwrap();
+        wh_tx.commit().await.unwrap();
+
+        // Cached status snapshot
+        let cache_key = crate::discovered_slabs::_organizations::status_cache_key(&org_id);
+        app.ctx
+            .cache
+            .set(&cache_key, "cached-snapshot", 300)
+            .await
+            .unwrap();
+
+        // Switch admin session to Cascade Corp and delete the organization
+        let (session, session_cookie) = app
+            .ctx
+            .auth
+            .create_session("usr_admin", "admin", 7)
+            .await
+            .unwrap();
+        let org_cookie =
+            crate::discovered_slabs::_organizations::sign_org_cookie(&app.ctx, &org_id).unwrap();
+        let cookie_hdr = format!(
+            "{}={}; {}={}",
+            session_cookie.name(),
+            session_cookie.value(),
+            org_cookie.name(),
+            org_cookie.value()
+        );
+        let csrf = html::csrf_token(&app.ctx.auth, &session.id);
+
+        app.post_form_with_cookie(
+            "/organization/delete",
+            &cookie_hdr,
+            &format!("organization_id={org_id}&csrf_token={csrf}"),
+        )
+        .await
+        .assert_redirect("/dashboard");
+
+        // Every organization-scoped record is gone
+        let checks: Vec<(&str, i64)> = vec![
+            (
+                "organizations",
+                sqlx::query_scalar("SELECT COUNT(*) FROM organizations WHERE id = ?")
+                    .bind(&org_id)
+                    .fetch_one(app.ctx.db.reader())
+                    .await
+                    .unwrap(),
+            ),
+            (
+                "organization_members",
+                sqlx::query_scalar(
+                    "SELECT COUNT(*) FROM organization_members WHERE organization_id = ?",
+                )
+                .bind(&org_id)
+                .fetch_one(app.ctx.db.reader())
+                .await
+                .unwrap(),
+            ),
+            (
+                "organization_invitations",
+                sqlx::query_scalar(
+                    "SELECT COUNT(*) FROM organization_invitations WHERE organization_id = ?",
+                )
+                .bind(&org_id)
+                .fetch_one(app.ctx.db.reader())
+                .await
+                .unwrap(),
+            ),
+            (
+                "monitors",
+                sqlx::query_scalar("SELECT COUNT(*) FROM monitors WHERE organization_id = ?")
+                    .bind(&org_id)
+                    .fetch_one(app.ctx.db.reader())
+                    .await
+                    .unwrap(),
+            ),
+            (
+                "check_results",
+                sqlx::query_scalar("SELECT COUNT(*) FROM check_results WHERE monitor_id = ?")
+                    .bind(&monitor_id)
+                    .fetch_one(app.ctx.db.reader())
+                    .await
+                    .unwrap(),
+            ),
+            (
+                "status_incidents",
+                sqlx::query_scalar(
+                    "SELECT COUNT(*) FROM status_incidents WHERE organization_id = ?",
+                )
+                .bind(&org_id)
+                .fetch_one(app.ctx.db.reader())
+                .await
+                .unwrap(),
+            ),
+            (
+                "status_incidents_fts",
+                sqlx::query_scalar(
+                    "SELECT COUNT(*) FROM status_incidents_fts WHERE incident_id = ?",
+                )
+                .bind(&inc_id)
+                .fetch_one(app.ctx.db.reader())
+                .await
+                .unwrap(),
+            ),
+            (
+                "subscribers",
+                sqlx::query_scalar("SELECT COUNT(*) FROM subscribers WHERE organization_id = ?")
+                    .bind(&org_id)
+                    .fetch_one(app.ctx.db.reader())
+                    .await
+                    .unwrap(),
+            ),
+            (
+                "settings",
+                sqlx::query_scalar("SELECT COUNT(*) FROM settings WHERE id = ?")
+                    .bind(&org_id)
+                    .fetch_one(app.ctx.db.reader())
+                    .await
+                    .unwrap(),
+            ),
+            (
+                "slabs_blobs",
+                sqlx::query_scalar("SELECT COUNT(*) FROM slabs_blobs WHERE id = ?")
+                    .bind(&logo.id)
+                    .fetch_one(app.ctx.db.reader())
+                    .await
+                    .unwrap(),
+            ),
+            (
+                "slabs_webhooks",
+                sqlx::query_scalar("SELECT COUNT(*) FROM slabs_webhooks WHERE scope_id = ?")
+                    .bind(&org_id)
+                    .fetch_one(app.ctx.db.reader())
+                    .await
+                    .unwrap(),
+            ),
+            (
+                "slabs_webhook_deliveries",
+                sqlx::query_scalar(
+                    "SELECT COUNT(*) FROM slabs_webhook_deliveries WHERE webhook_id = ?",
+                )
+                .bind(&hook.id)
+                .fetch_one(app.ctx.db.reader())
+                .await
+                .unwrap(),
+            ),
+            (
+                "slabs_idempotency_keys",
+                sqlx::query_scalar("SELECT COUNT(*) FROM slabs_idempotency_keys WHERE scope = ?")
+                    .bind(&hb_scope)
+                    .fetch_one(app.ctx.db.reader())
+                    .await
+                    .unwrap(),
+            ),
+        ];
+        for (table, count) in checks {
+            assert_eq!(count, 0, "expected 0 remaining rows in {table}");
+        }
+        assert!(app.ctx.storage.get(&logo.id).await.is_err());
+        assert!(app.ctx.cache.get(&cache_key).await.unwrap().is_none());
+
+        // Member user accounts and the default org_beacon remain completely intact
+        let user_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users")
+            .fetch_one(app.ctx.db.reader())
+            .await
+            .unwrap();
+        assert_eq!(user_count, 3);
+        let default_org_count: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM organizations WHERE id = 'org_beacon'")
+                .fetch_one(app.ctx.db.reader())
+                .await
+                .unwrap();
+        assert_eq!(default_org_count, 1);
     }
 }

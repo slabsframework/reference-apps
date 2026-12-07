@@ -2,14 +2,15 @@ use axum::extract::State;
 use axum_extra::extract::CookieJar;
 use slabs::prelude::*;
 
+use crate::discovered_slabs::_action_tokens::delete_token_headers;
 use crate::discovered_slabs::_layout::{
     icon_minus, icon_plus, load_brand_for_org, render_subscriber_row, Brand, SubscriberRow,
 };
 
 use super::_helpers::{
     load_current_organization, load_subscriber_rows, post_action_token,
-    render_delete_organization_dialog, role_label, webhook_scope_for_org, CurrentOrganization,
-    MAX_MONITORS, MAX_PEOPLE,
+    render_delete_organization_dialog, render_webhooks_table, role_label, webhook_scope_for_org,
+    CurrentOrganization, MAX_MONITORS, MAX_PEOPLE,
 };
 
 pub fn slab() -> SlabDef {
@@ -44,6 +45,8 @@ struct OrganizationView<'a> {
     brand: &'a Brand,
     current_user_id: &'a str,
     webhooks: &'a [slabs::webhooks::WebhookRecord],
+    /// `hx-headers` for each webhook's Delete button, in the same order as `webhooks`.
+    webhook_delete_headers: &'a [String],
     members: &'a [MemberRow],
     pending: &'a [PendingInvite],
     subscribers: &'a [SubscriberRow],
@@ -85,6 +88,16 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
         ));
         member.remove_token = token_for(&crate::routes::organizations::remove_member(&member.id));
     }
+    let webhook_delete_headers: Vec<String> = webhooks
+        .iter()
+        .map(|hook| {
+            delete_token_headers(
+                &ctx,
+                &session.id,
+                &crate::routes::webhooks::delete_webhook(&hook.id),
+            )
+        })
+        .collect();
 
     let (monitor_count,): (i64,) =
         sqlx::query_as("SELECT COUNT(*) FROM monitors WHERE organization_id = ?")
@@ -144,6 +157,7 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
             brand: &brand,
             current_user_id: &session.user_id,
             webhooks: &webhooks,
+            webhook_delete_headers: &webhook_delete_headers,
             members: &members,
             pending: &pending,
             subscribers: &subscribers,
@@ -164,6 +178,7 @@ fn render_body(view: &OrganizationView<'_>) -> Markup {
     let brand = view.brand;
     let current_user_id = view.current_user_id;
     let webhooks = view.webhooks;
+    let webhook_delete_headers = view.webhook_delete_headers;
     let members = view.members;
     let pending = view.pending;
     let subscribers = view.subscribers;
@@ -293,38 +308,7 @@ fn render_body(view: &OrganizationView<'_>) -> Markup {
                     p id="webhooks-empty" class=(if webhooks.is_empty() { "text-sm text-muted-foreground" } else { "text-sm text-muted-foreground hidden" }) {
                         "No outgoing webhooks registered yet."
                     }
-                    div id="webhooks-table-wrap" class=(if webhooks.is_empty() { "overflow-x-auto hidden" } else { "overflow-x-auto" }) {
-                        table class="table w-full text-sm" {
-                            thead {
-                                tr {
-                                    th { "Name" }
-                                    th { "Endpoint URL" }
-                                    th { "Events" }
-                                    th { "Status" }
-                                    @if can_administer { th class="text-right" { "Action" } }
-                                }
-                            }
-                            tbody id="webhooks-tbody" {
-                                @for hook in webhooks {
-                                    tr id=(format!("webhook-row-{}", hook.id)) data-webhook-id=(hook.id) {
-                                        td class="font-medium" { (hook.name) }
-                                        td { code class="text-xs font-mono break-all" { (hook.url) } }
-                                        td { code class="text-xs font-mono break-all" { (hook.subscribed_actions_json) } }
-                                        td {
-                                            @if hook.active { span class="status-pill pill-up" { "Active" } }
-                                            @else { span class="status-pill pill-pending" { "Paused" } }
-                                            span class="sr-only" { (hook.created_at) }
-                                        }
-                                        @if can_administer {
-                                            td class="text-right" {
-                                                button type="button" class="btn-destructive btn-sm" hx-delete=(crate::routes::webhooks::delete_webhook(&hook.id)) hx-confirm=(format!("Delete webhook {}?", hook.name)) { "Delete" }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    (render_webhooks_table(webhooks, webhook_delete_headers, can_administer))
 
                     @if can_administer {
                         form
@@ -638,6 +622,7 @@ mod tests {
             brand: &brand,
             current_user_id: "self",
             webhooks: &[],
+            webhook_delete_headers: &[],
             members: &members,
             pending: &[],
             subscribers: &[],
@@ -701,6 +686,7 @@ mod tests {
             brand: &brand,
             current_user_id: "self",
             webhooks: &[],
+            webhook_delete_headers: &[],
             members: &members,
             pending: &[],
             subscribers: &[],
@@ -722,6 +708,7 @@ mod tests {
             brand: &brand,
             current_user_id: "member",
             webhooks: &[],
+            webhook_delete_headers: &[],
             members: &members,
             pending: &[],
             subscribers: &[],
@@ -757,6 +744,7 @@ mod tests {
             brand: &brand,
             current_user_id: "self",
             webhooks: &[],
+            webhook_delete_headers: &[],
             members: &members,
             pending: &[],
             subscribers: &[],

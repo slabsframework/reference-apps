@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use slabs::prelude::*;
 
 use super::_helpers::{paused_badge, toggle_monitor_form};
+use crate::discovered_slabs::_action_tokens::delete_token_headers;
 use crate::discovered_slabs::_layout::{
     icon_grip_vertical, icon_minus, icon_plus, load_brand_for_org, resolve_theme, shell_themed,
     status_badge, Brand, ShellNav,
@@ -348,10 +349,12 @@ fn render_page(
                             div class="flex flex-wrap items-center gap-2" {
                                 a href=(crate::routes::monitors::show_monitor(&m.id)) class="btn-outline btn-sm" { "Inspect" }
                                 (toggle_monitor_form(&m.id, m.enabled, Some("list")))
-                                @if org.can_administer() {
+                                @if let (true, Some(session)) = (org.can_administer(), session) {
+                                    @let delete_path = crate::routes::monitors::delete_monitor(&m.id);
                                     button type="button"
                                         class="btn-destructive btn-sm"
-                                        hx-delete=(crate::routes::monitors::delete_monitor(&m.id))
+                                        hx-delete=(delete_path)
+                                        hx-headers=(delete_token_headers(ctx, &session.id, &delete_path))
                                         hx-confirm=(format!("Delete monitor {}?", m.name))
                                     { "Delete" }
                                 }

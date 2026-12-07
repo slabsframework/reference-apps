@@ -275,3 +275,46 @@ pub fn render_delete_organization_dialog(
         }
     }
 }
+
+/// The outgoing webhooks table. `delete_headers` holds the `hx-headers` action token for each
+/// webhook's Delete button, in the same order as `webhooks`.
+pub fn render_webhooks_table(
+    webhooks: &[slabs::webhooks::WebhookRecord],
+    delete_headers: &[String],
+    can_administer: bool,
+) -> Markup {
+    maud! {
+        div id="webhooks-table-wrap" class=(if webhooks.is_empty() { "overflow-x-auto hidden" } else { "overflow-x-auto" }) {
+            table class="table w-full text-sm" {
+                thead {
+                    tr {
+                        th { "Name" }
+                        th { "Endpoint URL" }
+                        th { "Events" }
+                        th { "Status" }
+                        @if can_administer { th class="text-right" { "Action" } }
+                    }
+                }
+                tbody id="webhooks-tbody" {
+                    @for (hook, delete_headers) in webhooks.iter().zip(delete_headers) {
+                        tr id=(format!("webhook-row-{}", hook.id)) data-webhook-id=(hook.id) {
+                            td class="font-medium" { (hook.name) }
+                            td { code class="text-xs font-mono break-all" { (hook.url) } }
+                            td { code class="text-xs font-mono break-all" { (hook.subscribed_actions_json) } }
+                            td {
+                                @if hook.active { span class="status-pill pill-up" { "Active" } }
+                                @else { span class="status-pill pill-pending" { "Paused" } }
+                                span class="sr-only" { (hook.created_at) }
+                            }
+                            @if can_administer {
+                                td class="text-right" {
+                                    button type="button" class="btn-destructive btn-sm" hx-delete=(crate::routes::webhooks::delete_webhook(&hook.id)) hx-headers=(delete_headers) hx-confirm=(format!("Delete webhook {}?", hook.name)) { "Delete" }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

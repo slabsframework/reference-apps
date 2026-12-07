@@ -72,7 +72,15 @@ pub fn login_form(
 
             div class="space-y-4" data-auth-password-group="" hidden[initial_step == "email"] {
                 div class="space-y-1.5" {
-                    label for="login-password" class="label" { "Password" }
+                    div class="flex items-center justify-between gap-3" {
+                        label for="login-password" class="label" { "Password" }
+                        a
+                            href=(crate::routes::password_resets::show_forgot())
+                            class="text-xs font-medium text-muted-foreground hover:text-foreground underline underline-offset-4"
+                        {
+                            "Forgot password?"
+                        }
+                    }
                     input
                         id="login-password"
                         type="password"

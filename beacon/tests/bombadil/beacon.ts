@@ -70,7 +70,7 @@ type ClickTarget = {
   point: { x: number; y: number };
 };
 
-const PUBLIC_ROUTES = new Set(["/", "/dashboard", "/incidents", "/login"]);
+const PUBLIC_ROUTES = new Set(["/", "/dashboard", "/incidents", "/login", "/password/forgot"]);
 
 const pageSnapshot = extract((state) => {
   const doc = state.document;
@@ -202,6 +202,7 @@ const pageSnapshot = extract((state) => {
     themePref,
     hasIncidentSearch: Boolean(doc.querySelector("#incident-search")),
     hasLoginForm: Boolean(doc.querySelector("#login-form")),
+    hasForgotPasswordForm: Boolean(doc.querySelector("#forgot-password-form")),
     adminMatches,
     externalLinksMissingNewTab,
   };
@@ -209,7 +210,7 @@ const pageSnapshot = extract((state) => {
 
 // Elements whose clicks should be excluded from unauthenticated exploration:
 // - `/go/*` links redirect to external origins
-// - Auth/signup/subscribe submit buttons either create an authenticated admin
+// - Auth/signup/password reset/subscribe submit buttons either create an authenticated admin
 //   session (violating unauthenticated exploration) or intentionally return 422
 //   validation errors on random fuzz strings.
 const excludedClickRects = extract((state): Rect[] => {
@@ -220,6 +221,9 @@ const excludedClickRects = extract((state): Rect[] => {
     'form[action="/login"] button[type="submit"]',
     'form[action="/auth/magic-link"] button[type="submit"]',
     'form[action="/auth/magic-link/verify"] button[type="submit"]',
+    'form[action="/password/forgot"] button[type="submit"]',
+    'form[action="/password/code"] button[type="submit"]',
+    'form[action="/password/new"] button[type="submit"]',
     'form[action="/subscribe"] button[type="submit"]',
   ];
   const rects: Rect[] = [];
@@ -351,7 +355,7 @@ export const noRawJsonLeaked = always(() => {
   return !LEAKED_JSON_PATTERNS.some((pat) => s.visibleText.includes(pat));
 });
 
-// 3. Public pages (`/`, `/dashboard`, `/incidents`, `/login`) always preserve primary
+// 3. Public pages (`/`, `/dashboard`, `/incidents`, `/login`, `/password/forgot`) always preserve primary
 // navigation, `#main-content`, and `#probe-terminal` on `/dashboard`.
 export const publicPagesPreserveCoreShell = always(() => {
   const s = pageSnapshot.current;
@@ -396,6 +400,10 @@ export const publicPagesPreserveCoreShell = always(() => {
 
   if (s.pathname === "/login") {
     return s.hasLoginForm;
+  }
+
+  if (s.pathname === "/password/forgot") {
+    return s.hasForgotPasswordForm;
   }
 
   return true;

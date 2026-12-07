@@ -129,14 +129,8 @@ async fn handle(
     .execute(&mut *tx)
     .await?;
 
-    sqlx::query("DELETE FROM slabs_sessions WHERE user_id = ?")
-        .bind(&session.user_id)
-        .execute(&mut *tx)
-        .await?;
-
-    sqlx::query("DELETE FROM slabs_access_tokens WHERE user_id = ?")
-        .bind(&session.user_id)
-        .execute(&mut *tx)
+    ctx.auth
+        .revoke_all_for_user_in_tx(&mut tx, &session.user_id)
         .await?;
 
     // slabs:allow-unscoped: revoking magic links for the signed-in user's own email address
@@ -182,7 +176,7 @@ async fn handle(
         }
     }
 
-    let cleared = ctx.auth.destroy_session(&jar).await?;
+    let cleared = ctx.auth.clear_session_cookie();
     let jar = jar.add(cleared).add(clear_org_cookie(&ctx));
 
     let message = match impact.sole_member_orgs.as_slice() {

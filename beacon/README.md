@@ -14,7 +14,7 @@ A self-hosted uptime monitor and public status page built on [`slabsframework/sl
 
 ## Structure
 
-- **46 slabs** across `auth`, `incidents`, `monitors`, `organizations`, `pwa`, `realtime`, `settings`, `status`, `subscribers`, `support`, and `webhooks`, plus shared `html::Page` shells in [`slabs/_layout.rs`](slabs/_layout.rs).
+- **47 slabs** across `auth`, `docs`, `incidents`, `monitors`, `organizations`, `pwa`, `realtime`, `settings`, `status`, `subscribers`, `support`, and `webhooks`, plus shared `html::Page` shells in [`slabs/_layout.rs`](slabs/_layout.rs).
 - **4 background jobs:** `jobs/check_monitors.rs` (60s schedule), `jobs/send_alert_email.rs`, `jobs/escalate_incident.rs`, and `jobs/prune_checks.rs` (daily 30-day retention schedule).
 - **Schema snapshot:** [`schema.sql`](schema.sql) and [`migrations/`](migrations/).
 
@@ -28,20 +28,60 @@ slabs dev
 
 Open `http://127.0.0.1:3000` in your browser, or sign up at `/login`. Signup starts an organization and makes you its admin.
 
-## Deploying to production
+## Self-hosting
 
-See [`.env.example`](.env.example) for all required and optional production environment variables (including Resend/SMTP mail, `BEACON_PUBLIC_URL`, `SLABS_METRICS_TOKEN`, and optional Litestream S3/R2 backups).
+Beacon Probes runs as a single Rust binary backed by a SQLite database file and a local storage directory under `/data`. It needs no external database server, message queue, or Node.js runtime. Keep a single active writer instance per `/data` volume because SQLite accepts one writer at a time.
 
-- **Fly.io** (from inside `beacon/`):
+### Linux VPS with Docker Compose and Caddy
+
+The repository includes [`Dockerfile`](Dockerfile), [`deploy/docker-compose.yml`](deploy/docker-compose.yml), and [`deploy/Caddyfile`](deploy/Caddyfile) for a single-server deployment with automatic HTTPS.
+
+1. Point your domain's `A` and `AAAA` DNS records at your server.
+2. Copy the `beacon/` directory to the server and enter it.
+3. Create `.env` from [`.env.example`](.env.example):
+
+```bash
+cp .env.example .env
+```
+
+4. Generate a 32-byte signing key with `openssl rand -hex 32` and set it as `SLABS_SECRET_KEY` in `.env`.
+5. Set `BEACON_PUBLIC_URL` in `.env` to your public HTTPS origin, such as `https://status.example.com`.
+6. Export your domain for Caddy and start both containers:
+
+```bash
+export BEACON_DOMAIN=status.example.com
+docker compose -f deploy/docker-compose.yml up -d --build
+```
+
+Caddy terminates TLS on ports 80 and 443 and proxies traffic to Beacon Probes on port 3000. The container mounts a persistent `beacon_data` volume at `/data` and runs `/health/ready` health checks every 15 seconds.
+
+### Managed container hosts
+
+You can also deploy `beacon/` directly to any single-volume Docker host:
+
+- **Fly.io.** Run these commands from inside `beacon/`:
   ```bash
   fly apps create my-beacon
   fly volumes create my_beacon_data --region iad --size 1 --app my-beacon
   fly secrets set -a my-beacon SLABS_SECRET_KEY="$(openssl rand -hex 32)"
   fly deploy --app my-beacon --ha=false
   ```
-- **Railway:** Create a service with Root Directory `beacon`, set Config File to `railway.toml`, attach a volume at `/data`, and set `SLABS_SECRET_KEY`.
-- **Render:** Deploy from [`render.yaml`](render.yaml) inside this directory.
-- **Linux VPS:** Copy `.env.example` to `.env`, set `SLABS_SECRET_KEY`, `BEACON_PUBLIC_URL`, and `BEACON_DOMAIN`, and run `docker compose -f deploy/docker-compose.yml up -d --build`.
+- **Railway.** Create a service with Root Directory set to `beacon`, set the Config File to [`railway.toml`](railway.toml), attach a persistent volume at `/data`, and set `SLABS_SECRET_KEY`.
+- **Render.** Create a Blueprint from [`render.yaml`](render.yaml) inside `beacon/`.
+
+### Configuration, email, and backups
+
+See [`.env.example`](.env.example) for the full list of variables.
+
+- **Required in production.** `SLABS_SECRET_KEY` must be at least 32 random bytes. Beacon Probes refuses to boot in production without it.
+- **Public URL.** Set `BEACON_PUBLIC_URL` so confirmation, unsubscribe, and organization invitation links point to your domain.
+- **Outbound email.** Set `SLABS_MAIL_FROM` with either `SLABS_RESEND_API_KEY` or `SLABS_SMTP_URL`. Without mail credentials, Beacon Probes records messages in the `slabs_mail_outbox` table without sending them.
+- **Continuous SQLite backups.** Set `LITESTREAM_BUCKET`, `LITESTREAM_ENDPOINT`, `LITESTREAM_REGION`, `AWS_ACCESS_KEY_ID`, and `AWS_SECRET_ACCESS_KEY` to stream SQLite WAL frames to S3, Cloudflare R2, Tigris, or Backblaze B2 via [`litestream.yml`](litestream.yml). On a cold boot with an empty `/data` volume, [`docker-entrypoint.sh`](docker-entrypoint.sh) restores `/data/beacon.db` from the replica before starting the server.
+- **Metrics and runtime incidents.** Set `SLABS_METRICS_TOKEN` to protect `/_slabs/metrics` and `/_slabs/incidents/*` with a Bearer token.
+
+### First-time setup
+
+After the server responds with `200 OK` on `/health/ready`, open `/login` and create an account. The first signup creates your organization and assigns you the admin role. From `/settings`, you can update the site name, tagline, logo, outgoing webhooks, and personal access tokens.
 
 ## Testing
 

@@ -849,6 +849,7 @@ mod tests {
             .assert_contains("Admin")
             .assert_contains("data-account-menu=\"\"")
             .assert_contains("Switch organization")
+            .assert_contains("<a href=\"/account\" class=\"bc-account-menu-item\">Account</a>")
             .assert_contains("Log out")
             .assert_contains("id=\"delete-organization-card\"")
             .assert_contains("id=\"delete-organization-dialog\"")
@@ -1043,5 +1044,31 @@ mod tests {
             .assert_contains("name=\"next\" value=\"/monitors\"")
             .assert_contains("action=\"/logout\"")
             .assert_contains("Log out");
+
+        // The Account link lives in the menu, after the organization list and before
+        // Log out, and no longer in the primary nav.
+        let html = monitors_page.text();
+        let nav_start = html.find("aria-label=\"Primary\"").expect("primary nav");
+        let menu_start = html.find("data-account-menu=\"\"").expect("account menu");
+        let org_form = html
+            .rfind("name=\"organization_id\"")
+            .expect("org switch form");
+        let account_link = html.find("href=\"/account\"").expect("account link");
+        let logout_form = html.find("action=\"/logout\"").expect("logout form");
+        assert!(menu_start > nav_start);
+        assert!(account_link > menu_start);
+        assert!(org_form < account_link && account_link < logout_form);
+        assert_eq!(html.matches("href=\"/account\"").count(), 1);
+
+        let account_page = app.get_with_cookie("/account", &cookie).await;
+        account_page.assert_ok();
+        let account_html = account_page.text();
+        let menu_start = account_html
+            .find("data-account-menu=\"\"")
+            .expect("account menu");
+        let account_link = &account_html[menu_start..];
+        assert!(account_link.contains(
+            "href=\"/account\" class=\"bc-account-menu-item bc-account-menu-item-active\" aria-current=\"page\""
+        ));
     }
 }

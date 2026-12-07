@@ -520,11 +520,6 @@ pub fn shell_themed_with_seo(
                                         aria-current=[if title == "Organization" || title == "Organization members" || title == "Delete organization" { Some("page") } else { None }]
                                     { "Organization" }
                                     a
-                                        href=(crate::routes::settings::show_settings())
-                                        class=(nav_pill(title == "Account" || title == "Settings" || title == "Delete account"))
-                                        aria-current=[if title == "Account" || title == "Settings" || title == "Delete account" { Some("page") } else { None }]
-                                    { "Account" }
-                                    a
                                         href=(crate::routes::docs::show_docs())
                                         class=(nav_pill(title == "Docs"))
                                         aria-current=[if title == "Docs" { Some("page") } else { None }]
@@ -535,11 +530,6 @@ pub fn shell_themed_with_seo(
                                         class=(nav_pill(title == "Organizations"))
                                         aria-current=[if title == "Organizations" { Some("page") } else { None }]
                                     { "Organizations" }
-                                    a
-                                        href=(crate::routes::settings::show_settings())
-                                        class=(nav_pill(title == "Account" || title == "Settings" || title == "Delete account"))
-                                        aria-current=[if title == "Account" || title == "Settings" || title == "Delete account" { Some("page") } else { None }]
-                                    { "Account" }
                                 }
                             }
 
@@ -643,6 +633,12 @@ pub fn shell_themed_with_seo(
                                             }
                                             div class="bc-account-menu-sep" role="separator" {}
                                         }
+                                        @let on_account_page = matches!(title, "Account" | "Settings" | "Delete account");
+                                        a
+                                            href=(crate::routes::settings::show_settings())
+                                            class=(if on_account_page { "bc-account-menu-item bc-account-menu-item-active" } else { "bc-account-menu-item" })
+                                            aria-current=[on_account_page.then_some("page")]
+                                        { "Account" }
                                         form method="post" action=(crate::routes::auth::logout()) class="bc-account-form" {
                                             input type="hidden" name="csrf_token" value=(html::csrf_token(&ctx.auth, &ses.id));
                                             button type="submit" class="bc-account-menu-item bc-account-menu-logout" {

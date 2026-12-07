@@ -569,14 +569,13 @@ pub fn shell_themed_with_seo(
                             }
 
                             @if let Some(ses) = session {
-                                @let trigger_label = org.map(|o| o.name.as_str()).unwrap_or("Account");
                                 details class="bc-account-menu ml-1" data-account-menu="" {
                                     summary
                                         class="btn-outline btn-sm bc-account-trigger"
                                         aria-label="Account and organization menu"
                                         data-account-menu-trigger=""
                                     {
-                                        span class="bc-account-trigger-label" { (trigger_label) }
+                                        span class="bc-account-trigger-label" { "Account" }
                                         (icon_chevron_down("h-3.5 w-3.5 bc-account-chevron"))
                                     }
                                     div class="bc-account-popover" data-account-menu-panel="" {

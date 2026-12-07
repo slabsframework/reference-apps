@@ -1061,6 +1061,8 @@ mod tests {
         assert!(account_link > menu_start);
         assert!(org_form < account_link && account_link < logout_form);
         assert_eq!(html.matches("href=\"/account\"").count(), 1);
+        // The trigger reads "Account"; the brand already names the organization.
+        assert!(html.contains("<span class=\"bc-account-trigger-label\">Account</span>"));
 
         let account_page = app.get_with_cookie("/account", &cookie).await;
         account_page.assert_ok();

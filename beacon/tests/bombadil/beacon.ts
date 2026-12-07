@@ -130,6 +130,8 @@ const pageSnapshot = extract((state) => {
     "#webhook-name",
     "#token-description",
     "#subscribers-card",
+    "#delete-account-card",
+    'form[action="/settings/account/delete"]',
     'form[action="/logout"]',
     'form[action^="/organization/members/"]',
   ];

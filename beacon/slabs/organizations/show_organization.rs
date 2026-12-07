@@ -2,6 +2,8 @@ use axum::extract::State;
 use axum_extra::extract::CookieJar;
 use slabs::prelude::*;
 
+use crate::discovered_slabs::_layout::{icon_minus, icon_plus};
+
 use super::_helpers::{
     load_current_organization, organization_switcher, role_label, CurrentOrganization,
     MAX_MONITORS, MAX_PEOPLE,
@@ -108,41 +110,48 @@ fn render_body(
                 }
             }
             (organization_switcher(org))
-            section class="card space-y-4" {
-                header {
-                    h2 class="text-base font-semibold" { "People" }
-                    p class="text-sm text-muted-foreground" {
-                        @if can_administer {
-                            "Invite by email. An organization can include 5 other people."
-                        } @else {
-                            "Only admins can invite people or change roles."
+            @if can_administer && !at_capacity {
+                details class="card bc-disclosure" {
+                    summary class="cursor-pointer flex items-center gap-3.5" {
+                        span class="bc-disclosure-icon" aria-hidden="true" {
+                            (icon_plus("h-4 w-4 bc-disclosure-open"))
+                            (icon_minus("h-4 w-4 bc-disclosure-close"))
+                        }
+                        div class="space-y-0.5 min-w-0" {
+                            p class="text-base font-semibold leading-snug tracking-[-0.015em] text-foreground" { "Invite person" }
+                            p class="text-xs font-normal text-muted-foreground" { "Invite by email. An organization can include 5 other people." }
+                        }
+                    }
+                    section {
+                        form method="post" action=(crate::routes::organizations::invite_member()) class="space-y-4" {
+                            div class="space-y-1.5" {
+                                label for="invite-email" class="label" { "Email" }
+                                input id="invite-email" name="email" type="email" autocomplete="email" required class="input w-full";
+                            }
+                            div class="flex justify-end" {
+                                button type="submit" class="btn w-full sm:w-auto" { "Send invitation" }
+                            }
                         }
                     }
                 }
-                @if can_administer && !at_capacity {
-                    form method="post" action=(crate::routes::organizations::invite_member()) class="space-y-4" {
-                        div class="space-y-1.5" {
-                            label for="invite-email" class="label" { "Email" }
-                            input id="invite-email" name="email" type="email" required class="input w-full";
-                        }
-                        button type="submit" class="btn-primary" { "Send invitation" }
-                    }
-                } @else if can_administer {
-                    p class="text-sm text-muted-foreground" {
-                        "This organization already includes 5 other people."
-                    }
-                }
-                ul class="space-y-3" {
+            } @else if can_administer {
+                p class="text-sm text-muted-foreground" { "This organization already includes 5 other people." }
+            } @else {
+                p class="text-sm text-muted-foreground" { "Only admins can invite people or change roles." }
+            }
+            section class="space-y-3" aria-labelledby="organization-people" {
+                h2 id="organization-people" class="text-base font-semibold" { "People" }
+                ul class="bc-panel bc-service-list" {
                     @for member in members {
-                        li class="flex flex-wrap items-center justify-between gap-2" {
-                            div {
-                                p class="text-sm font-medium" {
+                        li class="bc-service-row flex flex-wrap items-center justify-between gap-4" {
+                            div class="space-y-1.5 min-w-0 flex-1" {
+                                p class="font-semibold text-foreground break-words" {
                                     (member.name)
                                     @if member.id == current_user_id {
                                         span class="text-muted-foreground" { " (you)" }
                                     }
                                 }
-                                p class="text-xs text-muted-foreground" { (member.email) " · " (role_label(&member.role)) }
+                                p class="text-sm text-muted-foreground break-words" { (member.email) " · " (role_label(&member.role)) }
                             }
                             @if can_administer && member.id != current_user_id {
                                 form method="post" action=(crate::routes::organizations::update_member_role(&member.id)) {
@@ -159,11 +168,11 @@ fn render_body(
                     }
                 }
                 @if can_administer && !pending.is_empty() {
-                    div class="space-y-1" {
-                        h3 class="text-sm font-semibold" { "Waiting to join" }
-                        ul class="text-sm text-muted-foreground" {
+                    div class="space-y-3" {
+                        h3 class="text-base font-semibold" { "Waiting to join" }
+                        ul class="bc-panel bc-service-list" {
                             @for invite in pending {
-                                li { (invite.email) }
+                                li class="bc-service-row text-sm text-muted-foreground break-words" { (invite.email) }
                             }
                         }
                     }

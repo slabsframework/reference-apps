@@ -81,6 +81,12 @@ ENV SLABS_ASSETS_DIR=/app/assets
 ENV SLABS_PUBLIC_DIR=/app/public
 ENV SLABS_LOG_FORMAT=json
 ENV SLABS_GIT_SHA=${SLABS_GIT_SHA}
+# Each password check allocates a 19 MiB Argon2 buffer. By default glibc keeps freed buffers
+# that size for reuse, one in each of up to 8 per-thread pools on a 1 vCPU machine, which can
+# hold more than 150 MiB after a burst of logins. Two pools and a fixed 1 MiB mmap threshold
+# hand every large buffer back to the OS when it is freed.
+ENV MALLOC_ARENA_MAX=2
+ENV MALLOC_MMAP_THRESHOLD_=1048576
 EXPOSE 3000
 HEALTHCHECK --interval=15s --timeout=3s --start-period=10s --retries=3 \
   CMD curl -fsS "http://127.0.0.1:${PORT:-3000}/health/ready" || exit 1

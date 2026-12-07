@@ -38,10 +38,13 @@ jobs:
       sha: ${{ steps.plan.outputs.sha }}
       include: ${{ steps.plan.outputs.include }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
-      - uses: superfly/flyctl-actions/setup-flyctl@master
+      # setup-flyctl's newest tag (v1.4) runs on Node 16, which GitHub's
+      # runners no longer support, so the pin is the last commit that changed
+      # the action. Dependabot cannot bump it; update it by hand.
+      - uses: superfly/flyctl-actions/setup-flyctl@ed8efb33836e8b2096c7fd3ba1c8afe303ebbff1 # master, 2026-04-08
 
       - id: plan
         name: Compare each app's live commit with the newest commit that passed CI
@@ -80,14 +83,14 @@ jobs:
       # The scripts come from this workflow's commit, with the full history
       # for comparing commits. The app builds from the target commit, which
       # can be older than this workflow's commit.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ needs.detect.outputs.sha }}
           path: release
-      - uses: superfly/flyctl-actions/setup-flyctl@master
+      - uses: superfly/flyctl-actions/setup-flyctl@ed8efb33836e8b2096c7fd3ba1c8afe303ebbff1 # master, 2026-04-08
       # Only the steps that talk to Fly get the deploy token.
       #
       # This job may have waited behind another run's deploy of the same app,
@@ -113,12 +116,12 @@ jobs:
         env:
           FLY_API_TOKEN: ${{ secrets[matrix.token] }}
         run: flyctl auth docker
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
         if: steps.guard.outputs.skip != 'true'
       - name: Build and push the image
         if: steps.guard.outputs.skip != 'true'
         timeout-minutes: 30
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: release/${{ matrix.app }}
           push: true

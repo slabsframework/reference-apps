@@ -9,6 +9,135 @@ pub struct AccountOrganizationStatus {
     pub member_count: i64,
 }
 
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct OrganizationSubscriptionRow {
+    pub organization_id: String,
+    pub organization_name: String,
+    pub is_member: i64,
+    pub is_subscribed: i64,
+    pub confirmed: i64,
+}
+
+pub async fn load_account_incident_subscriptions<'e, E>(
+    executor: E,
+    user_id: &str,
+    email: &str,
+) -> SlabResult<Vec<OrganizationSubscriptionRow>>
+where
+    E: sqlx::Executor<'e, Database = sqlx::Sqlite>,
+{
+    // slabs:allow-scan: rel is a small materialized UNION of two indexed per-user lookups
+    let rows = sqlx::query_as(
+        "SELECT o.id AS organization_id,
+                o.name AS organization_name,
+                CASE WHEN m.user_id IS NOT NULL THEN 1 ELSE 0 END AS is_member,
+                CASE WHEN s.id IS NOT NULL THEN 1 ELSE 0 END AS is_subscribed,
+                COALESCE(s.confirmed, 0) AS confirmed
+         FROM (
+             SELECT organization_id FROM organization_members WHERE user_id = ?
+             UNION
+             SELECT organization_id FROM subscribers WHERE email = ?
+         ) rel
+         JOIN organizations o ON o.id = rel.organization_id
+         LEFT JOIN organization_members m
+             ON m.organization_id = o.id AND m.user_id = ?
+         LEFT JOIN subscribers s
+             ON s.organization_id = o.id AND s.email = ?
+         ORDER BY o.name COLLATE NOCASE ASC, o.id ASC",
+    )
+    .bind(user_id)
+    .bind(email)
+    .bind(user_id)
+    .bind(email)
+    .fetch_all(executor)
+    .await?;
+    Ok(rows)
+}
+
+pub fn render_incident_subscriptions_content(
+    subscriptions: &[OrganizationSubscriptionRow],
+) -> Markup {
+    maud! {
+        div id="incident-subscriptions-content" class="space-y-4" {
+            @if subscriptions.is_empty() {
+                p class="text-sm text-muted-foreground" {
+                    "You are not subscribed to incident notifications for any organization."
+                }
+            } @else {
+                div class="overflow-x-auto" {
+                    table class="table w-full text-sm" {
+                        thead {
+                            tr {
+                                th { "Organization" }
+                                th { "Notifications" }
+                                th class="text-right" { "Action" }
+                            }
+                        }
+                        tbody id="incident-subscriptions-tbody" {
+                            @for sub in subscriptions {
+                                tr id=(format!("subscription-row-{}", sub.organization_id)) {
+                                    td class="align-middle" {
+                                        div class="space-y-0.5 min-w-0" {
+                                            p class="font-medium text-foreground break-words" {
+                                                (sub.organization_name)
+                                            }
+                                            p class="text-xs text-muted-foreground" {
+                                                @if sub.is_member != 0 {
+                                                    "Member"
+                                                } @else {
+                                                    "External subscription"
+                                                }
+                                            }
+                                        }
+                                    }
+                                    td class="align-middle" {
+                                        @if sub.is_subscribed != 0 && sub.confirmed != 0 {
+                                            span class="status-pill pill-up" { "Subscribed" }
+                                        } @else if sub.is_subscribed != 0 {
+                                            span class="status-pill pill-pending" { "Pending confirmation" }
+                                        } @else {
+                                            span class="status-pill pill-pending" { "Unsubscribed" }
+                                        }
+                                    }
+                                    td class="text-right align-middle" {
+                                        @if sub.is_subscribed != 0 {
+                                            form
+                                                method="post"
+                                                action=(crate::routes::settings::unsubscribe_organization(&sub.organization_id))
+                                                hx-post=(crate::routes::settings::unsubscribe_organization(&sub.organization_id))
+                                                hx-target="#incident-subscriptions-content"
+                                                hx-swap="outerHTML"
+                                                class="inline-block m-0"
+                                            {
+                                                button type="submit" class="btn-outline btn-sm" {
+                                                    "Unsubscribe"
+                                                }
+                                            }
+                                        } @else {
+                                            form
+                                                method="post"
+                                                action=(crate::routes::settings::subscribe_organization(&sub.organization_id))
+                                                hx-post=(crate::routes::settings::subscribe_organization(&sub.organization_id))
+                                                hx-target="#incident-subscriptions-content"
+                                                hx-swap="outerHTML"
+                                                class="inline-block m-0"
+                                            {
+                                                button type="submit" class="btn-outline btn-sm" {
+                                                    "Subscribe"
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct DeleteAccountImpact {
     pub sole_member_orgs: Vec<AccountOrganizationStatus>,

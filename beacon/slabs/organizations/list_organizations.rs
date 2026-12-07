@@ -172,7 +172,7 @@ mod tests {
             .assert_contains("You do not belong to an organization yet.")
             .assert_contains("Create an organization")
             .assert_contains("href=\"/organizations\"")
-            .assert_contains("href=\"/settings\"");
+            .assert_contains("href=\"/account\"");
         assert!(!page.text().contains("href=\"/monitors\""));
 
         // Creating a fresh organization succeeds because they have no active created organization

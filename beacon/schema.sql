@@ -158,6 +158,9 @@ CREATE INDEX idx_status_incidents_status_created ON status_incidents (status, cr
 CREATE INDEX idx_status_incidents_updated_id
     ON status_incidents (updated_at DESC, id DESC);
 
+CREATE INDEX idx_subscribers_email
+    ON subscribers (email);
+
 CREATE INDEX idx_subscribers_org_confirmed
     ON subscribers (organization_id, confirmed, created_at DESC);
 

@@ -145,6 +145,12 @@ async fn handle(
         .execute(&mut *tx)
         .await?;
 
+    // slabs:allow-unscoped: removing email subscriptions for the signed-in user's own email address
+    sqlx::query("DELETE FROM subscribers WHERE email = ?")
+        .bind(&email)
+        .execute(&mut *tx)
+        .await?;
+
     sqlx::query("DELETE FROM users WHERE id = ?")
         .bind(&session.user_id)
         .execute(&mut *tx)
@@ -289,7 +295,7 @@ mod tests {
         assert_eq!(remaining_members, 2);
 
         // All sessions, personal access tokens, and magic links for the user are revoked
-        app.get_with_cookie("/settings", &second_cookie)
+        app.get_with_cookie("/account", &second_cookie)
             .await
             .assert_unauthorized();
         app.get_with_bearer("/monitors", &pat.token)

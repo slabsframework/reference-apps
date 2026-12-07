@@ -483,9 +483,9 @@ pub fn shell_themed(
                                     { "Organization" }
                                     a
                                         href=(crate::routes::settings::show_settings())
-                                        class=(nav_pill(title == "Settings" || title == "Delete account"))
-                                        aria-current=[if title == "Settings" || title == "Delete account" { Some("page") } else { None }]
-                                    { "Settings" }
+                                        class=(nav_pill(title == "Account" || title == "Settings" || title == "Delete account"))
+                                        aria-current=[if title == "Account" || title == "Settings" || title == "Delete account" { Some("page") } else { None }]
+                                    { "Account" }
                                     a
                                         href=(crate::routes::docs::show_docs())
                                         class=(nav_pill(title == "Docs"))
@@ -499,9 +499,9 @@ pub fn shell_themed(
                                     { "Organizations" }
                                     a
                                         href=(crate::routes::settings::show_settings())
-                                        class=(nav_pill(title == "Settings" || title == "Delete account"))
-                                        aria-current=[if title == "Settings" || title == "Delete account" { Some("page") } else { None }]
-                                    { "Settings" }
+                                        class=(nav_pill(title == "Account" || title == "Settings" || title == "Delete account"))
+                                        aria-current=[if title == "Account" || title == "Settings" || title == "Delete account" { Some("page") } else { None }]
+                                    { "Account" }
                                 }
                             }
 

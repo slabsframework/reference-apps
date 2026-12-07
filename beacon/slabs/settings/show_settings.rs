@@ -8,13 +8,22 @@ use crate::discovered_slabs::_organizations::{
 };
 
 use super::_helpers::{
-    load_account_organizations, render_delete_account_dialog, DeleteAccountImpact,
+    load_account_incident_subscriptions, load_account_organizations, render_delete_account_dialog,
+    render_incident_subscriptions_content, DeleteAccountImpact,
 };
 
 pub fn slab() -> SlabDef {
-    SlabDef::get("/settings", handle)
+    SlabDef::get("/account", handle)
         .name("settings.show_settings")
-        .summary("Settings page for personal access tokens and account deletion")
+        .summary(
+            "Account page for profile, incident notifications, API tokens, and account deletion",
+        )
+}
+
+#[derive(Debug, sqlx::FromRow)]
+struct AccountUser {
+    name: String,
+    email: String,
 }
 
 #[derive(Debug, sqlx::FromRow)]
@@ -36,6 +45,15 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
         Some(org) => crate::discovered_slabs::_layout::load_brand_for_org(&ctx, org).await,
         None => crate::discovered_slabs::_layout::Brand::default(),
     };
+
+    let user: AccountUser = sqlx::query_as("SELECT name, email FROM users WHERE id = ?")
+        .bind(&session.user_id)
+        .fetch_optional(ctx.db.reader())
+        .await?
+        .ok_or_else(|| SlabError::not_found("Account not found."))?;
+
+    let subscriptions =
+        load_account_incident_subscriptions(ctx.db.reader(), &session.user_id, &user.email).await?;
 
     let now_rfc = ctx.clock.now_rfc3339();
     let tokens: Vec<TokenSummary> = if has_org {
@@ -60,15 +78,15 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
     let csrf_token = html::csrf_token(&ctx.auth, &session.id);
 
     let subtitle = if !has_org {
-        "Manage your account or open Organizations to create one."
+        "Update your display name, manage incident notifications, or open Organizations to create one."
     } else {
-        "Create personal access tokens and manage your account."
+        "Update your display name, manage organization incident notifications, and create personal access tokens."
     };
 
     let body = maud! {
         section class="space-y-7" {
             header class="space-y-1" {
-                h1 class="text-2xl font-semibold tracking-[-0.025em]" { "Settings" }
+                h1 class="text-2xl font-semibold tracking-[-0.025em]" { "Account" }
                 p class="text-sm text-muted-foreground" {
                     (subtitle)
                 }
@@ -85,6 +103,55 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
                             "Open organizations"
                         }
                     }
+                }
+            }
+
+            article id="profile-card" class="card min-w-0" {
+                header {
+                    h2 class="text-base font-semibold tracking-[-0.015em]" { "Profile" }
+                    p { "Update the display name shown to your organization members." }
+                }
+                section {
+                    form
+                        method="post"
+                        action=(crate::routes::settings::update_profile())
+                        class="form grid gap-4 max-w-xl"
+                    {
+                        div class="grid gap-1.5" {
+                            label for="account-name" class="label" { "Name" }
+                            input
+                                id="account-name"
+                                name="name"
+                                type="text"
+                                autocomplete="name"
+                                required
+                                minlength="2"
+                                maxlength="100"
+                                value=(user.name)
+                                class="input w-full";
+                        }
+                        div class="grid gap-1.5" {
+                            span class="label" { "Email" }
+                            p class="text-sm text-muted-foreground font-mono break-all" { (user.email) }
+                        }
+                        button type="submit" class="btn w-full sm:w-auto justify-self-start" {
+                            "Save name"
+                        }
+                    }
+                }
+            }
+
+            article id="incident-subscriptions-card" class="card min-w-0" {
+                header {
+                    h2 class="text-base font-semibold tracking-[-0.015em]" { "Incident notifications" }
+                    p {
+                        "Organization incident alerts sent to "
+                        span class="font-mono text-foreground break-all" { (user.email) }
+                        ". Unsubscribing removes organizations you do not belong to and lets you re-subscribe to your own organizations."
+                    }
+                }
+                section {
+                    (render_incident_subscriptions_content(&subscriptions))
                 }
             }
 
@@ -223,7 +290,7 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
                 crate::routes::settings::show_settings(),
             ),
             theme,
-            "Settings",
+            "Account",
             flash.as_ref(),
             body,
         ),
@@ -235,15 +302,21 @@ mod tests {
     use slabs::prelude::id;
 
     #[tokio::test]
-    async fn settings_page_shows_tokens_and_delete_without_org_cards() {
+    async fn account_page_shows_profile_subscriptions_tokens_and_delete_without_org_cards() {
         let app = crate::test_app().await;
 
-        app.get("/settings").await.assert_unauthorized();
+        app.get("/account").await.assert_unauthorized();
 
         let admin_cookie = app.acting_as("usr_admin", "admin").await;
-        let admin_res = app.get_with_cookie("/settings", &admin_cookie).await;
+        let admin_res = app.get_with_cookie("/account", &admin_cookie).await;
         admin_res
             .assert_ok()
+            .assert_contains("<title>Account · Beacon Probes</title>")
+            .assert_contains(">Account</h1>")
+            .assert_contains("id=\"profile-card\"")
+            .assert_contains("action=\"/account/profile\"")
+            .assert_contains("id=\"account-name\"")
+            .assert_contains("id=\"incident-subscriptions-card\"")
             .assert_contains("/api/tokens")
             .assert_contains("id=\"delete-account-card\"")
             .assert_contains("data-bug-widget")
@@ -261,7 +334,7 @@ mod tests {
         let main_html = &html[main_start..main_start + main_end];
         assert!(
             !main_html.contains("/support/report_bug"),
-            "bug report form must live in the floating widget, not inside settings <main>"
+            "bug report form must live in the floating widget, not inside account <main>"
         );
         assert!(
             !main_html.contains("Site branding"),
@@ -280,18 +353,61 @@ mod tests {
             "subscribers card must live on /organization"
         );
 
+        let profile_pos = main_html.find("id=\"profile-card\"").expect("profile card");
+        let subs_pos = main_html
+            .find("id=\"incident-subscriptions-card\"")
+            .expect("incident subscriptions card");
         let tokens_pos = main_html
             .find("Personal access tokens")
             .expect("tokens card");
         let delete_pos = main_html
             .find("id=\"delete-account-card\"")
             .expect("delete account card");
-        assert!(delete_pos > tokens_pos);
+        assert!(profile_pos < subs_pos);
+        assert!(subs_pos < tokens_pos);
+        assert!(tokens_pos < delete_pos);
         assert!(main_html.contains("id=\"delete-account-trigger\""));
         assert!(main_html.contains("data-dialog-open=\"delete-account-dialog\""));
         assert!(main_html.contains("id=\"delete-account-dialog\""));
         assert!(main_html.contains("action=\"/settings/account/delete\""));
         assert!(main_html.contains("This action is permanent and cannot be undone."));
+    }
+
+    #[tokio::test]
+    async fn lists_member_and_external_organization_subscriptions() {
+        let app = crate::test_app().await;
+        let now = app.ctx.clock.now_rfc3339();
+
+        let ext_org = id::new("org");
+        sqlx::query(
+            "INSERT INTO organizations (id, name, slug, created_at)
+             VALUES (?, 'External Cloud', 'external-cloud', ?)",
+        )
+        .bind(&ext_org)
+        .bind(&now)
+        .execute(app.ctx.db.writer())
+        .await
+        .unwrap();
+
+        sqlx::query(
+            "INSERT INTO subscribers (id, organization_id, email, confirmed, created_at, confirmed_at)
+             VALUES (?, ?, 'usr_member@example.test', 1, ?, ?)",
+        )
+        .bind(id::new("sub"))
+        .bind(&ext_org)
+        .bind(&now)
+        .bind(&now)
+        .execute(app.ctx.db.writer())
+        .await
+        .unwrap();
+
+        let member_cookie = app.acting_as("usr_member", "member").await;
+        let res = app.get_with_cookie("/account", &member_cookie).await;
+        res.assert_ok()
+            .assert_contains("Beacon Probes")
+            .assert_contains("/account/subscriptions/org_beacon/subscribe")
+            .assert_contains("External Cloud")
+            .assert_contains(&format!("/account/subscriptions/{ext_org}/unsubscribe"));
     }
 
     #[tokio::test]
@@ -307,7 +423,7 @@ mod tests {
                 .unwrap();
         }
 
-        let res = app.get_with_cookie("/settings", &member_cookie).await;
+        let res = app.get_with_cookie("/account", &member_cookie).await;
         res.assert_ok()
             .assert_contains("id=\"token-count\" class=\"font-mono\">3</span> of 3 tokens")
             .assert_contains("You have reached the limit of 3 personal access tokens.")
@@ -324,7 +440,7 @@ mod tests {
 
         let member_cookie = app.acting_as("usr_member", "member").await;
         let shared_html = app
-            .get_with_cookie("/settings", &member_cookie)
+            .get_with_cookie("/account", &member_cookie)
             .await
             .assert_ok()
             .text();
@@ -340,7 +456,7 @@ mod tests {
             .await;
         let solo_cookie = signup.session_cookie().expect("solo session");
         let solo_html = app
-            .get_with_cookie("/settings", &solo_cookie)
+            .get_with_cookie("/account", &solo_cookie)
             .await
             .assert_ok()
             .text();
@@ -375,7 +491,7 @@ mod tests {
         .unwrap();
 
         let multi_solo_html = app
-            .get_with_cookie("/settings", &solo_cookie)
+            .get_with_cookie("/account", &solo_cookie)
             .await
             .assert_ok()
             .text();
@@ -423,10 +539,12 @@ mod tests {
             .unwrap();
 
         let cookie = app.acting_as(&user_id, "member").await;
-        let res = app.get_with_cookie("/settings", &cookie).await;
+        let res = app.get_with_cookie("/account", &cookie).await;
         res.assert_ok()
             .assert_contains("id=\"no-organization-card\"")
             .assert_contains("Open organizations")
+            .assert_contains("id=\"profile-card\"")
+            .assert_contains("id=\"incident-subscriptions-card\"")
             .assert_contains("id=\"delete-account-card\"")
             .assert_contains("id=\"delete-account-dialog\"")
             .assert_contains("href=\"/organizations\"");

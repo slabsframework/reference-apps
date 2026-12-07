@@ -2,7 +2,10 @@
 # Build directly from this app directory:
 #   docker build -t fizzy .
 
-FROM lukemathwalker/cargo-chef:latest-rust-1-slim-bookworm AS chef
+# Pinned to the cargo-chef and Rust versions that `slabs new app` uses, so the
+# toolchain changes only when this line does. Each Slabs release moves it to
+# the generator's new tag.
+FROM lukemathwalker/cargo-chef:0.1.78-rust-1.100.1-slim-bookworm AS chef
 WORKDIR /app
 
 FROM chef AS planner

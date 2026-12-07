@@ -2,7 +2,10 @@
 // 1. JSON forms on /account (Personal Access Tokens) and /organization (Outgoing Webhooks),
 //    appending newly created items live to their tables and displaying one-time secrets with copy.
 // 2. Delegated `[data-copy-text]` copy-to-clipboard buttons (e.g. one-time heartbeat secret).
+// 3. `a[data-token-edit]` links that fill the shared token edit dialog before dialogs.js opens it.
 (function () {
+  const TOKEN_ID_PLACEHOLDER = "__TOKEN_ID__";
+
   function appendWebhookRow(tbodyId, data) {
     const tbody = document.getElementById(tbodyId);
     if (!tbody || !data || !data.id) return;
@@ -59,6 +62,11 @@
     descTd.textContent = data.description || "";
     tr.appendChild(descTd);
 
+    const orgTd = document.createElement("td");
+    orgTd.className = "break-words";
+    orgTd.textContent = data.organization_name || "";
+    tr.appendChild(orgTd);
+
     const permTd = document.createElement("td");
     const badge = document.createElement("span");
     const isWrite = data.permission === "write";
@@ -72,8 +80,48 @@
     createdTd.textContent = "Just now";
     tr.appendChild(createdTd);
 
+    const actionTd = document.createElement("td");
+    actionTd.className = "text-right";
+    const hrefTemplate = tbody.getAttribute("data-edit-href-template") || "";
+    if (hrefTemplate) {
+      const edit = document.createElement("a");
+      edit.href = hrefTemplate.replace(TOKEN_ID_PLACEHOLDER, encodeURIComponent(String(data.id)));
+      edit.className = "btn-outline btn-sm";
+      edit.setAttribute("data-dialog-open", "token-edit-dialog");
+      edit.setAttribute("data-token-edit", "");
+      edit.setAttribute("data-token-id", String(data.id));
+      edit.setAttribute("data-token-name", data.description || "");
+      edit.setAttribute("data-token-organization", data.organization_name || "");
+      edit.setAttribute("aria-label", `Edit token ${data.description || ""}`);
+      edit.textContent = "Edit";
+      actionTd.appendChild(edit);
+    }
+    tr.appendChild(actionTd);
+
     tbody.prepend(tr);
   }
+
+  // Point the shared dialog at the clicked token. dialogs.js opens it in the same
+  // click, so the forms and fields are filled before the dialog renders.
+  document.addEventListener("click", (event) => {
+    if (!(event.target instanceof Element)) return;
+    const trigger = event.target.closest("a[data-token-edit]");
+    if (!trigger) return;
+    const dialog = document.getElementById(trigger.getAttribute("data-dialog-open") || "");
+    if (!dialog) return;
+
+    const tokenId = encodeURIComponent(trigger.getAttribute("data-token-id") || "");
+    for (const form of dialog.querySelectorAll("form[data-action-template]")) {
+      const template = form.getAttribute("data-action-template") || "";
+      form.setAttribute("action", template.replace(TOKEN_ID_PLACEHOLDER, tokenId));
+    }
+    const nameInput = dialog.querySelector("input[data-token-edit-name]");
+    if (nameInput) nameInput.value = trigger.getAttribute("data-token-name") || "";
+    const organization = dialog.querySelector("[data-token-edit-organization]");
+    if (organization) {
+      organization.textContent = trigger.getAttribute("data-token-organization") || "";
+    }
+  });
 
   document.addEventListener("click", async (event) => {
     const copyBtn = event.target.closest("[data-copy-text]");

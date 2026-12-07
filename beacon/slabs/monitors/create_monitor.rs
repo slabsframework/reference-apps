@@ -12,7 +12,7 @@ use crate::discovered_slabs::_layout::{
     shell_themed, Brand, ShellNav,
 };
 use crate::discovered_slabs::_organizations::{
-    load_current_organization, CurrentOrganization, MAX_MONITORS, STATUS_SUMMARY_CACHE_KEY,
+    load_principal_organization, CurrentOrganization, MAX_MONITORS, STATUS_SUMMARY_CACHE_KEY,
 };
 
 pub fn slab() -> SlabDef {
@@ -52,7 +52,7 @@ async fn handle(
     SlabForm(input): SlabForm<CreateMonitorInput>,
 ) -> SlabResult<Response> {
     let principal = ctx.auth.require_write_auth(&jar, &headers).await?;
-    let org = load_current_organization(&ctx, &jar, &principal.user_id, &principal.role).await?;
+    let org = load_principal_organization(&ctx, &jar, &headers, &principal).await?;
     if org.role != "admin" {
         return Err(SlabError::forbidden(
             "Only an organization admin can add a monitor.",
@@ -360,7 +360,7 @@ mod tests {
     #[tokio::test]
     async fn read_only_bearer_token_is_forbidden() {
         let app = crate::test_app().await;
-        let read_token = app.acting_as_bearer("usr_1", "member", "read").await;
+        let read_token = crate::org_bearer(&app, "usr_1", "org_beacon", "read").await;
         let req = Request::builder()
             .method(Method::POST)
             .uri("/monitors")
@@ -374,7 +374,7 @@ mod tests {
     #[tokio::test]
     async fn write_bearer_creates_monitor_encrypts_secret_enqueues_job_and_audits() {
         let app = crate::test_app().await;
-        let write_token = app.acting_as_bearer("usr_admin", "admin", "write").await;
+        let write_token = crate::org_bearer(&app, "usr_admin", "org_beacon", "write").await;
         let plaintext_auth = "Bearer super-secret-upstream-token";
 
         let req = Request::builder()

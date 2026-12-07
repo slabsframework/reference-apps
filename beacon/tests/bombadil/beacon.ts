@@ -127,6 +127,8 @@ const pageSnapshot = extract((state) => {
     'form[action^="/account/subscriptions/"]',
     'form[action="/api/webhooks"]',
     'form[action="/api/tokens"]',
+    'form[action^="/account/tokens/"]',
+    "#token-edit-dialog",
     'form[action="/support/report_bug"]',
     "#site-name",
     "#brand-logo",

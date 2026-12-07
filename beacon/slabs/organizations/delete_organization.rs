@@ -718,6 +718,12 @@ mod tests {
             .unwrap();
         wh_tx.commit().await.unwrap();
 
+        // Personal access tokens: one bound to this organization, one to Beacon Probes
+        let (cascade_token_id, cascade_token) =
+            crate::org_token(&app, "usr_admin", &org_id, "Cascade token", "write").await;
+        let (beacon_token_id, _) =
+            crate::org_token(&app, "usr_admin", "org_beacon", "Beacon token", "read").await;
+
         // Cached status snapshot
         app.ctx
             .scoped(&org_id)
@@ -872,10 +878,38 @@ mod tests {
                     .await
                     .unwrap(),
             ),
+            (
+                "slabs_access_tokens",
+                sqlx::query_scalar("SELECT COUNT(*) FROM slabs_access_tokens WHERE id = ?")
+                    .bind(&cascade_token_id)
+                    .fetch_one(app.ctx.db.reader())
+                    .await
+                    .unwrap(),
+            ),
+            (
+                "organization_access_tokens",
+                sqlx::query_scalar(
+                    "SELECT COUNT(*) FROM organization_access_tokens WHERE organization_id = ?",
+                )
+                .bind(&org_id)
+                .fetch_one(app.ctx.db.reader())
+                .await
+                .unwrap(),
+            ),
         ];
         for (table, count) in checks {
             assert_eq!(count, 0, "expected 0 remaining rows in {table}");
         }
+        app.get_with_bearer("/monitors", &cascade_token)
+            .await
+            .assert_unauthorized();
+        let (beacon_tokens,): (i64,) =
+            sqlx::query_as("SELECT COUNT(*) FROM slabs_access_tokens WHERE id = ?")
+                .bind(&beacon_token_id)
+                .fetch_one(app.ctx.db.reader())
+                .await
+                .unwrap();
+        assert_eq!(beacon_tokens, 1, "tokens for other organizations survive");
         assert!(app.ctx.storage.get(&logo.id).await.is_err());
         assert!(app
             .ctx

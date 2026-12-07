@@ -95,9 +95,9 @@ curl -X POST https://beaconprobes.com/webhooks/heartbeat/mon_01... \\
                 header {
                     h2 class="text-base font-semibold tracking-[-0.015em]" { "Authentication" }
                     p {
-                        "Create up to " (MAX_PERSONAL_ACCESS_TOKENS) " personal access tokens in "
+                        "Create up to " (MAX_PERSONAL_ACCESS_TOKENS) " personal access tokens across all your organizations in "
                         a href=(crate::routes::settings::show_settings()) class="underline underline-offset-4 hover:text-foreground" { "Account" }
-                        ". Tokens start with "
+                        ". Each token can only access the organization you were signed in to when you created it. Tokens start with "
                         code class="font-mono text-xs" { "slb_" }
                         " and are displayed once at creation."
                     }
@@ -121,12 +121,12 @@ curl -X POST https://beaconprobes.com/webhooks/heartbeat/mon_01... \\
                             tbody {
                                 tr {
                                     td { span class="status-pill pill-up" { "read" } }
-                                    td class="text-muted-foreground" { "List monitors for your current organization." }
+                                    td class="text-muted-foreground" { "List monitors in the token's organization." }
                                 }
                                 tr {
                                     td { span class="status-pill pill-pending" { "write" } }
                                     td class="text-muted-foreground" {
-                                        "Read endpoints plus declaring incidents, pausing or resuming monitors, and creating monitors when you are an organization admin."
+                                        "Read endpoints plus declaring incidents, pausing or resuming monitors, and creating monitors when you are an admin of the token's organization."
                                     }
                                 }
                             }
@@ -439,7 +439,8 @@ mod tests {
             .assert_ok()
             .assert_contains("<title>Docs · Beacon Probes</title>")
             .assert_contains(">Docs</h1>")
-            .assert_contains("personal access tokens")
+            .assert_contains("personal access tokens across all your organizations")
+            .assert_contains("Each token can only access the organization you were signed in to")
             .assert_contains("X-Slabs-Signature")
             .assert_contains("incident.created")
             .assert_contains("incident.updated")

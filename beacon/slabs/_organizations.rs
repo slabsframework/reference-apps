@@ -10,8 +10,8 @@ pub const ORG_COOKIE: &str = "beacon_org";
 pub const MAX_MONITORS: i64 = 10;
 /// Five people total, including the creator and invitations that are still open.
 pub const MAX_PEOPLE: i64 = 5;
-/// Three active personal access tokens per user.
-pub const MAX_PERSONAL_ACCESS_TOKENS: i64 = 3;
+/// Five active personal access tokens per user, counted across every organization.
+pub const MAX_PERSONAL_ACCESS_TOKENS: i64 = 5;
 
 const SESSION_TTL_DAYS: i64 = 30;
 const COOKIE_TTL: Duration = Duration::from_secs(30 * 24 * 60 * 60);
@@ -146,11 +146,12 @@ pub async fn resolve_viewer_scope(
 ) -> SlabResult<ViewerScope> {
     if headers.contains_key(header::AUTHORIZATION) {
         let principal = ctx.auth.require_auth(jar, headers).await?;
-        let session = if principal.auth_kind == "session" {
-            ctx.auth.optional_session(jar).await?
-        } else {
-            None
-        };
+        if principal.auth_kind == "bearer" {
+            // A Bearer token always acts in the organization it was created in.
+            let org = load_principal_organization(ctx, jar, headers, &principal).await?;
+            return Ok(ViewerScope::Organization { session: None, org });
+        }
+        let session = ctx.auth.optional_session(jar).await?;
         return match load_current_organization(ctx, jar, &principal.user_id, &principal.role).await
         {
             Ok(org) => Ok(ViewerScope::Organization { session, org }),
@@ -248,6 +249,16 @@ pub async fn delete_organization_in_tx(
         .bind(settings_id)
         .execute(&mut **tx)
         .await?;
+
+    // Revoke every personal access token bound to this organization. Deleting the
+    // organization only drops the binding, so the tokens themselves go first.
+    sqlx::query(
+        "DELETE FROM slabs_access_tokens WHERE id IN \
+         (SELECT token_id FROM organization_access_tokens WHERE organization_id = ?)",
+    )
+    .bind(organization_id)
+    .execute(&mut **tx)
+    .await?;
 
     // Deleting webhooks cascades slabs_webhook_deliveries via foreign key.
     ctx.webhooks
@@ -362,6 +373,78 @@ pub async fn load_current_organization(
         role,
         memberships,
     })
+}
+
+/// Resolve the organization an authenticated request acts in.
+///
+/// Session requests use the organization cookie, like `load_current_organization`.
+/// Bearer requests use the organization the token was created in and never fall
+/// back to another membership. They fail once the owner leaves that organization.
+pub async fn load_principal_organization(
+    ctx: &AppCtx,
+    jar: &CookieJar,
+    headers: &HeaderMap,
+    principal: &Principal,
+) -> SlabResult<CurrentOrganization> {
+    if principal.auth_kind != "bearer" {
+        return load_current_organization(ctx, jar, &principal.user_id, &principal.role).await;
+    }
+
+    let Some(organization_id) = bearer_token_organization(ctx, headers).await? else {
+        return Err(SlabError::forbidden(
+            "This token is not linked to an organization. Create a new token in Account.",
+        ));
+    };
+    let memberships = list_memberships(ctx.db.reader(), &principal.user_id).await?;
+    let Some(chosen) = memberships
+        .iter()
+        .find(|membership| membership.organization_id == organization_id)
+    else {
+        return Err(SlabError::forbidden(
+            "This token's organization is no longer available to you.",
+        ));
+    };
+    let id = chosen.organization_id.clone();
+    let name = chosen.name.clone();
+    let role = chosen.role.clone();
+    Ok(CurrentOrganization {
+        id,
+        name,
+        role,
+        memberships,
+    })
+}
+
+/// Look up the organization bound to the request's `Authorization: Bearer` token.
+async fn bearer_token_organization(
+    ctx: &AppCtx,
+    headers: &HeaderMap,
+) -> SlabResult<Option<String>> {
+    let Some(raw_token) = bearer_token(headers) else {
+        return Ok(None);
+    };
+    let token_hash = ctx.auth.hash_token(raw_token);
+    // slabs:allow-unscoped: resolves the organization from the caller's own token digest
+    let organization_id = sqlx::query_scalar(
+        "SELECT b.organization_id \
+         FROM slabs_access_tokens t \
+         JOIN organization_access_tokens b ON b.token_id = t.id \
+         WHERE t.token_hash = ?",
+    )
+    .bind(&token_hash)
+    .fetch_optional(ctx.db.reader())
+    .await?;
+    Ok(organization_id)
+}
+
+/// Extract the raw token the same way `ctx.auth.optional_auth` does.
+fn bearer_token(headers: &HeaderMap) -> Option<&str> {
+    let value = headers.get(header::AUTHORIZATION)?.to_str().ok()?;
+    let prefix = value.get(..7)?;
+    if !prefix.eq_ignore_ascii_case("bearer ") {
+        return None;
+    }
+    value.get(7..).map(str::trim)
 }
 
 pub async fn load_optional_organization(

@@ -11,7 +11,7 @@ use crate::discovered_slabs::_layout::{
     load_brand_for_org, resolve_theme, shell_themed, Brand, ShellNav,
 };
 use crate::discovered_slabs::_organizations::{
-    load_current_organization, webhook_scope_for_org, CurrentOrganization, STATUS_REALTIME_TOPIC,
+    load_principal_organization, webhook_scope_for_org, CurrentOrganization, STATUS_REALTIME_TOPIC,
     STATUS_SUMMARY_CACHE_KEY,
 };
 
@@ -48,7 +48,7 @@ async fn handle(
     SlabForm(input): SlabForm<CreateIncidentInput>,
 ) -> SlabResult<Response> {
     let principal = ctx.auth.require_write_auth(&jar, &headers).await?;
-    let org = load_current_organization(&ctx, &jar, &principal.user_id, &principal.role).await?;
+    let org = load_principal_organization(&ctx, &jar, &headers, &principal).await?;
 
     let title = input.title.trim().to_string();
     let severity = input.severity.trim().to_ascii_lowercase();
@@ -309,7 +309,7 @@ mod tests {
     #[tokio::test]
     async fn creates_incident_dispatches_webhook_and_enqueues_delayed_escalation() {
         let app = crate::test_app().await;
-        let write_token = app.acting_as_bearer("usr_1", "member", "write").await;
+        let write_token = crate::org_bearer(&app, "usr_1", "org_beacon", "write").await;
 
         app.ctx
             .webhooks
@@ -371,7 +371,7 @@ mod tests {
         .assert_unprocessable()
         .assert_contains("data-form-errors");
 
-        let read_token = app.acting_as_bearer("usr_1", "member", "read").await;
+        let read_token = crate::org_bearer(&app, "usr_1", "org_beacon", "read").await;
         let req = Request::builder()
             .method(Method::POST)
             .uri("/incidents")

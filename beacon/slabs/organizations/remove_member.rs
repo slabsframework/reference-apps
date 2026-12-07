@@ -64,6 +64,15 @@ async fn handle(
         .bind(&user_id)
         .execute(&mut *tx)
         .await?;
+    // Revoke the removed person's personal access tokens for this organization.
+    sqlx::query(
+        "DELETE FROM slabs_access_tokens WHERE user_id = ? AND id IN \
+         (SELECT token_id FROM organization_access_tokens WHERE organization_id = ?)",
+    )
+    .bind(&user_id)
+    .bind(&org.id)
+    .execute(&mut *tx)
+    .await?;
     // Release the creator slot if the removed user created this organization so they are not blocked from starting a new one.
     sqlx::query("UPDATE organizations SET created_by = NULL WHERE id = ? AND created_by = ?")
         .bind(&org.id)
@@ -201,6 +210,49 @@ mod tests {
             .assert_forbidden();
         }
         assert_eq!(membership_count(&app, &org_id, &admin).await, 1);
+    }
+
+    #[tokio::test]
+    async fn removing_someone_revokes_only_their_tokens_for_this_organization() {
+        let app = crate::test_app().await;
+        let org_id = organization(&app).await;
+        let admin = member(&app, &org_id, "admin").await;
+        let target = member(&app, &org_id, "member").await;
+        sqlx::query(
+            "INSERT INTO organization_members (organization_id, user_id, role, created_at) \
+             VALUES ('org_beacon', ?, 'member', ?)",
+        )
+        .bind(&target)
+        .bind(app.ctx.clock.now_rfc3339())
+        .execute(app.ctx.db.writer())
+        .await
+        .unwrap();
+        let (_, acme_token) = crate::org_token(&app, &target, &org_id, "Acme CI", "read").await;
+        let (_, beacon_token) =
+            crate::org_token(&app, &target, "org_beacon", "Beacon CI", "read").await;
+        let (_, admin_token) = crate::org_token(&app, &admin, &org_id, "Admin CI", "read").await;
+        app.get_with_bearer("/monitors", &acme_token)
+            .await
+            .assert_ok();
+
+        let cookie = app.acting_as(&admin, "member").await;
+        app.post_form_with_cookie(
+            &format!("/organization/members/{target}/remove"),
+            &cookie,
+            "",
+        )
+        .await
+        .assert_redirect("/organization");
+
+        app.get_with_bearer("/monitors", &acme_token)
+            .await
+            .assert_unauthorized();
+        app.get_with_bearer("/monitors", &beacon_token)
+            .await
+            .assert_ok();
+        app.get_with_bearer("/monitors", &admin_token)
+            .await
+            .assert_ok();
     }
 
     #[tokio::test]

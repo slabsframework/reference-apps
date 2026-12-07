@@ -223,6 +223,62 @@ pub async fn test_app_with_config(
     app
 }
 
+/// Issue a named Bearer token for `user_id` bound to `organization_id`, the way
+/// `POST /api/tokens` binds it to the organization the user is signed in to.
+/// Returns the token ID and the plaintext token.
+#[cfg(test)]
+pub async fn org_token(
+    app: &slabs::test::TestApp,
+    user_id: &str,
+    organization_id: &str,
+    description: &str,
+    permission: &str,
+) -> (String, String) {
+    let issued = app
+        .ctx
+        .auth
+        .issue_access_token(user_id, "member", description, permission)
+        .await
+        .expect("issue test bearer token");
+    sqlx::query("INSERT INTO organization_access_tokens (token_id, organization_id) VALUES (?, ?)")
+        .bind(&issued.id)
+        .bind(organization_id)
+        .execute(app.ctx.db.writer())
+        .await
+        .expect("bind test bearer token to organization");
+    (issued.id, issued.token)
+}
+
+/// Plaintext Bearer token for `user_id` bound to `organization_id`.
+#[cfg(test)]
+pub async fn org_bearer(
+    app: &slabs::test::TestApp,
+    user_id: &str,
+    organization_id: &str,
+    permission: &str,
+) -> String {
+    org_token(app, user_id, organization_id, "test", permission)
+        .await
+        .1
+}
+
+/// Append a signed organization cookie to a session cookie header.
+#[cfg(test)]
+pub fn with_org_cookie(
+    app: &slabs::test::TestApp,
+    session_cookie: &str,
+    organization_id: &str,
+) -> String {
+    let org_cookie =
+        crate::discovered_slabs::_organizations::sign_org_cookie(&app.ctx, organization_id)
+            .expect("sign organization cookie");
+    format!(
+        "{session_cookie}; {}={}",
+        org_cookie.name(),
+        org_cookie.value()
+    )
+}
+
 #[cfg(test)]
 mod branding_tests {
     const BRANDING_MIGRATION: &str =

@@ -32,6 +32,11 @@ CREATE TABLE monitors (
     updated_at TEXT NOT NULL
 , organization_id TEXT NOT NULL DEFAULT 'org_beacon');
 
+CREATE TABLE organization_access_tokens (
+    token_id TEXT PRIMARY KEY NOT NULL REFERENCES slabs_access_tokens(id) ON DELETE CASCADE,
+    organization_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE
+);
+
 CREATE TABLE organization_invitations (
     id TEXT PRIMARY KEY NOT NULL,
     organization_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
@@ -126,6 +131,9 @@ CREATE INDEX idx_monitors_org_position
     ON monitors (organization_id, position ASC, id ASC);
 
 CREATE INDEX idx_monitors_position ON monitors (position ASC, id ASC);
+
+CREATE INDEX idx_organization_access_tokens_organization
+    ON organization_access_tokens(organization_id);
 
 CREATE INDEX idx_organization_invitations_pending
     ON organization_invitations (organization_id, email)

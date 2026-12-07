@@ -10,7 +10,7 @@ use crate::discovered_slabs::_layout::{
     status_badge, Brand, ShellNav,
 };
 use crate::discovered_slabs::_organizations::{
-    load_current_organization, CurrentOrganization, MAX_MONITORS,
+    load_principal_organization, CurrentOrganization, MAX_MONITORS,
 };
 
 pub fn slab() -> SlabDef {
@@ -67,7 +67,7 @@ async fn handle(
     SlabQuery(query): SlabQuery<ListQuery>,
 ) -> SlabResult<(CookieJar, HtmlOrJson<CursorPage<MonitorRow>>)> {
     let principal = ctx.auth.require_auth(&jar, &headers).await?;
-    let org = load_current_organization(&ctx, &jar, &principal.user_id, &principal.role).await?;
+    let org = load_principal_organization(&ctx, &jar, &headers, &principal).await?;
 
     let pagination = Pagination {
         cursor: query.cursor.clone(),
@@ -421,7 +421,7 @@ mod tests {
         let app = crate::test_app().await;
         seed_monitor(&app, "Core API", "core-api", 1.0, 1).await;
 
-        let read_token = app.acting_as_bearer("usr_1", "member", "read").await;
+        let read_token = crate::org_bearer(&app, "usr_1", "org_beacon", "read").await;
         let json_res = app.get_with_bearer("/monitors", &read_token).await;
         json_res.assert_ok();
         let page: CursorPage<MonitorRow> = json_res.json();
@@ -455,6 +455,116 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn bearer_tokens_only_reach_the_organization_they_were_created_in() {
+        use axum::body::Body;
+        use axum::http::{header, Method, Request};
+
+        let app = crate::test_app().await;
+        seed_monitor(&app, "Core API", "core-api", 1.0, 1).await;
+        let north_monitor = seed_monitor(&app, "North API", "north-api", 2.0, 1).await;
+        let north = id::new("org");
+        let now = app.ctx.clock.now_rfc3339();
+        sqlx::query(
+            "INSERT INTO organizations (id, name, slug, created_at) VALUES (?, 'North Ops', 'north-ops', ?)",
+        )
+        .bind(&north)
+        .bind(&now)
+        .execute(app.ctx.db.writer())
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO organization_members (organization_id, user_id, role, created_at) \
+             VALUES (?, 'usr_1', 'member', ?)",
+        )
+        .bind(&north)
+        .bind(&now)
+        .execute(app.ctx.db.writer())
+        .await
+        .unwrap();
+        sqlx::query("UPDATE monitors SET organization_id = ? WHERE id = ?")
+            .bind(&north)
+            .bind(&north_monitor)
+            .execute(app.ctx.db.writer())
+            .await
+            .unwrap();
+
+        // Create one token per organization through the real endpoint.
+        let cookie = app.acting_as("usr_1", "member").await;
+        let north_cookie = crate::with_org_cookie(&app, &cookie, &north);
+        let mut tokens = Vec::new();
+        for session_cookie in [&cookie, &north_cookie] {
+            let res = app
+                .post_json_with_cookie(
+                    "/api/tokens",
+                    session_cookie,
+                    &serde_json::json!({ "description": "Lister", "permission": "read" }),
+                )
+                .await;
+            res.assert_created();
+            let body: serde_json::Value = res.json();
+            tokens.push(body["token"].as_str().unwrap().to_string());
+        }
+        let [beacon_token, north_token] = <[String; 2]>::try_from(tokens).unwrap();
+
+        let names = |page: CursorPage<MonitorRow>| -> Vec<String> {
+            page.items.into_iter().map(|m| m.name).collect()
+        };
+        let beacon_page = app
+            .get_with_bearer("/monitors", &beacon_token)
+            .await
+            .assert_ok()
+            .json();
+        assert_eq!(names(beacon_page), vec!["Core API".to_string()]);
+        let north_page = app
+            .get_with_bearer("/monitors", &north_token)
+            .await
+            .assert_ok()
+            .json();
+        assert_eq!(names(north_page), vec!["North API".to_string()]);
+
+        // An organization cookie cannot move a Bearer token to another organization.
+        let mixed = Request::builder()
+            .method(Method::GET)
+            .uri("/monitors")
+            .header(header::AUTHORIZATION, format!("Bearer {north_token}"))
+            .header(
+                header::COOKIE,
+                crate::with_org_cookie(&app, &cookie, "org_beacon"),
+            )
+            .header(header::ACCEPT, "application/json")
+            .body(Body::empty())
+            .unwrap();
+        let mixed_page = app.request(mixed).await.assert_ok().json();
+        assert_eq!(names(mixed_page), vec!["North API".to_string()]);
+
+        // Leaving the organization ends the token's access there.
+        sqlx::query(
+            "DELETE FROM organization_members WHERE organization_id = ? AND user_id = 'usr_1'",
+        )
+        .bind(&north)
+        .execute(app.ctx.db.writer())
+        .await
+        .unwrap();
+        app.get_with_bearer("/monitors", &north_token)
+            .await
+            .assert_forbidden();
+        app.get_with_bearer("/monitors", &beacon_token)
+            .await
+            .assert_ok();
+
+        // A token with no organization binding never falls back to a membership.
+        let unbound = app
+            .ctx
+            .auth
+            .issue_access_token("usr_1", "member", "Unbound", "read")
+            .await
+            .unwrap();
+        app.get_with_bearer("/monitors", &unbound.token)
+            .await
+            .assert_forbidden();
+    }
+
+    #[tokio::test]
     async fn cursor_pagination_and_enabled_filter_work() {
         let app = crate::test_app().await;
         seed_monitor(&app, "First", "first", 1.0, 1).await;
@@ -462,7 +572,7 @@ mod tests {
         seed_monitor(&app, "Third", "third", 3.0, 1).await;
         seed_monitor(&app, "Paused", "paused", 4.0, 0).await;
 
-        let token = app.acting_as_bearer("usr_1", "member", "read").await;
+        let token = crate::org_bearer(&app, "usr_1", "org_beacon", "read").await;
 
         let p1: CursorPage<MonitorRow> = app
             .get_with_bearer("/monitors?enabled=1&limit=2", &token)

@@ -2,14 +2,14 @@ use axum::extract::State;
 use axum_extra::extract::CookieJar;
 use slabs::prelude::*;
 
-use crate::discovered_slabs::_layout::format_timestamp;
 use crate::discovered_slabs::_organizations::{
     load_optional_organization, MAX_PERSONAL_ACCESS_TOKENS,
 };
 
 use super::_helpers::{
-    load_account_incident_subscriptions, load_account_organizations, render_delete_account_dialog,
-    render_incident_subscriptions_content, DeleteAccountImpact,
+    load_account_incident_subscriptions, load_account_organizations, load_account_tokens,
+    render_delete_account_dialog, render_incident_subscriptions_content, render_token_edit_dialog,
+    render_token_row, token_edit_href_template, DeleteAccountImpact,
 };
 
 pub fn slab() -> SlabDef {
@@ -24,14 +24,6 @@ pub fn slab() -> SlabDef {
 struct AccountUser {
     name: String,
     email: String,
-}
-
-#[derive(Debug, sqlx::FromRow)]
-struct TokenSummary {
-    id: String,
-    description: String,
-    permission: String,
-    created_at: String,
 }
 
 async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(CookieJar, Markup)> {
@@ -55,23 +47,13 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
     let subscriptions =
         load_account_incident_subscriptions(ctx.db.reader(), &session.user_id, &user.email).await?;
 
+    // Tokens are listed across every organization, so this card reads the same
+    // whichever organization is active. Only new tokens use the active one.
     let now_rfc = ctx.clock.now_rfc3339();
-    let tokens: Vec<TokenSummary> = if has_org {
-        sqlx::query_as(
-            "SELECT id, description, permission, created_at
-             FROM slabs_access_tokens
-             WHERE user_id = ? AND (expires_at IS NULL OR expires_at > ?)
-             ORDER BY created_at DESC",
-        )
-        .bind(&session.user_id)
-        .bind(&now_rfc)
-        .fetch_all(ctx.db.reader())
-        .await?
-    } else {
-        Vec::new()
-    };
+    let tokens = load_account_tokens(ctx.db.reader(), &session.user_id, &now_rfc).await?;
     let token_count = i64::try_from(tokens.len()).unwrap_or(0);
     let at_token_limit = token_count >= MAX_PERSONAL_ACCESS_TOKENS;
+    let show_tokens_card = has_org || !tokens.is_empty();
 
     let account_orgs = load_account_organizations(ctx.db.reader(), &session.user_id).await?;
     let delete_impact = DeleteAccountImpact::from_organizations(account_orgs);
@@ -80,7 +62,7 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
     let subtitle = if !has_org {
         "Update your display name, manage incident notifications, or open Organizations to create one."
     } else {
-        "Update your display name, manage organization incident notifications, and create personal access tokens."
+        "Update your display name, manage organization incident notifications, and manage personal access tokens."
     };
 
     let body = maud! {
@@ -155,16 +137,18 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
                 }
             }
 
-            @if has_org {
-                article class="card min-w-0" {
+            @if show_tokens_card {
+                article id="tokens-card" class="card min-w-0" {
                     header {
                         div class="flex flex-wrap items-start justify-between gap-3" {
                             div class="space-y-0.5 min-w-0" {
                                 h2 class="text-base font-semibold tracking-[-0.015em]" { "Personal access tokens" }
                                 p {
-                                    "Issue up to " (MAX_PERSONAL_ACCESS_TOKENS) " scoped Bearer tokens via "
+                                    "Bearer tokens for CI and automation. Each token can only access the organization it was created in. You can have up to "
+                                    (MAX_PERSONAL_ACCESS_TOKENS)
+                                    " tokens across all your organizations. Create them here or with "
                                     code class="break-all font-mono" { "POST " (crate::routes::auth::create_api_token()) }
-                                    " for CI and automation. "
+                                    ". "
                                     a href=(format!("{}#api-endpoints", crate::routes::docs::show_docs())) class="underline underline-offset-4 hover:text-foreground" { "Read API docs" }
                                     "."
                                 }
@@ -180,65 +164,66 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
                             table class="table w-full text-sm" {
                                 thead {
                                     tr {
-                                        th { "Description" }
+                                        th { "Name" }
+                                        th { "Organization" }
                                         th { "Permission" }
                                         th { "Created" }
+                                        th class="text-right" { "Action" }
                                     }
                                 }
-                                tbody id="tokens-tbody" {
+                                tbody id="tokens-tbody" data-edit-href-template=(token_edit_href_template()) {
                                     @for token in &tokens {
-                                        tr data-token-id=(token.id) {
-                                            td class="font-medium break-words" { (token.description) }
-                                            td {
-                                                @if token.permission == "write" {
-                                                    span class="status-pill pill-pending" { "Read and write" }
-                                                } @else {
-                                                    span class="status-pill pill-up" { "Read-only" }
-                                                }
-                                            }
-                                            td class="text-xs text-muted-foreground" { (format_timestamp(&token.created_at)) }
-                                        }
+                                        (render_token_row(token))
                                     }
                                 }
                             }
                         }
                         p id="token-limit-notice" class="text-sm text-muted-foreground" hidden[!at_token_limit] {
-                            "You have reached the limit of " (MAX_PERSONAL_ACCESS_TOKENS) " personal access tokens."
+                            "You have reached the limit of " (MAX_PERSONAL_ACCESS_TOKENS) " personal access tokens. Delete a token to create a new one."
                         }
-                        form
-                            id="token-create-form"
-                            method="post"
-                            action=(crate::routes::auth::create_api_token())
-                            data-json-form="true"
-                            data-result-target="token-form-result"
-                            data-token-table="tokens-tbody"
-                            data-token-limit=(MAX_PERSONAL_ACCESS_TOKENS)
-                            hidden[at_token_limit]
-                            class="form grid gap-4 max-w-2xl"
-                        {
-                            div class="grid gap-1.5" {
-                                label for="token-description" class="label" { "Token description" }
-                                input
-                                    id="token-description"
-                                    name="description"
-                                    type="text"
-                                    autocomplete="off"
-                                    required
-                                    placeholder="GitHub Actions deploy check"
-                                    class="input w-full";
-                            }
-                            div class="grid gap-1.5" {
-                                label for="token-permission" class="label" { "Permission" }
-                                select id="token-permission" name="permission" class="select w-full" {
-                                    option value="read" { "Read-only" }
-                                    option value="write" { "Read and write" }
+                        @if let Some(org) = current_org.as_ref() {
+                            form
+                                id="token-create-form"
+                                method="post"
+                                action=(crate::routes::auth::create_api_token())
+                                data-json-form="true"
+                                data-result-target="token-form-result"
+                                data-token-table="tokens-tbody"
+                                data-token-limit=(MAX_PERSONAL_ACCESS_TOKENS)
+                                hidden[at_token_limit]
+                                class="form grid gap-4 max-w-2xl"
+                            {
+                                p id="token-organization-note" class="text-sm text-muted-foreground" {
+                                    "New tokens can only access "
+                                    strong class="text-foreground" { (org.name) }
+                                    ", the organization you are signed in to."
                                 }
-                            }
-                            button type="submit" class="btn-outline w-full sm:w-auto justify-self-start" {
-                                "Create API token"
+                                div class="grid gap-1.5" {
+                                    label for="token-description" class="label" { "Name" }
+                                    input
+                                        id="token-description"
+                                        name="description"
+                                        type="text"
+                                        autocomplete="off"
+                                        required
+                                        maxlength="120"
+                                        placeholder="GitHub Actions deploy check"
+                                        class="input w-full";
+                                }
+                                div class="grid gap-1.5" {
+                                    label for="token-permission" class="label" { "Permission" }
+                                    select id="token-permission" name="permission" class="select w-full" {
+                                        option value="read" { "Read-only" }
+                                        option value="write" { "Read and write" }
+                                    }
+                                }
+                                button type="submit" class="btn-outline w-full sm:w-auto justify-self-start" {
+                                    "Create API token"
+                                }
                             }
                         }
                         div id="token-form-result" role="status" aria-live="polite" class="empty:hidden" {}
+                        (render_token_edit_dialog())
                     }
                 }
             }
@@ -411,27 +396,84 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn hides_token_form_when_user_reaches_three_token_limit() {
+    async fn lists_tokens_from_every_organization_and_names_the_current_one() {
+        let app = crate::test_app().await;
+        let now = app.ctx.clock.now_rfc3339();
+        let north = id::new("org");
+        sqlx::query(
+            "INSERT INTO organizations (id, name, slug, created_at) VALUES (?, 'North Ops', 'north-ops', ?)",
+        )
+        .bind(&north)
+        .bind(&now)
+        .execute(app.ctx.db.writer())
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO organization_members (organization_id, user_id, role, created_at) \
+             VALUES (?, 'usr_member', 'member', ?)",
+        )
+        .bind(&north)
+        .bind(&now)
+        .execute(app.ctx.db.writer())
+        .await
+        .unwrap();
+
+        crate::org_token(&app, "usr_member", "org_beacon", "Beacon deploys", "write").await;
+        crate::org_token(&app, "usr_member", &north, "North scraper", "read").await;
+
+        let cookie = app.acting_as("usr_member", "member").await;
+        let north_cookie = crate::with_org_cookie(&app, &cookie, &north);
+        for (session_cookie, current_org) in
+            [(&cookie, "Beacon Probes"), (&north_cookie, "North Ops")]
+        {
+            let res = app.get_with_cookie("/account", session_cookie).await;
+            res.assert_ok()
+                .assert_contains("id=\"token-count\" class=\"font-mono\">2</span> of 5 tokens")
+                .assert_contains("Each token can only access the organization it was created in.")
+                .assert_contains("up to 5 tokens across all your organizations")
+                .assert_contains("Beacon deploys")
+                .assert_contains("North scraper")
+                .assert_contains("<td class=\"break-words\">Beacon Probes</td>")
+                .assert_contains("<td class=\"break-words\">North Ops</td>")
+                .assert_contains(&format!(
+                    "New tokens can only access <strong class=\"text-foreground\">{current_org}</strong>"
+                ))
+                .assert_contains("data-dialog-open=\"token-edit-dialog\"")
+                .assert_contains("id=\"token-edit-dialog\"")
+                .assert_contains("data-action-template=\"/account/tokens/__TOKEN_ID__\"")
+                .assert_contains("data-action-template=\"/account/tokens/__TOKEN_ID__/delete\"")
+                .assert_contains(">Update</button>")
+                .assert_contains(">Delete</button>");
+        }
+    }
+
+    #[tokio::test]
+    async fn hides_token_form_when_user_reaches_five_token_limit() {
         let app = crate::test_app().await;
         let member_cookie = app.acting_as("usr_member", "member").await;
 
-        for idx in 1..=3 {
-            app.ctx
-                .auth
-                .issue_access_token("usr_member", "member", &format!("Token {idx}"), "read")
-                .await
-                .unwrap();
+        for idx in 1..=5 {
+            crate::org_token(
+                &app,
+                "usr_member",
+                "org_beacon",
+                &format!("Token {idx}"),
+                "read",
+            )
+            .await;
         }
 
         let res = app.get_with_cookie("/account", &member_cookie).await;
         res.assert_ok()
-            .assert_contains("id=\"token-count\" class=\"font-mono\">3</span> of 3 tokens")
-            .assert_contains("You have reached the limit of 3 personal access tokens.")
+            .assert_contains("id=\"token-count\" class=\"font-mono\">5</span> of 5 tokens")
+            .assert_contains(
+                "You have reached the limit of 5 personal access tokens. Delete a token to create a new one.",
+            )
             .assert_contains("Token 1")
-            .assert_contains("Token 3");
+            .assert_contains("Token 5");
         let html = res.text();
         assert!(html.contains("id=\"token-create-form\""));
-        assert!(html.contains("data-token-limit=\"3\" hidden"));
+        assert!(html.contains("data-token-limit=\"5\" hidden"));
     }
 
     #[tokio::test]

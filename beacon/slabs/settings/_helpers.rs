@@ -1,6 +1,6 @@
 use slabs::prelude::*;
 
-use crate::discovered_slabs::_layout::{icon_alert_triangle, icon_close};
+use crate::discovered_slabs::_layout::{format_timestamp, icon_alert_triangle, icon_close};
 use crate::discovered_slabs::_organizations::is_default_organization;
 
 #[derive(Debug, Clone, sqlx::FromRow)]
@@ -317,6 +317,178 @@ pub fn render_delete_account_dialog(impact: &DeleteAccountImpact, csrf_token: &s
                     button type="submit" class="btn-destructive w-full sm:w-auto" {
                         (impact.confirm_button_label())
                     }
+                }
+            }
+        }
+    }
+}
+
+/// Shared dialog that renames or deletes one personal access token. Each row's
+/// Edit link fills it through `assets/behaviors/settings-forms.js`.
+pub const TOKEN_EDIT_DIALOG_ID: &str = "token-edit-dialog";
+const TOKEN_ID_PLACEHOLDER: &str = "__TOKEN_ID__";
+const NO_ORGANIZATION_LABEL: &str = "No organization";
+
+/// A personal access token on the Account page, listed across every organization.
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct AccountToken {
+    pub id: String,
+    pub description: String,
+    pub permission: String,
+    pub created_at: String,
+    pub organization_name: Option<String>,
+}
+
+impl AccountToken {
+    pub fn organization_label(&self) -> &str {
+        self.organization_name
+            .as_deref()
+            .unwrap_or(NO_ORGANIZATION_LABEL)
+    }
+}
+
+/// Every active personal access token the user owns, whatever organization is active.
+pub async fn load_account_tokens<'e, E>(
+    executor: E,
+    user_id: &str,
+    now: &str,
+) -> SlabResult<Vec<AccountToken>>
+where
+    E: sqlx::Executor<'e, Database = sqlx::Sqlite>,
+{
+    // slabs:allow-unscoped: lists the signed-in user's own tokens across all their organizations
+    let rows = sqlx::query_as(
+        "SELECT t.id, t.description, t.permission, t.created_at, o.name AS organization_name \
+         FROM slabs_access_tokens t \
+         LEFT JOIN organization_access_tokens b ON b.token_id = t.id \
+         LEFT JOIN organizations o ON o.id = b.organization_id \
+         WHERE t.user_id = ? AND (t.expires_at IS NULL OR t.expires_at > ?) \
+         ORDER BY t.created_at DESC, t.id DESC",
+    )
+    .bind(user_id)
+    .bind(now)
+    .fetch_all(executor)
+    .await?;
+    Ok(rows)
+}
+
+pub fn render_token_permission(permission: &str) -> Markup {
+    maud! {
+        @if permission == "write" {
+            span class="status-pill pill-pending" { "Read and write" }
+        } @else {
+            span class="status-pill pill-up" { "Read-only" }
+        }
+    }
+}
+
+pub fn render_token_row(token: &AccountToken) -> Markup {
+    maud! {
+        tr data-token-id=(token.id) {
+            td class="font-medium break-words" { (token.description) }
+            td class="break-words" { (token.organization_label()) }
+            td { (render_token_permission(&token.permission)) }
+            td class="text-xs text-muted-foreground" { (format_timestamp(&token.created_at)) }
+            td class="text-right" {
+                a
+                    href=(crate::routes::settings::edit_api_token(&token.id))
+                    data-dialog-open=(TOKEN_EDIT_DIALOG_ID)
+                    data-token-edit
+                    data-token-id=(token.id)
+                    data-token-name=(token.description)
+                    data-token-organization=(token.organization_label())
+                    aria-label=(format!("Edit token {}", token.description))
+                    class="btn-outline btn-sm"
+                {
+                    "Edit"
+                }
+            }
+        }
+    }
+}
+
+/// Edit link URL with a placeholder the browser swaps for a new token's ID.
+pub fn token_edit_href_template() -> String {
+    crate::routes::settings::edit_api_token(TOKEN_ID_PLACEHOLDER)
+}
+
+pub fn render_token_name_field(input_id: &str, value: &str, autofocus: bool) -> Markup {
+    maud! {
+        div class="grid gap-1.5" {
+            label for=(input_id) class="label" { "Name" }
+            input
+                id=(input_id)
+                name="description"
+                type="text"
+                autocomplete="off"
+                required
+                maxlength="120"
+                value=(value)
+                autofocus[autofocus]
+                data-token-edit-name
+                class="input w-full";
+        }
+    }
+}
+
+pub fn render_token_delete_note(organization: &str) -> Markup {
+    maud! {
+        p class="text-sm text-muted-foreground" {
+            "This token can only access "
+            strong class="text-foreground" data-token-edit-organization { (organization) }
+            ". Deleting it revokes it right away, and scripts that use it stop working."
+        }
+    }
+}
+
+pub fn render_token_edit_dialog() -> Markup {
+    let update_action = crate::routes::settings::update_api_token(TOKEN_ID_PLACEHOLDER);
+    let delete_action = crate::routes::settings::delete_api_token(TOKEN_ID_PLACEHOLDER);
+    maud! {
+        dialog
+            id=(TOKEN_EDIT_DIALOG_ID)
+            aria-labelledby="token-edit-dialog-title"
+            class="bc-confirm-dialog"
+        {
+            header class="bc-confirm-dialog-header" {
+                h2
+                    id="token-edit-dialog-title"
+                    class="text-base font-semibold tracking-[-0.015em] text-foreground pt-0.5"
+                {
+                    "Edit token"
+                }
+                form method="dialog" class="m-0 shrink-0" {
+                    button type="submit" class="bc-confirm-dialog-close" aria-label="Close" {
+                        (icon_close("h-4 w-4"))
+                    }
+                }
+            }
+            div class="bc-confirm-dialog-body space-y-4" {
+                form
+                    id="token-edit-form"
+                    method="post"
+                    action=(update_action)
+                    data-action-template=(update_action)
+                    class="form grid gap-4"
+                {
+                    (render_token_name_field("token-edit-name", "", true))
+                }
+                (render_token_delete_note(""))
+            }
+            footer class="bc-confirm-dialog-footer" {
+                form
+                    method="post"
+                    action=(delete_action)
+                    data-action-template=(delete_action)
+                    class="m-0 sm:mr-auto"
+                {
+                    button type="submit" class="btn-destructive w-full sm:w-auto" { "Delete" }
+                }
+                form method="dialog" class="m-0" {
+                    button type="submit" class="btn-outline w-full sm:w-auto" { "Cancel" }
+                }
+                button type="submit" form="token-edit-form" class="btn w-full sm:w-auto" {
+                    "Update"
                 }
             }
         }

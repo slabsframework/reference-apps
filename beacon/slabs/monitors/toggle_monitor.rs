@@ -8,7 +8,7 @@ use slabs::prelude::*;
 
 use super::_helpers::{paused_badge, toggle_monitor_form};
 use crate::discovered_slabs::_organizations::{
-    load_current_organization, STATUS_SUMMARY_CACHE_KEY,
+    load_principal_organization, STATUS_SUMMARY_CACHE_KEY,
 };
 
 pub fn slab() -> SlabDef {
@@ -36,7 +36,7 @@ async fn handle(
     SlabQuery(query): SlabQuery<ToggleQuery>,
 ) -> SlabResult<Response> {
     let principal = ctx.auth.require_write_auth(&jar, &headers).await?;
-    let org = load_current_organization(&ctx, &jar, &principal.user_id, &principal.role).await?;
+    let org = load_principal_organization(&ctx, &jar, &headers, &principal).await?;
 
     let mut tx = ctx.db.begin().await?;
 
@@ -191,7 +191,7 @@ mod tests {
             .unwrap();
         app.request(unauth).await.assert_unauthorized();
 
-        let read_token = app.acting_as_bearer("usr_1", "member", "read").await;
+        let read_token = crate::org_bearer(&app, "usr_1", "org_beacon", "read").await;
         let read_req = Request::builder()
             .method(Method::POST)
             .uri(format!("/monitors/{mon_id}/toggle"))
@@ -289,7 +289,7 @@ mod tests {
             .assert_contains("Core API");
 
         // Pause via Bearer write token -> JSON response
-        let write_token = app.acting_as_bearer("usr_1", "member", "write").await;
+        let write_token = crate::org_bearer(&app, "usr_1", "org_beacon", "write").await;
         let api_req = Request::builder()
             .method(Method::POST)
             .uri(format!("/monitors/{mon_id}/toggle"))

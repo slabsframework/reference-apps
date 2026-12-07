@@ -7,6 +7,7 @@ use crate::discovered_slabs::_layout::{
     attach_subscriber_remove_tokens, icon_alert_triangle, icon_arrow_right, icon_close,
     org_initial, SubscriberRow,
 };
+use crate::discovered_slabs::_webhooks::{webhook_reactivate_button, webhook_status};
 
 /// Loads the first 200 subscribers of an organization, pending ones first. For an
 /// admin, every row whose email does not belong to a member gets an unsubscribe
@@ -302,13 +303,15 @@ pub fn render_webhooks_table(
                             td { code class="text-xs font-mono break-all" { (hook.url) } }
                             td { code class="text-xs font-mono break-all" { (hook.subscribed_actions_json) } }
                             td {
-                                @if hook.active { span class="status-pill pill-up" { "Active" } }
-                                @else { span class="status-pill pill-pending" { "Paused" } }
+                                (webhook_status(hook))
                                 span class="sr-only" { (hook.created_at) }
                             }
                             @if can_administer {
                                 td class="text-right" {
-                                    button type="button" class="btn-destructive btn-sm" hx-delete=(crate::routes::webhooks::delete_webhook(&hook.id)) hx-headers=(delete_headers) hx-confirm=(format!("Delete webhook {}?", hook.name)) { "Delete" }
+                                    div class="inline-flex flex-wrap items-center justify-end gap-2" {
+                                        @if !hook.active { (webhook_reactivate_button(hook)) }
+                                        button type="button" class="btn-destructive btn-sm" hx-delete=(crate::routes::webhooks::delete_webhook(&hook.id)) hx-headers=(delete_headers) hx-confirm=(format!("Delete webhook {}?", hook.name)) { "Delete" }
+                                    }
                                 }
                             }
                         }

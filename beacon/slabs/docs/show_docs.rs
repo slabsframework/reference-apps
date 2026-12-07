@@ -20,7 +20,7 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
     let theme = crate::discovered_slabs::_layout::resolve_theme(&ctx, &jar);
     let brand = crate::discovered_slabs::_layout::load_brand_for_org(&ctx, &org).await;
 
-    let body = render_body(can_administer);
+    let body = render_body(can_administer, ctx.config.webhook_disable_after_failures);
     let page = crate::discovered_slabs::_layout::shell_themed(
         &ctx,
         &brand,
@@ -37,7 +37,7 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
     Ok((jar, page))
 }
 
-fn render_body(can_administer: bool) -> Markup {
+fn render_body(can_administer: bool, webhook_disable_after_failures: u32) -> Markup {
     let curl_list_monitors = "\
 curl -H \"Authorization: Bearer slb_your_token\" \\
      -H \"Accept: application/json\" \\
@@ -367,6 +367,21 @@ curl -X POST https://beaconprobes.com/webhooks/heartbeat/mon_01... \\
                         p class="text-xs font-medium text-muted-foreground" { "Payload envelope" }
                         pre class="rounded-md bg-background border border-border p-3 text-xs font-mono overflow-x-auto" {
                             code { (webhook_envelope) }
+                        }
+                    }
+
+                    div class="space-y-2" {
+                        h3 class="text-sm font-semibold text-foreground" { "Failed deliveries" }
+                        p class="text-muted-foreground" {
+                            "Your endpoint must answer with a 2xx status. Beacon makes up to 5 attempts per delivery."
+                        }
+                        @if webhook_disable_after_failures > 0 {
+                            p class="text-muted-foreground" {
+                                "After " (webhook_disable_after_failures) " failed attempts in a row, Beacon stops sending to that webhook. "
+                                "An organization admin can turn it back on in "
+                                a href=(crate::routes::organizations::show_organization()) class="underline underline-offset-4 hover:text-foreground" { "Organization" }
+                                "."
+                            }
                         }
                     }
                 }

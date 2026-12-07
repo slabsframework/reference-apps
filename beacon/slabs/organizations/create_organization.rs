@@ -74,8 +74,27 @@ async fn handle(
 
     let mut tx = ctx.db.begin().await?;
     if has_created_organization(&mut *tx, &session.user_id).await? {
-        return Err(SlabError::conflict("You can only create one organization."));
+        return Err(SlabError::conflict(
+            "You already have an active organization that you created.",
+        ));
     }
+
+    // Clear stale created_by references on organizations this user no longer belongs to
+    // so the unique index allows creating one active organization.
+    sqlx::query(
+        "UPDATE organizations \
+         SET created_by = NULL \
+         WHERE created_by = ? \
+           AND created_by IS NOT NULL \
+           AND NOT EXISTS ( \
+               SELECT 1 FROM organization_members m \
+               WHERE m.organization_id = organizations.id AND m.user_id = ? \
+           )",
+    )
+    .bind(&session.user_id)
+    .bind(&session.user_id)
+    .execute(&mut *tx)
+    .await?;
 
     let org_id = id::new("org");
     let slug = unique_org_slug(&mut *tx, &name, &org_id).await?;

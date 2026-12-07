@@ -64,6 +64,12 @@ async fn handle(
         .bind(&user_id)
         .execute(&mut *tx)
         .await?;
+    // Release the creator slot if the removed user created this organization so they are not blocked from starting a new one.
+    sqlx::query("UPDATE organizations SET created_by = NULL WHERE id = ? AND created_by = ?")
+        .bind(&org.id)
+        .bind(&user_id)
+        .execute(&mut *tx)
+        .await?;
     // Accepted invitations can be replayed, so revoke the old link when removing access.
     sqlx::query("DELETE FROM organization_invitations WHERE organization_id = ? AND email = ?")
         .bind(&org.id)

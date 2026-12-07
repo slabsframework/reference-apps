@@ -128,11 +128,17 @@ pub async fn has_created_organization<'e, E>(executor: E, user_id: &str) -> Slab
 where
     E: sqlx::Executor<'e, Database = sqlx::Sqlite>,
 {
-    let row: Option<(String,)> =
-        sqlx::query_as("SELECT id FROM organizations WHERE created_by = ? LIMIT 1")
-            .bind(user_id)
-            .fetch_optional(executor)
-            .await?;
+    let row: Option<(String,)> = sqlx::query_as(
+        "SELECT o.id \
+         FROM organizations o \
+         JOIN organization_members m \
+           ON m.organization_id = o.id AND m.user_id = o.created_by \
+         WHERE o.created_by = ? AND o.created_by IS NOT NULL \
+         LIMIT 1",
+    )
+    .bind(user_id)
+    .fetch_optional(executor)
+    .await?;
     Ok(row.is_some())
 }
 

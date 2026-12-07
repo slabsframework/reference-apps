@@ -665,4 +665,26 @@ mod tests {
                 .unwrap();
         assert_eq!(default_site_name, "Beacon Probes");
     }
+
+    #[tokio::test]
+    async fn signup_sets_active_org_cookie_and_carries_it_through_test_client() {
+        let app = crate::test_app().await;
+        let mut client = app.client();
+        let signup = client
+            .post_form(
+                "/signup",
+                "name=Elena+Ops&email=elena@example.com&password=strong-password-1",
+            )
+            .await;
+        signup.assert_redirect("/dashboard");
+        assert!(signup
+            .cookie(crate::discovered_slabs::_organizations::ORG_COOKIE)
+            .is_some());
+
+        client
+            .get("/dashboard")
+            .await
+            .assert_ok()
+            .assert_contains("Elena's Organization");
+    }
 }

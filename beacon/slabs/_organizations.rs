@@ -1,5 +1,5 @@
 use axum::http::{header, HeaderMap};
-use axum_extra::extract::cookie::{Cookie, SameSite};
+use axum_extra::extract::cookie::Cookie;
 use axum_extra::extract::CookieJar;
 use serde::{Deserialize, Serialize};
 use slabs::prelude::*;
@@ -288,7 +288,7 @@ pub fn apply_bound_session(ctx: &AppCtx, jar: CookieJar, bound: BoundSession) ->
     let jar = jar.add(bound.session_cookie);
     match bound.org_cookie {
         Some(org_cookie) => jar.add(org_cookie),
-        None => jar.remove(clear_org_cookie(ctx)),
+        None => jar.add(clear_org_cookie(ctx)),
     }
 }
 
@@ -386,12 +386,7 @@ pub fn sign_org_cookie(ctx: &AppCtx, organization_id: &str) -> SlabResult<Cookie
 }
 
 pub fn clear_org_cookie(ctx: &AppCtx) -> Cookie<'static> {
-    Cookie::build((ORG_COOKIE, ""))
-        .path("/")
-        .http_only(true)
-        .same_site(SameSite::Lax)
-        .secure(ctx.auth.cookie_secure())
-        .build()
+    ctx.auth.clear_cookie(ORG_COOKIE)
 }
 
 pub fn sanitize_switch_next(raw: &str) -> Option<String> {

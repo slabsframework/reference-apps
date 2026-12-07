@@ -137,7 +137,7 @@ async fn handle(
     Ok(htmx::flash_redirect(
         &ctx.auth,
         jar,
-        crate::routes::settings::show_settings(),
+        crate::routes::organizations::show_organization(),
         &Flash::success(toast_message),
     ))
 }
@@ -239,8 +239,8 @@ mod tests {
 
         let admin_cookie = app.acting_as("usr_admin", "admin").await;
 
-        // Settings page shows the invitation as expired before resend
-        app.get_with_cookie("/settings", &admin_cookie)
+        // Organization page shows the invitation as expired before resend
+        app.get_with_cookie("/organization", &admin_cookie)
             .await
             .assert_ok()
             .assert_contains("expired@example.com")
@@ -306,13 +306,13 @@ mod tests {
         let sub_id = seed_subscriber(&app, "ops@example.com", 0, &now, Some(&now)).await;
         let admin_cookie = app.acting_as("usr_admin", "admin").await;
 
-        // Plain non-HTMX form POST redirects back to /settings
+        // Plain non-HTMX form POST redirects back to /organization
         app.post_empty_with_cookie(
             &format!("/settings/subscribers/{sub_id}/resend"),
             &admin_cookie,
         )
         .await
-        .assert_redirect("/settings");
+        .assert_redirect("/organization");
 
         // JSON request returns structured payload
         let json_req = Request::builder()

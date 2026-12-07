@@ -106,7 +106,7 @@ async fn handle(
     Ok(htmx::flash_redirect(
         &ctx.auth,
         jar,
-        crate::routes::settings::show_settings(),
+        crate::routes::organizations::show_organization(),
         &Flash::success("Branding settings saved."),
     ))
 }
@@ -139,7 +139,7 @@ mod tests {
             "site_name=Acme+Status&tagline=All+systems+monitored",
         )
         .await
-        .assert_redirect("/settings");
+        .assert_redirect("/organization");
 
         let (site_name, tagline): (String, String) =
             sqlx::query_as("SELECT site_name, tagline FROM settings WHERE id = 'default'")
@@ -174,7 +174,7 @@ mod tests {
             "site_name=Northstar+Status&tagline=Northstar+uptime",
         )
         .await
-        .assert_redirect("/settings");
+        .assert_redirect("/organization");
 
         let (default_site_name,): (String,) =
             sqlx::query_as("SELECT site_name FROM settings WHERE id = 'default'")
@@ -183,7 +183,7 @@ mod tests {
                 .unwrap();
         assert_eq!(default_site_name, "Beacon Probes");
 
-        app.get_with_cookie("/settings", &nora_cookie)
+        app.get_with_cookie("/organization", &nora_cookie)
             .await
             .assert_ok()
             .assert_contains("Northstar Status")

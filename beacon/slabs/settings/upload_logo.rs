@@ -129,7 +129,7 @@ async fn handle(
     Ok(htmx::flash_redirect(
         &ctx.auth,
         jar,
-        crate::routes::settings::show_settings(),
+        crate::routes::organizations::show_organization(),
         &Flash::success("Brand logo updated."),
     ))
 }
@@ -185,7 +185,7 @@ mod tests {
         let admin_cookie = app.acting_as("usr_admin", "admin").await;
         app.request(multipart_logo_request(&admin_cookie, VALID_1X1_PNG))
             .await
-            .assert_redirect("/settings");
+            .assert_redirect("/organization");
 
         let (logo_blob_id,): (Option<String>,) =
             sqlx::query_as("SELECT logo_blob_id FROM settings WHERE id = 'default'")

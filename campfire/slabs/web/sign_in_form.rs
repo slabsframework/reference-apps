@@ -175,5 +175,22 @@ mod tests {
                 .status,
             StatusCode::OK
         );
+
+        // Without HTMX the same slab answers with a 303 so the form still works
+        let plain = app
+            .post_plain_form(
+                "/web/sign-in",
+                "email=alice%40example.com&password=password123",
+            )
+            .await;
+        assert_eq!(plain.status, StatusCode::SEE_OTHER);
+        assert_eq!(
+            plain
+                .headers
+                .get(header::LOCATION)
+                .and_then(|v| v.to_str().ok()),
+            Some("/")
+        );
+        assert!(plain.session_cookie().is_some());
     }
 }

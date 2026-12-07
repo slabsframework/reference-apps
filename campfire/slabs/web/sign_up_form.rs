@@ -275,5 +275,24 @@ mod tests {
             .await;
         assert_eq!(short.status, StatusCode::UNPROCESSABLE_ENTITY);
         assert!(short.text().contains("data-field-error=\"password\""));
+
+        // Without HTMX the same slab answers with a 303 so the form still works
+        let plain = app
+            .post_plain_form(
+                "/web/sign-up",
+                &format!(
+                    "join_code={join_code}&name=Carol&handle=carol&email=carol%40example.com&password=password123"
+                ),
+            )
+            .await;
+        assert_eq!(plain.status, StatusCode::SEE_OTHER);
+        assert_eq!(
+            plain
+                .headers
+                .get(header::LOCATION)
+                .and_then(|v| v.to_str().ok()),
+            Some("/")
+        );
+        assert!(plain.session_cookie().is_some());
     }
 }

@@ -94,5 +94,28 @@ mod tests {
 
         let after = app.get_with_cookie("/api/auth/me", &cookie).await;
         assert_eq!(after.status, StatusCode::UNAUTHORIZED);
+
+        // A plain form sign-out gets a 303 to the home page
+        let second_cookie = app
+            .post_json(
+                "/api/auth/sign-in",
+                &json!({ "email": "alice@example.com", "password": "password123" }),
+            )
+            .await
+            .session_cookie()
+            .unwrap();
+        let plain = app
+            .post_plain_form_with_cookie("/web/sign-out", &second_cookie, "")
+            .await;
+        assert_eq!(plain.status, StatusCode::SEE_OTHER);
+        assert_eq!(
+            plain
+                .headers
+                .get(header::LOCATION)
+                .and_then(|v| v.to_str().ok()),
+            Some("/")
+        );
+        let after_plain = app.get_with_cookie("/api/auth/me", &second_cookie).await;
+        assert_eq!(after_plain.status, StatusCode::UNAUTHORIZED);
     }
 }

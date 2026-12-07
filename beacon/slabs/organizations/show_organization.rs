@@ -848,7 +848,6 @@ mod tests {
             .assert_contains("Send invitations")
             .assert_contains("Admin")
             .assert_contains("data-account-menu=\"\"")
-            .assert_contains("Switch organization")
             .assert_contains("<a href=\"/account\" class=\"bc-account-menu-item\">Account</a>")
             .assert_contains("Log out")
             .assert_contains("id=\"delete-organization-card\"")
@@ -858,6 +857,9 @@ mod tests {
         assert!(!admin_html.contains("Beacon Ops Slack"));
         assert!(!admin_html.contains("invite-email-5"));
         assert!(!admin_html.contains(">Sign out<"));
+        // A single-organization user has nothing to switch to, so the menu hides the list.
+        assert!(!admin_html.contains("Switch organization"));
+        assert!(!admin_html.contains("action=\"/organizations/switch\""));
 
         // Default org admin still sees Beacon Probes branding and its own webhook, not Alice's.
         let beacon_admin_cookie = app.acting_as("usr_admin", "admin").await;

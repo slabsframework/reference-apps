@@ -581,8 +581,8 @@ pub fn shell_themed_with_seo(
                                     }
                                     div class="bc-account-popover" data-account-menu-panel="" {
                                         @if let Some(current_org) = org {
-                                            div class="bc-account-section" {
-                                                @if current_org.memberships.len() > 1 {
+                                            @if current_org.memberships.len() > 1 {
+                                                div class="bc-account-section" {
                                                     a
                                                         href=(crate::routes::organizations::list_organizations())
                                                         class="bc-account-menu-heading-link"
@@ -590,37 +590,35 @@ pub fn shell_themed_with_seo(
                                                         span { "Switch organization" }
                                                         (icon_chevron_right("h-3.5 w-3.5 shrink-0"))
                                                     }
-                                                } @else {
-                                                    p class="bc-account-menu-heading" { "Switch organization" }
-                                                }
-                                                div class="bc-account-org-list" {
-                                                    @for membership in &current_org.memberships {
-                                                        @let is_current = membership.organization_id == current_org.id;
-                                                        form
-                                                            method="post"
-                                                            action=(crate::routes::organizations::switch_organization())
-                                                            class="bc-account-form"
-                                                        {
-                                                            input type="hidden" name="organization_id" value=(membership.organization_id);
-                                                            input type="hidden" name="next" value=(current_path);
-                                                            button
-                                                                type="submit"
-                                                                class=(if is_current { "bc-account-menu-item bc-account-menu-item-active" } else { "bc-account-menu-item" })
-                                                                aria-current=[is_current.then_some("true")]
+                                                    div class="bc-account-org-list" {
+                                                        @for membership in &current_org.memberships {
+                                                            @let is_current = membership.organization_id == current_org.id;
+                                                            form
+                                                                method="post"
+                                                                action=(crate::routes::organizations::switch_organization())
+                                                                class="bc-account-form"
                                                             {
-                                                                span class="bc-account-org-badge" aria-hidden="true" {
-                                                                    (org_initial(&membership.name))
-                                                                }
-                                                                span class="bc-account-org-name" { (membership.name) }
-                                                                @if is_current {
-                                                                    (icon_check("h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400"))
+                                                                input type="hidden" name="organization_id" value=(membership.organization_id);
+                                                                input type="hidden" name="next" value=(current_path);
+                                                                button
+                                                                    type="submit"
+                                                                    class=(if is_current { "bc-account-menu-item bc-account-menu-item-active" } else { "bc-account-menu-item" })
+                                                                    aria-current=[is_current.then_some("true")]
+                                                                {
+                                                                    span class="bc-account-org-badge" aria-hidden="true" {
+                                                                        (org_initial(&membership.name))
+                                                                    }
+                                                                    span class="bc-account-org-name" { (membership.name) }
+                                                                    @if is_current {
+                                                                        (icon_check("h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400"))
+                                                                    }
                                                                 }
                                                             }
                                                         }
                                                     }
                                                 }
+                                                div class="bc-account-menu-sep" role="separator" {}
                                             }
-                                            div class="bc-account-menu-sep" role="separator" {}
                                         } @else {
                                             div class="bc-account-section" {
                                                 a

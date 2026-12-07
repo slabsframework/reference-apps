@@ -596,7 +596,6 @@ button.badge-outline:hover {
   gap: 0.15rem;
 }
 
-.bc-account-menu-heading,
 .bc-account-menu-heading-link {
   display: flex;
   align-items: center;

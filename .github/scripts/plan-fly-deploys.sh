@@ -1,17 +1,19 @@
 #!/usr/bin/env bash
 # Decides which apps deploy.yml deploys, and at which commit.
 #
-# The target is the commit at the tip of main. An app deploys when its folder
-# changed between the commit Fly runs and the target, or when Fly cannot say
-# which commit it runs. A manual run also deploys the app it names, or all of
-# them. An app that already runs the target, or a newer commit, is left alone.
+# The target is the newest commit on main that passed CI. An app deploys when
+# its folder changed between the commit Fly runs and the target, or when Fly
+# cannot say which commit it runs. A manual run also deploys the app it names,
+# or all of them. An app that already runs the target, or a newer commit, is
+# left alone.
 #
 # Comparing with what Fly runs, rather than with what a push changed, means a
 # deploy that failed or was cancelled is retried by the next run.
 #
-# Reads FORCE (from the manual run's "app" input) and FLY_API_TOKEN_<APP> for
-# each app. Writes "sha" and "include" (the deploy job's matrix) to
-# $GITHUB_OUTPUT and a table of decisions to $GITHUB_STEP_SUMMARY.
+# Reads FORCE (from the manual run's "app" input), FLY_API_TOKEN_<APP> for each
+# app, and GH_TOKEN to look up CI runs. Needs the full history of origin/main.
+# Writes "sha" and "include" (the deploy job's matrix) to $GITHUB_OUTPUT and a
+# table of decisions to $GITHUB_STEP_SUMMARY.
 set -euo pipefail
 
 # Each app's folder, its public URL, and the secret that holds its Fly deploy token.
@@ -22,11 +24,26 @@ apps=(
   "campfire https://slabs-campfire.fly.dev FLY_API_TOKEN_CAMPFIRE"
 )
 
-target="$(git rev-parse HEAD)"
-
 is_commit() {
   [[ "$1" =~ ^[0-9a-f]{40}$ ]] && git cat-file -e "$1^{commit}" 2>/dev/null
 }
+
+deploy_nothing() {
+  echo "::warning::$1"
+  {
+    echo "sha="
+    echo "include=[]"
+  } >>"$GITHUB_OUTPUT"
+  exit 0
+}
+
+target="$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --branch main --event push \
+  --status success --limit 1 --json headSha --jq '.[0].headSha // empty')"
+if [ -z "$target" ]; then
+  deploy_nothing "No commit on main has passed CI yet, so nothing deploys."
+elif ! is_commit "$target" || ! git merge-base --is-ancestor "$target" origin/main; then
+  deploy_nothing "The newest commit that passed CI, ${target:0:7}, is not on main as fetched, so nothing deploys this run."
+fi
 
 # Prints "deploy: <reason>" or "skip: <reason>".
 decide() {

@@ -132,6 +132,8 @@ const pageSnapshot = extract((state) => {
     "#subscribers-card",
     "#delete-account-card",
     'form[action="/settings/account/delete"]',
+    "#delete-organization-card",
+    'form[action="/organization/delete"]',
     'form[action="/logout"]',
     'form[action^="/organization/members/"]',
   ];

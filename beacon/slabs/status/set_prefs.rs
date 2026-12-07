@@ -71,40 +71,23 @@ async fn handle(
 
 #[cfg(test)]
 mod tests {
-    use axum::http::header;
-
     #[tokio::test]
     async fn sets_signed_theme_cookie_for_light_dark_and_system() {
         let app = crate::test_app().await;
+        let mut client = app.client();
 
-        let dark_res = app.post_form("/prefs", "theme=dark").await;
+        let dark_res = client.post_form("/prefs", "theme=dark").await;
         dark_res.assert_redirect("/");
-        let dark_cookie = dark_res
-            .headers
-            .get_all(header::SET_COOKIE)
-            .iter()
-            .filter_map(|v| v.to_str().ok())
-            .filter_map(|raw| raw.split(';').next())
-            .find(|pair| pair.starts_with("slabs_theme="))
-            .expect("missing slabs_theme Set-Cookie")
-            .to_string();
+        assert!(dark_res.cookie("slabs_theme").is_some());
 
-        let dark_html = app.get_with_cookie("/", &dark_cookie).await;
+        let dark_html = client.get("/").await;
         dark_html.assert_ok().assert_contains("class=\"dark\"");
 
-        let light_res = app.post_form("/prefs", "theme=light").await;
+        let light_res = client.post_form("/prefs", "theme=light").await;
         light_res.assert_redirect("/");
-        let light_cookie = light_res
-            .headers
-            .get_all(header::SET_COOKIE)
-            .iter()
-            .filter_map(|v| v.to_str().ok())
-            .filter_map(|raw| raw.split(';').next())
-            .find(|pair| pair.starts_with("slabs_theme="))
-            .expect("missing slabs_theme Set-Cookie")
-            .to_string();
+        assert!(light_res.cookie("slabs_theme").is_some());
 
-        let light_html = app.get_with_cookie("/", &light_cookie).await;
+        let light_html = client.get("/").await;
         light_html.assert_ok();
         assert!(!light_html.text().contains("class=\"dark\""));
         assert!(!light_html.text().contains("data-theme=\"system\""));

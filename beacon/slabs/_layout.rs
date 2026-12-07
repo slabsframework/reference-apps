@@ -1,6 +1,5 @@
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::Response;
-use axum_extra::extract::cookie::{Cookie, SameSite};
 use axum_extra::extract::CookieJar;
 use slabs::prelude::*;
 
@@ -63,13 +62,10 @@ pub fn take_one_time_heartbeat_secret(
     };
 
     let Ok(decrypted) = ctx.auth.decrypt_str("hb_flash_v1", &raw) else {
-        let removal = Cookie::build((HEARTBEAT_SECRET_COOKIE_NAME, ""))
-            .path("/")
-            .http_only(true)
-            .same_site(SameSite::Lax)
-            .secure(ctx.auth.cookie_secure())
-            .build();
-        return (jar.remove(removal), None);
+        return (
+            jar.add(ctx.auth.clear_cookie(HEARTBEAT_SECRET_COOKIE_NAME)),
+            None,
+        );
     };
 
     let Some((stored_monitor_id, secret)) = decrypted.split_once('|') else {
@@ -80,13 +76,10 @@ pub fn take_one_time_heartbeat_secret(
         return (jar, None);
     }
 
-    let removal = Cookie::build((HEARTBEAT_SECRET_COOKIE_NAME, ""))
-        .path("/")
-        .http_only(true)
-        .same_site(SameSite::Lax)
-        .secure(ctx.auth.cookie_secure())
-        .build();
-    (jar.remove(removal), Some(secret.to_string()))
+    (
+        jar.add(ctx.auth.clear_cookie(HEARTBEAT_SECRET_COOKIE_NAME)),
+        Some(secret.to_string()),
+    )
 }
 
 #[derive(Debug, Clone, sqlx::FromRow)]

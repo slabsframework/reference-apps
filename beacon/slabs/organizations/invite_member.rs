@@ -203,14 +203,15 @@ async fn handle(
                 )));
             }
             sqlx::query(
-            "UPDATE organization_invitations SET invited_by = ?, created_at = ?, role = ? WHERE id = ?",
-        )
-        .bind(&session.user_id)
-        .bind(&now)
-        .bind(role)
-        .bind(&id)
-        .execute(&mut *tx)
-        .await?;
+                "UPDATE organization_invitations SET invited_by = ?, created_at = ?, role = ? WHERE id = ? AND organization_id = ?",
+            )
+            .bind(&session.user_id)
+            .bind(&now)
+            .bind(role)
+            .bind(&id)
+            .bind(&org.id)
+            .execute(&mut *tx)
+            .await?;
             id
         } else {
             let (people,): (i64,) = sqlx::query_as(

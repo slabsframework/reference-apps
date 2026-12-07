@@ -87,19 +87,6 @@ async fn handle(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use axum::http::header;
-
-    fn cookie_header(response: &slabs::test::TestResponse) -> String {
-        response
-            .headers
-            .get_all(header::SET_COOKIE)
-            .iter()
-            .filter_map(|value| value.to_str().ok())
-            .filter_map(|value| value.split(';').next())
-            .filter(|pair| pair.split_once('=').is_some_and(|(_, raw)| !raw.is_empty()))
-            .collect::<Vec<_>>()
-            .join("; ")
-    }
 
     #[tokio::test]
     async fn switching_changes_who_can_add_monitors() {
@@ -177,7 +164,7 @@ mod tests {
             )
             .await;
         switched.assert_redirect("/organization");
-        let member_cookie = cookie_header(&switched);
+        let member_cookie = switched.cookies();
         app.post_plain_form_with_cookie(
             "/monitors",
             &member_cookie,
@@ -198,9 +185,10 @@ mod tests {
             )
             .await;
         back.assert_redirect("/organization");
+        let back_cookies = back.cookies();
         app.post_plain_form_with_cookie(
             "/monitors",
-            &cookie_header(&back),
+            &back_cookies,
             "name=Alpha+Two&url=https%3A%2F%2Fexample.com%2Fstatus",
         )
         .await;
@@ -217,7 +205,7 @@ mod tests {
         let stay_on_monitors = app
             .post_form_with_cookie(
                 "/organizations/switch",
-                &cookie_header(&back),
+                &back_cookies,
                 &format!("organization_id={member_org}&next=/monitors"),
             )
             .await;
@@ -226,7 +214,7 @@ mod tests {
         let from_monitor_detail = app
             .post_form_with_cookie(
                 "/organizations/switch",
-                &cookie_header(&stay_on_monitors),
+                &stay_on_monitors.cookies(),
                 &format!("organization_id={admin_org}&next=/monitors/mon_123"),
             )
             .await;
@@ -235,7 +223,7 @@ mod tests {
         let unsafe_next = app
             .post_form_with_cookie(
                 "/organizations/switch",
-                &cookie_header(&from_monitor_detail),
+                &from_monitor_detail.cookies(),
                 &format!("organization_id={member_org}&next=https://evil.example"),
             )
             .await;

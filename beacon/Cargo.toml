@@ -35,7 +35,6 @@ slabs-build = "0.15.5"
 
 [package.metadata.slabs.tenancy]
 column = "organization_id"
-exempt_tables = ["organization_members", "organization_invitations"]
 
 [dev-dependencies]
 stateright = "0.31"

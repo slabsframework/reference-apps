@@ -457,12 +457,14 @@ mod tests {
     #[tokio::test]
     async fn browser_create_sets_persistent_one_time_heartbeat_secret_cookie_cleared_on_view() {
         let app = crate::test_app().await;
-        let cookie = app.acting_as("usr_admin", "admin").await;
+        let session_cookie = app.acting_as("usr_admin", "admin").await;
+        let (cookie_name, cookie_value) =
+            session_cookie.split_once('=').expect("session cookie pair");
+        let mut client = app.client().with_cookie(cookie_name, cookie_value);
 
-        let resp = app
-            .post_plain_form_with_cookie(
+        let resp = client
+            .post_plain_form(
                 "/monitors",
-                &cookie,
                 "name=Heartbeat+Svc&url=https%3A%2F%2Fexample.com%2Fhb",
             )
             .await;
@@ -474,29 +476,21 @@ mod tests {
             .expect("redirect location")
             .to_string();
         assert!(location.starts_with("/monitors/mon_"));
+        assert!(client.cookie("beacon_hb_secret").is_some());
 
-        let hb_cookie = resp
-            .headers
-            .get_all(header::SET_COOKIE)
-            .iter()
-            .filter_map(|v| v.to_str().ok())
-            .find_map(|raw| {
-                let pair = raw.split(';').next()?;
-                pair.starts_with("beacon_hb_secret=")
-                    .then(|| pair.to_string())
-            })
-            .expect("beacon_hb_secret cookie should be set");
-
-        let combined_cookie = format!("{cookie}; {hb_cookie}");
-        let first_view = app.get_with_cookie(&location, &combined_cookie).await;
+        let first_view = client.get(&location).await;
         first_view
             .assert_ok()
             .assert_contains("one-time-heartbeat-secret")
             .assert_contains("hbsec_")
             .assert_contains("data-copy-text=");
+        assert!(
+            client.cookie("beacon_hb_secret").is_none(),
+            "viewing the monitor should clear the one-time heartbeat secret cookie"
+        );
 
-        // Visiting again without the consumed cookie must not expose any secret.
-        let second_view = app.get_with_cookie(&location, &cookie).await;
+        // Visiting again with the same stateful client must not expose any secret.
+        let second_view = client.get(&location).await;
         second_view.assert_ok();
         assert!(!second_view.text().contains("one-time-heartbeat-secret"));
     }

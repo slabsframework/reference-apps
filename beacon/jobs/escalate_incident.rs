@@ -74,9 +74,9 @@ async fn handle(ctx: AppCtx, payload: Value) -> SlabResult<()> {
     };
 
     ctx.webhooks
+        .scoped(webhook_scope_for_org(&incident.organization_id))
         .dispatch_in_tx(
             &mut tx,
-            webhook_scope_for_org(&incident.organization_id),
             "incident.escalated",
             &json!({
                 "incident_id": incident.id,

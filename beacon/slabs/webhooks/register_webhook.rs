@@ -43,12 +43,8 @@ async fn handle(
 
     let record = ctx
         .webhooks
-        .register(
-            webhook_scope_for_org(&org.id),
-            &input.name,
-            &input.url,
-            &input.subscribed_actions,
-        )
+        .scoped(webhook_scope_for_org(&org.id))
+        .register(&input.name, &input.url, &input.subscribed_actions)
         .await?;
 
     let mut tx = ctx.db.begin().await?;

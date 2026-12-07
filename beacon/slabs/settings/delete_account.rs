@@ -53,7 +53,7 @@ async fn handle(
 
     for org in &orgs {
         if org.member_count <= 1 && !is_default_organization(&org.organization_id) {
-            let cleanup = delete_organization_in_tx(&mut tx, &org.organization_id).await?;
+            let cleanup = delete_organization_in_tx(&ctx, &mut tx, &org.organization_id).await?;
             deleted_cleanups.push(cleanup);
 
             ctx.audit
@@ -327,10 +327,14 @@ mod tests {
         .await
         .unwrap();
 
-        let org_cache_key = crate::discovered_slabs::_organizations::status_cache_key(&org_id);
         app.ctx
+            .scoped(&org_id)
             .cache
-            .set(&org_cache_key, "stale", 300)
+            .set(
+                crate::discovered_slabs::_organizations::STATUS_SUMMARY_CACHE_KEY,
+                "stale",
+                300,
+            )
             .await
             .unwrap();
 
@@ -383,7 +387,14 @@ mod tests {
         assert_eq!(invitations, 0);
 
         // Status summary cache for the deleted organization was invalidated
-        assert!(app.ctx.cache.get(&org_cache_key).await.unwrap().is_none());
+        assert!(app
+            .ctx
+            .scoped(&org_id)
+            .cache
+            .get(crate::discovered_slabs::_organizations::STATUS_SUMMARY_CACHE_KEY)
+            .await
+            .unwrap()
+            .is_none());
 
         let audits = app.audit_entries(10).await;
         assert!(audits

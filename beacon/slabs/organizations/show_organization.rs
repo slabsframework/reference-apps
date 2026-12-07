@@ -33,21 +33,11 @@ struct PendingInvite {
     role: String,
 }
 
-#[derive(Debug, sqlx::FromRow)]
-struct WebhookSummary {
-    id: String,
-    name: String,
-    url: String,
-    subscribed_actions_json: String,
-    active: bool,
-    created_at: String,
-}
-
 struct OrganizationView<'a> {
     org: &'a CurrentOrganization,
     brand: &'a Brand,
     current_user_id: &'a str,
-    webhooks: &'a [WebhookSummary],
+    webhooks: &'a [slabs::webhooks::WebhookRecord],
     members: &'a [MemberRow],
     pending: &'a [PendingInvite],
     subscribers: &'a [SubscriberRow],
@@ -66,15 +56,10 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
     let org = load_current_organization(&ctx, &jar, &session.user_id, &session.role).await?;
     let can_administer = org.can_administer();
 
-    let webhooks: Vec<WebhookSummary> = sqlx::query_as(
-        "SELECT id, name, url, subscribed_actions_json, active, created_at
-         FROM slabs_webhooks
-         WHERE scope_id = ?
-         ORDER BY created_at DESC",
-    )
-    .bind(webhook_scope_for_org(&org.id))
-    .fetch_all(ctx.db.reader())
-    .await?;
+    let webhooks = ctx
+        .webhooks
+        .list_for_scope(webhook_scope_for_org(&org.id))
+        .await?;
 
     let members: Vec<MemberRow> = sqlx::query_as(
         "SELECT u.id, u.name, u.email, m.role \

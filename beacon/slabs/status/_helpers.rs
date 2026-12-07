@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use slabs::prelude::*;
 
-use crate::discovered_slabs::_organizations::status_cache_key;
+use crate::discovered_slabs::_organizations::STATUS_SUMMARY_CACHE_KEY;
 
 const STATUS_CACHE_TTL_SECS: i64 = 15;
 pub const RECENT_CHECKS_LIMIT: usize = 60;
@@ -107,8 +107,11 @@ pub async fn load_or_build_snapshot(
     ctx: &AppCtx,
     organization_id: &str,
 ) -> SlabResult<StatusSnapshot> {
-    let cache_key = status_cache_key(organization_id);
-    if let Some(cached) = ctx.cache.get_json::<StatusSnapshot>(&cache_key).await? {
+    let scoped_cache = ctx.scoped(organization_id).cache;
+    if let Some(cached) = scoped_cache
+        .get_json::<StatusSnapshot>(STATUS_SUMMARY_CACHE_KEY)
+        .await?
+    {
         return Ok(cached);
     }
 
@@ -193,8 +196,8 @@ pub async fn load_or_build_snapshot(
         active_incidents,
     };
 
-    ctx.cache
-        .set_json(&cache_key, &snapshot, STATUS_CACHE_TTL_SECS)
+    scoped_cache
+        .set_json(STATUS_SUMMARY_CACHE_KEY, &snapshot, STATUS_CACHE_TTL_SECS)
         .await?;
 
     Ok(snapshot)

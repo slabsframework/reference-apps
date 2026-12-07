@@ -6,7 +6,7 @@ use serde::Deserialize;
 use slabs::prelude::*;
 
 use crate::discovered_slabs::_organizations::{
-    load_current_organization, status_cache_key, status_realtime_channel,
+    load_current_organization, STATUS_REALTIME_TOPIC, STATUS_SUMMARY_CACHE_KEY,
 };
 use std::time::{Duration, Instant};
 
@@ -148,7 +148,8 @@ async fn handle(
 
     tx.commit().await?;
 
-    if let Err(err) = ctx.cache.delete(&status_cache_key(&org.id)).await {
+    let scoped = ctx.scoped(&org.id);
+    if let Err(err) = scoped.cache.delete(STATUS_SUMMARY_CACHE_KEY).await {
         tracing::warn!(
             error = %err,
             monitor_id = %monitor.id,
@@ -167,11 +168,10 @@ async fn handle(
         "checked_at": now,
     })
     .to_string();
-    let _subscribers = ctx.realtime.publish_text(
-        &status_realtime_channel(&org.id),
-        "status_update",
-        event_payload,
-    );
+    let _subscribers =
+        scoped
+            .realtime
+            .publish_text(STATUS_REALTIME_TOPIC, "status_update", event_payload);
 
     if htmx::is_htmx(&headers) {
         let bounds = TimeWindowBounds::resolve(ctx.clock.now(), window, None);

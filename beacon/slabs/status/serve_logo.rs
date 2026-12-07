@@ -22,18 +22,19 @@ async fn handle(
     Path(blob_id): Path<String>,
 ) -> SlabResult<Response> {
     let session = ctx.auth.optional_session(&jar).await?;
-    let settings_id = if let Some(ref ses) = session {
+    let org_id = if let Some(ref ses) = session {
         let Some(org) = load_optional_organization(&ctx, &jar, Some(ses)).await else {
             return Err(SlabError::not_found("brand logo not found"));
         };
-        settings_id_for_org(&org.id).to_string()
+        org.id
     } else {
-        settings_id_for_org(DEFAULT_ORGANIZATION_ID).to_string()
+        DEFAULT_ORGANIZATION_ID.to_string()
     };
+    let settings_id = settings_id_for_org(&org_id);
 
     let active: Option<(Option<String>,)> =
         sqlx::query_as("SELECT logo_blob_id FROM settings WHERE id = ?")
-            .bind(&settings_id)
+            .bind(settings_id)
             .fetch_optional(ctx.db.reader())
             .await?;
 
@@ -45,11 +46,17 @@ async fn handle(
         return Err(SlabError::not_found("brand logo not found"));
     }
 
-    let Some((meta, body)) = ctx.storage.get_scoped_stream(&blob_id, None).await? else {
-        return Err(SlabError::not_found("brand logo not found"));
+    let blob = match ctx.scoped(&org_id).storage.get_stream(&blob_id).await? {
+        Some(found) => found,
+        None => {
+            let Some(legacy) = ctx.storage.get_scoped_stream(&blob_id, None).await? else {
+                return Err(SlabError::not_found("brand logo not found"));
+            };
+            legacy
+        }
     };
 
-    Ok(meta.into_safe_stream_response(body, true))
+    Ok(blob.0.into_safe_stream_response(blob.1, true))
 }
 
 #[cfg(test)]
@@ -71,14 +78,16 @@ mod tests {
 
         let logo = app
             .ctx
+            .scoped(super::DEFAULT_ORGANIZATION_ID)
             .storage
             .put_resized_image("brand-mark.png", Bytes::from_static(PNG_1X1), 128, 128)
             .await
             .unwrap();
-        let other = app
+        let unused = app
             .ctx
+            .scoped(super::DEFAULT_ORGANIZATION_ID)
             .storage
-            .put_resized_image("other.png", Bytes::from_static(PNG_1X1), 128, 128)
+            .put_resized_image("unused.png", Bytes::from_static(PNG_1X1), 128, 128)
             .await
             .unwrap();
 
@@ -99,7 +108,7 @@ mod tests {
             .unwrap_or("");
         assert!(cd.starts_with("inline;"));
 
-        app.get(&format!("/brand/logo/{}", other.id))
+        app.get(&format!("/brand/logo/{}", unused.id))
             .await
             .assert_not_found();
 
@@ -121,6 +130,13 @@ mod tests {
         .fetch_one(app.ctx.db.reader())
         .await
         .unwrap();
+        let other = app
+            .ctx
+            .scoped(&acme_org_id)
+            .storage
+            .put_resized_image("other.png", Bytes::from_static(PNG_1X1), 128, 128)
+            .await
+            .unwrap();
         sqlx::query("UPDATE settings SET logo_blob_id = ? WHERE id = ?")
             .bind(&other.id)
             .bind(&acme_org_id)

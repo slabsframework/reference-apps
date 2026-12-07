@@ -12,7 +12,7 @@ use slabs::prelude::*;
 
 use crate::discovered_slabs::_layout::Brand;
 use crate::discovered_slabs::_organizations::{
-    load_current_organization, settings_id_for_org, status_cache_key,
+    delete_org_logo_blob, load_current_organization, settings_id_for_org, STATUS_SUMMARY_CACHE_KEY,
 };
 
 pub fn slab() -> SlabDef {
@@ -70,7 +70,8 @@ async fn handle(
         return Err(SlabError::validation("logo", "logo file cannot be empty"));
     }
 
-    let blob = ctx
+    let scoped = ctx.scoped(&org.id);
+    let blob = scoped
         .storage
         .put_resized_image(&filename, data, 128, 128)
         .await?;
@@ -119,7 +120,7 @@ async fn handle(
     tx.commit().await?;
 
     if let Some(old_blob_id) = previous_logo.filter(|old| old != &blob.id) {
-        if let Err(err) = ctx.storage.delete(&old_blob_id).await {
+        if let Err(err) = delete_org_logo_blob(&ctx, &org.id, &old_blob_id).await {
             tracing::warn!(
                 error = %err,
                 blob_id = %old_blob_id,
@@ -128,7 +129,7 @@ async fn handle(
         }
     }
 
-    if let Err(err) = ctx.cache.delete(&status_cache_key(&org.id)).await {
+    if let Err(err) = scoped.cache.delete(STATUS_SUMMARY_CACHE_KEY).await {
         tracing::warn!(error = %err, "failed to invalidate status summary cache");
     }
 
@@ -211,9 +212,28 @@ mod tests {
                 .unwrap();
         let blob_id = logo_blob_id.expect("logo_blob_id should be set");
 
-        let (meta, bytes) = app.ctx.storage.get(&blob_id).await.unwrap();
+        let (meta, bytes) = app
+            .ctx
+            .scoped(crate::discovered_slabs::_organizations::DEFAULT_ORGANIZATION_ID)
+            .storage
+            .get(&blob_id)
+            .await
+            .unwrap()
+            .expect("logo should be scoped to organization");
         assert_eq!(meta.content_type, "image/png");
+        assert_eq!(
+            meta.scope.as_deref(),
+            Some(crate::discovered_slabs::_organizations::DEFAULT_ORGANIZATION_ID)
+        );
         assert!(!bytes.is_empty());
+        assert!(app
+            .ctx
+            .scoped("org_unrelated")
+            .storage
+            .get(&blob_id)
+            .await
+            .unwrap()
+            .is_none());
 
         let audits = app.audit_entries(10).await;
         assert!(audits.iter().any(|a| a.action == "settings.logo_uploaded"));

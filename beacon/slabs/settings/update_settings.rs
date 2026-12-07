@@ -10,7 +10,7 @@ use serde_json::json;
 use slabs::prelude::*;
 
 use crate::discovered_slabs::_organizations::{
-    load_current_organization, settings_id_for_org, status_cache_key,
+    load_current_organization, settings_id_for_org, STATUS_SUMMARY_CACHE_KEY,
 };
 
 pub fn slab() -> SlabDef {
@@ -91,7 +91,12 @@ async fn handle(
 
     tx.commit().await?;
 
-    if let Err(err) = ctx.cache.delete(&status_cache_key(&org.id)).await {
+    if let Err(err) = ctx
+        .scoped(&org.id)
+        .cache
+        .delete(STATUS_SUMMARY_CACHE_KEY)
+        .await
+    {
         tracing::warn!(error = %err, "failed to invalidate status summary cache");
     }
 
@@ -118,8 +123,9 @@ mod tests {
         let app = crate::test_app().await;
 
         app.ctx
+            .scoped(crate::discovered_slabs::_organizations::DEFAULT_ORGANIZATION_ID)
             .cache
-            .set("beacon:status_summary", "stale", 300)
+            .set(super::STATUS_SUMMARY_CACHE_KEY, "stale", 300)
             .await
             .unwrap();
 
@@ -149,7 +155,13 @@ mod tests {
         assert_eq!(site_name, "Acme Status");
         assert_eq!(tagline, "All systems monitored");
 
-        let cached = app.ctx.cache.get("beacon:status_summary").await.unwrap();
+        let cached = app
+            .ctx
+            .scoped(crate::discovered_slabs::_organizations::DEFAULT_ORGANIZATION_ID)
+            .cache
+            .get(super::STATUS_SUMMARY_CACHE_KEY)
+            .await
+            .unwrap();
         assert!(cached.is_none());
 
         let audits = app.audit_entries(10).await;

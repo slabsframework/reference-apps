@@ -2,7 +2,7 @@ use axum::{extract::State, http::HeaderMap, response::IntoResponse};
 use axum_extra::extract::CookieJar;
 use slabs::prelude::*;
 
-use crate::discovered_slabs::_organizations::{resolve_viewer_scope, status_realtime_channel};
+use crate::discovered_slabs::_organizations::{resolve_viewer_scope, STATUS_REALTIME_TOPIC};
 
 pub fn slab() -> SlabDef {
     SlabDef::get("/stream/status", handle)
@@ -16,14 +16,11 @@ async fn handle(
     jar: CookieJar,
     headers: HeaderMap,
 ) -> impl IntoResponse {
-    let channel = match resolve_viewer_scope(&ctx, &jar, &headers).await {
-        Ok(viewer) => match viewer.organization_id() {
-            Some(org_id) => status_realtime_channel(org_id),
-            None => "status:none".to_string(),
-        },
-        Err(_) => "status:none".to_string(),
+    let scope = match resolve_viewer_scope(&ctx, &jar, &headers).await {
+        Ok(viewer) => viewer.organization_id().unwrap_or("__none__").to_string(),
+        Err(_) => "__none__".to_string(),
     };
-    ctx.realtime.sse_stream(&channel)
+    ctx.scoped(scope).realtime.sse_stream(STATUS_REALTIME_TOPIC)
 }
 
 #[cfg(test)]

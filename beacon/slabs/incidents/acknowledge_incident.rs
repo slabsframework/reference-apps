@@ -4,7 +4,7 @@ use axum::response::Response;
 use axum_extra::extract::CookieJar;
 use slabs::prelude::*;
 
-use crate::discovered_slabs::_organizations::status_cache_key;
+use crate::discovered_slabs::_organizations::STATUS_SUMMARY_CACHE_KEY;
 
 pub fn slab() -> SlabDef {
     SlabDef::get("/incidents/{incident_id}/ack", handle)
@@ -52,7 +52,12 @@ async fn handle(
         return Err(SlabError::not_found("incident not found"));
     }
 
-    if let Err(err) = ctx.cache.delete(&status_cache_key(&organization_id)).await {
+    if let Err(err) = ctx
+        .scoped(&organization_id)
+        .cache
+        .delete(STATUS_SUMMARY_CACHE_KEY)
+        .await
+    {
         tracing::warn!(
             error = %err,
             incident_id = %incident_id,

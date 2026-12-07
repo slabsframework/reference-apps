@@ -95,7 +95,7 @@ async fn handle(
 
     // Cascade-delete every domain and framework record associated with this organization,
     // while leaving all member user accounts intact.
-    let cleanup = delete_organization_in_tx(&mut tx, &org.id).await?;
+    let cleanup = delete_organization_in_tx(&ctx, &mut tx, &org.id).await?;
 
     ctx.audit
         .record_in_tx(
@@ -375,8 +375,16 @@ mod tests {
         .await
         .unwrap();
 
-        let cache_key = crate::discovered_slabs::_organizations::status_cache_key(&org_id);
-        app.ctx.cache.set(&cache_key, "stale", 300).await.unwrap();
+        app.ctx
+            .scoped(&org_id)
+            .cache
+            .set(
+                crate::discovered_slabs::_organizations::STATUS_SUMMARY_CACHE_KEY,
+                "stale",
+                300,
+            )
+            .await
+            .unwrap();
 
         let (admin_cookie, csrf) = session_and_csrf(&app, admin_id, "admin").await;
         let res = app
@@ -446,7 +454,14 @@ mod tests {
         assert_eq!(default_orgs, 1);
 
         // Status summary cache invalidated
-        assert!(app.ctx.cache.get(&cache_key).await.unwrap().is_none());
+        assert!(app
+            .ctx
+            .scoped(&org_id)
+            .cache
+            .get(crate::discovered_slabs::_organizations::STATUS_SUMMARY_CACHE_KEY)
+            .await
+            .unwrap()
+            .is_none());
 
         // All 3 members receive an email naming the admin who deleted the organization
         assert_eq!(app.drain_jobs().await, 3);
@@ -597,6 +612,7 @@ mod tests {
         // Branding settings + uploaded logo blob
         let logo = app
             .ctx
+            .scoped(&org_id)
             .storage
             .put_resized_image("cascade.png", Bytes::from_static(PNG_1X1), 128, 128)
             .await
@@ -703,10 +719,14 @@ mod tests {
         wh_tx.commit().await.unwrap();
 
         // Cached status snapshot
-        let cache_key = crate::discovered_slabs::_organizations::status_cache_key(&org_id);
         app.ctx
+            .scoped(&org_id)
             .cache
-            .set(&cache_key, "cached-snapshot", 300)
+            .set(
+                crate::discovered_slabs::_organizations::STATUS_SUMMARY_CACHE_KEY,
+                "cached-snapshot",
+                300,
+            )
             .await
             .unwrap();
 
@@ -857,7 +877,14 @@ mod tests {
             assert_eq!(count, 0, "expected 0 remaining rows in {table}");
         }
         assert!(app.ctx.storage.get(&logo.id).await.is_err());
-        assert!(app.ctx.cache.get(&cache_key).await.unwrap().is_none());
+        assert!(app
+            .ctx
+            .scoped(&org_id)
+            .cache
+            .get(crate::discovered_slabs::_organizations::STATUS_SUMMARY_CACHE_KEY)
+            .await
+            .unwrap()
+            .is_none());
 
         // Member user accounts and the default org_beacon remain completely intact
         let user_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users")

@@ -85,18 +85,8 @@ pub fn webhook_scope_for_org(org_id: &str) -> &str {
     }
 }
 
-pub fn status_cache_key(org_id: &str) -> String {
-    if org_id == DEFAULT_ORGANIZATION_ID {
-        "beacon:status_summary".to_string()
-    } else {
-        format!("beacon:status_summary:{org_id}")
-    }
-}
-
-#[must_use]
-pub fn status_realtime_channel(org_id: &str) -> String {
-    format!("status:{org_id}")
-}
+pub const STATUS_SUMMARY_CACHE_KEY: &str = "status_summary";
+pub const STATUS_REALTIME_TOPIC: &str = "status";
 
 #[derive(Debug)]
 pub enum ViewerScope {
@@ -190,9 +180,23 @@ pub struct DeletedOrganizationCleanup {
     pub logo_blob_id: Option<String>,
 }
 
+/// Delete an organization's brand logo blob safely within its storage scope,
+/// falling back only to legacy unscoped (`scope IS NULL`) blobs created before `v0.15.5`.
+pub async fn delete_org_logo_blob(
+    ctx: &AppCtx,
+    organization_id: &str,
+    blob_id: &str,
+) -> SlabResult<bool> {
+    if ctx.scoped(organization_id).storage.delete(blob_id).await? {
+        return Ok(true);
+    }
+    ctx.storage.delete_scoped(blob_id, None).await
+}
+
 /// Delete an organization and every domain and framework record scoped to it
 /// inside an active transaction, while preserving member user accounts.
 pub async fn delete_organization_in_tx(
+    ctx: &AppCtx,
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     organization_id: &str,
 ) -> SlabResult<DeletedOrganizationCleanup> {
@@ -246,14 +250,8 @@ pub async fn delete_organization_in_tx(
         .await?;
 
     // Deleting webhooks cascades slabs_webhook_deliveries via foreign key.
-    sqlx::query("DELETE FROM slabs_webhooks WHERE scope_id = ?")
-        .bind(webhook_scope_for_org(organization_id))
-        .execute(&mut **tx)
-        .await?;
-
-    sqlx::query("DELETE FROM slabs_cache WHERE cache_key = ?")
-        .bind(status_cache_key(organization_id))
-        .execute(&mut **tx)
+    ctx.webhooks
+        .delete_for_scope_in_tx(tx, webhook_scope_for_org(organization_id))
         .await?;
 
     // Deleting the organization cascades organization_members and organization_invitations,
@@ -276,7 +274,7 @@ pub async fn cleanup_deleted_organization_assets(
     cleanup: &DeletedOrganizationCleanup,
 ) {
     if let Some(ref blob_id) = cleanup.logo_blob_id {
-        if let Err(err) = ctx.storage.delete(blob_id).await {
+        if let Err(err) = delete_org_logo_blob(ctx, &cleanup.organization_id, blob_id).await {
             tracing::warn!(
                 error = %err,
                 organization_id = %cleanup.organization_id,
@@ -286,14 +284,15 @@ pub async fn cleanup_deleted_organization_assets(
         }
     }
     if let Err(err) = ctx
+        .scoped(&cleanup.organization_id)
         .cache
-        .delete(&status_cache_key(&cleanup.organization_id))
+        .clear_scope()
         .await
     {
         tracing::warn!(
             error = %err,
             organization_id = %cleanup.organization_id,
-            "failed to invalidate status summary cache after organization deletion"
+            "failed to clear scoped cache after organization deletion"
         );
     }
 }
@@ -873,7 +872,8 @@ mod tests {
         let app = crate::test_app().await;
         let mut tx = app.ctx.db.begin().await.unwrap();
         assert!(matches!(
-            super::delete_organization_in_tx(&mut tx, super::DEFAULT_ORGANIZATION_ID).await,
+            super::delete_organization_in_tx(&app.ctx, &mut tx, super::DEFAULT_ORGANIZATION_ID)
+                .await,
             Err(slabs::prelude::SlabError::Forbidden(_))
         ));
         tx.rollback().await.unwrap();

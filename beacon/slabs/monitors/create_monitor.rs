@@ -12,7 +12,7 @@ use crate::discovered_slabs::_layout::{
     shell_themed, Brand, ShellNav,
 };
 use crate::discovered_slabs::_organizations::{
-    load_current_organization, status_cache_key, CurrentOrganization, MAX_MONITORS,
+    load_current_organization, CurrentOrganization, MAX_MONITORS, STATUS_SUMMARY_CACHE_KEY,
 };
 
 pub fn slab() -> SlabDef {
@@ -227,7 +227,10 @@ async fn handle(
         .await?;
 
     tx.commit().await?;
-    ctx.cache.delete(&status_cache_key(&org.id)).await?;
+    ctx.scoped(&org.id)
+        .cache
+        .delete(STATUS_SUMMARY_CACHE_KEY)
+        .await?;
 
     if principal.auth_kind == "bearer" || wants_json(&headers) {
         let created = CreatedMonitor {

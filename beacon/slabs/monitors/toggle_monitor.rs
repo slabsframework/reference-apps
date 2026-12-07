@@ -7,7 +7,9 @@ use serde::{Deserialize, Serialize};
 use slabs::prelude::*;
 
 use super::_helpers::{paused_badge, toggle_monitor_form};
-use crate::discovered_slabs::_organizations::{load_current_organization, status_cache_key};
+use crate::discovered_slabs::_organizations::{
+    load_current_organization, STATUS_SUMMARY_CACHE_KEY,
+};
 
 pub fn slab() -> SlabDef {
     SlabDef::post("/monitors/{monitor_id}/toggle", handle)
@@ -98,7 +100,12 @@ async fn handle(
 
     tx.commit().await?;
 
-    if let Err(err) = ctx.cache.delete(&status_cache_key(&org.id)).await {
+    if let Err(err) = ctx
+        .scoped(&org.id)
+        .cache
+        .delete(STATUS_SUMMARY_CACHE_KEY)
+        .await
+    {
         tracing::warn!(
             error = %err,
             monitor_id = %monitor_id,

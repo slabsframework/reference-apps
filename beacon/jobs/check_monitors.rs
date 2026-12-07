@@ -3,7 +3,7 @@ use slabs::prelude::*;
 use std::time::{Duration, Instant};
 
 use crate::discovered_slabs::_organizations::{
-    status_cache_key, status_realtime_channel, webhook_scope_for_org,
+    webhook_scope_for_org, STATUS_REALTIME_TOPIC, STATUS_SUMMARY_CACHE_KEY,
 };
 
 pub fn job() -> JobDef {
@@ -348,16 +348,13 @@ async fn check_one_monitor(ctx: &AppCtx, monitor: &MonitorTarget) -> SlabResult<
 
     tx.commit().await?;
 
-    if let Err(err) = ctx
-        .cache
-        .delete(&status_cache_key(&monitor.organization_id))
-        .await
-    {
+    let scoped = ctx.scoped(&monitor.organization_id);
+    if let Err(err) = scoped.cache.delete(STATUS_SUMMARY_CACHE_KEY).await {
         tracing::warn!(error = %err, "failed to invalidate status summary cache");
     }
 
-    let _subs = ctx.realtime.publish_json(
-        &status_realtime_channel(&monitor.organization_id),
+    let _subs = scoped.realtime.publish_json(
+        STATUS_REALTIME_TOPIC,
         "status_update",
         &json!({
             "kind": "probe",

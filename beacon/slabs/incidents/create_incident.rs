@@ -11,8 +11,8 @@ use crate::discovered_slabs::_layout::{
     load_brand_for_org, resolve_theme, shell_themed, Brand, ShellNav,
 };
 use crate::discovered_slabs::_organizations::{
-    load_current_organization, status_cache_key, status_realtime_channel, webhook_scope_for_org,
-    CurrentOrganization,
+    load_current_organization, webhook_scope_for_org, CurrentOrganization, STATUS_REALTIME_TOPIC,
+    STATUS_SUMMARY_CACHE_KEY,
 };
 
 pub fn slab() -> SlabDef {
@@ -178,7 +178,8 @@ async fn handle(
 
     tx.commit().await?;
 
-    if let Err(err) = ctx.cache.delete(&status_cache_key(&org.id)).await {
+    let scoped = ctx.scoped(&org.id);
+    if let Err(err) = scoped.cache.delete(STATUS_SUMMARY_CACHE_KEY).await {
         tracing::warn!(
             error = %err,
             incident_id = %inc_id,
@@ -195,11 +196,10 @@ async fn handle(
         "checked_at": now,
     })
     .to_string();
-    let _subscribers = ctx.realtime.publish_text(
-        &status_realtime_channel(&org.id),
-        "status_update",
-        event_payload,
-    );
+    let _subscribers =
+        scoped
+            .realtime
+            .publish_text(STATUS_REALTIME_TOPIC, "status_update", event_payload);
 
     if principal.auth_kind == "bearer" || wants_json(&headers) {
         let created = CreatedIncident {

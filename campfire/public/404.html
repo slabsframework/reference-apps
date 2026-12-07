@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Page not found · Campfire</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --lch-black: 0% 0 0;
+  --lch-white: 100% 0 0;
+  --lch-gray: 96% 0.005 96;
+  --lch-gray-darker: 75% 0.005 96;
+  --lch-gray-darkest: 50% 0.005 96;
+  --lch-blue: 54% 0.23 255;
+  --lch-always-black: 0% 0 0;
+  --color-bg: oklch(var(--lch-white));
+  --color-message-bg: oklch(var(--lch-gray));
+  --color-text: oklch(var(--lch-black));
+  --color-text-reversed: oklch(var(--lch-white));
+  --color-text-subtle: oklch(var(--lch-gray-darkest));
+  --color-border-darker: oklch(var(--lch-gray-darker));
+  --color-link: oklch(var(--lch-blue));
+  --cf-shadow:
+    0 0 0 1px oklch(var(--lch-always-black) / 0.02),
+    0 0.2em 1.6em -0.8em oklch(var(--lch-always-black) / 0.2),
+    0 0.4em 2.4em -1em oklch(var(--lch-always-black) / 0.3),
+    0 0.4em 0.8em -1.2em oklch(var(--lch-always-black) / 0.4);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --lch-black: 100% 0 0;
+    --lch-white: 0% 0 0;
+    --lch-gray: 25.2% 0 0;
+    --lch-gray-darker: 44.95% 0 0;
+    --lch-gray-darkest: 66% 0 0;
+    --lch-blue: 72.25% 0.16 248;
+    --cf-shadow:
+      0 0 0 1px oklch(var(--lch-always-black) / 0.42),
+      0 0.2em 1.6em -0.8em oklch(var(--lch-always-black) / 0.6),
+      0 0.4em 2.4em -1em oklch(var(--lch-always-black) / 0.7);
+  }
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; min-height: 100%; }
+body {
+  background: var(--color-bg);
+  color: var(--color-text);
+  font-family: -apple-system, BlinkMacSystemFont, Aptos, Roboto, "Segoe UI", Helvetica, Arial, sans-serif;
+  font-size: 1rem;
+  line-height: 1.45;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 100dvh;
+  padding: 2rem 1rem;
+}
+main {
+  width: 100%;
+  max-width: 28rem;
+  background: var(--color-bg);
+  border: 1px solid var(--color-border-darker);
+  border-radius: 0.85em;
+  box-shadow: var(--cf-shadow);
+  padding: 2rem;
+}
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  color: var(--color-text);
+  text-decoration: none;
+  font-weight: 700;
+  font-size: 0.95rem;
+  letter-spacing: -0.01em;
+}
+.brand-dot {
+  width: 0.65rem;
+  height: 0.65rem;
+  border-radius: 999px;
+  background: var(--color-link);
+}
+.bubble {
+  margin-top: 1.5rem;
+  background: var(--color-message-bg);
+  border-radius: 1rem 1rem 1rem 0.25rem;
+  padding: 1.15rem 1.25rem;
+}
+.code {
+  margin: 0;
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--color-text-subtle);
+  font-variant-numeric: tabular-nums;
+}
+h1 {
+  margin: 0.35rem 0 0;
+  font-size: 1.35rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.25;
+}
+.message {
+  margin: 0.55rem 0 0;
+  color: var(--color-text-subtle);
+}
+.actions {
+  margin-top: 1.5rem;
+}
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  padding: 0.7rem 1.25rem;
+  border-radius: 2em;
+  background: var(--color-text);
+  color: var(--color-text-reversed);
+  font-weight: 600;
+  font-size: 0.95rem;
+  text-decoration: none;
+  transition: opacity 140ms ease;
+}
+.btn:hover { opacity: 0.88; }
+a:focus-visible {
+  outline: 2px solid var(--color-link);
+  outline-offset: 3px;
+}
+</style>
+</head>
+<body>
+<main>
+  <a class="brand" href="/">
+    <span class="brand-dot" aria-hidden="true"></span>
+    <span>Campfire</span>
+  </a>
+  <div class="bubble">
+    <p class="code">Error 404</p>
+    <h1>Page not found</h1>
+    <p class="message">This room or address isn't part of this Campfire workspace.</p>
+  </div>
+  <div class="actions">
+    <a class="btn" href="/">Back to Campfire</a>
+  </div>
+</main>
+</body>
+</html>

@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Page not found · Fizzy</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --lch-black: 0% 0 0;
+  --lch-canvas: 100% 0 0;
+  --lch-ink-darkest: 26% 0.05 264;
+  --lch-ink-dark: 56% 0.014 260;
+  --lch-ink-lighter: 92% 0.003 254;
+  --lch-ink-lightest: 96% 0.002 252;
+  --lch-blue-dark: 57.02% 0.1895 260.46;
+  --lch-card-accent: 57.02% 0.1895 260.46;
+  --lch-card-tint: 96% 0.016 252;
+  --color-canvas: oklch(var(--lch-canvas));
+  --color-ink: oklch(var(--lch-ink-darkest));
+  --color-ink-muted: oklch(var(--lch-ink-dark));
+  --color-ink-lighter: oklch(var(--lch-ink-lighter));
+  --color-ink-lightest: oklch(var(--lch-ink-lightest));
+  --color-link: oklch(var(--lch-blue-dark));
+  --color-accent: oklch(var(--lch-card-accent));
+  --color-accent-tint: oklch(var(--lch-card-tint));
+  --btn-fg: #ffffff;
+  --shadow:
+    0 0 0 1px oklch(var(--lch-black) / 6%),
+    0 0.2em 0.2em oklch(var(--lch-black) / 5%),
+    0 0.4em 0.4em oklch(var(--lch-black) / 5%),
+    0 0.8em 0.8em oklch(var(--lch-black) / 5%);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --lch-canvas: 20% 0.0195 232.58;
+    --lch-ink-darkest: 96.02% 0.0034 260;
+    --lch-ink-dark: 73.97% 0.009 260;
+    --lch-ink-lighter: 30% 0.0178 260;
+    --lch-ink-lightest: 25% 0.0204 260;
+    --lch-blue-dark: 74% 0.1293 256;
+    --lch-card-accent: 74% 0.1293 256;
+    --lch-card-tint: 25% 0.0318 264;
+    --btn-fg: #0b1120;
+    --shadow:
+      0 0 0 1px var(--color-ink-lighter),
+      0 0.3em 1.6em -0.6em oklch(0% 0 0 / 0.65),
+      0 0.8em 2.2em -1em oklch(0% 0 0 / 0.85);
+  }
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; min-height: 100%; }
+body {
+  background: var(--color-canvas);
+  color: var(--color-ink);
+  font-family: "Adwaita Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif;
+  font-size: 1rem;
+  line-height: 1.5;
+  display: grid;
+  place-items: center;
+  min-height: 100dvh;
+  padding: 1.5rem;
+  -webkit-font-smoothing: antialiased;
+}
+main {
+  width: 100%;
+  max-width: 28rem;
+  background: var(--color-canvas);
+  border-radius: 1rem;
+  box-shadow: var(--shadow);
+  overflow: hidden;
+}
+.stripe {
+  height: 0.35rem;
+  background: var(--color-accent);
+}
+.card-body {
+  padding: 1.75rem 2rem 2rem;
+}
+.card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 1.5rem;
+}
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  text-decoration: none;
+  color: var(--color-ink);
+  font-weight: 800;
+  font-size: 1rem;
+  letter-spacing: -0.025em;
+}
+.brand-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.85rem;
+  height: 1.85rem;
+  border-radius: 0.5rem;
+  background: var(--color-ink-lightest);
+  border: 1px solid var(--color-ink-lighter);
+  color: var(--color-accent);
+  font-weight: 800;
+  font-size: 0.9rem;
+}
+.card-id {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.2rem 0.6rem;
+  border-radius: 999px;
+  background: var(--color-accent-tint);
+  color: var(--color-accent);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+h1 {
+  margin: 0;
+  font-size: 1.45rem;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  line-height: 1.2;
+}
+.message {
+  margin: 0.65rem 0 0;
+  color: var(--color-ink-muted);
+}
+.actions {
+  margin-top: 1.65rem;
+  display: flex;
+  gap: 0.65rem;
+  flex-wrap: wrap;
+}
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.65rem 1.2rem;
+  border-radius: 0.65rem;
+  background: var(--color-link);
+  color: var(--btn-fg);
+  font-weight: 700;
+  font-size: 0.9rem;
+  text-decoration: none;
+  transition: opacity 140ms ease;
+}
+.btn:hover { opacity: 0.9; }
+a:focus-visible {
+  outline: 2px solid var(--color-link);
+  outline-offset: 2px;
+}
+</style>
+</head>
+<body>
+<main>
+  <div class="stripe" aria-hidden="true"></div>
+  <div class="card-body">
+    <div class="card-header">
+      <a class="brand" href="/">
+        <span class="brand-mark" aria-hidden="true">F</span>
+        <span>Fizzy</span>
+      </a>
+      <span class="card-id">#404</span>
+    </div>
+    <h1>Page not found</h1>
+    <p class="message">This board or card address isn't part of this Fizzy workspace.</p>
+    <div class="actions">
+      <a class="btn" href="/">Back to boards</a>
+    </div>
+  </div>
+</main>
+</body>
+</html>

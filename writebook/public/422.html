@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Can't process this · Writebook</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --lch-black: 0% 0 0;
+  --lch-white: 100% 0 0;
+  --lch-gray-light: 96% 0.005 96;
+  --lch-gray: 92% 0.005 96;
+  --lch-gray-dark: 75% 0.005 96;
+  --color-bg: oklch(var(--lch-white));
+  --color-ink: oklch(var(--lch-black));
+  --color-ink-reversed: oklch(var(--lch-white));
+  --color-subtle-light: oklch(var(--lch-gray-light));
+  --color-subtle: oklch(var(--lch-gray));
+  --color-subtle-dark: oklch(var(--lch-gray-dark));
+  --color-muted: oklch(45% 0.005 96);
+  --spine: oklch(70.22% 0.2 45.1);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --lch-black: 100% 0 0;
+    --lch-white: 0% 0 0;
+    --lch-gray-light: 25.2% 0 0;
+    --lch-gray: 30.12% 0 0;
+    --lch-gray-dark: 44.95% 0 0;
+    --color-muted: oklch(70% 0 0);
+  }
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; min-height: 100%; }
+body {
+  background: var(--color-bg);
+  color: var(--color-ink);
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-size: 1rem;
+  line-height: 1.5;
+  display: grid;
+  place-items: center;
+  min-height: 100dvh;
+  padding: 2rem 1.25rem;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+}
+main {
+  width: 100%;
+  max-width: 30rem;
+  border: 1px solid var(--color-subtle);
+  border-left: 0.45rem solid var(--spine);
+  border-radius: 0.35rem 0.9rem 0.9rem 0.35rem;
+  background: var(--color-bg);
+  padding: 2rem 2rem 2.25rem;
+}
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6rem;
+  color: var(--color-ink);
+  text-decoration: none;
+  font-weight: 700;
+  font-size: 0.95rem;
+  letter-spacing: -0.01em;
+}
+.mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  border-radius: 0.4rem;
+  border: 1px solid var(--color-subtle-dark);
+}
+.mark svg { width: 1rem; height: 1rem; }
+.toc-row {
+  display: flex;
+  align-items: baseline;
+  gap: 0.6rem;
+  margin-top: 1.75rem;
+  font-size: 0.85rem;
+  color: var(--color-muted);
+}
+.toc-dots {
+  flex: 1;
+  border-bottom: 1px dotted var(--color-subtle-dark);
+  transform: translateY(-0.2rem);
+}
+.toc-num {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  color: var(--color-ink);
+}
+h1 {
+  margin: 0.9rem 0 0;
+  font-size: 1.55rem;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  line-height: 1.2;
+}
+.message {
+  margin: 0.7rem 0 0;
+  color: var(--color-muted);
+  max-width: 38ch;
+}
+.actions {
+  margin-top: 1.85rem;
+}
+.wb-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.6rem 1.25rem;
+  border-radius: 2em;
+  background: var(--color-ink);
+  color: var(--color-ink-reversed);
+  font-weight: 600;
+  font-size: 0.9375rem;
+  text-decoration: none;
+  transition: opacity 160ms ease;
+}
+.wb-btn:hover { opacity: 0.86; }
+a:focus-visible {
+  outline: 2px solid var(--color-ink);
+  outline-offset: 3px;
+}
+</style>
+</head>
+<body>
+<main>
+  <a class="brand" href="/">
+    <span class="mark" aria-hidden="true">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M2 5.5A2.5 2.5 0 0 1 4.5 3H11a2 2 0 0 1 2 2v15.5a1.5 1.5 0 0 0-1.5-1.5H4.5A2.5 2.5 0 0 1 2 16.5Z"/>
+        <path d="M22 5.5A2.5 2.5 0 0 0 19.5 3H13a2 2 0 0 0-2 2v15.5a1.5 1.5 0 0 1 1.5-1.5h7a2.5 2.5 0 0 0 2.5-2.5Z"/>
+      </svg>
+    </span>
+    <span>Writebook</span>
+  </a>
+  <div class="toc-row">
+    <span>Unprocessable</span>
+    <span class="toc-dots" aria-hidden="true"></span>
+    <span class="toc-num">422</span>
+  </div>
+  <h1>This couldn't be processed</h1>
+  <p class="message">Go back, review your changes, and try again.</p>
+  <div class="actions">
+    <a class="wb-btn" href="/">Return to library</a>
+  </div>
+</main>
+</body>
+</html>

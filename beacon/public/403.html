@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Access restricted · Beacon</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --bc-page-bg: #fafafa;
+  --bc-surface: #ffffff;
+  --bc-surface-subtle: #f4f4f5;
+  --bc-ink: #0f172a;
+  --bc-muted: #52525b;
+  --bc-hairline: rgba(15, 23, 42, 0.09);
+  --bc-hairline-strong: rgba(15, 23, 42, 0.16);
+  --bc-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 8px 24px -12px rgba(15, 23, 42, 0.12);
+  --bc-primary: #0f172a;
+  --bc-primary-fg: #ffffff;
+  --bc-accent: #10b981;
+  --bc-pill-bg: rgba(245, 158, 11, 0.1);
+  --bc-pill-border: rgba(245, 158, 11, 0.26);
+  --bc-pill-ink: #b45309;
+  --bc-dot: #f59e0b;
+  --bc-glow: rgba(245, 158, 11, 0.1);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bc-page-bg: #090b10;
+    --bc-surface: #10131a;
+    --bc-surface-subtle: #161a24;
+    --bc-ink: #f4f4f5;
+    --bc-muted: #a1a1aa;
+    --bc-hairline: rgba(255, 255, 255, 0.085);
+    --bc-hairline-strong: rgba(255, 255, 255, 0.16);
+    --bc-shadow: 0 1px 2px rgba(0, 0, 0, 0.32), 0 14px 36px -14px rgba(0, 0, 0, 0.6);
+    --bc-primary: #f4f4f5;
+    --bc-primary-fg: #090b10;
+    --bc-accent: #34d399;
+    --bc-pill-bg: rgba(245, 158, 11, 0.14);
+    --bc-pill-border: rgba(245, 158, 11, 0.3);
+    --bc-pill-ink: #fcd34d;
+    --bc-dot: #fbbf24;
+    --bc-glow: rgba(245, 158, 11, 0.12);
+  }
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; min-height: 100%; }
+body {
+  background: var(--bc-page-bg);
+  color: var(--bc-ink);
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-size: 0.9375rem;
+  line-height: 1.55;
+  display: grid;
+  place-items: center;
+  min-height: 100dvh;
+  padding: 1.5rem;
+  -webkit-font-smoothing: antialiased;
+}
+main {
+  width: 100%;
+  max-width: 31rem;
+  border-radius: 1rem;
+  border: 1px solid var(--bc-hairline);
+  background-color: var(--bc-surface);
+  background-image: radial-gradient(480px circle at 50% -20%, var(--bc-glow), transparent 65%);
+  box-shadow: var(--bc-shadow);
+  padding: 2rem;
+}
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.625rem;
+  text-decoration: none;
+  color: var(--bc-ink);
+  font-weight: 600;
+  font-size: 0.9375rem;
+  letter-spacing: -0.015em;
+}
+.brand svg { width: 1.75rem; height: 1.75rem; border-radius: 0.45rem; flex-shrink: 0; }
+.meta-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 1.75rem;
+}
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.25rem 0.65rem;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 500;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+  background: var(--bc-pill-bg);
+  border: 1px solid var(--bc-pill-border);
+  color: var(--bc-pill-ink);
+}
+.dot {
+  width: 0.45rem;
+  height: 0.45rem;
+  border-radius: 999px;
+  background: var(--bc-dot);
+}
+.code {
+  margin: 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+  font-size: 0.8125rem;
+  color: var(--bc-muted);
+  letter-spacing: 0.02em;
+}
+h1 {
+  margin: 0.4rem 0 0;
+  font-size: 1.5rem;
+  font-weight: 650;
+  letter-spacing: -0.03em;
+  line-height: 1.2;
+}
+.message {
+  margin: 0.75rem 0 0;
+  color: var(--bc-muted);
+  max-width: 40ch;
+}
+.actions {
+  margin-top: 1.75rem;
+  padding-top: 1.25rem;
+  border-top: 1px solid var(--bc-hairline);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.625rem;
+}
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 2.35rem;
+  padding: 0 1rem;
+  border-radius: 0.5rem;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  text-decoration: none;
+  border: 1px solid transparent;
+  transition: opacity 140ms ease, background-color 140ms ease;
+}
+.btn-primary {
+  background: var(--bc-primary);
+  color: var(--bc-primary-fg);
+}
+.btn-primary:hover { opacity: 0.9; }
+.btn-outline {
+  background: var(--bc-surface);
+  color: var(--bc-ink);
+  border-color: var(--bc-hairline-strong);
+}
+.btn-outline:hover { background: var(--bc-surface-subtle); }
+a:focus-visible {
+  outline: 2px solid var(--bc-accent);
+  outline-offset: 2px;
+}
+</style>
+</head>
+<body>
+<main>
+  <div class="meta-row">
+    <a class="brand" href="/">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 112 112" fill="none" aria-hidden="true">
+        <rect width="112" height="112" rx="26" fill="#0b1120"/>
+        <rect x="2" y="2" width="108" height="108" rx="24" stroke="#34d399" stroke-opacity="0.22" stroke-width="2"/>
+        <g stroke="#34d399" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M71.5 40.5a22 22 0 0 1 0 31"/>
+          <path d="M40.5 71.5a22 22 0 0 1 0-31"/>
+          <path d="M82.8 29.2a38 38 0 0 1 0 53.6" stroke-opacity="0.5"/>
+          <path d="M29.2 82.8a38 38 0 0 1 0-53.6" stroke-opacity="0.5"/>
+        </g>
+        <circle cx="56" cy="56" r="9.5" fill="#34d399"/>
+      </svg>
+      <span>Beacon</span>
+    </a>
+    <span class="pill"><span class="dot" aria-hidden="true"></span>403 Restricted</span>
+  </div>
+  <p class="code">HTTP 403</p>
+  <h1>You don't have access</h1>
+  <p class="message">Your account doesn't have permission to open this monitor, incident, or organization page.</p>
+  <div class="actions">
+    <a class="btn btn-primary" href="/">Back to status page</a>
+    <a class="btn btn-outline" href="/login">Sign in</a>
+  </div>
+</main>
+</body>
+</html>

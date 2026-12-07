@@ -4,12 +4,12 @@
 //! `ctx.realtime` connection slots for SSE and WebSocket streams, `Mailer` quotas
 //! (`SLABS_MAIL_MAX_*`) for outbound email, and `RegisterWebhookOptions` for webhooks.
 //! This module holds the numbers Beacon passes to those primitives, the global
-//! resource caps operators can tune through environment variables, and two
-//! in-process guards that keep monitor checks from overlapping.
+//! resource caps operators can tune through environment variables, and the
+//! in-process guard that keeps manual checks of one monitor from overlapping.
+//! Scheduled sweeps rely on `ScheduleDef::skip_if_running` instead.
 
 use slabs::prelude::*;
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 pub const MAX_WEBHOOKS_PER_ORG: i64 = 5;
@@ -95,7 +95,6 @@ pub fn max_bug_storage_bytes() -> i64 {
 #[derive(Debug, Default)]
 struct CheckState {
     in_flight: Mutex<HashSet<String>>,
-    sweep_running: AtomicBool,
 }
 
 static CHECK_STATES: OnceLock<Mutex<HashMap<String, Arc<CheckState>>>> = OnceLock::new();
@@ -159,28 +158,6 @@ pub fn try_begin_manual_check(ctx: &AppCtx, monitor_id: &str) -> SlabResult<Moni
     })
 }
 
-/// Releases the scheduled sweep slot on drop.
-#[derive(Debug)]
-pub struct ScheduledCheckGuard {
-    state: Arc<CheckState>,
-}
-
-impl Drop for ScheduledCheckGuard {
-    fn drop(&mut self) {
-        self.state.sweep_running.store(false, Ordering::Release);
-    }
-}
-
-/// Start a scheduled `check_monitors` sweep unless one is already running on this instance.
-pub fn try_begin_scheduled_check(ctx: &AppCtx) -> Option<ScheduledCheckGuard> {
-    let state = check_state(ctx);
-    state
-        .sweep_running
-        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-        .ok()
-        .map(|_| ScheduledCheckGuard { state })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -193,14 +170,5 @@ mod tests {
         let _other = try_begin_manual_check(&app.ctx, "mon_2").unwrap();
         drop(guard);
         let _again = try_begin_manual_check(&app.ctx, "mon_1").unwrap();
-    }
-
-    #[tokio::test]
-    async fn scheduled_check_guard_prevents_overlapping_sweeps() {
-        let app = crate::test_app().await;
-        let guard = try_begin_scheduled_check(&app.ctx).unwrap();
-        assert!(try_begin_scheduled_check(&app.ctx).is_none());
-        drop(guard);
-        assert!(try_begin_scheduled_check(&app.ctx).is_some());
     }
 }

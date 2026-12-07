@@ -12,7 +12,7 @@ pub fn job() -> JobDef {
 }
 
 pub fn schedule() -> ScheduleDef {
-    ScheduleDef::every(Duration::from_secs(86_400), "prune_checks", json!({}))
+    ScheduleDef::every(Duration::from_secs(86_400), "prune_checks", json!({})).skip_if_running()
 }
 
 const CHECK_RETENTION_DAYS: i64 = 30;
@@ -65,6 +65,11 @@ mod tests {
     use serde_json::json;
     use slabs::prelude::id;
     use std::time::Duration;
+
+    #[test]
+    fn schedule_skips_a_tick_while_a_prune_is_queued_or_running() {
+        assert!(super::schedule().skip_if_running);
+    }
 
     #[tokio::test]
     async fn prunes_checks_older_than_30_days_using_injectable_clock_and_eventually() {

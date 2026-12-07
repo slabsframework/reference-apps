@@ -2,7 +2,6 @@ use serde_json::{json, Value};
 use slabs::prelude::*;
 use std::time::{Duration, Instant};
 
-use crate::discovered_slabs::_limits::try_begin_scheduled_check;
 use crate::discovered_slabs::_organizations::{
     webhook_scope_for_org, STATUS_REALTIME_TOPIC, STATUS_SUMMARY_CACHE_KEY,
 };
@@ -22,8 +21,10 @@ pub fn job() -> JobDef {
         .summary("Poll enabled HTTP monitors, record check history, and manage incidents")
 }
 
+/// A sweep that runs long, or waits behind a busy queue, holds back the next one instead of
+/// stacking a second sweep on top of it.
 pub fn schedule() -> ScheduleDef {
-    ScheduleDef::every(Duration::from_secs(60), "check_monitors", json!({}))
+    ScheduleDef::every(Duration::from_secs(60), "check_monitors", json!({})).skip_if_running()
 }
 
 #[derive(Debug, Clone, sqlx::FromRow)]
@@ -82,11 +83,6 @@ async fn handle(ctx: AppCtx, payload: Value) -> SlabResult<()> {
         }
         return Ok(());
     }
-
-    let Some(_sweep_guard) = try_begin_scheduled_check(&ctx) else {
-        tracing::info!("skipping overlapping scheduled monitor sweep");
-        return Ok(());
-    };
 
     let monitors: Vec<MonitorTarget> = sqlx::query_as(
         "SELECT id, organization_id, name, slug, url, method, expected_status,
@@ -475,6 +471,11 @@ async fn check_one_monitor(ctx: &AppCtx, monitor: &MonitorTarget) -> SlabResult<
 mod tests {
     use serde_json::json;
     use slabs::prelude::id;
+
+    #[test]
+    fn schedule_skips_a_tick_while_a_sweep_is_queued_or_running() {
+        assert!(super::schedule().skip_if_running);
+    }
 
     #[tokio::test]
     async fn runs_cleanly_with_no_monitors() {

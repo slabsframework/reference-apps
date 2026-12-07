@@ -26,6 +26,7 @@ struct MemberRow {
 #[derive(Debug, sqlx::FromRow)]
 struct PendingInvite {
     email: String,
+    role: String,
 }
 
 async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(CookieJar, Markup)> {
@@ -53,7 +54,7 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
     let can_administer = org.can_administer();
     let pending: Vec<PendingInvite> = if can_administer {
         sqlx::query_as(
-            "SELECT email FROM organization_invitations \
+            "SELECT email, role FROM organization_invitations \
              WHERE organization_id = ? AND accepted_at IS NULL \
              ORDER BY created_at ASC, email ASC",
         )
@@ -128,6 +129,14 @@ fn render_body(
                                 label for="invite-email" class="label" { "Email" }
                                 input id="invite-email" name="email" type="email" autocomplete="email" required class="input w-full";
                             }
+                            div class="space-y-1.5" {
+                                label for="invite-role" class="label" { "Role" }
+                                select id="invite-role" name="role" class="select w-full" {
+                                    option value="member" selected { "Member" }
+                                    option value="admin" { "Admin" }
+                                }
+                                p class="text-xs text-muted-foreground" { "Admins can invite and remove people and change their roles." }
+                            }
                             div class="flex justify-end" {
                                 button type="submit" class="btn w-full sm:w-auto" { "Send invitation" }
                             }
@@ -177,7 +186,7 @@ fn render_body(
                         h3 class="text-base font-semibold" { "Waiting to join" }
                         ul class="bc-panel bc-service-list" {
                             @for invite in pending {
-                                li class="bc-service-row text-sm text-muted-foreground break-words" { (invite.email) }
+                                li class="bc-service-row text-sm text-muted-foreground break-words" { (invite.email) " · " (role_label(&invite.role)) }
                             }
                         }
                     }
@@ -223,9 +232,12 @@ mod tests {
         assert!(html.contains("Make member"));
         assert_eq!(html.matches(">Remove person</button>").count(), 2);
         assert!(!html.contains("/organization/members/self"));
+        assert!(html.contains("id=\"invite-role\" name=\"role\""));
+        assert!(html.contains("value=\"member\" selected"));
 
         let html = render_body(&org, "member", &members, &[], 0, false, false).into_string();
         assert!(!html.contains("/organization/members/"));
+        assert!(!html.contains("invite-role"));
     }
 
     #[tokio::test]

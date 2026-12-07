@@ -38,7 +38,7 @@ CREATE TABLE organization_invitations (
     email TEXT NOT NULL,
     invited_by TEXT NOT NULL,
     created_at TEXT NOT NULL,
-    accepted_at TEXT,
+    accepted_at TEXT, role TEXT NOT NULL DEFAULT 'member' CHECK (role IN ('admin', 'member')),
     UNIQUE (organization_id, email)
 );
 

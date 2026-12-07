@@ -18,6 +18,12 @@ pub fn slab() -> SlabDef {
 struct InviteInput {
     #[serde(default)]
     email: String,
+    #[serde(default = "default_role")]
+    role: String,
+}
+
+fn default_role() -> String {
+    "member".to_string()
 }
 
 async fn handle(
@@ -36,8 +42,10 @@ async fn handle(
     }
 
     let email = input.email.trim().to_lowercase();
+    let role = input.role.trim().to_string();
     let mut v = Validate::new();
     v.email("email", &email);
+    v.one_of("role", &role, &["admin", "member"]);
     v.finish()?;
 
     ctx.rate_limit.check_pair(
@@ -57,6 +65,18 @@ async fn handle(
     let org_name = org.name.replace(['\n', '\r'], " ");
 
     let mut tx = ctx.db.begin().await?;
+    let actor: Option<(String,)> = sqlx::query_as(
+        "SELECT role FROM organization_members WHERE organization_id = ? AND user_id = ?",
+    )
+    .bind(&org.id)
+    .bind(&session.user_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if !actor.is_some_and(|(role,)| role == "admin") {
+        return Err(SlabError::forbidden(
+            "Only an organization admin can invite people.",
+        ));
+    }
     let already_member: Option<(i64,)> = sqlx::query_as(
         "SELECT 1 FROM organization_members m \
          JOIN users u ON u.id = m.user_id \
@@ -89,10 +109,11 @@ async fn handle(
             ));
         }
         sqlx::query(
-            "UPDATE organization_invitations SET invited_by = ?, created_at = ? WHERE id = ?",
+            "UPDATE organization_invitations SET invited_by = ?, created_at = ?, role = ? WHERE id = ?",
         )
         .bind(&session.user_id)
         .bind(&now)
+        .bind(&role)
         .bind(&id)
         .execute(&mut *tx)
         .await?;
@@ -116,14 +137,15 @@ async fn handle(
         let id = id::new("inv");
         sqlx::query(
             "INSERT INTO organization_invitations \
-                (id, organization_id, email, invited_by, created_at) \
-             VALUES (?, ?, ?, ?, ?)",
+                (id, organization_id, email, invited_by, created_at, role) \
+             VALUES (?, ?, ?, ?, ?, ?)",
         )
         .bind(&id)
         .bind(&org.id)
         .bind(&email)
         .bind(&session.user_id)
         .bind(&now)
+        .bind(&role)
         .execute(&mut *tx)
         .await?;
         id
@@ -138,7 +160,7 @@ async fn handle(
             "invitation.sent",
             "organization_invitation",
             &invitation_id,
-            &json!({ "email": email, "organization_id": org.id }),
+            &json!({ "email": email, "organization_id": org.id, "role": role }),
         )
         .await?;
     ctx.jobs
@@ -225,5 +247,113 @@ mod tests {
                 .count(),
             5
         );
+    }
+
+    #[tokio::test]
+    async fn invitation_roles_are_validated_and_applied_for_new_and_existing_accounts() {
+        let app = crate::test_app().await;
+        let signup = app
+            .post_form(
+                "/signup",
+                "name=Alice&email=alice@example.com&password=strong-password-1",
+            )
+            .await;
+        let cookie = signup.session_cookie().unwrap();
+        app.post_form_with_cookie(
+            "/organization/invitations",
+            &cookie,
+            "email=invalid@example.com&role=owner",
+        )
+        .await
+        .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
+        let (invalid,): (i64,) = sqlx::query_as(
+            "SELECT COUNT(*) FROM organization_invitations WHERE email = 'invalid@example.com'",
+        )
+        .fetch_one(app.ctx.db.reader())
+        .await
+        .unwrap();
+        assert_eq!(invalid, 0);
+        for (email, role, existing) in [
+            ("new-admin@example.com", "admin", false),
+            ("existing-admin@example.com", "admin", true),
+            ("new-member@example.com", "member", false),
+        ] {
+            if existing {
+                app.post_form(
+                    "/signup",
+                    &format!("name=Existing&email={email}&password=strong-password-2"),
+                )
+                .await
+                .assert_redirect("/dashboard");
+            }
+            let form = if role == "member" {
+                format!("email={email}")
+            } else {
+                format!("email={email}&role={role}")
+            };
+            app.post_form_with_cookie("/organization/invitations", &cookie, &form)
+                .await
+                .assert_redirect("/organization");
+            let (invitation_id, org_id, stored_role): (String, String, String) = sqlx::query_as(
+                "SELECT id, organization_id, role FROM organization_invitations WHERE email = ?",
+            )
+            .bind(email)
+            .fetch_one(app.ctx.db.reader())
+            .await
+            .unwrap();
+            assert_eq!(stored_role, role);
+            let token = super::super::_helpers::sign_invitation(&app.ctx, &invitation_id).unwrap();
+            let accepted = if existing {
+                app.post_plain_form(
+                    &format!("/invitations/{token}"),
+                    "password=strong-password-2",
+                )
+                .await
+            } else {
+                app.post_form(
+                    "/signup",
+                    &format!(
+                        "name=Invited&email={email}&password=strong-password-2&invitation={token}"
+                    ),
+                )
+                .await
+            };
+            let accepted_cookie = accepted.session_cookie().expect("accepted session");
+            let (member_role,): (String,) = sqlx::query_as(
+                "SELECT m.role FROM organization_members m JOIN users u ON u.id = m.user_id WHERE m.organization_id = ? AND u.email = ?",
+            ).bind(&org_id).bind(email).fetch_one(app.ctx.db.reader()).await.unwrap();
+            assert_eq!(member_role, role);
+            let page = app.get_with_cookie("/organization", &accepted_cookie).await;
+            page.assert_ok();
+            assert_eq!(page.text().contains("Send invitation"), role == "admin");
+        }
+    }
+
+    #[tokio::test]
+    async fn resending_a_pending_invitation_updates_its_role() {
+        let app = crate::test_app().await;
+        let signup = app
+            .post_form(
+                "/signup",
+                "name=Alice&email=alice@example.com&password=strong-password-1",
+            )
+            .await;
+        let cookie = signup.session_cookie().unwrap();
+        for role in ["admin", "member"] {
+            app.post_form_with_cookie(
+                "/organization/invitations",
+                &cookie,
+                &format!("email=person@example.com&role={role}"),
+            )
+            .await
+            .assert_redirect("/organization");
+            let (stored_role,): (String,) = sqlx::query_as(
+                "SELECT role FROM organization_invitations WHERE email = 'person@example.com'",
+            )
+            .fetch_one(app.ctx.db.reader())
+            .await
+            .unwrap();
+            assert_eq!(stored_role, role);
+        }
     }
 }

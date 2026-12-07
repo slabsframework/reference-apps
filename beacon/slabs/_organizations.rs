@@ -177,12 +177,12 @@ pub async fn accept_invitation_in_tx(
     user_id: &str,
     now: &str,
 ) -> SlabResult<String> {
-    let org_id: Option<(String,)> =
-        sqlx::query_as("SELECT organization_id FROM organization_invitations WHERE id = ?")
+    let invitation: Option<(String, String)> =
+        sqlx::query_as("SELECT organization_id, role FROM organization_invitations WHERE id = ?")
             .bind(invitation_id)
             .fetch_optional(&mut **tx)
             .await?;
-    let Some((org_id,)) = org_id else {
+    let Some((org_id, role)) = invitation else {
         return Err(SlabError::bad_request(
             "This invitation is invalid or expired.",
         ));
@@ -212,11 +212,12 @@ pub async fn accept_invitation_in_tx(
 
     sqlx::query(
         "INSERT INTO organization_members (organization_id, user_id, role, created_at) \
-         VALUES (?, ?, 'member', ?) \
+         VALUES (?, ?, ?, ?) \
          ON CONFLICT(organization_id, user_id) DO NOTHING",
     )
     .bind(&org_id)
     .bind(user_id)
+    .bind(&role)
     .bind(now)
     .execute(&mut **tx)
     .await?;

@@ -14,6 +14,7 @@ not a new component framework or permission to redesign unrelated pages.
 - [Browser support](references/browser-support.md): establish the support policy and decide whether an enhancement needs a fallback.
 - [Dialogs](references/dialogs.md): confirmation flows, modal focus, Escape, and replacement triggers.
 - [Forms](references/forms.md): server validation, associated errors, full-page and HTMX responses.
+- [Menus](references/menus.md): header disclosure popover menus with Escape focus return and viewport clamping.
 - [Navigation](references/navigation.md): responsive disclosure navigation with usable links before JavaScript loads.
 - [Tables](references/tables.md): semantic data tables, narrow screens, keyboard scrolling, and server sorting.
 - [Live updates](references/live-updates.md): HTML SSE payloads, bounded announcements, reconnect recovery, and focus stability.

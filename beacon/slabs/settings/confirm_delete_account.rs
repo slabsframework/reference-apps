@@ -136,5 +136,27 @@ mod tests {
                 .await
                 .unwrap();
         assert_eq!(users, 1);
+
+        // Sole member of the default Beacon Probes organization is told it stays active.
+        sqlx::query(
+            "DELETE FROM organization_members WHERE organization_id = 'org_beacon' AND user_id != 'usr_admin'",
+        )
+        .execute(app.ctx.db.writer())
+        .await
+        .unwrap();
+        let beacon_admin_cookie = app.acting_as("usr_admin", "admin").await;
+        let sole_default = app
+            .get_with_cookie("/settings/account/delete", &beacon_admin_cookie)
+            .await;
+        sole_default
+            .assert_ok()
+            .assert_contains("Delete your account?")
+            .assert_contains("Delete account permanently")
+            .assert_contains(
+                "Your membership in Beacon Probes ends. The default Beacon Probes organization stays active.",
+            );
+        assert!(!sole_default
+            .text()
+            .contains("Your organization will also be deleted."));
     }
 }

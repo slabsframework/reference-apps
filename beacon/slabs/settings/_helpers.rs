@@ -1,6 +1,7 @@
 use slabs::prelude::*;
 
 use crate::discovered_slabs::_layout::{icon_alert_triangle, icon_close};
+use crate::discovered_slabs::_organizations::is_default_organization;
 
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct AccountOrganizationStatus {
@@ -142,15 +143,21 @@ pub fn render_incident_subscriptions_content(
 pub struct DeleteAccountImpact {
     pub sole_member_orgs: Vec<AccountOrganizationStatus>,
     pub shared_org_count: usize,
+    pub preserves_default_org: bool,
 }
 
 impl DeleteAccountImpact {
     pub fn from_organizations(orgs: Vec<AccountOrganizationStatus>) -> Self {
         let mut sole_member_orgs = Vec::new();
         let mut shared_org_count = 0;
+        let mut preserves_default_org = false;
         for org in orgs {
             if org.member_count <= 1 {
-                sole_member_orgs.push(org);
+                if is_default_organization(&org.organization_id) {
+                    preserves_default_org = true;
+                } else {
+                    sole_member_orgs.push(org);
+                }
             } else {
                 shared_org_count += 1;
             }
@@ -158,6 +165,7 @@ impl DeleteAccountImpact {
         Self {
             sole_member_orgs,
             shared_org_count,
+            preserves_default_org,
         }
     }
 
@@ -249,6 +257,12 @@ pub fn render_delete_account_warning(impact: &DeleteAccountImpact) -> Markup {
                     } @else {
                         "Other organizations you belong to remain active for their remaining members."
                     }
+                }
+            }
+
+            @if impact.preserves_default_org {
+                p {
+                    "Your membership in Beacon Probes ends. The default Beacon Probes organization stays active."
                 }
             }
         }

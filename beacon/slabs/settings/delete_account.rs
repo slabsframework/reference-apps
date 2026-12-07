@@ -6,7 +6,7 @@ use slabs::prelude::*;
 
 use crate::discovered_slabs::_organizations::{
     cleanup_deleted_organization_assets, clear_org_cookie, delete_organization_in_tx,
-    DeletedOrganizationCleanup,
+    is_default_organization, DeletedOrganizationCleanup,
 };
 
 use super::_helpers::{load_account_organizations, DeleteAccountImpact};
@@ -52,7 +52,7 @@ async fn handle(
     let mut deleted_cleanups: Vec<DeletedOrganizationCleanup> = Vec::new();
 
     for org in &orgs {
-        if org.member_count <= 1 {
+        if org.member_count <= 1 && !is_default_organization(&org.organization_id) {
             let cleanup = delete_organization_in_tx(&mut tx, &org.organization_id).await?;
             deleted_cleanups.push(cleanup);
 
@@ -458,5 +458,128 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(shared_members, 3);
+    }
+
+    #[tokio::test]
+    async fn sole_member_of_default_organization_deletes_account_without_deleting_default_org() {
+        let app = crate::test_app().await;
+        let now = app.ctx.clock.now_rfc3339();
+
+        // Leave usr_admin as the sole remaining member of org_beacon.
+        sqlx::query(
+            "DELETE FROM organization_members WHERE organization_id = 'org_beacon' AND user_id != 'usr_admin'",
+        )
+        .execute(app.ctx.db.writer())
+        .await
+        .unwrap();
+
+        let monitor_id = id::new("mon");
+        sqlx::query(
+            "INSERT INTO monitors \
+             (id, name, slug, url, method, expected_status, interval_secs, position, status, \
+              consecutive_failures, enabled, created_by, created_at, updated_at, organization_id) \
+             VALUES (?, 'Default Probe', 'default-probe', 'https://example.com', 'GET', 200, 60, 1.0, 'up', 0, 1, 'usr_admin', ?, ?, 'org_beacon')",
+        )
+        .bind(&monitor_id)
+        .bind(&now)
+        .bind(&now)
+        .execute(app.ctx.db.writer())
+        .await
+        .unwrap();
+
+        sqlx::query(
+            "INSERT INTO check_results (id, monitor_id, status, status_code, latency_ms, checked_at) \
+             VALUES (?, ?, 'up', 200, 20, ?)",
+        )
+        .bind(id::new("chk"))
+        .bind(&monitor_id)
+        .bind(&now)
+        .execute(app.ctx.db.writer())
+        .await
+        .unwrap();
+
+        sqlx::query(
+            "INSERT INTO subscribers (id, organization_id, email, confirmed, created_at, confirmed_at) \
+             VALUES (?, 'org_beacon', 'public-sub@example.com', 1, ?, ?)",
+        )
+        .bind(id::new("sub"))
+        .bind(&now)
+        .bind(&now)
+        .execute(app.ctx.db.writer())
+        .await
+        .unwrap();
+
+        app.ctx
+            .webhooks
+            .register(
+                "global",
+                "Default Hook",
+                "https://hooks.example.com/default",
+                &["incident.created".to_string()],
+            )
+            .await
+            .unwrap();
+
+        let (cookie_hdr, csrf) = session_and_csrf(&app, "usr_admin", "admin").await;
+        app.post_form_with_cookie(
+            "/settings/account/delete",
+            &cookie_hdr,
+            &format!("csrf_token={csrf}"),
+        )
+        .await
+        .assert_redirect("/");
+
+        let (admin_exists,): (i64,) =
+            sqlx::query_as("SELECT COUNT(*) FROM users WHERE id = 'usr_admin'")
+                .fetch_one(app.ctx.db.reader())
+                .await
+                .unwrap();
+        assert_eq!(admin_exists, 0);
+
+        // Default organization and all of its data remain intact.
+        let (default_org_exists,): (i64,) =
+            sqlx::query_as("SELECT COUNT(*) FROM organizations WHERE id = 'org_beacon'")
+                .fetch_one(app.ctx.db.reader())
+                .await
+                .unwrap();
+        assert_eq!(default_org_exists, 1);
+
+        let (monitors,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM monitors WHERE id = ?")
+            .bind(&monitor_id)
+            .fetch_one(app.ctx.db.reader())
+            .await
+            .unwrap();
+        assert_eq!(monitors, 1);
+
+        let (checks,): (i64,) =
+            sqlx::query_as("SELECT COUNT(*) FROM check_results WHERE monitor_id = ?")
+                .bind(&monitor_id)
+                .fetch_one(app.ctx.db.reader())
+                .await
+                .unwrap();
+        assert_eq!(checks, 1);
+
+        let (subscribers,): (i64,) = sqlx::query_as(
+            "SELECT COUNT(*) FROM subscribers WHERE organization_id = 'org_beacon' AND email = 'public-sub@example.com'",
+        )
+        .fetch_one(app.ctx.db.reader())
+        .await
+        .unwrap();
+        assert_eq!(subscribers, 1);
+
+        let (webhooks,): (i64,) =
+            sqlx::query_as("SELECT COUNT(*) FROM slabs_webhooks WHERE scope_id = 'global'")
+                .fetch_one(app.ctx.db.reader())
+                .await
+                .unwrap();
+        assert_eq!(webhooks, 1);
+
+        let audits = app.audit_entries(10).await;
+        assert!(audits
+            .iter()
+            .any(|a| a.action == "account.deleted" && a.target_id == "usr_admin"));
+        assert!(!audits
+            .iter()
+            .any(|a| a.action == "organization.deleted" && a.target_id == "org_beacon"));
     }
 }

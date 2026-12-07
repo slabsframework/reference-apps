@@ -78,10 +78,10 @@ async fn handle(
     tx.commit().await?;
 
     let jar = jar.add(bound.session_cookie).add(bound.org_cookie);
-    let destination = if bound.organization_count > 1 {
-        crate::routes::organizations::list_organizations()
-    } else {
+    let destination = if bound.organization_count == 1 {
         crate::routes::status::show_status()
+    } else {
+        crate::routes::organizations::list_organizations()
     };
     Ok(htmx::flash_redirect(
         &ctx.auth,
@@ -97,14 +97,24 @@ mod tests {
     use std::time::Duration;
 
     async fn seed_user(app: &slabs::test::TestApp, email: &str) {
+        let user_id = id::new("usr");
         let now = app.ctx.clock.now_rfc3339();
         sqlx::query(
             "INSERT INTO users (id, email, name, password_hash, role, created_at)
              VALUES (?, ?, 'Responder', 'unused-hash', 'member', ?)",
         )
-        .bind(id::new("usr"))
+        .bind(&user_id)
         .bind(email)
-        .bind(now)
+        .bind(&now)
+        .execute(app.ctx.db.writer())
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO organization_members (organization_id, user_id, role, created_at)
+             VALUES ('org_beacon', ?, 'member', ?)",
+        )
+        .bind(&user_id)
+        .bind(&now)
         .execute(app.ctx.db.writer())
         .await
         .unwrap();
@@ -150,5 +160,32 @@ mod tests {
         let expired = app.post_form("/auth/magic-link/verify", &body).await;
         expired.assert_redirect("/login");
         assert!(expired.session_cookie().is_none());
+    }
+
+    #[tokio::test]
+    async fn zero_organization_user_lands_on_organizations_after_magic_link() {
+        let app = crate::test_app().await;
+        let now = app.ctx.clock.now_rfc3339();
+        sqlx::query(
+            "INSERT INTO users (id, email, name, password_hash, role, created_at)
+             VALUES (?, 'noorg@example.com', 'No Org', 'unused-hash', 'member', ?)",
+        )
+        .bind(id::new("usr"))
+        .bind(&now)
+        .execute(app.ctx.db.writer())
+        .await
+        .unwrap();
+
+        let issued = app
+            .ctx
+            .auth
+            .issue_magic_link("noorg@example.com", "login", 15)
+            .await
+            .unwrap();
+
+        let body = format!("email=noorg@example.com&code={}", issued.code);
+        app.post_form("/auth/magic-link/verify", &body)
+            .await
+            .assert_redirect("/organizations");
     }
 }

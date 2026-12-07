@@ -104,10 +104,10 @@ async fn handle(
     tx.commit().await?;
 
     let jar = jar.add(bound.session_cookie).add(bound.org_cookie);
-    let destination = if bound.organization_count > 1 {
-        crate::routes::organizations::list_organizations()
-    } else {
+    let destination = if bound.organization_count == 1 {
         crate::routes::status::show_status()
+    } else {
+        crate::routes::organizations::list_organizations()
     };
     Ok(flash_redirect_for(
         &ctx,
@@ -124,16 +124,26 @@ mod tests {
     use slabs::prelude::*;
 
     async fn seed_user(app: &slabs::test::TestApp, email: &str, password: &str) {
+        let user_id = id::new("usr");
         let hash = app.ctx.auth.hash_password(password).await.unwrap();
         let now = app.ctx.clock.now_rfc3339();
         sqlx::query(
             "INSERT INTO users (id, email, name, password_hash, role, created_at)
              VALUES (?, ?, 'Ops Lead', ?, 'admin', ?)",
         )
-        .bind(id::new("usr"))
+        .bind(&user_id)
         .bind(email)
         .bind(hash)
-        .bind(now)
+        .bind(&now)
+        .execute(app.ctx.db.writer())
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO organization_members (organization_id, user_id, role, created_at)
+             VALUES ('org_beacon', ?, 'admin', ?)",
+        )
+        .bind(&user_id)
+        .bind(&now)
         .execute(app.ctx.db.writer())
         .await
         .unwrap();
@@ -262,5 +272,24 @@ mod tests {
         app.post_plain_form("/login", "email=two@example.com&password=super-secret-pass")
             .await
             .assert_redirect("/organizations");
+
+        // User with zero organizations also lands on /organizations instead of a dead-end
+        let zero_id = id::new("usr");
+        sqlx::query(
+            "INSERT INTO users (id, email, name, password_hash, role, created_at) \
+             VALUES (?, 'zero@example.com', 'Zero', ?, 'member', ?)",
+        )
+        .bind(&zero_id)
+        .bind(&hash)
+        .bind(&now)
+        .execute(app.ctx.db.writer())
+        .await
+        .unwrap();
+        app.post_plain_form(
+            "/login",
+            "email=zero@example.com&password=super-secret-pass",
+        )
+        .await
+        .assert_redirect("/organizations");
     }
 }

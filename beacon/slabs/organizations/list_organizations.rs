@@ -137,4 +137,47 @@ mod tests {
             .assert_contains("My Own Org");
         assert!(!after.text().contains("Create an organization"));
     }
+
+    #[tokio::test]
+    async fn zero_org_user_can_create_a_new_organization_even_if_removed_from_a_prior_one() {
+        let app = crate::test_app().await;
+        let now = app.ctx.clock.now_rfc3339();
+        let user_id = id::new("usr");
+        sqlx::query(
+            "INSERT INTO users (id, email, name, password_hash, role, created_at) \
+             VALUES (?, 'noorg@example.com', 'No Org', 'hash', 'member', ?)",
+        )
+        .bind(&user_id)
+        .bind(&now)
+        .execute(app.ctx.db.writer())
+        .await
+        .unwrap();
+
+        // Simulate a stale created_by reference on an organization the user no longer belongs to
+        let other_org = id::new("org");
+        sqlx::query(
+            "INSERT INTO organizations (id, name, slug, created_at, created_by) \
+             VALUES (?, 'Old Team', 'old-team', ?, ?)",
+        )
+        .bind(&other_org)
+        .bind(&now)
+        .bind(&user_id)
+        .execute(app.ctx.db.writer())
+        .await
+        .unwrap();
+
+        let cookie = app.acting_as(&user_id, "member").await;
+        let page = app.get_with_cookie("/organizations", &cookie).await;
+        page.assert_ok()
+            .assert_contains("You do not belong to an organization yet.")
+            .assert_contains("Create an organization")
+            .assert_contains("href=\"/organizations\"")
+            .assert_contains("href=\"/settings\"");
+        assert!(!page.text().contains("href=\"/monitors\""));
+
+        // Creating a fresh organization succeeds because they have no active created organization
+        app.post_plain_form_with_cookie("/organizations", &cookie, "name=Fresh+Start")
+            .await
+            .assert_redirect("/dashboard");
+    }
 }

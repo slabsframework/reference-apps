@@ -450,26 +450,39 @@ pub fn shell_themed(
                                 aria-current=[if title == "Incidents" { Some("page") } else { None }]
                             { "Incidents" }
                             @if session.is_some() {
-                                a
-                                    href=(crate::routes::monitors::list_monitors())
-                                    class=(nav_pill(title == "Monitors"))
-                                    aria-current=[if title == "Monitors" { Some("page") } else { None }]
-                                { "Monitors" }
-                                a
-                                    href=(crate::routes::organizations::show_organization())
-                                    class=(nav_pill(title == "Organization" || title == "Organization members"))
-                                    aria-current=[if title == "Organization" || title == "Organization members" { Some("page") } else { None }]
-                                { "Organization" }
-                                a
-                                    href=(crate::routes::settings::show_settings())
-                                    class=(nav_pill(title == "Settings"))
-                                    aria-current=[if title == "Settings" { Some("page") } else { None }]
-                                { "Settings" }
-                                a
-                                    href=(crate::routes::docs::show_docs())
-                                    class=(nav_pill(title == "Docs"))
-                                    aria-current=[if title == "Docs" { Some("page") } else { None }]
-                                { "Docs" }
+                                @if org.is_some() {
+                                    a
+                                        href=(crate::routes::monitors::list_monitors())
+                                        class=(nav_pill(title == "Monitors"))
+                                        aria-current=[if title == "Monitors" { Some("page") } else { None }]
+                                    { "Monitors" }
+                                    a
+                                        href=(crate::routes::organizations::show_organization())
+                                        class=(nav_pill(title == "Organization" || title == "Organization members" || title == "Delete organization"))
+                                        aria-current=[if title == "Organization" || title == "Organization members" || title == "Delete organization" { Some("page") } else { None }]
+                                    { "Organization" }
+                                    a
+                                        href=(crate::routes::settings::show_settings())
+                                        class=(nav_pill(title == "Settings" || title == "Delete account"))
+                                        aria-current=[if title == "Settings" || title == "Delete account" { Some("page") } else { None }]
+                                    { "Settings" }
+                                    a
+                                        href=(crate::routes::docs::show_docs())
+                                        class=(nav_pill(title == "Docs"))
+                                        aria-current=[if title == "Docs" { Some("page") } else { None }]
+                                    { "Docs" }
+                                } @else {
+                                    a
+                                        href=(crate::routes::organizations::list_organizations())
+                                        class=(nav_pill(title == "Organizations"))
+                                        aria-current=[if title == "Organizations" { Some("page") } else { None }]
+                                    { "Organizations" }
+                                    a
+                                        href=(crate::routes::settings::show_settings())
+                                        class=(nav_pill(title == "Settings" || title == "Delete account"))
+                                        aria-current=[if title == "Settings" || title == "Delete account" { Some("page") } else { None }]
+                                    { "Settings" }
+                                }
                             }
 
                             span class="bc-nav-sep hidden sm:inline-block" aria-hidden="true" {}
@@ -557,6 +570,17 @@ pub fn shell_themed(
                                                             }
                                                         }
                                                     }
+                                                }
+                                            }
+                                            div class="bc-account-menu-sep" role="separator" {}
+                                        } @else {
+                                            div class="bc-account-section" {
+                                                a
+                                                    href=(crate::routes::organizations::list_organizations())
+                                                    class="bc-account-menu-item"
+                                                {
+                                                    span class="bc-account-org-name" { "Organizations" }
+                                                    (icon_chevron_right("h-3.5 w-3.5 shrink-0 text-muted-foreground"))
                                                 }
                                             }
                                             div class="bc-account-menu-sep" role="separator" {}

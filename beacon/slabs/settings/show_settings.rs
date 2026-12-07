@@ -4,7 +4,7 @@ use slabs::prelude::*;
 
 use crate::discovered_slabs::_layout::{format_timestamp, render_subscriber_row, SubscriberRow};
 use crate::discovered_slabs::_organizations::{
-    load_current_organization, MAX_PERSONAL_ACCESS_TOKENS,
+    load_optional_organization, MAX_PERSONAL_ACCESS_TOKENS,
 };
 
 use super::_helpers::{
@@ -37,63 +37,83 @@ struct TokenSummary {
 
 async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(CookieJar, Markup)> {
     let session = ctx.auth.require_session(&jar).await?;
-    let org = load_current_organization(&ctx, &jar, &session.user_id, &session.role).await?;
-    let can_administer = org.can_administer();
+    let current_org = load_optional_organization(&ctx, &jar, Some(&session)).await;
+    let has_org = current_org.is_some();
+    let can_administer = current_org
+        .as_ref()
+        .is_some_and(crate::discovered_slabs::_organizations::CurrentOrganization::can_administer);
     let (jar, flash) = htmx::take_flash(&ctx.auth, jar);
     let theme = crate::discovered_slabs::_layout::resolve_theme(&ctx, &jar);
 
     let brand = crate::discovered_slabs::_layout::load_brand(&ctx).await;
 
-    let webhooks: Vec<WebhookSummary> = sqlx::query_as(
-        "SELECT id, name, url, subscribed_actions_json, active, created_at
-         FROM slabs_webhooks
-         WHERE scope_id = 'global'
-         ORDER BY created_at DESC",
-    )
-    .fetch_all(ctx.db.reader())
-    .await?;
+    let webhooks: Vec<WebhookSummary> = if has_org {
+        sqlx::query_as(
+            "SELECT id, name, url, subscribed_actions_json, active, created_at
+             FROM slabs_webhooks
+             WHERE scope_id = 'global'
+             ORDER BY created_at DESC",
+        )
+        .fetch_all(ctx.db.reader())
+        .await?
+    } else {
+        Vec::new()
+    };
 
     let now = ctx.clock.now();
     let now_rfc = ctx.clock.now_rfc3339();
-    let tokens: Vec<TokenSummary> = sqlx::query_as(
-        "SELECT id, description, permission, created_at
-         FROM slabs_access_tokens
-         WHERE user_id = ? AND (expires_at IS NULL OR expires_at > ?)
-         ORDER BY created_at DESC",
-    )
-    .bind(&session.user_id)
-    .bind(&now_rfc)
-    .fetch_all(ctx.db.reader())
-    .await?;
+    let tokens: Vec<TokenSummary> = if has_org {
+        sqlx::query_as(
+            "SELECT id, description, permission, created_at
+             FROM slabs_access_tokens
+             WHERE user_id = ? AND (expires_at IS NULL OR expires_at > ?)
+             ORDER BY created_at DESC",
+        )
+        .bind(&session.user_id)
+        .bind(&now_rfc)
+        .fetch_all(ctx.db.reader())
+        .await?
+    } else {
+        Vec::new()
+    };
     let token_count = i64::try_from(tokens.len()).unwrap_or(0);
     let at_token_limit = token_count >= MAX_PERSONAL_ACCESS_TOKENS;
 
-    let (confirmed_subscribers,): (i64,) =
-        sqlx::query_as("SELECT COUNT(*) FROM subscribers WHERE confirmed = 1")
-            .fetch_one(ctx.db.reader())
+    let (confirmed_subscribers, pending_subscribers, subscribers): (i64, i64, Vec<SubscriberRow>) =
+        if has_org {
+            let (confirmed,): (i64,) =
+                sqlx::query_as("SELECT COUNT(*) FROM subscribers WHERE confirmed = 1")
+                    .fetch_one(ctx.db.reader())
+                    .await?;
+
+            let (pending,): (i64,) =
+                sqlx::query_as("SELECT COUNT(*) FROM subscribers WHERE confirmed = 0")
+                    .fetch_one(ctx.db.reader())
+                    .await?;
+
+            let rows: Vec<SubscriberRow> = sqlx::query_as(
+                "SELECT id, email, confirmed, created_at, confirmed_at, invitation_sent_at
+                 FROM subscribers
+                 ORDER BY confirmed ASC, created_at DESC
+                 LIMIT 200",
+            )
+            .fetch_all(ctx.db.reader())
             .await?;
 
-    let (pending_subscribers,): (i64,) =
-        sqlx::query_as("SELECT COUNT(*) FROM subscribers WHERE confirmed = 0")
-            .fetch_one(ctx.db.reader())
-            .await?;
+            (confirmed, pending, rows)
+        } else {
+            (0, 0, Vec::new())
+        };
 
     let total_subscribers = confirmed_subscribers + pending_subscribers;
-
-    let subscribers: Vec<SubscriberRow> = sqlx::query_as(
-        "SELECT id, email, confirmed, created_at, confirmed_at, invitation_sent_at
-         FROM subscribers
-         ORDER BY confirmed ASC, created_at DESC
-         LIMIT 200",
-    )
-    .fetch_all(ctx.db.reader())
-    .await?;
 
     let account_orgs = load_account_organizations(ctx.db.reader(), &session.user_id).await?;
     let delete_impact = DeleteAccountImpact::from_organizations(account_orgs);
     let csrf_token = html::csrf_token(&ctx.auth, &session.id);
 
-    let subtitle = if can_administer {
+    let subtitle = if !has_org {
+        "Manage your account or open Organizations to create one."
+    } else if can_administer {
         "Configure status page branding, webhooks, API tokens, and subscribers."
     } else {
         "Create personal access tokens and view outgoing webhooks and subscribers."
@@ -105,6 +125,20 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
                 h1 class="text-2xl font-semibold tracking-[-0.025em]" { "Settings" }
                 p class="text-sm text-muted-foreground" {
                     (subtitle)
+                }
+            }
+
+            @if !has_org {
+                article id="no-organization-card" class="card min-w-0" {
+                    header {
+                        h2 class="text-base font-semibold tracking-[-0.015em]" { "No organization" }
+                        p { "You do not belong to an organization right now. Open Organizations to create one or wait for an invitation." }
+                    }
+                    section {
+                        a href=(crate::routes::organizations::list_organizations()) class="btn-outline w-full sm:w-auto" {
+                            "Open organizations"
+                        }
+                    }
                 }
             }
 
@@ -193,11 +227,26 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
                 }
             }
 
+            @if has_org {
             article class="card min-w-0" {
                 header {
                     h2 class="text-base font-semibold tracking-[-0.015em]" { "Outgoing webhooks" }
                     p {
-                        @if can_administer {
+                        @if !has_org {
+                article id="no-organization-card" class="card min-w-0" {
+                    header {
+                        h2 class="text-base font-semibold tracking-[-0.015em]" { "No organization" }
+                        p { "You do not belong to an organization right now. Open Organizations to create one or wait for an invitation." }
+                    }
+                    section {
+                        a href=(crate::routes::organizations::list_organizations()) class="btn-outline w-full sm:w-auto" {
+                            "Open organizations"
+                        }
+                    }
+                }
+            }
+
+            @if can_administer {
                             "Receive HMAC-SHA256 signed event payloads via "
                             code class="break-all font-mono" { "POST " (crate::routes::webhooks::register_webhook()) }
                             ". "
@@ -242,7 +291,21 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
                         }
                     }
 
-                    @if can_administer {
+                    @if !has_org {
+                article id="no-organization-card" class="card min-w-0" {
+                    header {
+                        h2 class="text-base font-semibold tracking-[-0.015em]" { "No organization" }
+                        p { "You do not belong to an organization right now. Open Organizations to create one or wait for an invitation." }
+                    }
+                    section {
+                        a href=(crate::routes::organizations::list_organizations()) class="btn-outline w-full sm:w-auto" {
+                            "Open organizations"
+                        }
+                    }
+                }
+            }
+
+            @if can_administer {
                         form
                             method="post"
                             action=(crate::routes::webhooks::register_webhook())
@@ -413,7 +476,21 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
                                         th { "Email" }
                                         th { "Status" }
                                         th { "Invitation" }
-                                        @if can_administer {
+                                        @if !has_org {
+                article id="no-organization-card" class="card min-w-0" {
+                    header {
+                        h2 class="text-base font-semibold tracking-[-0.015em]" { "No organization" }
+                        p { "You do not belong to an organization right now. Open Organizations to create one or wait for an invitation." }
+                    }
+                    section {
+                        a href=(crate::routes::organizations::list_organizations()) class="btn-outline w-full sm:w-auto" {
+                            "Open organizations"
+                        }
+                    }
+                }
+            }
+
+            @if can_administer {
                                             th class="text-right" { "Action" }
                                         }
                                     }
@@ -432,6 +509,7 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
                         }
                     }
                 }
+            }
             }
 
             article id="delete-account-card" class="card bc-danger-card min-w-0" {
@@ -470,12 +548,6 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
         }
     };
 
-    let current_org = crate::discovered_slabs::_organizations::load_optional_organization(
-        &ctx,
-        &jar,
-        Some(&session),
-    )
-    .await;
     Ok((
         jar,
         crate::discovered_slabs::_layout::shell_themed(
@@ -806,5 +878,62 @@ mod tests {
         assert!(multi_solo_html.contains("North Ops"));
         assert!(multi_solo_html.contains("South Ops"));
         assert!(multi_solo_html.contains("Delete account and organizations"));
+    }
+
+    #[tokio::test]
+    async fn zero_organization_user_sees_account_only_settings_without_org_data() {
+        let app = crate::test_app().await;
+        let now = app.ctx.clock.now_rfc3339();
+        let user_id = id::new("usr");
+        sqlx::query(
+            "INSERT INTO users (id, email, name, password_hash, role, created_at) \
+             VALUES (?, 'limbo@example.com', 'Limbo User', 'hash', 'member', ?)",
+        )
+        .bind(&user_id)
+        .bind(&now)
+        .execute(app.ctx.db.writer())
+        .await
+        .unwrap();
+
+        // Seed a subscriber and webhook to ensure they are never exposed to 0-org users
+        sqlx::query(
+            "INSERT INTO subscribers (id, email, confirmed, created_at, confirmed_at) \
+             VALUES (?, 'secret-sub@example.com', 1, ?, ?)",
+        )
+        .bind(id::new("sub"))
+        .bind(&now)
+        .bind(&now)
+        .execute(app.ctx.db.writer())
+        .await
+        .unwrap();
+        app.ctx
+            .webhooks
+            .register(
+                "global",
+                "Secret Hook",
+                "https://hooks.example.com/secret",
+                &["incident.created".to_string()],
+            )
+            .await
+            .unwrap();
+
+        let cookie = app.acting_as(&user_id, "member").await;
+        let res = app.get_with_cookie("/settings", &cookie).await;
+        res.assert_ok()
+            .assert_contains("id=\"no-organization-card\"")
+            .assert_contains("Open organizations")
+            .assert_contains("id=\"delete-account-card\"")
+            .assert_contains("id=\"delete-account-dialog\"")
+            .assert_contains("href=\"/organizations\"");
+
+        let html = res.text();
+        assert!(!html.contains("Site branding"));
+        assert!(!html.contains("Outgoing webhooks"));
+        assert!(!html.contains("Secret Hook"));
+        assert!(!html.contains("Personal access tokens"));
+        assert!(!html.contains("id=\"subscribers-card\""));
+        assert!(!html.contains("secret-sub@example.com"));
+        assert!(!html.contains("href=\"/monitors\""));
+        assert!(!html.contains("href=\"/docs\""));
     }
 }

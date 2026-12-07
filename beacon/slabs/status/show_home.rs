@@ -125,7 +125,7 @@ mod tests {
         assert!(!anon_html.to_ascii_lowercase().contains("sqlite"));
 
         // Logged-in users can still view / with login/create-account buttons hidden
-        let authed_cookie = app.acting_as("usr_op", "member").await;
+        let authed_cookie = app.acting_as("usr_member", "member").await;
         let authed_res = app.get_with_cookie("/", &authed_cookie).await;
         authed_res
             .assert_ok()

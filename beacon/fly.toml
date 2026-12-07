@@ -59,3 +59,7 @@ kill_timeout = "20s"
     method = "GET"
     timeout = "3s"
     path = "/health/ready"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "512mb"

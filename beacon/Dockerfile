@@ -7,22 +7,36 @@ RUN cargo chef prepare --recipe-path recipe.json
 
 FROM chef AS builder
 ARG TARGETARCH
+# Each download is checked against its SHA-256 before it runs. Change a
+# version and its hashes together.
 ARG LITESTREAM_VERSION=v0.3.13
+ARG LITESTREAM_SHA256_AMD64=eb75a3de5cab03875cdae9f5f539e6aedadd66607003d9b1e7a9077948818ba0
+ARG LITESTREAM_SHA256_ARM64=9585f5a508516bd66af2b2376bab4de256a5ef8e2b73ec760559e679628f2d59
 ARG TAILWIND_VERSION=v4.1.4
+ARG TAILWIND_SHA256_X64=0fa8bbb8beca7242f6455bf01bbe35d3083878f6308ec4a4cec30aed16bca46d
+ARG TAILWIND_SHA256_ARM64=a14537ef51a99c1a55c3764b73b81681d84ff75197ad766f9a6628d610cf274f
 RUN apt-get update && apt-get install -y --no-install-recommends \
       pkg-config libssl-dev curl ca-certificates tar gzip \
     && rm -rf /var/lib/apt/lists/* \
     && ARCH="${TARGETARCH:-amd64}" \
-    && curl -fsSL "https://github.com/benbjohnson/litestream/releases/download/${LITESTREAM_VERSION}/litestream-${LITESTREAM_VERSION}-linux-${ARCH}.tar.gz" \
-      | tar -xz -C /usr/local/bin litestream \
+    && case "${ARCH}" in \
+         amd64) LS_SHA256="${LITESTREAM_SHA256_AMD64}" ;; \
+         arm64) LS_SHA256="${LITESTREAM_SHA256_ARM64}" ;; \
+         *) echo "No pinned Litestream download for ${ARCH}" >&2; exit 1 ;; \
+       esac \
+    && curl -fsSL -o /tmp/litestream.tar.gz \
+      "https://github.com/benbjohnson/litestream/releases/download/${LITESTREAM_VERSION}/litestream-${LITESTREAM_VERSION}-linux-${ARCH}.tar.gz" \
+    && echo "${LS_SHA256}  /tmp/litestream.tar.gz" | sha256sum -c - \
+    && tar -xzf /tmp/litestream.tar.gz -C /usr/local/bin litestream \
+    && rm /tmp/litestream.tar.gz \
     && chmod +x /usr/local/bin/litestream \
     && case "${ARCH}" in \
-         amd64) TW_ARCH="x64" ;; \
-         arm64) TW_ARCH="arm64" ;; \
-         *) TW_ARCH="${ARCH}" ;; \
+         amd64) TW_ARCH="x64" TW_SHA256="${TAILWIND_SHA256_X64}" ;; \
+         arm64) TW_ARCH="arm64" TW_SHA256="${TAILWIND_SHA256_ARM64}" ;; \
        esac \
-    && curl -fsSL "https://github.com/tailwindlabs/tailwindcss/releases/download/${TAILWIND_VERSION}/tailwindcss-linux-${TW_ARCH}" \
-      -o /usr/local/bin/tailwindcss \
+    && curl -fsSL -o /usr/local/bin/tailwindcss \
+      "https://github.com/tailwindlabs/tailwindcss/releases/download/${TAILWIND_VERSION}/tailwindcss-linux-${TW_ARCH}" \
+    && echo "${TW_SHA256}  /usr/local/bin/tailwindcss" | sha256sum -c - \
     && chmod +x /usr/local/bin/tailwindcss
 COPY --from=planner /app/recipe.json recipe.json
 RUN cargo chef cook --release --recipe-path recipe.json

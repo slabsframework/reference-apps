@@ -97,7 +97,7 @@ jobs:
       - name: Deploy slabs-beacon
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN_BEACON }}
-        run: flyctl deploy --app slabs-beacon --ha=false --strategy immediate --remote-only
+        run: flyctl deploy --app slabs-beacon --ha=false --strategy immediate --remote-only --depot=false
       - name: Verify /health/ready
         run: curl -fsS https://beaconprobes.com/health/ready
 
@@ -132,7 +132,7 @@ jobs:
       - name: Deploy slabs-fizzy
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN_FIZZY }}
-        run: flyctl deploy --app slabs-fizzy --ha=false --strategy immediate --remote-only
+        run: flyctl deploy --app slabs-fizzy --ha=false --strategy immediate --remote-only --depot=false
       - name: Verify /health/ready
         run: curl -fsS https://slabs-fizzy.fly.dev/health/ready
 
@@ -167,7 +167,7 @@ jobs:
       - name: Deploy slabs-writebook
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN_WRITEBOOK }}
-        run: flyctl deploy --app slabs-writebook --ha=false --strategy immediate --remote-only
+        run: flyctl deploy --app slabs-writebook --ha=false --strategy immediate --remote-only --depot=false
       - name: Verify /health/ready
         run: curl -fsS https://slabs-writebook.fly.dev/health/ready
 
@@ -202,6 +202,6 @@ jobs:
       - name: Deploy slabs-campfire
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN_CAMPFIRE }}
-        run: flyctl deploy --app slabs-campfire --ha=false --strategy immediate --remote-only
+        run: flyctl deploy --app slabs-campfire --ha=false --strategy immediate --remote-only --depot=false
       - name: Verify /health/ready
         run: curl -fsS https://slabs-campfire.fly.dev/health/ready

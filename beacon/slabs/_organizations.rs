@@ -56,7 +56,11 @@ pub struct Invitation {
     pub id: String,
     pub organization_id: String,
     pub organization_name: String,
+    pub organization_slug: String,
     pub email: String,
+    pub role: String,
+    pub invited_by: String,
+    pub created_at: String,
     pub accepted_at: Option<String>,
 }
 
@@ -162,7 +166,8 @@ where
     E: sqlx::Executor<'e, Database = sqlx::Sqlite>,
 {
     let row = sqlx::query_as(
-        "SELECT i.id, i.organization_id, o.name AS organization_name, i.email, i.accepted_at \
+        "SELECT i.id, i.organization_id, o.name AS organization_name, o.slug AS organization_slug, \
+                i.email, i.role, i.invited_by, i.created_at, i.accepted_at \
          FROM organization_invitations i \
          JOIN organizations o ON o.id = i.organization_id \
          WHERE i.id = ?",

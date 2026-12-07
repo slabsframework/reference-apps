@@ -9,6 +9,7 @@ pub static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
 #[cfg(test)]
 tokio::task_local! {
     static TEST_PUBLIC_URL: Option<String>;
+    static TEST_SIGNUP_NOTIFY_EMAIL: Option<String>;
 }
 
 #[cfg(test)]
@@ -19,12 +20,30 @@ where
     TEST_PUBLIC_URL.scope(url.map(ToOwned::to_owned), fut).await
 }
 
+#[cfg(test)]
+pub async fn with_signup_notify_email<F, T>(email: Option<&str>, fut: F) -> T
+where
+    F: std::future::Future<Output = T>,
+{
+    TEST_SIGNUP_NOTIFY_EMAIL
+        .scope(email.map(ToOwned::to_owned), fut)
+        .await
+}
+
 fn configured_public_url() -> Option<String> {
     #[cfg(test)]
     if let Ok(override_val) = TEST_PUBLIC_URL.try_with(Clone::clone) {
         return override_val;
     }
     std::env::var("BEACON_PUBLIC_URL").ok()
+}
+
+fn configured_signup_notify_email() -> Option<String> {
+    #[cfg(test)]
+    if let Ok(override_val) = TEST_SIGNUP_NOTIFY_EMAIL.try_with(Clone::clone) {
+        return override_val;
+    }
+    std::env::var("BEACON_SIGNUP_NOTIFY_EMAIL").ok()
 }
 
 fn is_valid_host_header(host: &str) -> bool {
@@ -139,6 +158,31 @@ pub fn public_url(
     } else {
         format!("{base}/{trimmed}")
     }
+}
+
+/// Return validated notification recipient email address(es) from `BEACON_SIGNUP_NOTIFY_EMAIL`.
+pub fn signup_notify_emails() -> Vec<String> {
+    let Some(raw) = configured_signup_notify_email() else {
+        return Vec::new();
+    };
+    let mut recipients = Vec::new();
+    for part in raw.split([',', ';']) {
+        let trimmed = part.trim().to_ascii_lowercase();
+        if trimmed.is_empty() || recipients.contains(&trimmed) {
+            continue;
+        }
+        let mut v = slabs::prelude::Validate::new();
+        v.email("email", &trimmed);
+        if v.is_empty() {
+            recipients.push(trimmed);
+        } else {
+            tracing::warn!(
+                recipient = %trimmed,
+                "ignoring invalid email address in BEACON_SIGNUP_NOTIFY_EMAIL"
+            );
+        }
+    }
+    recipients
 }
 
 fn demo_incidents_enabled() -> bool {
@@ -356,5 +400,27 @@ mod tests {
             public_url(&app.ctx, None, "https://status.example.com/dashboard"),
             "https://status.example.com/dashboard"
         );
+    }
+
+    #[tokio::test]
+    async fn signup_notify_emails_parses_valid_addresses_and_skips_invalid_ones() {
+        with_signup_notify_email(None, async {
+            assert!(signup_notify_emails().is_empty());
+        })
+        .await;
+
+        with_signup_notify_email(
+            Some(" Founder@Example.com , not-an-email ; ops@example.com, founder@example.com "),
+            async {
+                assert_eq!(
+                    signup_notify_emails(),
+                    vec![
+                        "founder@example.com".to_string(),
+                        "ops@example.com".to_string()
+                    ]
+                );
+            },
+        )
+        .await;
     }
 }

@@ -1,4 +1,8 @@
-use axum::{extract::State, response::Response};
+use axum::{
+    extract::State,
+    http::{header, HeaderMap},
+    response::Response,
+};
 use axum_extra::extract::CookieJar;
 use serde::Deserialize;
 use serde_json::json;
@@ -6,7 +10,7 @@ use slabs::prelude::*;
 
 use crate::discovered_slabs::_organizations::{
     accept_invitation_in_tx, bind_session_in_tx, invitation_id_from_token, load_invitation,
-    unique_org_slug,
+    role_label, unique_org_slug,
 };
 
 pub fn slab() -> SlabDef {
@@ -30,9 +34,39 @@ struct SignupInput {
     invitation: String,
 }
 
+fn sanitize_line(value: &str) -> String {
+    let cleaned: String = value
+        .chars()
+        .map(|c| {
+            if matches!(c, '\n' | '\r' | '\t') || c.is_control() {
+                ' '
+            } else {
+                c
+            }
+        })
+        .collect();
+    let trimmed = cleaned.trim();
+    if trimmed.chars().count() > 256 {
+        let mut out: String = trimmed.chars().take(253).collect();
+        out.push_str("...");
+        out
+    } else {
+        trimmed.to_string()
+    }
+}
+
+fn header_value(headers: &HeaderMap, name: &str) -> Option<String> {
+    headers
+        .get(name)
+        .and_then(|v| v.to_str().ok())
+        .map(sanitize_line)
+        .filter(|v| !v.is_empty())
+}
+
 async fn handle(
     State(ctx): State<AppCtx>,
     ClientIp(ip): ClientIp,
+    headers: HeaderMap,
     jar: CookieJar,
     SlabForm(input): SlabForm<SignupInput>,
 ) -> SlabResult<Response> {
@@ -119,7 +153,13 @@ async fn handle(
     .execute(&mut *tx)
     .await?;
 
-    let subscriber_id = id::new("sub");
+    let existing_subscriber: Option<(String, i64)> =
+        sqlx::query_as("SELECT id, confirmed FROM subscribers WHERE email = ?")
+            .bind(&email)
+            .fetch_optional(&mut *tx)
+            .await?;
+
+    let new_subscriber_id = id::new("sub");
     sqlx::query(
         "INSERT INTO subscribers (id, email, confirmed, created_at, confirmed_at)
          VALUES (?, ?, 1, ?, ?)
@@ -127,58 +167,86 @@ async fn handle(
              confirmed = 1,
              confirmed_at = COALESCE(confirmed_at, excluded.confirmed_at)",
     )
-    .bind(&subscriber_id)
+    .bind(&new_subscriber_id)
     .bind(&email)
     .bind(&created_at)
     .bind(&created_at)
     .execute(&mut *tx)
     .await?;
 
-    let org_id = if let Some(invitation) = invitation.as_ref() {
-        let org_id =
-            accept_invitation_in_tx(&mut tx, &invitation.id, &user_id, &created_at).await?;
-        ctx.audit
-            .record_in_tx(
-                &mut tx,
-                Some(&user_id),
-                "invitation.accepted",
-                "organization_invitation",
-                &invitation.id,
-                &json!({ "organization_id": org_id }),
+    let (subscriber_id, subscriber_note) = match existing_subscriber {
+        Some((id, 1)) => (id, "Already confirmed before signup"),
+        Some((id, _)) => (id, "Pending subscription confirmed on signup"),
+        None => (new_subscriber_id, "Subscribed and confirmed on signup"),
+    };
+
+    let (org_id, org_name, org_slug, org_role, inviter_summary) =
+        if let Some(invitation) = invitation.as_ref() {
+            let org_id =
+                accept_invitation_in_tx(&mut tx, &invitation.id, &user_id, &created_at).await?;
+            let inviter: Option<(String, String)> =
+                sqlx::query_as("SELECT name, email FROM users WHERE id = ?")
+                    .bind(&invitation.invited_by)
+                    .fetch_optional(&mut *tx)
+                    .await?;
+            let inviter_summary = match inviter {
+                Some((inviter_name, inviter_email)) => format!(
+                    "{} ({inviter_email}, {})",
+                    sanitize_line(&inviter_name),
+                    invitation.invited_by
+                ),
+                None => invitation.invited_by.clone(),
+            };
+            ctx.audit
+                .record_in_tx(
+                    &mut tx,
+                    Some(&user_id),
+                    "invitation.accepted",
+                    "organization_invitation",
+                    &invitation.id,
+                    &json!({ "organization_id": org_id }),
+                )
+                .await?;
+            (
+                org_id,
+                invitation.organization_name.clone(),
+                invitation.organization_slug.clone(),
+                invitation.role.clone(),
+                Some(inviter_summary),
             )
-            .await?;
-        org_id
-    } else {
-        let org_id = id::new("org");
-        let slug = unique_org_slug(&mut *tx, &name, &org_id).await?;
-        sqlx::query("INSERT INTO organizations (id, name, slug, created_at) VALUES (?, ?, ?, ?)")
+        } else {
+            let org_id = id::new("org");
+            let slug = unique_org_slug(&mut *tx, &name, &org_id).await?;
+            sqlx::query(
+                "INSERT INTO organizations (id, name, slug, created_at) VALUES (?, ?, ?, ?)",
+            )
             .bind(&org_id)
             .bind(&name)
             .bind(&slug)
             .bind(&created_at)
             .execute(&mut *tx)
             .await?;
-        sqlx::query(
-            "INSERT INTO organization_members (organization_id, user_id, role, created_at) \
-             VALUES (?, ?, 'admin', ?)",
-        )
-        .bind(&org_id)
-        .bind(&user_id)
-        .bind(&created_at)
-        .execute(&mut *tx)
-        .await?;
-        ctx.audit
-            .record_in_tx(
-                &mut tx,
-                Some(&user_id),
-                "organization.created",
-                "organization",
-                &org_id,
-                &json!({ "name": name }),
+            sqlx::query(
+                "INSERT INTO organization_members (organization_id, user_id, role, created_at) \
+                 VALUES (?, ?, 'admin', ?)",
             )
+            .bind(&org_id)
+            .bind(&user_id)
+            .bind(&created_at)
+            .execute(&mut *tx)
             .await?;
-        org_id
-    };
+            ctx.audit
+                .record_in_tx(
+                    &mut tx,
+                    Some(&user_id),
+                    "organization.created",
+                    "organization",
+                    &org_id,
+                    &json!({ "name": name }),
+                )
+                .await?;
+            (org_id, name.clone(), slug, "admin".to_string(), None)
+        };
 
     let bound = bind_session_in_tx(&ctx, &mut tx, &jar, &user_id, role, Some(&org_id)).await?;
 
@@ -193,6 +261,76 @@ async fn handle(
             &json!({ "role": role, "organization_id": org_id }),
         )
         .await?;
+
+    let notify_recipients = crate::signup_notify_emails();
+    if !notify_recipients.is_empty() {
+        let safe_name = sanitize_line(&name);
+        let safe_org_name = sanitize_line(&org_name);
+        let mut lines = vec![
+            format!("Name: {safe_name}"),
+            format!("Email: {email}"),
+            format!("User ID: {user_id}"),
+            format!("Signed up at: {created_at}"),
+            format!("Account role: {}", role_label(role)),
+            format!("Organization: {safe_org_name} ({org_id}, slug: {org_slug})"),
+            format!("Organization role: {}", role_label(&org_role)),
+            format!("Incident alerts: {subscriber_note} ({subscriber_id})"),
+        ];
+        if let Some(invitation) = invitation.as_ref() {
+            lines.push("Signup path: Accepted organization invitation".to_string());
+            lines.push(format!("Invitation ID: {}", invitation.id));
+            lines.push(format!("Invited at: {}", invitation.created_at));
+            if let Some(inviter) = inviter_summary.as_deref() {
+                lines.push(format!("Invited by: {inviter}"));
+            }
+        } else {
+            lines.push("Signup path: Direct signup (started new organization)".to_string());
+        }
+        lines.push(format!("IP address: {}", sanitize_line(&ip)));
+        if let Some(ua) = header_value(&headers, header::USER_AGENT.as_str()) {
+            lines.push(format!("User-Agent: {ua}"));
+        }
+        if let Some(lang) = header_value(&headers, header::ACCEPT_LANGUAGE.as_str()) {
+            lines.push(format!("Accept-Language: {lang}"));
+        }
+        if let Some(referer) = header_value(&headers, header::REFERER.as_str()) {
+            lines.push(format!("Referer: {referer}"));
+        }
+        if let Some(origin) = header_value(&headers, header::ORIGIN.as_str()) {
+            lines.push(format!("Origin: {origin}"));
+        }
+        if let Some(host) = header_value(&headers, header::HOST.as_str()) {
+            lines.push(format!("Host: {host}"));
+        }
+        if let Some(region) = header_value(&headers, "fly-region") {
+            lines.push(format!("Fly region: {region}"));
+        }
+        if let Some(country) = header_value(&headers, "cf-ipcountry") {
+            lines.push(format!("Country: {country}"));
+        }
+
+        let dashboard_url =
+            crate::public_url(&ctx, Some(&headers), crate::routes::status::show_status());
+        let body = lines.join("\n");
+        let subject = format!("New Beacon signup: {safe_name} ({email})");
+
+        for recipient in notify_recipients {
+            ctx.jobs
+                .enqueue_in_tx(
+                    &mut tx,
+                    "send_alert_email",
+                    json!({
+                        "to": recipient,
+                        "subject": subject,
+                        "headline": "New user signed up",
+                        "body": body,
+                        "cta_label": "Open Beacon",
+                        "cta_url": dashboard_url,
+                    }),
+                )
+                .await?;
+        }
+    }
 
     tx.commit().await?;
 
@@ -357,5 +495,101 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(org_count, 1);
+    }
+
+    #[tokio::test]
+    async fn notifies_configured_recipient_with_full_user_and_request_details() {
+        let app = crate::test_app().await;
+
+        crate::with_public_url(Some("https://beaconprobes.com"), async {
+            crate::with_signup_notify_email(Some("owner@example.test"), async {
+                let req = axum::http::Request::builder()
+                    .method(axum::http::Method::POST)
+                    .uri("/signup")
+                    .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                    .header(header::HOST, "beaconprobes.com")
+                    .header(header::USER_AGENT, "BeaconBrowser/1.0")
+                    .header(header::ACCEPT_LANGUAGE, "en-US,en;q=0.9")
+                    .header(header::REFERER, "https://beaconprobes.com/login")
+                    .header("fly-region", "iad")
+                    .body(axum::body::Body::from(
+                        "name=Jane+Doe&email=jane@example.com&password=strong-password-1",
+                    ))
+                    .unwrap();
+                app.request(req).await.assert_redirect("/dashboard");
+                assert_eq!(app.drain_jobs().await, 1);
+            })
+            .await;
+        })
+        .await;
+
+        let emails = app.sent_emails().await;
+        assert_eq!(emails.len(), 1);
+        assert_eq!(emails[0].to_addr, "owner@example.test");
+        assert_eq!(
+            emails[0].subject,
+            "New Beacon signup: Jane Doe (jane@example.com)"
+        );
+        let text = &emails[0].text_body;
+        assert!(text.contains("Name: Jane Doe"));
+        assert!(text.contains("Email: jane@example.com"));
+        assert!(text.contains("User ID: usr_"));
+        assert!(text.contains("Account role: Admin"));
+        assert!(text.contains("Organization: Jane Doe (org_"));
+        assert!(text.contains("slug: jane-doe"));
+        assert!(text.contains("Organization role: Admin"));
+        assert!(text.contains("Signup path: Direct signup (started new organization)"));
+        assert!(text.contains("Incident alerts: Subscribed and confirmed on signup (sub_"));
+        assert!(text.contains("IP address:"));
+        assert!(text.contains("User-Agent: BeaconBrowser/1.0"));
+        assert!(text.contains("Accept-Language: en-US,en;q=0.9"));
+        assert!(text.contains("Referer: https://beaconprobes.com/login"));
+        assert!(text.contains("Host: beaconprobes.com"));
+        assert!(text.contains("Fly region: iad"));
+        assert!(text.contains("Open Beacon: https://beaconprobes.com/dashboard"));
+        let html = emails[0].html_body.as_deref().expect("html_body");
+        assert!(html.contains("href=\"https://beaconprobes.com/dashboard\""));
+    }
+
+    #[tokio::test]
+    async fn invitation_signup_notification_includes_inviter_and_invitation_details() {
+        let app = crate::test_app().await;
+        let now = app.ctx.clock.now_rfc3339();
+        let invitation_id = id::new("inv");
+        sqlx::query(
+            "INSERT INTO organization_invitations \
+                (id, organization_id, email, invited_by, created_at, role) \
+             VALUES (?, 'org_beacon', 'teammate@example.com', 'usr_admin', ?, 'admin')",
+        )
+        .bind(&invitation_id)
+        .bind(&now)
+        .execute(app.ctx.db.writer())
+        .await
+        .unwrap();
+        let token =
+            crate::discovered_slabs::_organizations::sign_invitation(&app.ctx, &invitation_id)
+                .unwrap();
+
+        crate::with_signup_notify_email(Some("owner@example.test"), async {
+            app.post_form(
+                "/signup",
+                &format!(
+                    "name=Sam+Ops&email=teammate@example.com&password=strong-password-1&invitation={token}"
+                ),
+            )
+            .await
+            .assert_redirect("/dashboard");
+            assert_eq!(app.drain_jobs().await, 1);
+        })
+        .await;
+
+        let emails = app.sent_emails().await;
+        assert_eq!(emails.len(), 1);
+        let text = &emails[0].text_body;
+        assert!(text.contains("Signup path: Accepted organization invitation"));
+        assert!(text.contains(&format!("Invitation ID: {invitation_id}")));
+        assert!(text.contains("Invited by: usr_admin (usr_admin@example.test, usr_admin)"));
+        assert!(text.contains("Organization role: Admin"));
+        assert!(text.contains("Open Beacon: http://127.0.0.1:3000/dashboard"));
     }
 }

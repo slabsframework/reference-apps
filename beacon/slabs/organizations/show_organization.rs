@@ -7,8 +7,9 @@ use crate::discovered_slabs::_layout::{
 };
 
 use super::_helpers::{
-    load_current_organization, post_action_token, render_delete_organization_dialog, role_label,
-    webhook_scope_for_org, CurrentOrganization, MAX_MONITORS, MAX_PEOPLE,
+    load_current_organization, load_subscriber_rows, post_action_token,
+    render_delete_organization_dialog, role_label, webhook_scope_for_org, CurrentOrganization,
+    MAX_MONITORS, MAX_PEOPLE,
 };
 
 pub fn slab() -> SlabDef {
@@ -121,16 +122,7 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
     .fetch_one(ctx.db.reader())
     .await?;
 
-    let subscribers: Vec<SubscriberRow> = sqlx::query_as(
-        "SELECT id, email, confirmed, created_at, confirmed_at, invitation_sent_at
-         FROM subscribers
-         WHERE organization_id = ?
-         ORDER BY confirmed ASC, created_at DESC
-         LIMIT 200",
-    )
-    .bind(&org.id)
-    .fetch_all(ctx.db.reader())
-    .await?;
+    let subscribers = load_subscriber_rows(&ctx, &org.id, &session.id, can_administer).await?;
 
     let now = ctx.clock.now();
     let theme = crate::discovered_slabs::_layout::resolve_theme(&ctx, &jar);
@@ -516,6 +508,11 @@ fn render_body(view: &OrganizationView<'_>) -> Markup {
                             h2 class="text-base font-semibold tracking-[-0.015em]" { "Subscribers" }
                             p {
                                 "Email recipients for this organization's status alerts. Confirmation links expire after 48 hours."
+                                @if can_administer {
+                                    " You can unsubscribe anyone who is not a member. Members turn their own alerts on or off from "
+                                    a href=(crate::routes::settings::show_settings()) class="underline underline-offset-4" { "Account" }
+                                    "."
+                                }
                             }
                         }
                         div class="flex flex-wrap items-center gap-2" {

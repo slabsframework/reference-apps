@@ -10,7 +10,8 @@ use serde_json::json;
 use slabs::prelude::*;
 
 use crate::discovered_slabs::_layout::{
-    render_subscriber_row, subscriber_invitation_state, SubscriberRow,
+    attach_subscriber_remove_tokens, render_subscriber_row, subscriber_invitation_state,
+    SubscriberRow,
 };
 use crate::discovered_slabs::_organizations::load_current_organization;
 use crate::discovered_slabs::_subscriptions::enqueue_confirmation_email_in_tx;
@@ -52,9 +53,14 @@ async fn handle(
 
     // slabs:allow-unscoped: current organization membership resolved before the query
     let row: Option<SubscriberRow> = sqlx::query_as(
-        "SELECT id, email, confirmed, created_at, confirmed_at, invitation_sent_at
-         FROM subscribers
-         WHERE id = ? AND organization_id = ?",
+        "SELECT s.id, s.email, s.confirmed, s.created_at, s.confirmed_at, s.invitation_sent_at,
+                EXISTS (
+                    SELECT 1 FROM organization_members m
+                    JOIN users u ON u.id = m.user_id
+                    WHERE m.organization_id = s.organization_id AND lower(u.email) = lower(s.email)
+                ) AS is_member
+         FROM subscribers s
+         WHERE s.id = ? AND s.organization_id = ?",
     )
     .bind(&subscriber_id)
     .bind(&org.id)
@@ -122,6 +128,7 @@ async fn handle(
     let toast_message = format!("Confirmation invitation sent to {}.", sub.email);
 
     if htmx::is_htmx(&headers) {
+        attach_subscriber_remove_tokens(&ctx, &admin.id, std::slice::from_mut(&mut sub));
         let mut resp = (StatusCode::OK, render_subscriber_row(&sub, now, true)).into_response();
         let trigger_payload = json!({
             "beacon:toast": {
@@ -263,7 +270,8 @@ mod tests {
             .assert_contains("expired@example.com")
             .assert_contains("Pending")
             .assert_contains("Expires ")
-            .assert_contains("Resend invitation");
+            .assert_contains("Resend invitation")
+            .assert_contains(&format!("action=\"/settings/subscribers/{sub_id}/remove\""));
         assert!(
             !res.text().contains("Invitation expired"),
             "resent row must no longer show Invitation expired"

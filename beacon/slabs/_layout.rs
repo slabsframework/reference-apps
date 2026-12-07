@@ -1301,6 +1301,30 @@ pub struct SubscriberRow {
     pub created_at: String,
     pub confirmed_at: Option<String>,
     pub invitation_sent_at: Option<String>,
+    /// The email belongs to a member of the subscriber's organization. Members
+    /// manage their own alerts from Account settings, so admins cannot remove them.
+    pub is_member: bool,
+    /// Action token for the admin unsubscribe form, set after the query only for
+    /// rows the viewer may remove.
+    #[sqlx(skip)]
+    pub remove_token: Option<String>,
+}
+
+/// Mints the unsubscribe action token for every row an admin may remove. Call it
+/// only after confirming the viewer administers the organization.
+pub fn attach_subscriber_remove_tokens(
+    ctx: &AppCtx,
+    session_id: &str,
+    subscribers: &mut [SubscriberRow],
+) {
+    for sub in subscribers.iter_mut().filter(|sub| !sub.is_member) {
+        sub.remove_token = Some(html::action_token(
+            &ctx.auth,
+            session_id,
+            &axum::http::Method::POST,
+            &crate::routes::subscribers::remove_subscriber(&sub.id),
+        ));
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -1374,19 +1398,39 @@ pub fn render_subscriber_row(
             }
             @if can_administer {
                 td class="text-right" {
-                    @if !confirmed {
-                        form
-                            method="post"
-                            action=(crate::routes::subscribers::resend_invitation(&sub.id))
-                            hx-post=(crate::routes::subscribers::resend_invitation(&sub.id))
-                            hx-target=(format!("#subscriber-row-{}", sub.id))
-                            hx-swap="outerHTML"
-                            hx-disabled-elt="find button"
-                            class="inline-flex justify-end"
-                        {
-                            button type="submit" class="btn-outline btn-sm" {
-                                "Resend invitation"
+                    div class="inline-flex flex-wrap items-center justify-end gap-2" {
+                        @if !confirmed {
+                            form
+                                method="post"
+                                action=(crate::routes::subscribers::resend_invitation(&sub.id))
+                                hx-post=(crate::routes::subscribers::resend_invitation(&sub.id))
+                                hx-target=(format!("#subscriber-row-{}", sub.id))
+                                hx-swap="outerHTML"
+                                hx-disabled-elt="find button"
+                                class="inline-flex"
+                            {
+                                button type="submit" class="btn-outline btn-sm" {
+                                    "Resend invitation"
+                                }
                             }
+                        }
+                        @if let Some(token) = sub.remove_token.as_deref() {
+                            form
+                                method="post"
+                                action=(crate::routes::subscribers::remove_subscriber(&sub.id))
+                                class="inline-flex"
+                            {
+                                input type="hidden" name="csrf_token" value=(token);
+                                button
+                                    type="submit"
+                                    class="btn-outline btn-sm"
+                                    aria-label=(format!("Unsubscribe {}", sub.email))
+                                {
+                                    "Unsubscribe"
+                                }
+                            }
+                        } @else if sub.is_member {
+                            span class="text-xs text-muted-foreground" { "Member" }
                         }
                     }
                 }

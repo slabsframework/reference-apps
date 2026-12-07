@@ -4,8 +4,39 @@ use slabs::prelude::*;
 use std::collections::BTreeMap;
 
 use crate::discovered_slabs::_layout::{
-    icon_alert_triangle, icon_arrow_right, icon_close, org_initial,
+    attach_subscriber_remove_tokens, icon_alert_triangle, icon_arrow_right, icon_close,
+    org_initial, SubscriberRow,
 };
+
+/// Loads the first 200 subscribers of an organization, pending ones first. For an
+/// admin, every row whose email does not belong to a member gets an unsubscribe
+/// token. Members manage their own alerts from Account.
+pub async fn load_subscriber_rows(
+    ctx: &AppCtx,
+    organization_id: &str,
+    session_id: &str,
+    can_administer: bool,
+) -> SlabResult<Vec<SubscriberRow>> {
+    let mut subscribers: Vec<SubscriberRow> = sqlx::query_as(
+        "SELECT s.id, s.email, s.confirmed, s.created_at, s.confirmed_at, s.invitation_sent_at,
+                EXISTS (
+                    SELECT 1 FROM organization_members m
+                    JOIN users u ON u.id = m.user_id
+                    WHERE m.organization_id = s.organization_id AND lower(u.email) = lower(s.email)
+                ) AS is_member
+         FROM subscribers s
+         WHERE s.organization_id = ?
+         ORDER BY s.confirmed ASC, s.created_at DESC
+         LIMIT 200",
+    )
+    .bind(organization_id)
+    .fetch_all(ctx.db.reader())
+    .await?;
+    if can_administer {
+        attach_subscriber_remove_tokens(ctx, session_id, &mut subscribers);
+    }
+    Ok(subscribers)
+}
 
 pub fn create_organization_form(name: &str, errors: &BTreeMap<String, Vec<String>>) -> Markup {
     let invalid = errors

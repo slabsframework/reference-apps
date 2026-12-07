@@ -415,7 +415,7 @@ fn render_status_page(ctx: &AppCtx, view: &StatusPageView<'_>) -> Markup {
                                         a href=(crate::routes::status::visit_monitor(&monitor.slug))
                                             class="badge-outline"
                                             target="_blank"
-                                            rel="noopener noreferrer"
+                                            rel="nofollow noopener noreferrer"
                                             aria-label=(format!("Visit {}", monitor.name))
                                         {
                                             "Visit"
@@ -579,7 +579,7 @@ mod tests {
             .assert_contains("id=\"subscriber-email\"")
             .assert_contains("Core API")
             .assert_contains(
-                "href=\"/go/core-api\" class=\"badge-outline\" target=\"_blank\" rel=\"noopener noreferrer\"",
+                "href=\"/go/core-api\" class=\"badge-outline\" target=\"_blank\" rel=\"nofollow noopener noreferrer\"",
             )
             .assert_contains("data-sse-url=\"/stream/status\"")
             .assert_contains("id=\"probe-terminal\"")

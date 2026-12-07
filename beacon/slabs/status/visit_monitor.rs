@@ -1,6 +1,6 @@
 use axum::{
     extract::{Path, State},
-    http::HeaderMap,
+    http::{HeaderMap, HeaderName, HeaderValue},
     response::Response,
 };
 use axum_extra::extract::CookieJar;
@@ -46,7 +46,12 @@ async fn handle(
         return Err(SlabError::not_found("monitor not found"));
     };
 
-    redirect_external(&url)
+    let mut response = redirect_external(&url)?;
+    response.headers_mut().insert(
+        HeaderName::from_static("x-robots-tag"),
+        HeaderValue::from_static("noindex, nofollow"),
+    );
+    Ok(response)
 }
 
 #[cfg(test)]
@@ -72,6 +77,7 @@ mod tests {
 
         let res = app.get("/go/edge-api").await;
         res.assert_status(StatusCode::SEE_OTHER);
+        res.assert_header("x-robots-tag", "noindex, nofollow");
         assert_eq!(
             res.headers
                 .get(header::LOCATION)

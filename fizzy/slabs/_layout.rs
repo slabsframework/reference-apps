@@ -62,7 +62,7 @@ pub fn page(
         @if crate::is_demo_mode() {
             div class="fz-demo-banner" role="note" {
                 "Public read-only demo · Locked example account (edits & sign-ups disabled) · "
-                a href="https://github.com/sogamoso/slabs-reference-apps/tree/main/fizzy" target="_blank" rel="noopener noreferrer" {
+                a href="https://github.com/slabsframework/reference-apps/tree/main/fizzy" target="_blank" rel="noopener noreferrer" {
                     "Run your own copy"
                 }
             }

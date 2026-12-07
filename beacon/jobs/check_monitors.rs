@@ -72,7 +72,7 @@ async fn check_one_monitor(ctx: &AppCtx, monitor: &MonitorTarget) -> SlabResult<
     }
     .header(
         "user-agent",
-        "BeaconUptimeMonitor/0.1 (+https://github.com/sogamoso/slabs)",
+        "BeaconUptimeMonitor/0.1 (+https://github.com/slabsframework/slabs)",
     )
     .timeout(Duration::from_secs(10));
 

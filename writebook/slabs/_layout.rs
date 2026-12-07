@@ -29,7 +29,7 @@ pub fn page_with_flash(
         maud! {
             div class="border-b border-border bg-muted px-4 py-2 text-center text-xs font-medium text-foreground" role="note" {
                 "Public read-only demo · Locked example account (edits & sign-ups disabled) · "
-                a class="underline underline-offset-2 font-semibold" href="https://github.com/sogamoso/slabs-reference-apps/tree/main/writebook" target="_blank" rel="noopener noreferrer" {
+                a class="underline underline-offset-2 font-semibold" href="https://github.com/slabsframework/reference-apps/tree/main/writebook" target="_blank" rel="noopener noreferrer" {
                     "Run your own copy"
                 }
             }

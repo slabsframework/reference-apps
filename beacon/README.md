@@ -1,6 +1,6 @@
 # Beacon
 
-A self-hosted uptime monitor and public status page built on [`sogamoso/slabs`](https://github.com/sogamoso/slabs) (`v0.15.2`). Every HTTP route lives in a self-contained slab under [`slabs/`](slabs/) with raw SQL, explicit SQLite transactions, Light/Dark/System theme switching, and co-located tests.
+A self-hosted uptime monitor and public status page built on [`slabsframework/slabs`](https://github.com/slabsframework/slabs) (`v0.15.2`). Every HTTP route lives in a self-contained slab under [`slabs/`](slabs/) with raw SQL, explicit SQLite transactions, Light/Dark/System theme switching, and co-located tests.
 
 - **Live deployment:** [slabs-beacon.fly.dev](https://slabs-beacon.fly.dev/)
 

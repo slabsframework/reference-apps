@@ -12,7 +12,7 @@ pub fn page(ctx: &AppCtx, title: &str, description: Option<&str>, body: Markup) 
         maud! {
             div class="cf-demo-banner" role="note" {
                 "Public read-only demo · Locked example account (posting & sign-ups disabled) · "
-                a class="cf-link font-semibold" href="https://github.com/sogamoso/slabs-reference-apps/tree/main/campfire" target="_blank" rel="noopener noreferrer" {
+                a class="cf-link font-semibold" href="https://github.com/slabsframework/reference-apps/tree/main/campfire" target="_blank" rel="noopener noreferrer" {
                     "Run your own copy"
                 }
             }

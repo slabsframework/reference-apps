@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2021"
 rust-version = "1.85"
 license = "MIT"
-repository = "https://github.com/sogamoso/slabs-reference-apps"
+repository = "https://github.com/slabsframework/reference-apps"
 description = "Full-stack book publishing platform (inspired by basecamp/writebook) built on Slabs Transaction Scripts"
 
 [profile.dev]

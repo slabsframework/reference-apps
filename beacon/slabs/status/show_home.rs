@@ -99,7 +99,7 @@ mod tests {
             .assert_contains("Check your URLs")
             .assert_contains("on a live page")
             .assert_contains("How Beacon runs")
-            .assert_contains("https://github.com/sogamoso/slabs-reference-apps/tree/main/beacon")
+            .assert_contains("https://github.com/slabsframework/reference-apps/tree/main/beacon")
             .assert_contains("href=\"/dashboard\"")
             .assert_contains("View the dashboard")
             .assert_contains("Create an account")

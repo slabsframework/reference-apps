@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2021"
 rust-version = "1.85"
 license = "MIT"
-repository = "https://github.com/sogamoso/slabs-reference-apps"
+repository = "https://github.com/slabsframework/reference-apps"
 description = "Self-hosted uptime monitor and public status page built on Slabs."
 
 [profile.dev]

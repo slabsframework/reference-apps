@@ -1,16 +1,16 @@
 <p align="left">
-  <a href="https://sogamoso.github.io/slabs/">
-    <img src="https://raw.githubusercontent.com/sogamoso/slabs/main/assets/slabs-logo.svg" alt="Slabs" height="48" />
+  <a href="https://slabsframework.github.io/slabs/">
+    <img src="https://raw.githubusercontent.com/slabsframework/slabs/main/assets/slabs-logo.svg" alt="Slabs" height="48" />
   </a>
 </p>
 
 # Reference Apps
 
-Four standalone full-stack Rust web applications built on [Slabs](https://github.com/sogamoso/slabs) (`v0.15.2`). Each app lives in its own self-contained directory with its own `Cargo.toml`, `Cargo.lock`, `Dockerfile`, deployment files, `AGENTS.md`, and bundled `.agents/skills/`. Copy any single directory to run or deploy it on its own.
+Four standalone full-stack Rust web applications built on [Slabs](https://github.com/slabsframework/slabs) (`v0.15.2`). Each app lives in its own self-contained directory with its own `Cargo.toml`, `Cargo.lock`, `Dockerfile`, deployment files, `AGENTS.md`, and bundled `.agents/skills/`. Copy any single directory to run or deploy it on its own.
 
-- Homepage: [sogamoso.github.io/slabs](https://sogamoso.github.io/slabs/)
-- Documentation: [sogamoso.github.io/slabs/docs](https://sogamoso.github.io/slabs/docs/)
-- Framework source: [sogamoso/slabs](https://github.com/sogamoso/slabs)
+- Homepage: [slabsframework.github.io/slabs](https://slabsframework.github.io/slabs/)
+- Documentation: [slabsframework.github.io/slabs/docs](https://slabsframework.github.io/slabs/docs/)
+- Framework source: [slabsframework/slabs](https://github.com/slabsframework/slabs)
 
 ## Applications
 

@@ -116,7 +116,7 @@ pub async fn load_brand(ctx: &AppCtx) -> Brand {
     }
 }
 
-const BEACON_REPO_URL: &str = "https://github.com/sogamoso/slabs-reference-apps/tree/main/beacon";
+const BEACON_REPO_URL: &str = "https://github.com/slabsframework/reference-apps/tree/main/beacon";
 
 pub fn status_badge(status: &str) -> Markup {
     let (label, pill_cls, dot_cls) = match status {

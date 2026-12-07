@@ -7,8 +7,7 @@ use slabs::prelude::*;
 
 use crate::discovered_slabs::_organizations::{apply_bound_session, bind_session_in_tx};
 use crate::discovered_slabs::_passwords::{
-    count_active_tokens, replace_password_in_tx, validate_new_password, PasswordAccount,
-    PasswordEvent,
+    replace_password_in_tx, validate_new_password, PasswordAccount, PasswordEvent,
 };
 
 use super::_helpers::{
@@ -94,9 +93,10 @@ async fn handle(
         );
     }
     if !v.is_empty() {
-        let token_count =
-            count_active_tokens(ctx.db.reader(), &session.user_id, &ctx.clock.now_rfc3339())
-                .await?;
+        let token_count = ctx
+            .auth
+            .count_active_access_tokens(&session.user_id)
+            .await?;
         let form = ChangePasswordForm {
             email: &email,
             token_count,

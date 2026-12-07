@@ -302,7 +302,7 @@ const NEW_PASSWORD_INPUTS: [PasswordInput; 2] = [
 pub struct NewPasswordForm<'a> {
     pub email: &'a str,
     /// Unexpired personal access tokens. The delete-tokens checkbox appears only when this is above 0.
-    pub token_count: i64,
+    pub token_count: u64,
     /// Whether the delete-tokens checkbox is ticked, kept across a 422 response.
     pub revoke_tokens: bool,
     /// An unverified account loses its tokens and webhooks on reset, so it gets a note

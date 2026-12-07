@@ -144,7 +144,11 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
                         "Change password"
                     }
                     (render_change_password_dialog(
-                        &ChangePasswordForm { email: &user.email, token_count, revoke_tokens: false },
+                        &ChangePasswordForm {
+                            email: &user.email,
+                            token_count: u64::try_from(tokens.len()).unwrap_or(0),
+                            revoke_tokens: false,
+                        },
                         &csrf_token,
                     ))
                 }

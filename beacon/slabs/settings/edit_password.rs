@@ -5,7 +5,6 @@ use axum_extra::extract::CookieJar;
 use slabs::prelude::*;
 
 use super::_helpers::{render_change_password_page, ChangePasswordForm};
-use crate::discovered_slabs::_passwords::count_active_tokens;
 
 pub fn slab() -> SlabDef {
     SlabDef::get("/account/password", handle)
@@ -22,8 +21,10 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
         .fetch_optional(ctx.db.reader())
         .await?
         .ok_or_else(|| SlabError::not_found("Account not found."))?;
-    let token_count =
-        count_active_tokens(ctx.db.reader(), &session.user_id, &ctx.clock.now_rfc3339()).await?;
+    let token_count = ctx
+        .auth
+        .count_active_access_tokens(&session.user_id)
+        .await?;
 
     let form = ChangePasswordForm {
         email: &email,

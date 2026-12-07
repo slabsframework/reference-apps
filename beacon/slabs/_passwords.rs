@@ -82,7 +82,7 @@ pub fn first_invalid_input(
 }
 
 /// Unticked by default, so a routine password change leaves integrations running.
-pub fn render_revoke_tokens_checkbox(id: &str, token_count: i64, checked: bool) -> Markup {
+pub fn render_revoke_tokens_checkbox(id: &str, token_count: u64, checked: bool) -> Markup {
     let hint_id = format!("{id}-hint");
     let (label, hint) = if token_count == 1 {
         (
@@ -111,22 +111,6 @@ pub fn render_revoke_tokens_checkbox(id: &str, token_count: i64, checked: bool) 
             p id=(hint_id) class="text-xs text-muted-foreground" { (hint) }
         }
     }
-}
-
-/// Count the user's unexpired personal access tokens, using the same rule as the Account page list.
-pub async fn count_active_tokens<'e, E>(executor: E, user_id: &str, now: &str) -> SlabResult<i64>
-where
-    E: sqlx::Executor<'e, Database = sqlx::Sqlite>,
-{
-    let (count,): (i64,) = sqlx::query_as(
-        "SELECT COUNT(*) FROM slabs_access_tokens \
-         WHERE user_id = ? AND (expires_at IS NULL OR expires_at > ?)",
-    )
-    .bind(user_id)
-    .bind(now)
-    .fetch_one(executor)
-    .await?;
-    Ok(count)
 }
 
 /// Add errors for a new password that breaks the length rule or does not match its confirmation.
@@ -237,18 +221,15 @@ pub async fn replace_password_in_tx(
         ));
     }
 
-    let sessions_revoked = sqlx::query("DELETE FROM slabs_sessions WHERE user_id = ?")
-        .bind(account.user_id)
-        .execute(&mut **tx)
-        .await?
-        .rows_affected();
+    let sessions_revoked = ctx
+        .auth
+        .revoke_sessions_for_user_in_tx(tx, account.user_id)
+        .await?;
 
     let tokens_deleted = if revoke_tokens {
-        sqlx::query("DELETE FROM slabs_access_tokens WHERE user_id = ?")
-            .bind(account.user_id)
-            .execute(&mut **tx)
+        ctx.auth
+            .revoke_access_tokens_for_user_in_tx(tx, account.user_id)
             .await?
-            .rows_affected()
     } else {
         0
     };

@@ -8,7 +8,6 @@ use axum_extra::extract::CookieJar;
 use slabs::prelude::*;
 
 use super::_helpers::{load_grant, render_new_password_page, NewPasswordForm};
-use crate::discovered_slabs::_passwords::count_active_tokens;
 
 pub fn slab() -> SlabDef {
     SlabDef::get("/password/new", handle)
@@ -22,8 +21,7 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<Respons
         return Ok(Redirect::to(crate::routes::password_resets::show_forgot()).into_response());
     };
     let (jar, flash) = htmx::take_flash(&ctx.auth, jar);
-    let token_count =
-        count_active_tokens(ctx.db.reader(), &grant.user_id, &ctx.clock.now_rfc3339()).await?;
+    let token_count = ctx.auth.count_active_access_tokens(&grant.user_id).await?;
     let form = NewPasswordForm {
         email: &grant.email,
         token_count,

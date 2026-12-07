@@ -12,8 +12,7 @@ use super::_helpers::{
 };
 use crate::discovered_slabs::_organizations::{mark_email_verified_in_tx, reclaim_account_in_tx};
 use crate::discovered_slabs::_passwords::{
-    count_active_tokens, replace_password_in_tx, validate_new_password, PasswordAccount,
-    PasswordEvent,
+    replace_password_in_tx, validate_new_password, PasswordAccount, PasswordEvent,
 };
 
 pub fn slab() -> SlabDef {
@@ -55,8 +54,7 @@ async fn handle(
     let mut v = Validate::new();
     validate_new_password(&mut v, &input.new_password, &input.confirm_password);
     if !v.is_empty() {
-        let token_count =
-            count_active_tokens(ctx.db.reader(), &grant.user_id, &ctx.clock.now_rfc3339()).await?;
+        let token_count = ctx.auth.count_active_access_tokens(&grant.user_id).await?;
         let form = NewPasswordForm {
             email: &grant.email,
             token_count,

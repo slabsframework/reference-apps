@@ -112,7 +112,7 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
                 article class="card min-w-0" {
                     header {
                         h2 class="text-base font-semibold tracking-[-0.015em]" { "Brand logo" }
-                        p { "Upload a PNG, JPEG, WebP, or GIF image. Beacon resizes it to a 128x128 PNG." }
+                        p { "Upload a PNG, JPEG, WebP, or GIF image. Beacon Probes resizes it to a 128x128 PNG." }
                     }
                     section class="space-y-4" {
                         @if let Some(ref blob_id) = brand.logo_blob_id {

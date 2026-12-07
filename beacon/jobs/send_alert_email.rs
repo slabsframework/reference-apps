@@ -144,7 +144,7 @@ mod tests {
             "send_alert_email",
             json!({
                 "to": "oncall@example.com",
-                "subject": "[Beacon] API Outage",
+                "subject": "[Beacon Probes] API Outage",
                 "headline": "Payments API is down",
                 "body": "Two consecutive health checks failed.\nInvestigating now.",
             }),
@@ -154,7 +154,7 @@ mod tests {
         let emails = app.sent_emails().await;
         assert_eq!(emails.len(), 1);
         assert_eq!(emails[0].to_addr, "oncall@example.com");
-        assert_eq!(emails[0].subject, "[Beacon] API Outage");
+        assert_eq!(emails[0].subject, "[Beacon Probes] API Outage");
         assert!(emails[0].text_body.contains("Payments API is down"));
 
         let html = emails[0]
@@ -175,13 +175,13 @@ mod tests {
             "send_alert_email",
             json!({
                 "to": "alerts@example.com",
-                "subject": "Confirm your Beacon status subscription",
+                "subject": "Confirm your Beacon Probes status subscription",
                 "headline": "Confirm your subscription",
                 "body": "Click below to confirm.",
                 "cta_label": "Confirm subscription",
-                "cta_url": "https://slabs-beacon.fly.dev/subscribe/confirm?id=sub_1&sig=abc",
+                "cta_url": "https://beaconprobes.com/subscribe/confirm?id=sub_1&sig=abc",
                 "footer_link_label": "Unsubscribe",
-                "footer_link_url": "https://slabs-beacon.fly.dev/subscribe/unsubscribe?id=sub_1&sig=def",
+                "footer_link_url": "https://beaconprobes.com/subscribe/unsubscribe?id=sub_1&sig=def",
             }),
         )
         .await;
@@ -189,14 +189,13 @@ mod tests {
         let emails = app.sent_emails().await;
         assert_eq!(emails.len(), 1);
         assert!(emails[0].text_body.contains(
-            "Confirm subscription: https://slabs-beacon.fly.dev/subscribe/confirm?id=sub_1&sig=abc"
+            "Confirm subscription: https://beaconprobes.com/subscribe/confirm?id=sub_1&sig=abc"
         ));
         let html = emails[0].html_body.as_deref().expect("html_body");
+        assert!(html
+            .contains("href=\"https://beaconprobes.com/subscribe/confirm?id=sub_1&amp;sig=abc\""));
         assert!(html.contains(
-            "href=\"https://slabs-beacon.fly.dev/subscribe/confirm?id=sub_1&amp;sig=abc\""
-        ));
-        assert!(html.contains(
-            "href=\"https://slabs-beacon.fly.dev/subscribe/unsubscribe?id=sub_1&amp;sig=def\""
+            "href=\"https://beaconprobes.com/subscribe/unsubscribe?id=sub_1&amp;sig=def\""
         ));
         assert!(!html.contains("Your verification code is"));
     }
@@ -209,8 +208,8 @@ mod tests {
             "send_alert_email",
             json!({
                 "to": "ops@example.com",
-                "subject": "Your Beacon verification code",
-                "headline": "Sign in to Beacon",
+                "subject": "Your Beacon Probes verification code",
+                "headline": "Sign in to Beacon Probes",
                 "code": "RY7EKF",
                 "body": "This code expires in 15 minutes. If you did not ask for it, you can ignore this email.",
             }),

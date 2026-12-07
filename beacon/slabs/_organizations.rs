@@ -364,7 +364,7 @@ async fn default_org_name(ctx: &AppCtx) -> SlabResult<String> {
         .await?;
     Ok(row
         .map(|(name,)| name)
-        .unwrap_or_else(|| "Beacon".to_string()))
+        .unwrap_or_else(|| "Beacon Probes".to_string()))
 }
 
 fn public_base_url(ctx: &AppCtx, headers: &HeaderMap) -> String {

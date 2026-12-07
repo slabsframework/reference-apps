@@ -77,8 +77,8 @@ async fn handle(
                 "send_alert_email",
                 json!({
                     "to": email,
-                    "subject": "Your Beacon verification code",
-                    "headline": "Sign in to Beacon",
+                    "subject": "Your Beacon Probes verification code",
+                    "headline": "Sign in to Beacon Probes",
                     "code": issued.code,
                     "body": "This code expires in 15 minutes. If you did not ask for it, you can ignore this email.",
                 }),
@@ -145,8 +145,8 @@ mod tests {
         assert_eq!(jobs[0].job_name, "send_alert_email");
         assert!(jobs[0].payload_json.contains("ops@example.com"));
         let payload: serde_json::Value = serde_json::from_str(&jobs[0].payload_json).unwrap();
-        assert_eq!(payload["subject"], "Your Beacon verification code");
-        assert_eq!(payload["headline"], "Sign in to Beacon");
+        assert_eq!(payload["subject"], "Your Beacon Probes verification code");
+        assert_eq!(payload["headline"], "Sign in to Beacon Probes");
         let code = payload["code"].as_str().unwrap();
         assert_eq!(code.len(), 6);
         assert!(

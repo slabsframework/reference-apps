@@ -66,7 +66,7 @@ jobs:
           echo "campfire=$(echo "$changed" | grep -q '^campfire/' && echo true || echo false)" >> "$GITHUB_OUTPUT"
 
   deploy-beacon:
-    name: Deploy Beacon (slabs-beacon)
+    name: Deploy Beacon Probes (slabs-beacon)
     needs: detect
     if: needs.detect.outputs.beacon == 'true'
     runs-on: ubuntu-latest
@@ -97,7 +97,7 @@ jobs:
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN_BEACON }}
         run: flyctl deploy --app slabs-beacon --ha=false --strategy immediate --remote-only
       - name: Verify /health/ready
-        run: curl -fsS https://slabs-beacon.fly.dev/health/ready
+        run: curl -fsS https://beaconprobes.com/health/ready
 
   deploy-fizzy:
     name: Deploy Fizzy (slabs-fizzy)

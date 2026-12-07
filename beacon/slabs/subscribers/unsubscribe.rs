@@ -57,7 +57,7 @@ async fn handle(
         &ctx.auth,
         jar,
         crate::routes::status::show_status(),
-        &Flash::info("You have been unsubscribed from Beacon status alerts."),
+        &Flash::info("You have been unsubscribed from Beacon Probes status alerts."),
     ))
 }
 

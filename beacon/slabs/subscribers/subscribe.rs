@@ -14,7 +14,7 @@ use crate::discovered_slabs::_layout::{flash_toast, icon_check_circle};
 pub fn slab() -> SlabDef {
     SlabDef::post("/subscribe", handle)
         .name("subscribers.subscribe")
-        .summary("Subscribe an email address to Beacon status alerts")
+        .summary("Subscribe an email address to Beacon Probes status alerts")
         .public()
 }
 
@@ -127,7 +127,7 @@ async fn handle(
                         "Check your inbox to confirm"
                     }
                     p class="text-xs text-muted-foreground leading-relaxed" {
-                        "Beacon sent a confirmation link to "
+                        "Beacon Probes sent a confirmation link to "
                         strong class="font-medium text-foreground break-all" { (email) }
                         ". Open that link to confirm incident emails."
                     }
@@ -165,7 +165,10 @@ mod tests {
         let emails = app.sent_emails().await;
         assert_eq!(emails.len(), 1);
         assert_eq!(emails[0].to_addr, "alerts@example.com");
-        assert_eq!(emails[0].subject, "Confirm your Beacon status subscription");
+        assert_eq!(
+            emails[0].subject,
+            "Confirm your Beacon Probes status subscription"
+        );
         assert!(emails[0].text_body.contains("/subscribe/confirm?id=sub_"));
         assert!(emails[0].text_body.contains("&sig="));
         assert!(emails[0]

@@ -496,7 +496,7 @@ mod tests {
         assert!(!anon_html.contains("name=\"density\""));
         assert!(!anon_html.contains("Check your URLs"));
         assert!(!anon_html.contains("on a live page"));
-        assert!(!anon_html.contains("How Beacon runs"));
+        assert!(!anon_html.contains("How Beacon Probes runs"));
         let services_pos = anon_html.find("id=\"live-status\"").unwrap();
         let incidents_pos = anon_html.find("id=\"ongoing-incidents\"").unwrap();
         let terminal_pos = anon_html.find("id=\"probe-terminal\"").unwrap();
@@ -530,7 +530,7 @@ mod tests {
         assert!(!authed_html.contains("name=\"density\""));
         assert!(!authed_html.contains("Check your URLs"));
         assert!(!authed_html.contains("on a live page"));
-        assert!(!authed_html.contains("How Beacon runs"));
+        assert!(!authed_html.contains("How Beacon Probes runs"));
         assert!(!authed_html.contains("id=\"probe-terminal\""));
         assert!(!authed_html.contains("data-probe-terminal"));
         assert!(!authed_html.contains("data-sse-url=\"/stream/status\""));

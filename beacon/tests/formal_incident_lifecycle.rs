@@ -1,4 +1,4 @@
-//! Stateright formal model of Beacon's monitor-probe, incident lifecycle,
+//! Stateright formal model of Beacon Probes's monitor-probe, incident lifecycle,
 //! optimistic-locking responder edits, signed-link acknowledgements, and
 //! delayed SLA escalation protocol.
 //!

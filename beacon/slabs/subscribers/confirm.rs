@@ -67,7 +67,7 @@ async fn handle(
         &ctx.auth,
         jar,
         crate::routes::status::show_status(),
-        &Flash::success("Subscription confirmed. You will receive Beacon status alerts."),
+        &Flash::success("Subscription confirmed. You will receive Beacon Probes status alerts."),
     ))
 }
 

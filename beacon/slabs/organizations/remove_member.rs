@@ -87,10 +87,10 @@ async fn handle(
             "send_alert_email",
             json!({
                 "to": email,
-                "subject": format!("Removed from {org_name} on Beacon"),
+                "subject": format!("Removed from {org_name} on Beacon Probes"),
                 "headline": format!("Removed from {org_name}"),
                 "body": format!(
-                    "An admin removed you from {org_name} on Beacon.\nYour Beacon account still exists.\nIf you did not expect this change, contact an admin of {org_name}."
+                    "An admin removed you from {org_name} on Beacon Probes.\nYour Beacon Probes account still exists.\nIf you did not expect this change, contact an admin of {org_name}."
                 ),
             }),
         )
@@ -301,13 +301,16 @@ mod tests {
         let emails = app.sent_emails().await;
         assert_eq!(emails.len(), 1);
         assert_eq!(emails[0].to_addr, format!("{target}@example.com"));
-        assert_eq!(emails[0].subject, "Removed from Acme  Operations on Beacon");
+        assert_eq!(
+            emails[0].subject,
+            "Removed from Acme  Operations on Beacon Probes"
+        );
         assert!(emails[0]
             .text_body
-            .contains("An admin removed you from Acme  Operations on Beacon."));
+            .contains("An admin removed you from Acme  Operations on Beacon Probes."));
         assert!(emails[0]
             .text_body
-            .contains("Your Beacon account still exists."));
+            .contains("Your Beacon Probes account still exists."));
         assert!(emails[0]
             .text_body
             .contains("contact an admin of Acme  Operations."));

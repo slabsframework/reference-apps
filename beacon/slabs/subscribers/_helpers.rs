@@ -59,9 +59,9 @@ pub async fn enqueue_confirmation_email_in_tx(
             "send_alert_email",
             json!({
                 "to": email,
-                "subject": "Confirm your Beacon status subscription",
+                "subject": "Confirm your Beacon Probes status subscription",
                 "headline": "Confirm your subscription",
-                "body": "Click the button below to confirm your Beacon status alert subscription. This link expires in 48 hours.",
+                "body": "Click the button below to confirm your Beacon Probes status alert subscription. This link expires in 48 hours.",
                 "cta_label": "Confirm subscription",
                 "cta_url": confirm_url,
                 "footer_link_label": "Unsubscribe",

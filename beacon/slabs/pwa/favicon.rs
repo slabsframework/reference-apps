@@ -9,7 +9,7 @@ const FAVICON_ICO: &[u8] = include_bytes!("../../assets/favicon.ico");
 pub fn slab() -> SlabDef {
     SlabDef::get("/favicon.ico", handle)
         .name("pwa.favicon")
-        .summary("Serve the Beacon favicon")
+        .summary("Serve the Beacon Probes favicon")
         .public()
 }
 

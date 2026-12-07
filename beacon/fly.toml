@@ -30,7 +30,7 @@ kill_timeout = "20s"
   SLABS_LOG_FORMAT = "json"
   SLABS_THEME = "system"
   SLABS_WEBHOOKS_LIVE = "true"
-  BEACON_PUBLIC_URL = "https://slabs-beacon.fly.dev"
+  BEACON_PUBLIC_URL = "https://beaconprobes.com"
 
 [[mounts]]
   source = "slabs_beacon_data"

@@ -322,7 +322,7 @@ async fn handle(
         section class="card max-w-xl mx-auto" {
             header {
                 h1 class="text-xl sm:text-2xl font-semibold tracking-[-0.025em]" { "Bug report submitted" }
-                p { "Your report and diagnostics were recorded in the Beacon incident inbox." }
+                p { "Your report and diagnostics were recorded in the Beacon Probes incident inbox." }
             }
             section class="space-y-4 text-sm" {
                 p class="text-muted-foreground" {

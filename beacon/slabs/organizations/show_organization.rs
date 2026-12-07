@@ -250,7 +250,7 @@ mod tests {
         let member_page = app.get_with_cookie("/organization", &member_cookie).await;
         member_page
             .assert_ok()
-            .assert_contains("Beacon")
+            .assert_contains("Beacon Probes")
             .assert_contains("Only admins can invite or remove people and change roles.");
         assert!(!member_page.text().contains("Invite by email"));
 

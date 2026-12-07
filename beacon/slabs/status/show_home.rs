@@ -15,7 +15,7 @@ use crate::discovered_slabs::_layout::{
 pub fn slab() -> SlabDef {
     SlabDef::get("/", handle)
         .name("status.show_home")
-        .summary("Render the Beacon landing page or JSON status snapshot")
+        .summary("Render the Beacon Probes landing page or JSON status snapshot")
         .public()
 }
 
@@ -98,7 +98,8 @@ mod tests {
             .assert_contains("All systems operational")
             .assert_contains("Check your URLs")
             .assert_contains("on a live page")
-            .assert_contains("How Beacon runs")
+            .assert_contains("How Beacon Probes runs")
+            .assert_contains("<title>Beacon Probes</title>")
             .assert_contains("https://github.com/slabsframework/reference-apps/tree/main/beacon")
             .assert_contains("href=\"/dashboard\"")
             .assert_contains("View the dashboard")
@@ -120,7 +121,8 @@ mod tests {
             .assert_ok()
             .assert_contains("Check your URLs")
             .assert_contains("on a live page")
-            .assert_contains("How Beacon runs")
+            .assert_contains("How Beacon Probes runs")
+            .assert_contains("<title>Beacon Probes</title>")
             .assert_contains("Open dashboard");
         let authed_html = authed_res.text();
         assert!(!authed_html.contains(">Sign in<"));

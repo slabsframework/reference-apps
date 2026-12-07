@@ -16,8 +16,8 @@ pub fn slab() -> SlabDef {
 async fn handle(State(ctx): State<AppCtx>) -> impl IntoResponse {
     let icon_url = ctx.assets.url("icon.svg");
     let body = json!({
-        "name": "Beacon",
-        "short_name": "Beacon",
+        "name": "Beacon Probes",
+        "short_name": "Beacon Probes",
         "start_url": "/",
         "display": "standalone",
         "background_color": "#0b1120",
@@ -53,7 +53,8 @@ mod tests {
         let res = app.get("/manifest.webmanifest").await;
         assert_eq!(res.status, StatusCode::OK);
         let body = res.text();
-        assert!(body.contains("\"name\":\"Beacon\""));
+        assert!(body.contains("\"name\":\"Beacon Probes\""));
+        assert!(body.contains("\"short_name\":\"Beacon Probes\""));
         assert!(body.contains("\"display\":\"standalone\""));
         assert!(body.contains("\"background_color\":\"#0b1120\""));
         assert!(body.contains("\"theme_color\":\"#10b981\""));

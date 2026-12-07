@@ -97,7 +97,7 @@ pub struct Brand {
 impl Default for Brand {
     fn default() -> Self {
         Self {
-            site_name: "Beacon Status".to_string(),
+            site_name: "Beacon Probes".to_string(),
             tagline: "Live endpoint checks and incident updates.".to_string(),
             logo_blob_id: None,
         }
@@ -504,7 +504,7 @@ pub fn shell_themed(
     )
     .theme(theme)
     .description(brand.tagline.clone())
-    // Beacon does not use `morph` swaps; idiomorph-ext's `isInlineSwap` treats
+    // Beacon Probes does not use `morph` swaps; idiomorph-ext's `isInlineSwap` treats
     // non-morph OOB swap styles (`beforeend`, `afterbegin`) as inline swaps,
     // which causes HTMX to insert wrapper `<tbody>` elements instead of their
     // `<tr>` children.
@@ -784,7 +784,7 @@ pub fn render_marketing_hero(
                 }
 
                 p class="bc-mkt-subhead" {
-                    "Beacon checks your URLs every 60 seconds and sends email or webhook alerts when a check fails. Use this hosted instance now, or "
+                    "Beacon Probes checks your URLs every 60 seconds and sends email or webhook alerts when a check fails. Use this hosted instance now, or "
                     a
                         href=(BEACON_REPO_URL)
                         target="_blank"
@@ -821,9 +821,9 @@ pub fn render_marketing_hero(
 #[must_use]
 pub fn render_marketing_bento() -> Markup {
     maud! {
-        section class="space-y-3" aria-label="How Beacon runs" {
+        section class="space-y-3" aria-label="How Beacon Probes runs" {
             div class="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1" {
-                h2 class="text-base font-semibold tracking-[-0.015em]" { "How Beacon runs" }
+                h2 class="text-base font-semibold tracking-[-0.015em]" { "How Beacon Probes runs" }
                 span class="text-xs text-muted-foreground" {
                     "Hosted here, or "
                     a
@@ -845,7 +845,7 @@ pub fn render_marketing_bento() -> Markup {
                     }
                     h3 class="text-sm font-semibold text-foreground" { "Scheduled HTTP checks" }
                     p class="text-xs leading-relaxed text-muted-foreground" {
-                        "Beacon checks each URL every 60 seconds and blocks private network addresses. It encrypts saved access headers and accepts check-ins from background jobs."
+                        "Beacon Probes checks each URL every 60 seconds and blocks private network addresses. It encrypts saved access headers and accepts check-ins from background jobs."
                     }
                 }
                 article class="bc-bento-card" {
@@ -879,7 +879,7 @@ pub fn render_marketing_bento() -> Markup {
                         {
                             "self-host your own copy"
                         }
-                        ". Beacon runs as a single server with automatic backups and no separate database or queue to manage."
+                        ". Beacon Probes runs as a single server with automatic backups and no separate database or queue to manage."
                     }
                 }
             }
@@ -912,7 +912,7 @@ pub fn render_marketing_bento() -> Markup {
                     }
                     h3 class="text-sm font-semibold text-foreground" { "Coordinated incident workflow" }
                     p class="text-xs leading-relaxed text-muted-foreground" {
-                        "Post incident updates and acknowledge alerts in one click. Beacon blocks conflicting edits from teammates and escalates unacknowledged outages after 15 minutes."
+                        "Post incident updates and acknowledge alerts in one click. Beacon Probes blocks conflicting edits from teammates and escalates unacknowledged outages after 15 minutes."
                     }
                 }
                 article class="bc-bento-card" {

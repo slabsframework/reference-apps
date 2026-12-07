@@ -190,10 +190,10 @@ async fn handle(
             "send_alert_email",
             json!({
                 "to": email,
-                "subject": format!("Join {org_name} on Beacon"),
+                "subject": format!("Join {org_name} on Beacon Probes"),
                 "headline": format!("Join {org_name}"),
                 "body": format!(
-                    "{inviter_name} invited you to {org_name} on Beacon. Open the link to join. It works for 7 days."
+                    "{inviter_name} invited you to {org_name} on Beacon Probes. Open the link to join. It works for 7 days."
                 ),
                 "cta_label": "Join organization",
                 "cta_url": link,

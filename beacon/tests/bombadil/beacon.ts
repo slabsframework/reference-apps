@@ -1,7 +1,7 @@
-// Bombadil UI property-based testing specification for Beacon.
+// Bombadil UI property-based testing specification for Beacon Probes.
 //
 // Zero Node.js runtime required: run directly with the standalone `bombadil`
-// binary against an ephemeral Beacon server (see `./scripts/verify-bombadil.sh`).
+// binary against an ephemeral Beacon Probes server (see `./scripts/verify-bombadil.sh`).
 
 import { always } from "@antithesishq/bombadil";
 import { isAction, type Range } from "@antithesishq/bombadil/actions";

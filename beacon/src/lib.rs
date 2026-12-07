@@ -42,7 +42,7 @@ async fn seed_demo_incidents(ctx: &slabs::prelude::AppCtx) -> slabs::SlabResult<
             title: "Elevated edge latency on Slabs Homepage",
             slug: "elevated-edge-latency-on-slabs-homepage",
             severity: "major",
-            body_md: "### Summary\n\nRequests to `https://slabsframework.github.io/slabs/` returned slow TLS handshakes and intermittent HTTP 502 responses for 14 minutes after an edge routing change.\n\n### Timeline\n\n- **18:04 UTC:** Beacon recorded two consecutive slow checks above 1,800 ms and opened this incident.\n- **18:07 UTC:** An operator acknowledged the alert and confirmed slow origin fetches from the `iad` edge node.\n- **18:13 UTC:** Stale edge cache entries expired and responses dropped below 40 ms.\n- **18:18 UTC:** Five consecutive HTTP 200 checks passed. Incident marked resolved.\n\n### Follow-up\n\nKeep the 60-second check interval and verify static cache headers after deploys.",
+            body_md: "### Summary\n\nRequests to `https://slabsframework.github.io/slabs/` returned slow TLS handshakes and intermittent HTTP 502 responses for 14 minutes after an edge routing change.\n\n### Timeline\n\n- **18:04 UTC:** Beacon Probes recorded two consecutive slow checks above 1,800 ms and opened this incident.\n- **18:07 UTC:** An operator acknowledged the alert and confirmed slow origin fetches from the `iad` edge node.\n- **18:13 UTC:** Stale edge cache entries expired and responses dropped below 40 ms.\n- **18:18 UTC:** Five consecutive HTTP 200 checks passed. Incident marked resolved.\n\n### Follow-up\n\nKeep the 60-second check interval and verify static cache headers after deploys.",
             created_at: "2026-12-04T18:04:00.000000Z",
             acknowledged_at: "2026-12-04T18:07:00.000000Z",
             resolved_at: "2026-12-04T18:18:00.000000Z",
@@ -121,4 +121,60 @@ pub async fn test_app() -> slabs::test::TestApp {
         .unwrap();
     }
     app
+}
+
+#[cfg(test)]
+mod branding_tests {
+    const BRANDING_MIGRATION: &str =
+        include_str!("../migrations/20261207032323_beacon_probes_branding.sql");
+
+    #[tokio::test]
+    async fn branding_migration_updates_defaults_and_preserves_custom_names() {
+        let app = crate::test_app().await;
+        let (site_name,): (String,) =
+            sqlx::query_as("SELECT site_name FROM settings WHERE id = 'default'")
+                .fetch_one(app.ctx.db.reader())
+                .await
+                .unwrap();
+        let (org_name,): (String,) =
+            sqlx::query_as("SELECT name FROM organizations WHERE id = 'org_beacon'")
+                .fetch_one(app.ctx.db.reader())
+                .await
+                .unwrap();
+        assert_eq!(site_name, "Beacon Probes");
+        assert_eq!(org_name, "Beacon Probes");
+
+        for (site, org, expected_site, expected_org) in [
+            ("Beacon Status", "Beacon", "Beacon Probes", "Beacon Probes"),
+            ("Beacon", "Acme", "Beacon Probes", "Acme"),
+            ("Acme Status", "Acme", "Acme Status", "Acme"),
+        ] {
+            sqlx::query("UPDATE settings SET site_name = ? WHERE id = 'default'")
+                .bind(site)
+                .execute(app.ctx.db.writer())
+                .await
+                .unwrap();
+            sqlx::query("UPDATE organizations SET name = ? WHERE id = 'org_beacon'")
+                .bind(org)
+                .execute(app.ctx.db.writer())
+                .await
+                .unwrap();
+            sqlx::raw_sql(BRANDING_MIGRATION)
+                .execute(app.ctx.db.writer())
+                .await
+                .unwrap();
+            let (site_name,): (String,) =
+                sqlx::query_as("SELECT site_name FROM settings WHERE id = 'default'")
+                    .fetch_one(app.ctx.db.reader())
+                    .await
+                    .unwrap();
+            let (org_name,): (String,) =
+                sqlx::query_as("SELECT name FROM organizations WHERE id = 'org_beacon'")
+                    .fetch_one(app.ctx.db.reader())
+                    .await
+                    .unwrap();
+            assert_eq!(site_name, expected_site);
+            assert_eq!(org_name, expected_org);
+        }
+    }
 }

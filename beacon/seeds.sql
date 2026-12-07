@@ -1,7 +1,7 @@
 -- Idempotent development & demo seed data applied via `slabs db seed` or `slabs dev --ephemeral`.
 
 INSERT OR IGNORE INTO settings (id, site_name, tagline, logo_blob_id, updated_at)
-VALUES ('default', 'Beacon Status', 'Live uptime monitoring powered by Slabs.', NULL, '2026-12-04T00:00:00.000000Z');
+VALUES ('default', 'Beacon Probes', 'Live uptime monitoring powered by Slabs.', NULL, '2026-12-04T00:00:00.000000Z');
 
 INSERT OR IGNORE INTO monitors (
     id, name, slug, url, method, expected_status, interval_secs,

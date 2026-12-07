@@ -32,6 +32,7 @@ jobs:
   detect:
     name: Detect changed apps
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     outputs:
       beacon: ${{ steps.changes.outputs.beacon }}
       fizzy: ${{ steps.changes.outputs.fizzy }}
@@ -70,6 +71,7 @@ jobs:
     needs: detect
     if: needs.detect.outputs.beacon == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     concurrency:
       group: fly-deploy-slabs-beacon
       cancel-in-progress: false
@@ -104,6 +106,7 @@ jobs:
     needs: detect
     if: needs.detect.outputs.fizzy == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     concurrency:
       group: fly-deploy-slabs-fizzy
       cancel-in-progress: false
@@ -138,6 +141,7 @@ jobs:
     needs: detect
     if: needs.detect.outputs.writebook == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     concurrency:
       group: fly-deploy-slabs-writebook
       cancel-in-progress: false
@@ -172,6 +176,7 @@ jobs:
     needs: detect
     if: needs.detect.outputs.campfire == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     concurrency:
       group: fly-deploy-slabs-campfire
       cancel-in-progress: false

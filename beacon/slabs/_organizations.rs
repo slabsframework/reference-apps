@@ -87,6 +87,11 @@ pub async fn load_current_organization(
     fallback_role: &str,
 ) -> SlabResult<CurrentOrganization> {
     let memberships = list_memberships(ctx.db.reader(), user_id).await?;
+    if memberships.is_empty() {
+        return Err(SlabError::forbidden(
+            "You do not belong to an organization.",
+        ));
+    }
     let cookie_org = ctx.auth.verify_cookie(jar, ORG_COOKIE);
     let (id, role) = resolve_org_role(&memberships, None, cookie_org.as_deref(), fallback_role);
     let name = match membership_name(&memberships, &id) {
@@ -369,4 +374,36 @@ fn public_base_url(ctx: &AppCtx, headers: &HeaderMap) -> String {
         return format!("{proto}://{host}");
     }
     String::new()
+}
+
+#[cfg(test)]
+mod tests {
+    #[tokio::test]
+    async fn removed_user_cannot_reuse_a_session_for_organization_access() {
+        let app = crate::test_app().await;
+        let cookie = app.acting_as("usr_admin", "admin").await;
+        app.get_with_cookie("/organization", &cookie)
+            .await
+            .assert_ok();
+        sqlx::query("DELETE FROM organization_members WHERE user_id = 'usr_admin'")
+            .execute(app.ctx.db.writer())
+            .await
+            .unwrap();
+
+        app.get_with_cookie("/organization", &cookie)
+            .await
+            .assert_forbidden();
+        app.get_with_cookie("/monitors", &cookie)
+            .await
+            .assert_forbidden();
+        app.post_form_with_cookie(
+            "/monitors",
+            &cookie,
+            "name=API&url=https%3A%2F%2Fexample.com%2Fhealth",
+        )
+        .await
+        .assert_forbidden();
+        app.get_with_cookie("/dashboard", &cookie).await.assert_ok();
+        app.get("/login").await.assert_ok();
+    }
 }

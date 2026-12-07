@@ -262,6 +262,7 @@ mod tests {
             "SELECT u.email, m.role \
              FROM organization_members m \
              JOIN users u ON u.id = m.user_id \
+             WHERE u.email IN ('alice@example.com', 'bob@example.com') \
              ORDER BY u.email ASC",
         )
         .fetch_all(app.ctx.db.reader())
@@ -324,10 +325,11 @@ mod tests {
             )
             .await;
         mismatched.assert_status(StatusCode::BAD_REQUEST);
-        let (users,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM users")
-            .fetch_one(app.ctx.db.reader())
-            .await
-            .unwrap();
+        let (users,): (i64,) =
+            sqlx::query_as("SELECT COUNT(*) FROM users WHERE email = 'other@example.com'")
+                .fetch_one(app.ctx.db.reader())
+                .await
+                .unwrap();
         assert_eq!(users, 0);
 
         app.post_form(

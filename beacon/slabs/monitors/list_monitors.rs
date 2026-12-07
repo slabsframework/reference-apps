@@ -485,7 +485,7 @@ mod tests {
     #[tokio::test]
     async fn disclosure_card_renders_toggle_icons_without_form_button() {
         let app = crate::test_app().await;
-        let cookie = app.acting_as("usr_1", "admin").await;
+        let cookie = app.acting_as("usr_admin", "admin").await;
 
         let resp = app.get_with_cookie("/monitors", &cookie).await;
         resp.assert_ok()
@@ -504,7 +504,7 @@ mod tests {
         let app = crate::test_app().await;
         seed_monitor(&app, "Core API", "core-api", 1.0, 1).await;
         seed_monitor(&app, "Paused API", "paused-api", 2.0, 0).await;
-        let cookie = app.acting_as("usr_1", "admin").await;
+        let cookie = app.acting_as("usr_admin", "admin").await;
 
         let all_html = app
             .get_with_cookie("/monitors", &cookie)

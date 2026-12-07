@@ -51,8 +51,6 @@ async fn handle(
 ) -> SlabResult<Response> {
     let principal = ctx.auth.require_write_auth(&jar, &headers).await?;
     let org = load_current_organization(&ctx, &jar, &principal.user_id, &principal.role).await?;
-    // A session with no membership row keeps its role on the default organization.
-    // Signed-in members of a real organization use that membership's role.
     if org.role != "admin" {
         return Err(SlabError::forbidden(
             "Only an organization admin can add a monitor.",
@@ -361,7 +359,7 @@ mod tests {
     #[tokio::test]
     async fn write_bearer_creates_monitor_encrypts_secret_enqueues_job_and_audits() {
         let app = crate::test_app().await;
-        let write_token = app.acting_as_bearer("usr_1", "admin", "write").await;
+        let write_token = app.acting_as_bearer("usr_admin", "admin", "write").await;
         let plaintext_auth = "Bearer super-secret-upstream-token";
 
         let req = Request::builder()
@@ -414,7 +412,7 @@ mod tests {
     #[tokio::test]
     async fn private_url_returns_422_with_htmx_retarget_and_plain_full_page() {
         let app = crate::test_app().await;
-        let cookie = app.acting_as("usr_1", "admin").await;
+        let cookie = app.acting_as("usr_admin", "admin").await;
 
         let htmx_resp = app
             .post_form_with_cookie(
@@ -444,7 +442,7 @@ mod tests {
     #[tokio::test]
     async fn browser_create_sets_persistent_one_time_heartbeat_secret_cookie_cleared_on_view() {
         let app = crate::test_app().await;
-        let cookie = app.acting_as("usr_1", "admin").await;
+        let cookie = app.acting_as("usr_admin", "admin").await;
 
         let resp = app
             .post_plain_form_with_cookie(
@@ -519,7 +517,7 @@ mod tests {
             .unwrap();
         }
 
-        let admin = app.acting_as("usr_1", "admin").await;
+        let admin = app.acting_as("usr_admin", "admin").await;
         app.post_form_with_cookie(
             "/monitors",
             &admin,

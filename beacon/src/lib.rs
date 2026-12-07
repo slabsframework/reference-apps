@@ -92,5 +92,33 @@ pub async fn boot(config: slabs::AppConfig) -> slabs::SlabResult<SlabsApp> {
 
 #[cfg(test)]
 pub async fn test_app() -> slabs::test::TestApp {
-    slabs::test::TestApp::boot("beacon", &MIGRATOR, collect_slabs(), collect_jobs()).await
+    let app =
+        slabs::test::TestApp::boot("beacon", &MIGRATOR, collect_slabs(), collect_jobs()).await;
+    for (user_id, role) in [
+        ("usr_1", "member"),
+        ("usr_member", "member"),
+        ("usr_admin", "admin"),
+    ] {
+        sqlx::query(
+            "INSERT INTO users (id, email, name, password_hash, role, created_at) VALUES (?, ?, ?, 'hash', ?, ?)",
+        )
+        .bind(user_id)
+        .bind(format!("{user_id}@example.test"))
+        .bind(user_id)
+        .bind(role)
+        .bind(app.ctx.clock.now_rfc3339())
+        .execute(app.ctx.db.writer())
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO organization_members (organization_id, user_id, role, created_at) VALUES ('org_beacon', ?, ?, ?)",
+        )
+        .bind(user_id)
+        .bind(role)
+        .bind(app.ctx.clock.now_rfc3339())
+        .execute(app.ctx.db.writer())
+        .await
+        .unwrap();
+    }
+    app
 }

@@ -16,14 +16,16 @@ const MIN_DESCRIPTION_CHARS: usize = 3;
 const MAX_DESCRIPTION_CHARS: usize = 4_000;
 const MAX_TITLE_CHARS: usize = 200;
 const MAX_ATTACHMENTS: usize = 3;
-const MAX_ATTACHMENT_BYTES: usize = 10 * 1024 * 1024;
-const MAX_TOTAL_ATTACHMENT_BYTES: usize = 20 * 1024 * 1024;
+const MAX_ATTACHMENT_BYTES: usize = 5 * 1024 * 1024;
+const MAX_TOTAL_ATTACHMENT_BYTES: usize = 10 * 1024 * 1024;
+const RATE_LIMIT_MAX_REPORTS: u32 = 5;
+const RATE_LIMIT_WINDOW_SECS: u64 = 900;
 
 pub fn slab() -> SlabDef {
     SlabDef::post("/support/report_bug", handle)
         .name("support.report_bug")
         .summary("Submit a user bug report with optional attachments")
-        .max_body_bytes(21 * 1024 * 1024)
+        .max_body_bytes(11 * 1024 * 1024)
 }
 
 #[derive(Debug, Serialize)]
@@ -89,11 +91,11 @@ pub fn bug_report_form(source_file: &str) -> Markup {
                     name="attachments"
                     type="file"
                     multiple
-                    accept="image/png,image/jpeg,image/webp,image/gif,video/mp4,video/webm,text/plain,.txt,.log"
+                    accept="image/png,image/jpeg,image/webp,image/gif,text/plain,.txt,.log"
                     aria-describedby="bug-report-attachments-hint"
                     class="input w-full";
                 p id="bug-report-attachments-hint" class="text-xs text-muted-foreground" {
-                    "Accepted formats: PNG, JPEG, WebP, GIF, MP4, WebM, TXT, and LOG."
+                    "PNG, JPEG, WebP, GIF, TXT, and LOG. Up to 5 MiB per file, 10 MiB total."
                 }
             }
             button type="submit" class="cf-btn cf-btn-reversed w-full sm:w-auto justify-self-start" {
@@ -118,11 +120,9 @@ fn resolve_attachment_content_type(
             "image/jpeg" | "image/jpg" => Ok("image/jpeg"),
             "image/webp" => Ok("image/webp"),
             "image/gif" => Ok("image/gif"),
-            "video/mp4" => Ok("video/mp4"),
-            "video/webm" => Ok("video/webm"),
             "text/plain" => Ok("text/plain"),
             _ => Err(SlabError::bad_request(
-                "unsupported attachment type; allowed: png, jpeg, webp, gif, mp4, webm, txt, log",
+                "Unsupported attachment type. Allowed formats: PNG, JPEG, WebP, GIF, TXT, and LOG.",
             )),
         };
     }
@@ -137,12 +137,31 @@ fn resolve_attachment_content_type(
         Some("jpg" | "jpeg") => Ok("image/jpeg"),
         Some("webp") => Ok("image/webp"),
         Some("gif") => Ok("image/gif"),
-        Some("mp4") => Ok("video/mp4"),
-        Some("webm") => Ok("video/webm"),
         Some("txt" | "log") => Ok("text/plain"),
         _ => Err(SlabError::bad_request(
-            "unsupported attachment type; allowed: png, jpeg, webp, gif, mp4, webm, txt, log",
+            "Unsupported attachment type. Allowed formats: PNG, JPEG, WebP, GIF, TXT, and LOG.",
         )),
+    }
+}
+
+fn verify_attachment_magic_bytes(content_type: &str, bytes: &[u8]) -> SlabResult<()> {
+    let valid = match content_type {
+        "image/png" => bytes.starts_with(b"\x89PNG\r\n\x1a\n"),
+        "image/jpeg" => bytes.starts_with(&[0xFF, 0xD8, 0xFF]),
+        "image/gif" => bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a"),
+        "image/webp" => {
+            bytes.len() >= 12 && bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP")
+        }
+        "text/plain" => std::str::from_utf8(bytes).is_ok() && !bytes.contains(&0),
+        _ => false,
+    };
+
+    if valid {
+        Ok(())
+    } else {
+        Err(SlabError::bad_request(
+            "Attachment contents do not match the declared file type.",
+        ))
     }
 }
 
@@ -199,10 +218,10 @@ async fn handle(
     let session = ctx.auth.require_session(&jar).await?;
     ctx.rate_limit.check_pair(
         &format!("bug_report:ip:{ip}"),
-        10,
+        RATE_LIMIT_MAX_REPORTS,
         &format!("bug_report:user:{}", session.user_id),
-        10,
-        300,
+        RATE_LIMIT_MAX_REPORTS,
+        RATE_LIMIT_WINDOW_SECS,
     )?;
 
     let mut title: Option<String> = None;
@@ -253,19 +272,19 @@ async fn handle(
                     continue;
                 }
                 if pending_attachments.len() >= MAX_ATTACHMENTS {
-                    return Err(SlabError::bad_request("at most 3 attachments are allowed"));
+                    return Err(SlabError::bad_request("Attach at most 3 files."));
                 }
                 if bytes.len() > MAX_ATTACHMENT_BYTES {
                     return Err(SlabError::bad_request(
-                        "each attachment must be at most 10 MiB",
+                        "Each attachment must be 5 MiB or smaller.",
                     ));
                 }
                 total_attachment_bytes = total_attachment_bytes
                     .checked_add(bytes.len())
-                    .ok_or_else(|| SlabError::bad_request("attachment size overflow"))?;
+                    .ok_or_else(|| SlabError::bad_request("Attachment size overflow."))?;
                 if total_attachment_bytes > MAX_TOTAL_ATTACHMENT_BYTES {
                     return Err(SlabError::bad_request(
-                        "total attachments size must be at most 20 MiB",
+                        "Total attachments must be 10 MiB or smaller.",
                     ));
                 }
                 let filename = if raw_filename.is_empty() {
@@ -274,6 +293,7 @@ async fn handle(
                     raw_filename
                 };
                 let content_type = resolve_attachment_content_type(raw_ct.as_deref(), &filename)?;
+                verify_attachment_magic_bytes(content_type, &bytes)?;
                 pending_attachments.push(PendingAttachment {
                     filename,
                     content_type,
@@ -539,5 +559,20 @@ mod tests {
         assert!(html.contains("<!DOCTYPE html>"));
         assert!(html.contains("cf-auth-shell"));
         assert!(html.contains("Bug report submitted"));
+    }
+
+    #[test]
+    fn magic_bytes_validation_checks_all_supported_formats() {
+        assert!(super::verify_attachment_magic_bytes("image/png", b"\x89PNG\r\n\x1a\n").is_ok());
+        assert!(super::verify_attachment_magic_bytes("image/jpeg", &[0xFF, 0xD8, 0xFF]).is_ok());
+        assert!(super::verify_attachment_magic_bytes("image/gif", b"GIF89a").is_ok());
+        assert!(
+            super::verify_attachment_magic_bytes("image/webp", b"RIFF\x24\x00\x00\x00WEBP").is_ok()
+        );
+        assert!(super::verify_attachment_magic_bytes("text/plain", b"hello\n").is_ok());
+        assert!(super::verify_attachment_magic_bytes("image/png", b"<html>bad</html>").is_err());
+        assert!(super::verify_attachment_magic_bytes("text/plain", b"abc\0def").is_err());
+        assert!(super::resolve_attachment_content_type(Some("video/mp4"), "clip.mp4").is_err());
+        assert!(super::resolve_attachment_content_type(Some("video/webm"), "clip.webm").is_err());
     }
 }

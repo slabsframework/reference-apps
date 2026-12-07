@@ -38,7 +38,7 @@ jobs:
       sha: ${{ steps.plan.outputs.sha }}
       include: ${{ steps.plan.outputs.include }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
       # setup-flyctl's newest tag (v1.4) runs on Node 16, which GitHub's
@@ -83,10 +83,10 @@ jobs:
       # The scripts come from this workflow's commit, with the full history
       # for comparing commits. The app builds from the target commit, which
       # can be older than this workflow's commit.
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.detect.outputs.sha }}
           path: release

@@ -22,6 +22,11 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
             "Only an organization admin can delete an organization.",
         ));
     }
+    if org.is_default() {
+        return Err(SlabError::forbidden(
+            "You cannot delete the default Beacon Probes organization.",
+        ));
+    }
 
     let (jar, flash) = htmx::take_flash(&ctx.auth, jar);
     let theme = resolve_theme(&ctx, &jar);
@@ -104,8 +109,10 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
 
 #[cfg(test)]
 mod tests {
+    use slabs::prelude::id;
+
     #[tokio::test]
-    async fn only_organization_admins_can_view_the_delete_confirmation_page() {
+    async fn only_non_default_organization_admins_can_view_the_delete_confirmation_page() {
         let app = crate::test_app().await;
 
         app.get("/organization/delete").await.assert_unauthorized();
@@ -115,26 +122,77 @@ mod tests {
             .await
             .assert_forbidden();
 
-        let admin_cookie = app.acting_as("usr_admin", "admin").await;
+        // Even an admin of the default Beacon Probes organization cannot open deletion.
+        let beacon_admin_cookie = app.acting_as("usr_admin", "admin").await;
+        app.get_with_cookie("/organization/delete", &beacon_admin_cookie)
+            .await
+            .assert_forbidden();
+
+        // Create a non-default organization with 3 members (1 admin, 2 members).
+        let now = app.ctx.clock.now_rfc3339();
+        let org_id = id::new("org");
+        sqlx::query(
+            "INSERT INTO organizations (id, name, slug, created_at) VALUES (?, 'Acme Ops', 'acme-ops', ?)",
+        )
+        .bind(&org_id)
+        .bind(&now)
+        .execute(app.ctx.db.writer())
+        .await
+        .unwrap();
+
+        let mut user_ids = Vec::new();
+        for (idx, role) in ["admin", "member", "member"].iter().enumerate() {
+            let user_id = id::new("usr");
+            sqlx::query(
+                "INSERT INTO users (id, email, name, password_hash, role, created_at) \
+                 VALUES (?, ?, ?, 'hash', 'member', ?)",
+            )
+            .bind(&user_id)
+            .bind(format!("acme{idx}@example.com"))
+            .bind(format!("Acme User {idx}"))
+            .bind(&now)
+            .execute(app.ctx.db.writer())
+            .await
+            .unwrap();
+            sqlx::query(
+                "INSERT INTO organization_members (organization_id, user_id, role, created_at) \
+                 VALUES (?, ?, ?, ?)",
+            )
+            .bind(&org_id)
+            .bind(&user_id)
+            .bind(role)
+            .bind(&now)
+            .execute(app.ctx.db.writer())
+            .await
+            .unwrap();
+            user_ids.push(user_id);
+        }
+
+        let team_member_cookie = app.acting_as(&user_ids[1], "member").await;
+        app.get_with_cookie("/organization/delete", &team_member_cookie)
+            .await
+            .assert_forbidden();
+
+        let team_admin_cookie = app.acting_as(&user_ids[0], "admin").await;
         let res = app
-            .get_with_cookie("/organization/delete", &admin_cookie)
+            .get_with_cookie("/organization/delete", &team_admin_cookie)
             .await;
         res.assert_ok()
-            .assert_contains("Delete Beacon Probes?")
+            .assert_contains("Delete Acme Ops?")
             .assert_contains("This action is permanent and cannot be undone.")
             .assert_contains("No user accounts are deleted.")
             .assert_contains("All 3 members keep their Beacon Probes accounts")
             .assert_contains("action=\"/organization/delete\"")
-            .assert_contains("name=\"organization_id\" value=\"org_beacon\"")
+            .assert_contains(&format!("name=\"organization_id\" value=\"{org_id}\""))
             .assert_contains("name=\"csrf_token\"")
             .assert_contains("Delete organization permanently");
 
         // GET never deletes the organization or any user
-        let (orgs,): (i64,) =
-            sqlx::query_as("SELECT COUNT(*) FROM organizations WHERE id = 'org_beacon'")
-                .fetch_one(app.ctx.db.reader())
-                .await
-                .unwrap();
+        let (orgs,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM organizations WHERE id = ?")
+            .bind(&org_id)
+            .fetch_one(app.ctx.db.reader())
+            .await
+            .unwrap();
         assert_eq!(orgs, 1);
     }
 }

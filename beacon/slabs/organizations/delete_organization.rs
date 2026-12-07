@@ -43,6 +43,11 @@ async fn handle(
             "Only an organization admin can delete an organization.",
         ));
     }
+    if org.is_default() {
+        return Err(SlabError::forbidden(
+            "You cannot delete the default Beacon Probes organization.",
+        ));
+    }
     ctx.rate_limit
         .check(&format!("org_delete:{}", session.user_id), 10, 300)?;
     html::verify_csrf(&ctx.auth, &session.id, &input.csrf_token)?;
@@ -186,6 +191,8 @@ mod tests {
     use axum::http::StatusCode;
     use slabs::prelude::*;
 
+    use super::super::_helpers::sign_org_cookie;
+
     async fn session_and_csrf(
         app: &slabs::test::TestApp,
         user_id: &str,
@@ -197,8 +204,67 @@ mod tests {
         (cookie_hdr, csrf)
     }
 
+    async fn seed_custom_org(
+        app: &slabs::test::TestApp,
+        name: &str,
+        slug: &str,
+    ) -> (String, Vec<String>) {
+        let now = app.ctx.clock.now_rfc3339();
+        let org_id = id::new("org");
+        let mut user_ids = Vec::new();
+        for (display_name, email) in [
+            ("Alice Admin", "alice@acme.test"),
+            ("Bob Member", "bob@acme.test"),
+            ("Carol Member", "carol@acme.test"),
+        ] {
+            let user_id = id::new("usr");
+            sqlx::query(
+                "INSERT INTO users (id, email, name, password_hash, role, created_at) \
+                 VALUES (?, ?, ?, 'hash', 'member', ?)",
+            )
+            .bind(&user_id)
+            .bind(email)
+            .bind(display_name)
+            .bind(&now)
+            .execute(app.ctx.db.writer())
+            .await
+            .unwrap();
+            user_ids.push(user_id);
+        }
+
+        sqlx::query(
+            "INSERT INTO organizations (id, name, slug, created_at, created_by) \
+             VALUES (?, ?, ?, ?, ?)",
+        )
+        .bind(&org_id)
+        .bind(name)
+        .bind(slug)
+        .bind(&now)
+        .bind(&user_ids[0])
+        .execute(app.ctx.db.writer())
+        .await
+        .unwrap();
+
+        for (idx, user_id) in user_ids.iter().enumerate() {
+            let role = if idx == 0 { "admin" } else { "member" };
+            sqlx::query(
+                "INSERT INTO organization_members (organization_id, user_id, role, created_at) \
+                 VALUES (?, ?, ?, ?)",
+            )
+            .bind(&org_id)
+            .bind(user_id)
+            .bind(role)
+            .bind(&now)
+            .execute(app.ctx.db.writer())
+            .await
+            .unwrap();
+        }
+
+        (org_id, user_ids)
+    }
+
     #[tokio::test]
-    async fn enforces_auth_admin_role_csrf_and_matching_organization_id() {
+    async fn enforces_auth_admin_role_default_org_protection_csrf_and_matching_organization_id() {
         let app = crate::test_app().await;
 
         app.post_form("/organization/delete", "")
@@ -214,32 +280,51 @@ mod tests {
         .await
         .assert_forbidden();
 
-        let (admin_cookie, admin_csrf) = session_and_csrf(&app, "usr_admin", "admin").await;
+        // Even an admin of the default Beacon Probes organization with valid CSRF cannot delete it.
+        let (beacon_admin_cookie, beacon_admin_csrf) =
+            session_and_csrf(&app, "usr_admin", "admin").await;
+        app.post_form_with_cookie(
+            "/organization/delete",
+            &beacon_admin_cookie,
+            &format!("organization_id=org_beacon&csrf_token={beacon_admin_csrf}"),
+        )
+        .await
+        .assert_forbidden();
+
+        let (org_id, user_ids) = seed_custom_org(&app, "Acme Ops", "acme-ops").await;
+        let (admin_cookie, admin_csrf) = session_and_csrf(&app, &user_ids[0], "admin").await;
 
         // Missing or invalid CSRF rejected
         app.post_form_with_cookie(
             "/organization/delete",
             &admin_cookie,
-            "organization_id=org_beacon&csrf_token=invalid",
+            &format!("organization_id={org_id}&csrf_token=invalid"),
         )
         .await
         .assert_forbidden();
 
-        // Mismatched organization_id rejected with 409 Conflict
+        // Mismatched organization_id (including org_beacon) rejected with 409 Conflict
         app.post_form_with_cookie(
             "/organization/delete",
             &admin_cookie,
-            &format!("organization_id=org_other&csrf_token={admin_csrf}"),
+            &format!("organization_id=org_beacon&csrf_token={admin_csrf}"),
         )
         .await
         .assert_status(StatusCode::CONFLICT);
 
-        let (orgs,): (i64,) =
+        let (beacon_orgs,): (i64,) =
             sqlx::query_as("SELECT COUNT(*) FROM organizations WHERE id = 'org_beacon'")
                 .fetch_one(app.ctx.db.reader())
                 .await
                 .unwrap();
-        assert_eq!(orgs, 1);
+        assert_eq!(beacon_orgs, 1);
+        let (custom_orgs,): (i64,) =
+            sqlx::query_as("SELECT COUNT(*) FROM organizations WHERE id = ?")
+                .bind(&org_id)
+                .fetch_one(app.ctx.db.reader())
+                .await
+                .unwrap();
+        assert_eq!(custom_orgs, 1);
         assert!(app.enqueued_jobs().await.is_empty());
     }
 
@@ -248,26 +333,21 @@ mod tests {
         let app = crate::test_app().await;
         let now = app.ctx.clock.now_rfc3339();
 
-        // Give the admin a clear display name and add a monitor, check result, and pending invitation
-        sqlx::query("UPDATE users SET name = 'Alice Admin' WHERE id = 'usr_admin'")
-            .execute(app.ctx.db.writer())
-            .await
-            .unwrap();
-        sqlx::query("UPDATE organizations SET name = 'Acme\r\nOps' WHERE id = 'org_beacon'")
-            .execute(app.ctx.db.writer())
-            .await
-            .unwrap();
+        let (org_id, user_ids) = seed_custom_org(&app, "Acme\r\nOps", "acme-ops").await;
+        let admin_id = &user_ids[0];
 
         let monitor_id = id::new("mon");
         sqlx::query(
             "INSERT INTO monitors \
              (id, name, slug, url, method, expected_status, interval_secs, position, status, \
               consecutive_failures, enabled, created_by, created_at, updated_at, organization_id) \
-             VALUES (?, 'Acme API', 'acme-api', 'https://example.com', 'GET', 200, 60, 1.0, 'up', 0, 1, 'usr_admin', ?, ?, 'org_beacon')",
+             VALUES (?, 'Acme API', 'acme-api', 'https://example.com', 'GET', 200, 60, 1.0, 'up', 0, 1, ?, ?, ?, ?)",
         )
         .bind(&monitor_id)
+        .bind(admin_id)
         .bind(&now)
         .bind(&now)
+        .bind(&org_id)
         .execute(app.ctx.db.writer())
         .await
         .unwrap();
@@ -285,49 +365,49 @@ mod tests {
 
         sqlx::query(
             "INSERT INTO organization_invitations (id, organization_id, email, invited_by, created_at) \
-             VALUES (?, 'org_beacon', 'pending@example.com', 'usr_admin', ?)",
+             VALUES (?, ?, 'pending@example.com', ?, ?)",
         )
         .bind(id::new("inv"))
+        .bind(&org_id)
+        .bind(admin_id)
         .bind(&now)
         .execute(app.ctx.db.writer())
         .await
         .unwrap();
 
-        app.ctx
-            .cache
-            .set("beacon:status_summary", "stale", 300)
-            .await
-            .unwrap();
+        let cache_key = crate::discovered_slabs::_organizations::status_cache_key(&org_id);
+        app.ctx.cache.set(&cache_key, "stale", 300).await.unwrap();
 
-        let (admin_cookie, csrf) = session_and_csrf(&app, "usr_admin", "admin").await;
+        let (admin_cookie, csrf) = session_and_csrf(&app, admin_id, "admin").await;
         let res = app
             .post_form_with_cookie(
                 "/organization/delete",
                 &admin_cookie,
-                &format!("organization_id=org_beacon&csrf_token={csrf}"),
+                &format!("organization_id={org_id}&csrf_token={csrf}"),
             )
             .await;
         res.assert_redirect("/organizations");
         let rotated_cookie = res.session_cookie().expect("rotated session cookie");
 
         // Organization, memberships, monitors, check history, and invitations are deleted
-        let (orgs,): (i64,) =
-            sqlx::query_as("SELECT COUNT(*) FROM organizations WHERE id = 'org_beacon'")
+        let (orgs,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM organizations WHERE id = ?")
+            .bind(&org_id)
+            .fetch_one(app.ctx.db.reader())
+            .await
+            .unwrap();
+        assert_eq!(orgs, 0);
+
+        let (memberships,): (i64,) =
+            sqlx::query_as("SELECT COUNT(*) FROM organization_members WHERE organization_id = ?")
+                .bind(&org_id)
                 .fetch_one(app.ctx.db.reader())
                 .await
                 .unwrap();
-        assert_eq!(orgs, 0);
-
-        let (memberships,): (i64,) = sqlx::query_as(
-            "SELECT COUNT(*) FROM organization_members WHERE organization_id = 'org_beacon'",
-        )
-        .fetch_one(app.ctx.db.reader())
-        .await
-        .unwrap();
         assert_eq!(memberships, 0);
 
         let (monitors,): (i64,) =
-            sqlx::query_as("SELECT COUNT(*) FROM monitors WHERE organization_id = 'org_beacon'")
+            sqlx::query_as("SELECT COUNT(*) FROM monitors WHERE organization_id = ?")
+                .bind(&org_id)
                 .fetch_one(app.ctx.db.reader())
                 .await
                 .unwrap();
@@ -342,28 +422,31 @@ mod tests {
         assert_eq!(checks, 0);
 
         let (invitations,): (i64,) = sqlx::query_as(
-            "SELECT COUNT(*) FROM organization_invitations WHERE organization_id = 'org_beacon'",
+            "SELECT COUNT(*) FROM organization_invitations WHERE organization_id = ?",
         )
+        .bind(&org_id)
         .fetch_one(app.ctx.db.reader())
         .await
         .unwrap();
         assert_eq!(invitations, 0);
 
-        // No user accounts were deleted
+        // No user accounts were deleted (3 seeded Beacon Probes users + 3 Acme users)
         let (users,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM users")
             .fetch_one(app.ctx.db.reader())
             .await
             .unwrap();
-        assert_eq!(users, 3);
+        assert_eq!(users, 6);
 
-        // Status summary cache invalidated because a monitor was removed
-        assert!(app
-            .ctx
-            .cache
-            .get("beacon:status_summary")
-            .await
-            .unwrap()
-            .is_none());
+        // Default organization remains intact
+        let (default_orgs,): (i64,) =
+            sqlx::query_as("SELECT COUNT(*) FROM organizations WHERE id = 'org_beacon'")
+                .fetch_one(app.ctx.db.reader())
+                .await
+                .unwrap();
+        assert_eq!(default_orgs, 1);
+
+        // Status summary cache invalidated
+        assert!(app.ctx.cache.get(&cache_key).await.unwrap().is_none());
 
         // All 3 members receive an email naming the admin who deleted the organization
         assert_eq!(app.drain_jobs().await, 3);
@@ -374,16 +457,16 @@ mod tests {
         assert_eq!(
             recipients,
             vec![
-                "usr_1@example.test".to_string(),
-                "usr_admin@example.test".to_string(),
-                "usr_member@example.test".to_string(),
+                "alice@acme.test".to_string(),
+                "bob@acme.test".to_string(),
+                "carol@acme.test".to_string(),
             ]
         );
         for email in &emails {
             assert_eq!(email.subject, "Acme  Ops was deleted on Beacon Probes");
-            assert!(email.text_body.contains(
-                "Alice Admin (usr_admin@example.test) deleted Acme  Ops on Beacon Probes."
-            ));
+            assert!(email
+                .text_body
+                .contains("Alice Admin (alice@acme.test) deleted Acme  Ops on Beacon Probes."));
             assert!(email
                 .text_body
                 .contains("Your Beacon Probes account still exists."));
@@ -407,7 +490,7 @@ mod tests {
         let audits = app.audit_entries(10).await;
         assert!(audits
             .iter()
-            .any(|a| a.action == "organization.deleted" && a.target_id == "org_beacon"));
+            .any(|a| a.action == "organization.deleted" && a.target_id == org_id));
     }
 
     #[tokio::test]
@@ -418,7 +501,7 @@ mod tests {
         let second_org = id::new("org");
         sqlx::query(
             "INSERT INTO organizations (id, name, slug, created_at, created_by) \
-             VALUES (?, 'Second Team', 'second-team', ?, 'usr_admin')",
+             VALUES (?, 'Second Team', 'second-team', ?, 'usr_member')",
         )
         .bind(&second_org)
         .bind(&now)
@@ -427,7 +510,7 @@ mod tests {
         .unwrap();
         sqlx::query(
             "INSERT INTO organization_members (organization_id, user_id, role, created_at) \
-             VALUES (?, 'usr_admin', 'member', ?)",
+             VALUES (?, 'usr_member', 'admin', ?)",
         )
         .bind(&second_org)
         .bind(&now)
@@ -435,21 +518,28 @@ mod tests {
         .await
         .unwrap();
 
-        let (admin_cookie, csrf) = session_and_csrf(&app, "usr_admin", "admin").await;
+        let (session_cookie, csrf) = session_and_csrf(&app, "usr_member", "admin").await;
+        let org_cookie = sign_org_cookie(&app.ctx, &second_org).unwrap();
+        let combined_cookie = format!(
+            "{session_cookie}; {}={}",
+            org_cookie.name(),
+            org_cookie.value()
+        );
+
         let res = app
             .post_form_with_cookie(
                 "/organization/delete",
-                &admin_cookie,
-                &format!("organization_id=org_beacon&csrf_token={csrf}"),
+                &combined_cookie,
+                &format!("organization_id={second_org}&csrf_token={csrf}"),
             )
             .await;
-        // One remaining organization -> redirects directly to /dashboard
+        // One remaining organization (Beacon Probes) -> redirects directly to /dashboard
         res.assert_redirect("/dashboard");
         let new_cookie = res.session_cookie().expect("rebound session cookie");
 
         let org_page = app.get_with_cookie("/organization", &new_cookie).await;
-        org_page.assert_ok().assert_contains("Second Team");
-        // Admin is a regular member in Second Team, so cannot delete Second Team
+        org_page.assert_ok().assert_contains("Beacon Probes");
+        // Remaining organization is Beacon Probes -> cannot delete
         app.get_with_cookie("/organization/delete", &new_cookie)
             .await
             .assert_forbidden();

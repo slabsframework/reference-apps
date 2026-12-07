@@ -561,7 +561,7 @@ fn render_body(view: &OrganizationView<'_>) -> Markup {
                 }
             }
 
-            @if can_administer {
+            @if can_administer && !org.is_default() {
                 article id="delete-organization-card" class="card bc-danger-card min-w-0" {
                     header {
                         h2 class="text-base font-semibold tracking-[-0.015em]" { "Delete organization" }
@@ -735,6 +735,33 @@ mod tests {
         assert!(!member_html.contains("id=\"delete-organization-card\""));
         assert!(!member_html.contains("id=\"delete-organization-dialog\""));
         assert!(!member_html.contains("/organization/delete"));
+
+        let default_org = CurrentOrganization {
+            id: super::super::_helpers::DEFAULT_ORGANIZATION_ID.into(),
+            name: "Beacon Probes".into(),
+            role: "admin".into(),
+            memberships: Vec::new(),
+        };
+        let default_admin_html = render_body(&OrganizationView {
+            org: &default_org,
+            brand: &brand,
+            current_user_id: "self",
+            webhooks: &[],
+            members: &members,
+            pending: &[],
+            subscribers: &[],
+            confirmed_subscribers: 0,
+            pending_subscribers: 0,
+            monitor_count: 0,
+            can_administer: true,
+            remaining_slots: 2,
+            csrf_token: "test-csrf",
+            now: chrono::DateTime::<chrono::Utc>::UNIX_EPOCH,
+        })
+        .into_string();
+        assert!(!default_admin_html.contains("id=\"delete-organization-card\""));
+        assert!(!default_admin_html.contains("id=\"delete-organization-dialog\""));
+        assert!(!default_admin_html.contains("/organization/delete"));
     }
 
     #[tokio::test]
@@ -855,6 +882,9 @@ mod tests {
         let beacon_html = beacon_admin_page.text();
         assert!(!beacon_html.contains("Northstar Status"));
         assert!(!beacon_html.contains("Alice PagerDuty"));
+        assert!(!beacon_html.contains("id=\"delete-organization-card\""));
+        assert!(!beacon_html.contains("id=\"delete-organization-dialog\""));
+        assert!(!beacon_html.contains("/organization/delete"));
     }
 
     #[tokio::test]

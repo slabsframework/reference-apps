@@ -41,6 +41,14 @@ impl CurrentOrganization {
             .iter()
             .any(|membership| membership.organization_id == self.id && membership.role == "admin")
     }
+
+    pub fn is_default(&self) -> bool {
+        is_default_organization(&self.id)
+    }
+}
+
+pub fn is_default_organization(org_id: &str) -> bool {
+    org_id == DEFAULT_ORGANIZATION_ID
 }
 
 #[derive(Debug)]
@@ -188,6 +196,12 @@ pub async fn delete_organization_in_tx(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     organization_id: &str,
 ) -> SlabResult<DeletedOrganizationCleanup> {
+    if is_default_organization(organization_id) {
+        return Err(SlabError::forbidden(
+            "You cannot delete the default Beacon Probes organization.",
+        ));
+    }
+
     // Capture monitor IDs first so inbound heartbeat idempotency keys are cleaned up too.
     let monitor_ids: Vec<(String,)> =
         sqlx::query_as("SELECT id FROM monitors WHERE organization_id = ?")
@@ -852,5 +866,23 @@ mod tests {
         assert_eq!(remaining_subscribers, 0);
         assert_eq!(remaining_settings, 0);
         assert_eq!(remaining_users, 1);
+    }
+
+    #[tokio::test]
+    async fn delete_organization_in_tx_refuses_default_organization() {
+        let app = crate::test_app().await;
+        let mut tx = app.ctx.db.begin().await.unwrap();
+        assert!(matches!(
+            super::delete_organization_in_tx(&mut tx, super::DEFAULT_ORGANIZATION_ID).await,
+            Err(slabs::prelude::SlabError::Forbidden(_))
+        ));
+        tx.rollback().await.unwrap();
+
+        let (exists,): (i64,) =
+            sqlx::query_as("SELECT COUNT(*) FROM organizations WHERE id = 'org_beacon'")
+                .fetch_one(app.ctx.db.reader())
+                .await
+                .unwrap();
+        assert_eq!(exists, 1);
     }
 }

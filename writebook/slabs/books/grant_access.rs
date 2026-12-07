@@ -198,6 +198,25 @@ mod tests {
             .status,
             StatusCode::UNPROCESSABLE_ENTITY
         );
+        // A same-origin HTML form cannot send JSON, so an injected form cannot grant access.
+        assert_eq!(
+            app.post_plain_form_with_cookie(
+                &url,
+                &admin_cookie,
+                &format!("user_id={member_id}&level=editor"),
+            )
+            .await
+            .status,
+            StatusCode::UNSUPPORTED_MEDIA_TYPE
+        );
+        let (grants,): (i64,) =
+            sqlx::query_as("SELECT COUNT(*) FROM accesses WHERE book_id = ? AND user_id = ?")
+                .bind(book_id)
+                .bind(member_id)
+                .fetch_one(app.ctx.db.reader())
+                .await
+                .unwrap();
+        assert_eq!(grants, 0);
 
         let reader = app
             .post_json_with_cookie(

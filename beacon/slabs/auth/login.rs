@@ -4,9 +4,7 @@ use serde::Deserialize;
 use slabs::prelude::*;
 
 use super::_helpers::login_form;
-use crate::discovered_slabs::_layout::{
-    flash_redirect_for, resolve_theme, shell_themed_with_seo, Brand, ShellNav,
-};
+use crate::discovered_slabs::_layout::{resolve_theme, shell_themed_with_seo, Brand, ShellNav};
 use crate::discovered_slabs::_organizations::{apply_bound_session, bind_session_in_tx};
 use crate::discovered_slabs::_seo::build_login_seo;
 
@@ -117,8 +115,8 @@ async fn handle(
         crate::routes::organizations::list_organizations()
     };
     let jar = apply_bound_session(&ctx, jar, bound);
-    Ok(flash_redirect_for(
-        &ctx,
+    Ok(htmx::flash_redirect_for(
+        &ctx.auth,
         &headers,
         jar,
         destination,

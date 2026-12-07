@@ -9,8 +9,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use slabs::prelude::*;
 
-use crate::discovered_slabs::_layout::flash_redirect_for;
-
 pub fn slab() -> SlabDef {
     SlabDef::post("/account/tokens/{token_id}", handle)
         .name("settings.update_api_token")
@@ -86,8 +84,8 @@ async fn handle(
             .into_response());
     }
 
-    Ok(flash_redirect_for(
-        &ctx,
+    Ok(htmx::flash_redirect_for(
+        &ctx.auth,
         &headers,
         jar,
         crate::routes::settings::show_settings(),

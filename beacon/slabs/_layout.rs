@@ -1,5 +1,3 @@
-use axum::http::{header, HeaderMap, StatusCode};
-use axum::response::Response;
 use axum_extra::extract::CookieJar;
 use slabs::prelude::*;
 
@@ -9,24 +7,6 @@ use crate::discovered_slabs::_seo::{
 };
 
 const HEARTBEAT_SECRET_COOKIE_NAME: &str = "beacon_hb_secret";
-
-/// Redirect with a signed one-shot flash cookie, returning `200 OK` + `HX-Redirect` (without
-/// `303`/`Location`) for HTMX requests so browsers do not transparently follow the 303 inside XHR
-/// and swap the destination page into the form target.
-pub fn flash_redirect_for(
-    ctx: &AppCtx,
-    headers: &HeaderMap,
-    jar: CookieJar,
-    to: &str,
-    flash: &Flash,
-) -> Response {
-    let mut response = htmx::flash_redirect(&ctx.auth, jar, to, flash);
-    if htmx::is_htmx(headers) {
-        *response.status_mut() = StatusCode::OK;
-        response.headers_mut().remove(header::LOCATION);
-    }
-    response
-}
 
 pub fn resolve_theme(ctx: &AppCtx, jar: &CookieJar) -> Theme {
     read_theme_cookie(&ctx.auth, jar, ctx.config.default_theme)

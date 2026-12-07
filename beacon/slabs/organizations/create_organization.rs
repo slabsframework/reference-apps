@@ -12,7 +12,7 @@ use super::_helpers::{
     unique_org_slug,
 };
 use crate::discovered_slabs::_layout::{
-    flash_redirect_for, load_brand_for_viewer, resolve_theme, shell_themed, Brand, ShellNav,
+    load_brand_for_viewer, resolve_theme, shell_themed, Brand, ShellNav,
 };
 use crate::discovered_slabs::_limits::{max_organizations_global, organization_limit_message};
 use crate::discovered_slabs::_organizations::require_verified_email;
@@ -169,8 +169,8 @@ async fn handle(
     let jar = apply_bound_session(&ctx, jar, bound);
     tx.commit().await?;
 
-    Ok(flash_redirect_for(
-        &ctx,
+    Ok(htmx::flash_redirect_for(
+        &ctx.auth,
         &headers,
         jar,
         crate::routes::status::show_status(),

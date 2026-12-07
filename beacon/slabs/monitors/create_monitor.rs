@@ -9,8 +9,7 @@ use std::collections::BTreeMap;
 
 use super::_helpers::parse_monitor_auth_header;
 use crate::discovered_slabs::_layout::{
-    flash_redirect_for, load_brand_for_org, resolve_theme, set_one_time_heartbeat_secret,
-    shell_themed, Brand, ShellNav,
+    load_brand_for_org, resolve_theme, set_one_time_heartbeat_secret, shell_themed, Brand, ShellNav,
 };
 use crate::discovered_slabs::_limits::{max_monitors_global, monitor_limit_message};
 use crate::discovered_slabs::_organizations::{
@@ -273,8 +272,8 @@ async fn handle(
     }
 
     let jar = set_one_time_heartbeat_secret(&ctx, jar, &monitor_id, &hb_secret);
-    Ok(flash_redirect_for(
-        &ctx,
+    Ok(htmx::flash_redirect_for(
+        &ctx.auth,
         &headers,
         jar,
         &crate::routes::monitors::show_monitor(&monitor_id),

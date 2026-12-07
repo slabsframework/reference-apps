@@ -5,7 +5,6 @@ use axum_extra::extract::CookieJar;
 use serde::Deserialize;
 use slabs::prelude::*;
 
-use crate::discovered_slabs::_layout::flash_redirect_for;
 use crate::discovered_slabs::_organizations::{apply_bound_session, bind_session_in_tx};
 use crate::discovered_slabs::_passwords::{
     count_active_tokens, replace_password_in_tx, validate_new_password, PasswordAccount,
@@ -136,8 +135,8 @@ async fn handle(
         message.push_str(" Your personal access tokens were deleted.");
     }
     let jar = apply_bound_session(&ctx, jar, bound);
-    Ok(flash_redirect_for(
-        &ctx,
+    Ok(htmx::flash_redirect_for(
+        &ctx.auth,
         &headers,
         jar,
         crate::routes::settings::show_settings(),

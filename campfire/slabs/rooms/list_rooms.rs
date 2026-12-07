@@ -26,9 +26,9 @@ pub struct Output {
 
 async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<Json<Output>> {
     let session = ctx.auth.require_session(&jar).await?;
-    let cache_key = format!("rooms:list:{}", session.user_id);
+    let user_cache = ctx.cache.scoped(&session.user_id);
 
-    if let Some(cached) = ctx.cache.get_json::<Output>(&cache_key).await? {
+    if let Some(cached) = user_cache.get_json::<Output>("rooms_list").await? {
         return Ok(Json(cached));
     }
 
@@ -52,7 +52,7 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<Json<Ou
     .await?;
 
     let output = Output { rooms };
-    ctx.cache.set_json(&cache_key, &output, 30).await?;
+    user_cache.set_json("rooms_list", &output, 30).await?;
 
     Ok(Json(output))
 }

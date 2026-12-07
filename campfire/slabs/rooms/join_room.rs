@@ -64,7 +64,8 @@ async fn handle(
     tx.commit().await?;
 
     ctx.cache
-        .delete(&format!("rooms:list:{}", session.user_id))
+        .scoped(&session.user_id)
+        .delete("rooms_list")
         .await?;
 
     Ok((

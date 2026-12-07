@@ -78,7 +78,8 @@ async fn handle(
 
     let Some((meta, body)) = ctx
         .storage
-        .get_scoped_stream(&blob_id, Some("campfire_upload"))
+        .scoped("campfire_upload")
+        .get_stream(&blob_id)
         .await?
     else {
         return Err(SlabError::not_found("blob not found"));

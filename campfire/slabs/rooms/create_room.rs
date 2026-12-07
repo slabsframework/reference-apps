@@ -118,10 +118,12 @@ async fn handle(
     tx.commit().await?;
 
     ctx.cache
-        .delete(&format!("rooms:list:{}", session.user_id))
+        .scoped(&session.user_id)
+        .delete("rooms_list")
         .await?;
     ctx.realtime
-        .publish_json(&format!("account:{account_id}"), "room.created", &room);
+        .scoped(&account_id)
+        .publish_json("rooms", "room.created", &room);
 
     Ok((StatusCode::CREATED, Json(room)))
 }
@@ -169,7 +171,7 @@ mod tests {
         let before: Value = app.get_with_cookie("/api/rooms", &cookie).await.json();
         assert_eq!(before["rooms"].as_array().unwrap().len(), 1);
 
-        let mut rx = app.ctx.realtime.subscribe(&format!("account:{account_id}"));
+        let mut rx = app.ctx.realtime.scoped(account_id).subscribe("rooms");
 
         let created = app
             .post_json_with_cookie(

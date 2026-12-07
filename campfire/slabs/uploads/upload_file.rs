@@ -56,13 +56,13 @@ async fn handle(
                 .unwrap_or_else(|| "upload.bin".to_string());
             let content_type = field.content_type().map(ToString::to_string);
 
-            let blob = ctx
-                .storage
-                .put_scoped_stream("campfire_upload", &filename, content_type.as_deref(), field)
+            let uploads = ctx.storage.scoped("campfire_upload");
+            let blob = uploads
+                .put_stream(&filename, content_type.as_deref(), field)
                 .await?;
 
             if blob.byte_size == 0 {
-                if let Err(cleanup_err) = ctx.storage.delete(&blob.id).await {
+                if let Err(cleanup_err) = uploads.delete(&blob.id).await {
                     tracing::warn!(
                         blob_id = %blob.id,
                         error = %cleanup_err,
@@ -84,7 +84,7 @@ async fn handle(
             .execute(ctx.db.writer())
             .await
             {
-                if let Err(cleanup_err) = ctx.storage.delete(&blob.id).await {
+                if let Err(cleanup_err) = uploads.delete(&blob.id).await {
                     tracing::warn!(
                         blob_id = %blob.id,
                         error = %cleanup_err,

@@ -117,10 +117,12 @@ async fn handle(
     tx.commit().await?;
 
     ctx.cache
-        .delete(&format!("rooms:list:{}", session.user_id))
+        .scoped(&session.user_id)
+        .delete("rooms_list")
         .await?;
     ctx.realtime
-        .publish_json(&format!("account:{account_id}"), "room.created", &room);
+        .scoped(&account_id)
+        .publish_json("rooms", "room.created", &room);
 
     Ok(htmx::flash_redirect(
         &ctx.auth,
@@ -174,7 +176,7 @@ mod tests {
         // Warm the cached room list and subscribe to account events before creation
         let before: Value = app.get_with_cookie("/api/rooms", &cookie).await.json();
         assert_eq!(before["rooms"].as_array().unwrap().len(), 1);
-        let mut rx = app.ctx.realtime.subscribe(&format!("account:{account_id}"));
+        let mut rx = app.ctx.realtime.scoped(account_id).subscribe("rooms");
 
         let ok = app
             .post_form_with_cookie("/web/rooms", &cookie, "name=Engineering")
@@ -192,7 +194,7 @@ mod tests {
                 .and_then(|v| v.to_str().ok()),
             Some(redirect)
         );
-        assert!(ok.headers.get(header::SET_COOKIE).is_some());
+        assert!(ok.cookie("slabs_flash").is_some());
 
         let evt = rx.try_recv().expect("expected room.created event");
         assert_eq!(evt.event, "room.created");

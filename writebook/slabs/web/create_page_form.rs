@@ -336,17 +336,7 @@ mod tests {
                 .and_then(|v| v.to_str().ok()),
             Some(format!("/b/{book_id}/field-guide").as_str())
         );
-        let flash_cookie = plain_ok
-            .headers
-            .get_all(header::SET_COOKIE)
-            .iter()
-            .filter_map(|v| v.to_str().ok())
-            .find_map(|s| {
-                s.split(';')
-                    .next()
-                    .filter(|p| p.starts_with("slabs_flash="))
-            })
-            .expect("flash cookie");
+        let flash_cookie = plain_ok.cookie("slabs_flash").expect("flash cookie");
         let combined_cookie = format!("{cookie}; {flash_cookie}");
         let book_page = app
             .get_with_cookie(&format!("/b/{book_id}/field-guide"), &combined_cookie)

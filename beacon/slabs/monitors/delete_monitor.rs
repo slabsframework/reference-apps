@@ -4,7 +4,7 @@ use axum::response::{IntoResponse, Response};
 use axum_extra::extract::CookieJar;
 use slabs::prelude::*;
 
-use crate::discovered_slabs::_organizations::load_current_organization;
+use crate::discovered_slabs::_organizations::{load_current_organization, status_cache_key};
 
 pub fn slab() -> SlabDef {
     SlabDef::delete("/monitors/{monitor_id}", handle)
@@ -45,7 +45,7 @@ async fn handle(
 
     tx.commit().await?;
 
-    if let Err(err) = ctx.cache.delete("beacon:status_summary").await {
+    if let Err(err) = ctx.cache.delete(&status_cache_key(&org.id)).await {
         tracing::warn!(
             error = %err,
             monitor_id = %monitor_id,

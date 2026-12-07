@@ -18,7 +18,7 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
     let can_administer = org.can_administer();
     let (jar, flash) = htmx::take_flash(&ctx.auth, jar);
     let theme = crate::discovered_slabs::_layout::resolve_theme(&ctx, &jar);
-    let brand = crate::discovered_slabs::_layout::load_brand(&ctx).await;
+    let brand = crate::discovered_slabs::_layout::load_brand_for_org(&ctx, &org).await;
 
     let body = render_body(can_administer);
     let page = crate::discovered_slabs::_layout::shell_themed(

@@ -12,7 +12,9 @@ use crate::discovered_slabs::_layout::{
     load_brand, render_marketing_bento, render_marketing_hero, resolve_theme, shell_themed,
     ShellNav,
 };
-use crate::discovered_slabs::_organizations::load_optional_organization;
+use crate::discovered_slabs::_organizations::{
+    load_optional_organization, DEFAULT_ORGANIZATION_ID,
+};
 
 pub fn slab() -> SlabDef {
     SlabDef::get("/", handle)
@@ -27,14 +29,14 @@ async fn handle(
     jar: CookieJar,
 ) -> SlabResult<Response> {
     if wants_json(&headers) {
-        let snapshot = load_or_build_snapshot(&ctx).await?;
+        let snapshot = load_or_build_snapshot(&ctx, DEFAULT_ORGANIZATION_ID).await?;
         return Ok((jar, Json(snapshot)).into_response());
     }
 
     let session = ctx.auth.optional_session(&jar).await?;
     let (jar, flash) = htmx::take_flash(&ctx.auth, jar);
     let theme = resolve_theme(&ctx, &jar);
-    let snapshot = load_or_build_snapshot(&ctx).await?;
+    let snapshot = load_or_build_snapshot(&ctx, DEFAULT_ORGANIZATION_ID).await?;
     let stats = summarize_snapshot(&snapshot);
     let brand = load_brand(&ctx).await;
     let current_org = load_optional_organization(&ctx, &jar, session.as_ref()).await;

@@ -6,7 +6,7 @@ use slabs::prelude::*;
 
 use super::_helpers::{paused_badge, toggle_monitor_form};
 use crate::discovered_slabs::_layout::{
-    icon_grip_vertical, icon_minus, icon_plus, load_brand, resolve_theme, shell_themed,
+    icon_grip_vertical, icon_minus, icon_plus, load_brand_for_org, resolve_theme, shell_themed,
     status_badge, Brand, ShellNav,
 };
 use crate::discovered_slabs::_organizations::{
@@ -120,7 +120,7 @@ async fn handle(
     let session = ctx.auth.optional_session(&jar).await?;
     let (jar, flash) = htmx::take_flash(&ctx.auth, jar);
     let theme = resolve_theme(&ctx, &jar);
-    let brand = load_brand(&ctx).await;
+    let brand = load_brand_for_org(&ctx, &org).await;
     let (monitor_count,): (i64,) =
         sqlx::query_as("SELECT COUNT(*) FROM monitors WHERE organization_id = ?")
             .bind(&org.id)

@@ -8,6 +8,8 @@ use serde::Serialize;
 use serde_json::json;
 use slabs::prelude::*;
 
+use crate::discovered_slabs::_organizations::{status_cache_key, DEFAULT_ORGANIZATION_ID};
+
 pub fn slab() -> SlabDef {
     SlabDef::post("/webhooks/heartbeat/{monitor_id}", handle)
         .name("webhooks.receive_heartbeat")
@@ -51,13 +53,14 @@ async fn handle(
         .parse()
         .map_err(|_| SlabError::bad_request("invalid x-beacon-timestamp header"))?;
 
-    let row: Option<(String, Option<String>)> =
-        sqlx::query_as("SELECT name, heartbeat_secret_enc FROM monitors WHERE id = ?")
-            .bind(&monitor_id)
-            .fetch_optional(ctx.db.reader())
-            .await?;
+    let row: Option<(String, String, Option<String>)> = sqlx::query_as(
+        "SELECT name, organization_id, heartbeat_secret_enc FROM monitors WHERE id = ?",
+    )
+    .bind(&monitor_id)
+    .fetch_optional(ctx.db.reader())
+    .await?;
 
-    let Some((monitor_name, heartbeat_secret_enc)) = row else {
+    let Some((monitor_name, organization_id, heartbeat_secret_enc)) = row else {
         return Err(SlabError::not_found("monitor not found"));
     };
 
@@ -130,23 +133,25 @@ async fn handle(
 
     tx.commit().await?;
 
-    if let Err(err) = ctx.cache.delete("beacon:status_summary").await {
+    if let Err(err) = ctx.cache.delete(&status_cache_key(&organization_id)).await {
         tracing::warn!(error = %err, "failed to invalidate status summary cache");
     }
 
-    let _subs = ctx.realtime.publish_json(
-        "status:global",
-        "status_update",
-        &json!({
-            "kind": "heartbeat",
-            "monitor_id": monitor_id,
-            "monitor_name": monitor_name,
-            "status": "up",
-            "status_code": 200,
-            "latency_ms": 0,
-            "checked_at": now,
-        }),
-    );
+    if organization_id == DEFAULT_ORGANIZATION_ID {
+        let _subs = ctx.realtime.publish_json(
+            "status:global",
+            "status_update",
+            &json!({
+                "kind": "heartbeat",
+                "monitor_id": monitor_id,
+                "monitor_name": monitor_name,
+                "status": "up",
+                "status_code": 200,
+                "latency_ms": 0,
+                "checked_at": now,
+            }),
+        );
+    }
 
     Ok((
         StatusCode::OK,

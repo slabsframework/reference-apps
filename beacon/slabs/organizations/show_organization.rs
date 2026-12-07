@@ -80,7 +80,7 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
             .unwrap_or(0);
 
     let theme = crate::discovered_slabs::_layout::resolve_theme(&ctx, &jar);
-    let brand = crate::discovered_slabs::_layout::load_brand(&ctx).await;
+    let brand = crate::discovered_slabs::_layout::load_brand_for_org(&ctx, &org).await;
     let csrf_token = html::csrf_token(&ctx.auth, &session.id);
     let page = crate::discovered_slabs::_layout::shell_themed(
         &ctx,

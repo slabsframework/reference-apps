@@ -4,7 +4,7 @@ use axum_extra::extract::CookieJar;
 use serde::{Deserialize, Serialize};
 use slabs::prelude::*;
 
-use crate::discovered_slabs::_organizations::load_current_organization;
+use crate::discovered_slabs::_organizations::{load_current_organization, status_cache_key};
 
 pub fn slab() -> SlabDef {
     SlabDef::patch("/monitors/{monitor_id}/position", handle)
@@ -91,7 +91,7 @@ async fn handle(
     .execute(ctx.db.writer())
     .await?;
 
-    if let Err(err) = ctx.cache.delete("beacon:status_summary").await {
+    if let Err(err) = ctx.cache.delete(&status_cache_key(&org.id)).await {
         tracing::warn!(
             error = %err,
             monitor_id = %monitor_id,

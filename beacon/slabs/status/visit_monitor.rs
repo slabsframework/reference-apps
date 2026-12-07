@@ -2,7 +2,12 @@ use axum::{
     extract::{Path, State},
     response::Response,
 };
+use axum_extra::extract::CookieJar;
 use slabs::prelude::*;
+
+use crate::discovered_slabs::_organizations::{
+    load_optional_organization, DEFAULT_ORGANIZATION_ID,
+};
 
 pub fn slab() -> SlabDef {
     SlabDef::get("/go/{slug}", handle)
@@ -11,12 +16,37 @@ pub fn slab() -> SlabDef {
         .public()
 }
 
-async fn handle(State(ctx): State<AppCtx>, Path(slug): Path<String>) -> SlabResult<Response> {
-    let row: Option<(String,)> =
-        sqlx::query_as("SELECT url FROM monitors WHERE slug = ? AND enabled = 1")
+async fn handle(
+    State(ctx): State<AppCtx>,
+    jar: CookieJar,
+    Path(slug): Path<String>,
+) -> SlabResult<Response> {
+    let session = ctx.auth.optional_session(&jar).await?;
+    let org_id = match session.as_ref() {
+        Some(ses) => load_optional_organization(&ctx, &jar, Some(ses))
+            .await
+            .map(|org| org.id),
+        None => Some(DEFAULT_ORGANIZATION_ID.to_string()),
+    };
+    let Some(org_id) = org_id else {
+        return Err(SlabError::not_found("monitor not found"));
+    };
+
+    let row: Option<(String,)> = if session.is_some() {
+        sqlx::query_as("SELECT url FROM monitors WHERE slug = ? AND organization_id = ?")
             .bind(&slug)
+            .bind(&org_id)
             .fetch_optional(ctx.db.reader())
-            .await?;
+            .await?
+    } else {
+        sqlx::query_as(
+            "SELECT url FROM monitors WHERE slug = ? AND organization_id = ? AND enabled = 1",
+        )
+        .bind(&slug)
+        .bind(&org_id)
+        .fetch_optional(ctx.db.reader())
+        .await?
+    };
 
     let Some((url,)) = row else {
         return Err(SlabError::not_found("monitor not found"));

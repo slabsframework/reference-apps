@@ -65,7 +65,8 @@ async fn beacon_end_to_end_monitoring_incidents_and_subscriptions_flow() {
     let created_json: Value = created.json();
     let monitor_id = created_json["id"].as_str().expect("monitor id").to_string();
 
-    // 3. Public landing page (/) and dashboard (/dashboard) serve HTML and JSON including the monitor.
+    // 3. Public landing page (/) stays isolated to the default org, while the signed-in dashboard
+    // (/dashboard) serves HTML and JSON including the new organization's monitor.
     let landing_html = app.get("/").await;
     landing_html.assert_ok();
     landing_html.assert_contains("data-theme=\"system\"");
@@ -80,7 +81,11 @@ async fn beacon_end_to_end_monitoring_incidents_and_subscriptions_flow() {
         .assert_ok()
         .assert_header("content-type", "image/x-icon");
 
-    let status_html = app.get("/dashboard").await;
+    let public_status_html = app.get("/dashboard").await;
+    public_status_html.assert_ok();
+    assert!(!public_status_html.text().contains("Public API"));
+
+    let status_html = app.get_with_cookie("/dashboard", &admin_cookie).await;
     status_html.assert_ok();
     status_html.assert_contains("data-theme=\"system\"");
     status_html.assert_contains("Public API");
@@ -88,13 +93,14 @@ async fn beacon_end_to_end_monitoring_incidents_and_subscriptions_flow() {
     let status_json_req = Request::builder()
         .method(Method::GET)
         .uri("/dashboard")
+        .header(header::COOKIE, &admin_cookie)
         .header(header::ACCEPT, "application/json")
         .body(Body::empty())
         .expect("json status req");
     let status_json: Value = app.request(status_json_req).await.assert_ok().json();
     assert_eq!(status_json["monitors"].as_array().map(Vec::len), Some(1));
 
-    // 3b. Pause and resume the monitor via HTMX and verify public status visibility toggles.
+    // 3b. Pause and resume the monitor via HTMX and verify dashboard visibility toggles.
     let pause_req = Request::builder()
         .method(Method::POST)
         .uri(format!("/monitors/{monitor_id}/toggle?from=list"))
@@ -110,7 +116,8 @@ async fn beacon_end_to_end_monitoring_incidents_and_subscriptions_flow() {
 
     let paused_status_req = Request::builder()
         .method(Method::GET)
-        .uri("/")
+        .uri("/dashboard")
+        .header(header::COOKIE, &admin_cookie)
         .header(header::ACCEPT, "application/json")
         .body(Body::empty())
         .expect("paused status req");
@@ -134,7 +141,8 @@ async fn beacon_end_to_end_monitoring_incidents_and_subscriptions_flow() {
 
     let resumed_status_req = Request::builder()
         .method(Method::GET)
-        .uri("/")
+        .uri("/dashboard")
+        .header(header::COOKIE, &admin_cookie)
         .header(header::ACCEPT, "application/json")
         .body(Body::empty())
         .expect("resumed status req");

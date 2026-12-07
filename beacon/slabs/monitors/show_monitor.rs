@@ -9,7 +9,7 @@ use super::_helpers::{
     render_run_check_button, toggle_monitor_form, LatencyChartData, TimeWindow, TimeWindowBounds,
 };
 use crate::discovered_slabs::_layout::{
-    format_timestamp, load_brand, resolve_theme, shell_themed, status_badge,
+    format_timestamp, load_brand_for_org, resolve_theme, shell_themed, status_badge,
     take_one_time_heartbeat_secret, ShellNav,
 };
 use crate::discovered_slabs::_organizations::load_current_organization;
@@ -307,7 +307,7 @@ async fn handle(
     let (jar, flash) = htmx::take_flash(&ctx.auth, jar);
     let (jar, one_time_hb_secret) = take_one_time_heartbeat_secret(&ctx, jar, &monitor.id);
     let theme = resolve_theme(&ctx, &jar);
-    let brand = load_brand(&ctx).await;
+    let brand = load_brand_for_org(&ctx, &org).await;
     let heartbeat_path = crate::routes::webhooks::receive_heartbeat(&monitor.id);
 
     let body = maud! {

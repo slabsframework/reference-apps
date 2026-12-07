@@ -1,7 +1,8 @@
 use serde::{Deserialize, Serialize};
 use slabs::prelude::*;
 
-const STATUS_CACHE_KEY: &str = "beacon:status_summary";
+use crate::discovered_slabs::_organizations::status_cache_key;
+
 const STATUS_CACHE_TTL_SECS: i64 = 15;
 pub const RECENT_CHECKS_LIMIT: usize = 60;
 
@@ -92,21 +93,32 @@ pub fn summarize_snapshot(snapshot: &StatusSnapshot) -> SnapshotStats {
     }
 }
 
-pub async fn load_or_build_snapshot(ctx: &AppCtx) -> SlabResult<StatusSnapshot> {
-    if let Some(cached) = ctx
-        .cache
-        .get_json::<StatusSnapshot>(STATUS_CACHE_KEY)
-        .await?
-    {
+pub fn empty_snapshot(ctx: &AppCtx) -> StatusSnapshot {
+    StatusSnapshot {
+        overall_status: "operational".to_string(),
+        overall_label: "All systems operational".to_string(),
+        generated_at: ctx.clock.now_rfc3339(),
+        monitors: Vec::new(),
+        active_incidents: Vec::new(),
+    }
+}
+
+pub async fn load_or_build_snapshot(
+    ctx: &AppCtx,
+    organization_id: &str,
+) -> SlabResult<StatusSnapshot> {
+    let cache_key = status_cache_key(organization_id);
+    if let Some(cached) = ctx.cache.get_json::<StatusSnapshot>(&cache_key).await? {
         return Ok(cached);
     }
 
     let monitor_rows: Vec<MonitorRow> = sqlx::query_as(
         "SELECT id, name, slug, url, interval_secs, status, last_status_code, last_latency_ms, last_checked_at
          FROM monitors
-         WHERE enabled = 1
+         WHERE organization_id = ? AND enabled = 1
          ORDER BY position ASC, id ASC",
     )
+    .bind(organization_id)
     .fetch_all(ctx.db.reader())
     .await?;
 
@@ -147,10 +159,11 @@ pub async fn load_or_build_snapshot(ctx: &AppCtx) -> SlabResult<StatusSnapshot> 
     let active_incidents: Vec<ActiveIncident> = sqlx::query_as(
         "SELECT id, title, slug, severity, status, acknowledged_at, created_at
          FROM status_incidents
-         WHERE status != 'resolved'
+         WHERE organization_id = ? AND status != 'resolved'
          ORDER BY updated_at DESC, id DESC
          LIMIT 10",
     )
+    .bind(organization_id)
     .fetch_all(ctx.db.reader())
     .await?;
 
@@ -181,7 +194,7 @@ pub async fn load_or_build_snapshot(ctx: &AppCtx) -> SlabResult<StatusSnapshot> 
     };
 
     ctx.cache
-        .set_json(STATUS_CACHE_KEY, &snapshot, STATUS_CACHE_TTL_SECS)
+        .set_json(&cache_key, &snapshot, STATUS_CACHE_TTL_SECS)
         .await?;
 
     Ok(snapshot)

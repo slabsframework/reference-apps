@@ -5,7 +5,9 @@ use axum_extra::extract::CookieJar;
 use serde::Deserialize;
 use slabs::prelude::*;
 
-use crate::discovered_slabs::_organizations::load_current_organization;
+use crate::discovered_slabs::_organizations::{
+    load_current_organization, status_cache_key, DEFAULT_ORGANIZATION_ID,
+};
 use std::time::{Duration, Instant};
 
 use super::_helpers::{
@@ -146,7 +148,7 @@ async fn handle(
 
     tx.commit().await?;
 
-    if let Err(err) = ctx.cache.delete("beacon:status_summary").await {
+    if let Err(err) = ctx.cache.delete(&status_cache_key(&org.id)).await {
         tracing::warn!(
             error = %err,
             monitor_id = %monitor.id,
@@ -154,20 +156,22 @@ async fn handle(
         );
     }
 
-    let event_payload = serde_json::json!({
-        "kind": "probe",
-        "monitor_id": monitor.id,
-        "monitor_name": monitor.name,
-        "url": monitor.url,
-        "status": status,
-        "status_code": status_code,
-        "latency_ms": latency_ms,
-        "checked_at": now,
-    })
-    .to_string();
-    let _subscribers = ctx
-        .realtime
-        .publish_text("status:global", "status_update", event_payload);
+    if org.id == DEFAULT_ORGANIZATION_ID {
+        let event_payload = serde_json::json!({
+            "kind": "probe",
+            "monitor_id": monitor.id,
+            "monitor_name": monitor.name,
+            "url": monitor.url,
+            "status": status,
+            "status_code": status_code,
+            "latency_ms": latency_ms,
+            "checked_at": now,
+        })
+        .to_string();
+        let _subscribers =
+            ctx.realtime
+                .publish_text("status:global", "status_update", event_payload);
+    }
 
     if htmx::is_htmx(&headers) {
         let bounds = TimeWindowBounds::resolve(ctx.clock.now(), window, None);

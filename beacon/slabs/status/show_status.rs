@@ -4,14 +4,17 @@ use chrono::{DateTime, Duration, SecondsFormat, Utc};
 use slabs::prelude::*;
 
 use super::_helpers::{
-    load_or_build_snapshot, summarize_snapshot, MonitorSummary, StatusSnapshot, RECENT_CHECKS_LIMIT,
+    empty_snapshot, load_or_build_snapshot, summarize_snapshot, MonitorSummary, StatusSnapshot,
+    RECENT_CHECKS_LIMIT,
 };
 use crate::discovered_slabs::_layout::{
     format_timestamp, icon_alert_triangle, icon_check, icon_chevron_down, icon_close, load_brand,
-    render_probe_terminal, render_subscribe_cta, resolve_theme, severity_badge, shell_themed,
-    status_badge, Brand, SeedProbe, ShellNav,
+    load_brand_for_org, render_probe_terminal, render_subscribe_cta, resolve_theme, severity_badge,
+    shell_themed, status_badge, Brand, SeedProbe, ShellNav,
 };
-use crate::discovered_slabs::_organizations::load_optional_organization;
+use crate::discovered_slabs::_organizations::{
+    load_optional_organization, CurrentOrganization, DEFAULT_ORGANIZATION_ID,
+};
 
 pub fn slab() -> SlabDef {
     SlabDef::get("/dashboard", handle)
@@ -30,9 +33,20 @@ async fn handle(
 
     let theme = resolve_theme(&ctx, &jar);
 
-    let snapshot = load_or_build_snapshot(&ctx).await?;
-    let brand = load_brand(&ctx).await;
     let current_org = load_optional_organization(&ctx, &jar, session.as_ref()).await;
+    let (snapshot, brand) = if let Some(ref org) = current_org {
+        (
+            load_or_build_snapshot(&ctx, &org.id).await?,
+            load_brand_for_org(&ctx, org).await,
+        )
+    } else if session.is_some() {
+        (empty_snapshot(&ctx), Brand::default())
+    } else {
+        (
+            load_or_build_snapshot(&ctx, DEFAULT_ORGANIZATION_ID).await?,
+            load_brand(&ctx).await,
+        )
+    };
     let data_script = json_script("beacon-status-data", &snapshot)?;
 
     let nav = ShellNav::new(
@@ -214,7 +228,12 @@ fn render_status_page(
         maud! {
             (data_script)
 
-            @if is_authenticated {
+            @if is_authenticated && nav.org.is_none() {
+                div class="bc-panel px-6 py-8 text-center space-y-1 text-sm text-muted-foreground" {
+                    p class="font-medium text-foreground" { "No organization membership" }
+                    p { "You do not belong to an organization." }
+                }
+            } @else if is_authenticated {
                 section class=(hero_cls) data-overall-status=(snapshot.overall_status) {
                     div class="bc-hero-top flex flex-wrap items-start justify-between gap-4" {
                         div class="flex items-center gap-4" {
@@ -293,8 +312,15 @@ fn render_status_page(
                 }
 
                 @if snapshot.monitors.is_empty() {
-                    div class="bc-panel px-6 py-10 text-center text-sm text-muted-foreground" {
-                        "No services are configured yet."
+                    div class="bc-panel px-6 py-10 text-center space-y-2 text-sm text-muted-foreground" {
+                        p { "No services are configured yet." }
+                        @if nav.org.is_some_and(CurrentOrganization::can_administer) {
+                            div class="pt-1" {
+                                a href=(crate::routes::monitors::list_monitors()) class="btn-outline btn-sm" {
+                                    "Add a monitor"
+                                }
+                            }
+                        }
                     }
                 } @else {
                     div class="bc-panel bc-service-list" {
@@ -519,7 +545,7 @@ mod tests {
         assert!(anon_html.contains("No ongoing incidents"));
 
         // Logged-in operators see the clean status dashboard with expandable compact rows and no marketing pitch, live probe stream widget, or subscribe form
-        let authed_cookie = app.acting_as("usr_op", "member").await;
+        let authed_cookie = app.acting_as("usr_member", "member").await;
         let authed_res = app.get_with_cookie("/dashboard", &authed_cookie).await;
         authed_res
             .assert_ok()
@@ -754,7 +780,7 @@ mod tests {
         )
         .await;
 
-        let cookie = app.acting_as("usr_op", "member").await;
+        let cookie = app.acting_as("usr_member", "member").await;
         for html in [
             app.get("/dashboard").await.assert_ok().text(),
             app.get_with_cookie("/dashboard", &cookie)
@@ -808,5 +834,112 @@ mod tests {
         assert!(empty_html.contains("0 incidents"));
         assert!(empty_html.contains("No ongoing incidents"));
         assert!(!empty_html.contains("Past database maintenance"));
+    }
+
+    #[tokio::test]
+    async fn new_signup_and_invitation_dashboards_are_isolated_from_default_probes_org() {
+        let app = crate::test_app().await;
+        let _default_mon = seed_monitor(&app, "up").await;
+        seed_incident(
+            &app,
+            "inc_default",
+            "Default org outage",
+            "major",
+            "investigating",
+            None,
+            None,
+        )
+        .await;
+
+        let signup = app
+            .post_form(
+                "/signup",
+                "name=Nora+Ops&organization_name=Northstar+Ops&email=nora@example.com&password=strong-password-1",
+            )
+            .await;
+        signup.assert_redirect("/dashboard");
+        let nora_cookie = signup.session_cookie().expect("session cookie");
+
+        let nora_dash = app.get_with_cookie("/dashboard", &nora_cookie).await;
+        nora_dash
+            .assert_ok()
+            .assert_contains("Northstar Ops")
+            .assert_contains("No services are configured yet.")
+            .assert_contains("Add a monitor")
+            .assert_contains("No ongoing incidents");
+        let nora_html = nora_dash.text();
+        assert!(!nora_html.contains("Core API"));
+        assert!(!nora_html.contains("Default org outage"));
+
+        app.post_plain_form_with_cookie(
+            "/monitors",
+            &nora_cookie,
+            "name=Northstar+API&url=https%3A%2F%2Fexample.com%2Fnorthstar",
+        )
+        .await;
+
+        let nora_dash_after = app.get_with_cookie("/dashboard", &nora_cookie).await;
+        nora_dash_after.assert_ok().assert_contains("Northstar API");
+        assert!(!nora_dash_after.text().contains("Core API"));
+
+        // Public dashboard stays scoped to the default Beacon Probes org
+        let public_dash = app.get("/dashboard").await;
+        public_dash
+            .assert_ok()
+            .assert_contains("Core API")
+            .assert_contains("Default org outage");
+        assert!(!public_dash.text().contains("Northstar API"));
+
+        // Someone joining Northstar via an invitation joins only Northstar, not Beacon Probes
+        app.post_form_with_cookie(
+            "/organization/invitations",
+            &nora_cookie,
+            "email=teammate@example.com&role=member",
+        )
+        .await
+        .assert_redirect("/organization");
+        let (invitation_id,): (String,) = sqlx::query_as(
+            "SELECT id FROM organization_invitations WHERE email = 'teammate@example.com'",
+        )
+        .fetch_one(app.ctx.db.reader())
+        .await
+        .unwrap();
+        let token =
+            crate::discovered_slabs::_organizations::sign_invitation(&app.ctx, &invitation_id)
+                .unwrap();
+
+        let invite_signup = app
+            .post_form(
+                "/signup",
+                &format!(
+                    "name=Sam+Member&email=teammate@example.com&password=strong-password-2&invitation={token}"
+                ),
+            )
+            .await;
+        invite_signup.assert_redirect("/dashboard");
+        let sam_cookie = invite_signup.session_cookie().expect("sam session cookie");
+
+        let sam_dash = app.get_with_cookie("/dashboard", &sam_cookie).await;
+        sam_dash
+            .assert_ok()
+            .assert_contains("Northstar Ops")
+            .assert_contains("Northstar API");
+        assert!(!sam_dash.text().contains("Core API"));
+        assert!(!sam_dash.text().contains("Default org outage"));
+
+        let sam_orgs: Vec<(String, String)> = sqlx::query_as(
+            "SELECT o.name, m.role \
+             FROM organization_members m \
+             JOIN organizations o ON o.id = m.organization_id \
+             JOIN users u ON u.id = m.user_id \
+             WHERE u.email = 'teammate@example.com'",
+        )
+        .fetch_all(app.ctx.db.reader())
+        .await
+        .unwrap();
+        assert_eq!(
+            sam_orgs,
+            vec![("Northstar Ops".to_string(), "member".to_string())]
+        );
     }
 }

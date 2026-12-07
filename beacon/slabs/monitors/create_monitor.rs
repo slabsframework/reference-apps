@@ -8,11 +8,11 @@ use slabs::prelude::*;
 use std::collections::BTreeMap;
 
 use crate::discovered_slabs::_layout::{
-    flash_redirect_for, load_brand, resolve_theme, set_one_time_heartbeat_secret, shell_themed,
-    Brand, ShellNav,
+    flash_redirect_for, load_brand_for_org, resolve_theme, set_one_time_heartbeat_secret,
+    shell_themed, Brand, ShellNav,
 };
 use crate::discovered_slabs::_organizations::{
-    load_current_organization, CurrentOrganization, MAX_MONITORS,
+    load_current_organization, status_cache_key, CurrentOrganization, MAX_MONITORS,
 };
 
 pub fn slab() -> SlabDef {
@@ -117,7 +117,7 @@ async fn handle(
         }
         let session = ctx.auth.optional_session(&jar).await?;
         let theme = resolve_theme(&ctx, &jar);
-        let brand = load_brand(&ctx).await;
+        let brand = load_brand_for_org(&ctx, &org).await;
         let partial = render_error_partial(v.errors());
         let full_page = render_error_page(
             &ctx,
@@ -227,7 +227,7 @@ async fn handle(
         .await?;
 
     tx.commit().await?;
-    ctx.cache.delete("beacon:status_summary").await?;
+    ctx.cache.delete(&status_cache_key(&org.id)).await?;
 
     if principal.auth_kind == "bearer" || wants_json(&headers) {
         let created = CreatedMonitor {

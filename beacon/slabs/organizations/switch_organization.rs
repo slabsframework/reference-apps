@@ -5,7 +5,9 @@ use serde::Deserialize;
 use serde_json::json;
 use slabs::prelude::*;
 
-use super::_helpers::{bind_session_in_tx, list_memberships, sanitize_switch_next};
+use super::_helpers::{
+    apply_bound_session, bind_session_in_tx, list_memberships, sanitize_switch_next,
+};
 
 pub fn slab() -> SlabDef {
     SlabDef::post("/organizations/switch", handle)
@@ -68,7 +70,7 @@ async fn handle(
             &json!({ "role": bound.role }),
         )
         .await?;
-    let jar = jar.add(bound.session_cookie).add(bound.org_cookie);
+    let jar = apply_bound_session(&ctx, jar, bound);
     tx.commit().await?;
 
     let destination = sanitize_switch_next(&input.next)

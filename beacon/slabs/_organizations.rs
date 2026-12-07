@@ -45,11 +45,43 @@ impl CurrentOrganization {
 
 #[derive(Debug)]
 pub struct BoundSession {
-    pub organization_id: String,
+    pub organization_id: Option<String>,
     pub role: String,
     pub organization_count: usize,
     pub session_cookie: Cookie<'static>,
-    pub org_cookie: Cookie<'static>,
+    pub org_cookie: Option<Cookie<'static>>,
+}
+
+pub fn settings_id_for_org(org_id: &str) -> &str {
+    if org_id == DEFAULT_ORGANIZATION_ID {
+        "default"
+    } else {
+        org_id
+    }
+}
+
+pub fn webhook_scope_for_org(org_id: &str) -> &str {
+    if org_id == DEFAULT_ORGANIZATION_ID {
+        "global"
+    } else {
+        org_id
+    }
+}
+
+pub fn status_cache_key(org_id: &str) -> String {
+    if org_id == DEFAULT_ORGANIZATION_ID {
+        "beacon:status_summary".to_string()
+    } else {
+        format!("beacon:status_summary:{org_id}")
+    }
+}
+
+pub fn apply_bound_session(ctx: &AppCtx, jar: CookieJar, bound: BoundSession) -> CookieJar {
+    let jar = jar.add(bound.session_cookie);
+    match bound.org_cookie {
+        Some(org_cookie) => jar.add(org_cookie),
+        None => jar.remove(clear_org_cookie(ctx)),
+    }
 }
 
 #[derive(Debug, sqlx::FromRow)]
@@ -91,20 +123,18 @@ pub async fn load_current_organization(
     ctx: &AppCtx,
     jar: &CookieJar,
     user_id: &str,
-    fallback_role: &str,
+    _fallback_role: &str,
 ) -> SlabResult<CurrentOrganization> {
     let memberships = list_memberships(ctx.db.reader(), user_id).await?;
-    if memberships.is_empty() {
+    let cookie_org = ctx.auth.verify_cookie(jar, ORG_COOKIE);
+    let Some(chosen) = choose_membership(&memberships, None, cookie_org.as_deref()) else {
         return Err(SlabError::forbidden(
             "You do not belong to an organization.",
         ));
-    }
-    let cookie_org = ctx.auth.verify_cookie(jar, ORG_COOKIE);
-    let (id, role) = resolve_org_role(&memberships, None, cookie_org.as_deref(), fallback_role);
-    let name = match membership_name(&memberships, &id) {
-        Some(name) => name,
-        None => default_org_name(ctx).await?,
     };
+    let id = chosen.organization_id.clone();
+    let name = chosen.name.clone();
+    let role = chosen.role.clone();
     Ok(CurrentOrganization {
         id,
         name,
@@ -175,10 +205,13 @@ pub fn sanitize_switch_next(raw: &str) -> Option<String> {
     {
         return None;
     }
-    // Monitor detail pages are scoped to a single organization; fall back to /monitors
-    // so switching organizations never lands on a 404.
+    // Monitor and incident detail pages are scoped to a single organization; fall back
+    // to their list pages so switching organizations never lands on a 404.
     if path_only.starts_with("/monitors/") {
         return Some(crate::routes::monitors::list_monitors().to_string());
+    }
+    if path_only.starts_with("/incidents/") {
+        return Some(crate::routes::incidents::list_incidents().to_string());
     }
     Some(trimmed.to_string())
 }
@@ -188,23 +221,25 @@ pub async fn bind_session_in_tx(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     jar: &CookieJar,
     user_id: &str,
-    fallback_role: &str,
+    _fallback_role: &str,
     preferred_org: Option<&str>,
 ) -> SlabResult<BoundSession> {
     let memberships = list_memberships(&mut **tx, user_id).await?;
     let cookie_org = ctx.auth.verify_cookie(jar, ORG_COOKIE);
-    let (organization_id, role) = resolve_org_role(
-        &memberships,
-        preferred_org,
-        cookie_org.as_deref(),
-        fallback_role,
-    );
+    let (organization_id, role) =
+        match choose_membership(&memberships, preferred_org, cookie_org.as_deref()) {
+            Some(chosen) => (Some(chosen.organization_id.clone()), chosen.role.clone()),
+            None => (None, "member".to_string()),
+        };
     let (_session, session_cookie) = ctx
         .auth
         .rotate_session_in_tx(tx, jar, user_id, &role, SESSION_TTL_DAYS)
         .await?;
     let organization_count = memberships.len();
-    let org_cookie = sign_org_cookie(ctx, &organization_id)?;
+    let org_cookie = match organization_id.as_deref() {
+        Some(org_id) => Some(sign_org_cookie(ctx, org_id)?),
+        None => None,
+    };
     Ok(BoundSession {
         organization_id,
         role,
@@ -353,22 +388,6 @@ pub fn role_label(role: &str) -> &'static str {
     }
 }
 
-fn resolve_org_role(
-    memberships: &[Membership],
-    preferred_org: Option<&str>,
-    cookie_org: Option<&str>,
-    fallback_role: &str,
-) -> (String, String) {
-    if let Some(chosen) = choose_membership(memberships, preferred_org, cookie_org) {
-        (chosen.organization_id.clone(), chosen.role.clone())
-    } else {
-        (
-            DEFAULT_ORGANIZATION_ID.to_string(),
-            fallback_org_role(fallback_role).to_string(),
-        )
-    }
-}
-
 fn choose_membership<'a>(
     memberships: &'a [Membership],
     preferred_org: Option<&str>,
@@ -391,31 +410,6 @@ fn choose_membership<'a>(
         }
     }
     memberships.first()
-}
-
-fn membership_name(memberships: &[Membership], org_id: &str) -> Option<String> {
-    memberships
-        .iter()
-        .find(|membership| membership.organization_id == org_id)
-        .map(|membership| membership.name.clone())
-}
-
-fn fallback_org_role(fallback_role: &str) -> &'static str {
-    if fallback_role == "admin" {
-        "admin"
-    } else {
-        "member"
-    }
-}
-
-async fn default_org_name(ctx: &AppCtx) -> SlabResult<String> {
-    let row: Option<(String,)> = sqlx::query_as("SELECT name FROM organizations WHERE id = ?")
-        .bind(DEFAULT_ORGANIZATION_ID)
-        .fetch_optional(ctx.db.reader())
-        .await?;
-    Ok(row
-        .map(|(name,)| name)
-        .unwrap_or_else(|| "Beacon Probes".to_string()))
 }
 
 #[cfg(test)]

@@ -7,11 +7,12 @@ use serde_json::json;
 use slabs::prelude::*;
 
 use super::_helpers::{
-    bind_session_in_tx, create_organization_form, has_created_organization, list_memberships,
-    load_optional_organization, render_organizations_body, unique_org_slug,
+    apply_bound_session, bind_session_in_tx, create_organization_form, has_created_organization,
+    list_memberships, load_optional_organization, render_organizations_body, settings_id_for_org,
+    unique_org_slug,
 };
 use crate::discovered_slabs::_layout::{
-    flash_redirect_for, load_brand, resolve_theme, shell_themed, ShellNav,
+    flash_redirect_for, load_brand, resolve_theme, shell_themed, Brand, ShellNav,
 };
 
 pub fn slab() -> SlabDef {
@@ -113,6 +114,17 @@ async fn handle(
     .await?;
 
     sqlx::query(
+        "INSERT INTO settings (id, site_name, tagline, logo_blob_id, updated_at) \
+         VALUES (?, ?, ?, NULL, ?)",
+    )
+    .bind(settings_id_for_org(&org_id))
+    .bind(&name)
+    .bind(Brand::default().tagline)
+    .bind(&now)
+    .execute(&mut *tx)
+    .await?;
+
+    sqlx::query(
         "INSERT INTO organization_members (organization_id, user_id, role, created_at) \
          VALUES (?, ?, 'admin', ?)",
     )
@@ -142,7 +154,7 @@ async fn handle(
         Some(&org_id),
     )
     .await?;
-    let jar = jar.add(bound.session_cookie).add(bound.org_cookie);
+    let jar = apply_bound_session(&ctx, jar, bound);
     tx.commit().await?;
 
     Ok(flash_redirect_for(

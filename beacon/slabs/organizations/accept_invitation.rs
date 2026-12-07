@@ -6,7 +6,8 @@ use serde_json::json;
 use slabs::prelude::*;
 
 use super::_helpers::{
-    accept_invitation_in_tx, bind_session_in_tx, invitation_id_from_token, load_invitation,
+    accept_invitation_in_tx, apply_bound_session, bind_session_in_tx, invitation_id_from_token,
+    load_invitation,
 };
 
 pub fn slab() -> SlabDef {
@@ -95,7 +96,7 @@ async fn handle(
             .await?;
     }
     let bound = bind_session_in_tx(&ctx, &mut tx, &jar, &user_id, "member", Some(&org_id)).await?;
-    let jar = jar.add(bound.session_cookie).add(bound.org_cookie);
+    let jar = apply_bound_session(&ctx, jar, bound);
     tx.commit().await?;
 
     let message = if already.is_some() {

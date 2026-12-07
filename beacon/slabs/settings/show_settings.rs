@@ -80,23 +80,29 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
     let at_token_limit = token_count >= MAX_PERSONAL_ACCESS_TOKENS;
 
     let (confirmed_subscribers, pending_subscribers, subscribers): (i64, i64, Vec<SubscriberRow>) =
-        if has_org {
-            let (confirmed,): (i64,) =
-                sqlx::query_as("SELECT COUNT(*) FROM subscribers WHERE confirmed = 1")
-                    .fetch_one(ctx.db.reader())
-                    .await?;
+        if let Some(org) = current_org.as_ref() {
+            let (confirmed,): (i64,) = sqlx::query_as(
+                "SELECT COUNT(*) FROM subscribers WHERE organization_id = ? AND confirmed = 1",
+            )
+            .bind(&org.id)
+            .fetch_one(ctx.db.reader())
+            .await?;
 
-            let (pending,): (i64,) =
-                sqlx::query_as("SELECT COUNT(*) FROM subscribers WHERE confirmed = 0")
-                    .fetch_one(ctx.db.reader())
-                    .await?;
+            let (pending,): (i64,) = sqlx::query_as(
+                "SELECT COUNT(*) FROM subscribers WHERE organization_id = ? AND confirmed = 0",
+            )
+            .bind(&org.id)
+            .fetch_one(ctx.db.reader())
+            .await?;
 
             let rows: Vec<SubscriberRow> = sqlx::query_as(
                 "SELECT id, email, confirmed, created_at, confirmed_at, invitation_sent_at
                  FROM subscribers
+                 WHERE organization_id = ?
                  ORDER BY confirmed ASC, created_at DESC
                  LIMIT 200",
             )
+            .bind(&org.id)
             .fetch_all(ctx.db.reader())
             .await?;
 
@@ -106,7 +112,6 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
         };
 
     let total_subscribers = confirmed_subscribers + pending_subscribers;
-
     let account_orgs = load_account_organizations(ctx.db.reader(), &session.user_id).await?;
     let delete_impact = DeleteAccountImpact::from_organizations(account_orgs);
     let csrf_token = html::csrf_token(&ctx.auth, &session.id);

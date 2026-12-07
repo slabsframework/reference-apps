@@ -7,7 +7,7 @@ use super::_helpers::login_form;
 use crate::discovered_slabs::_layout::{
     flash_redirect_for, load_brand, resolve_theme, shell_themed, ShellNav,
 };
-use crate::discovered_slabs::_organizations::bind_session_in_tx;
+use crate::discovered_slabs::_organizations::{apply_bound_session, bind_session_in_tx};
 
 pub fn slab() -> SlabDef {
     SlabDef::post("/login", handle)
@@ -103,12 +103,12 @@ async fn handle(
     let bound = bind_session_in_tx(&ctx, &mut tx, &jar, &user_id, &role, None).await?;
     tx.commit().await?;
 
-    let jar = jar.add(bound.session_cookie).add(bound.org_cookie);
     let destination = if bound.organization_count == 1 {
         crate::routes::status::show_status()
     } else {
         crate::routes::organizations::list_organizations()
     };
+    let jar = apply_bound_session(&ctx, jar, bound);
     Ok(flash_redirect_for(
         &ctx,
         &headers,

@@ -10,6 +10,7 @@ use slabs::prelude::*;
 
 use super::_helpers::enqueue_confirmation_email_in_tx;
 use crate::discovered_slabs::_layout::{flash_toast, icon_check_circle};
+use crate::discovered_slabs::_organizations::DEFAULT_ORGANIZATION_ID;
 
 pub fn slab() -> SlabDef {
     SlabDef::post("/subscribe", handle)
@@ -81,22 +82,25 @@ async fn handle(
 
     let mut tx = ctx.db.begin().await?;
     sqlx::query(
-        "INSERT INTO subscribers (id, email, confirmed, created_at, invitation_sent_at)
-         VALUES (?, ?, 0, ?, ?)
-         ON CONFLICT(email) DO UPDATE SET
+        "INSERT INTO subscribers (id, organization_id, email, confirmed, created_at, invitation_sent_at)
+         VALUES (?, ?, ?, 0, ?, ?)
+         ON CONFLICT(organization_id, email) DO UPDATE SET
              invitation_sent_at = CASE WHEN confirmed = 0 THEN excluded.invitation_sent_at ELSE invitation_sent_at END",
     )
     .bind(&new_id)
+    .bind(DEFAULT_ORGANIZATION_ID)
     .bind(&email)
     .bind(&now)
     .bind(&now)
     .execute(&mut *tx)
     .await?;
 
-    let (sub_id,): (String,) = sqlx::query_as("SELECT id FROM subscribers WHERE email = ?")
-        .bind(&email)
-        .fetch_one(&mut *tx)
-        .await?;
+    let (sub_id,): (String,) =
+        sqlx::query_as("SELECT id FROM subscribers WHERE organization_id = ? AND email = ?")
+            .bind(DEFAULT_ORGANIZATION_ID)
+            .bind(&email)
+            .fetch_one(&mut *tx)
+            .await?;
 
     enqueue_confirmation_email_in_tx(&ctx, &mut tx, &headers, &sub_id, &email).await?;
 

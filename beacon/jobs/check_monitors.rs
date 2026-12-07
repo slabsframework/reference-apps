@@ -15,6 +15,7 @@ pub fn schedule() -> ScheduleDef {
 #[derive(Debug, sqlx::FromRow)]
 struct MonitorTarget {
     id: String,
+    organization_id: String,
     name: String,
     slug: String,
     url: String,
@@ -33,7 +34,7 @@ async fn handle(ctx: AppCtx, payload: Value) -> SlabResult<()> {
 
     let monitors: Vec<MonitorTarget> = if let Some(monitor_id) = target_monitor_id {
         sqlx::query_as(
-            "SELECT id, name, slug, url, method, expected_status, auth_header_enc,
+            "SELECT id, organization_id, name, slug, url, method, expected_status, auth_header_enc,
                     created_by
              FROM monitors
              WHERE id = ? AND enabled = 1",
@@ -43,7 +44,7 @@ async fn handle(ctx: AppCtx, payload: Value) -> SlabResult<()> {
         .await?
     } else {
         sqlx::query_as(
-            "SELECT id, name, slug, url, method, expected_status, auth_header_enc,
+            "SELECT id, organization_id, name, slug, url, method, expected_status, auth_header_enc,
                     created_by
              FROM monitors
              WHERE enabled = 1
@@ -259,10 +260,11 @@ async fn check_one_monitor(ctx: &AppCtx, monitor: &MonitorTarget) -> SlabResult<
             let subscribers: Vec<(String, String)> = sqlx::query_as(
                 "SELECT id, email
                  FROM subscribers
-                 WHERE confirmed = 1
+                 WHERE organization_id = ? AND confirmed = 1
                  ORDER BY created_at DESC
                  LIMIT 100",
             )
+            .bind(&monitor.organization_id)
             .fetch_all(&mut *tx)
             .await?;
 

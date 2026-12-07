@@ -81,7 +81,7 @@ CREATE TABLE status_incidents (
     created_by TEXT NOT NULL,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
-);
+, organization_id TEXT NOT NULL DEFAULT 'org_beacon');
 
 CREATE VIRTUAL TABLE status_incidents_fts USING fts5(
     incident_id UNINDEXED,
@@ -89,13 +89,16 @@ CREATE VIRTUAL TABLE status_incidents_fts USING fts5(
     body_md
 );
 
-CREATE TABLE subscribers (
+CREATE TABLE "subscribers" (
     id TEXT PRIMARY KEY NOT NULL,
-    email TEXT NOT NULL UNIQUE,
+    organization_id TEXT NOT NULL DEFAULT 'org_beacon',
+    email TEXT NOT NULL,
     confirmed INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL,
-    confirmed_at TEXT
-, invitation_sent_at TEXT);
+    confirmed_at TEXT,
+    invitation_sent_at TEXT,
+    UNIQUE (organization_id, email)
+);
 
 CREATE TABLE users (
     id TEXT PRIMARY KEY NOT NULL,
@@ -115,6 +118,9 @@ CREATE INDEX idx_check_results_monitor_id ON check_results (monitor_id, id DESC)
 CREATE INDEX idx_monitors_created_by ON monitors (created_by);
 
 CREATE INDEX idx_monitors_enabled_position ON monitors (enabled, position ASC, id ASC);
+
+CREATE INDEX idx_monitors_org_enabled_position
+    ON monitors (organization_id, enabled, position ASC, id ASC);
 
 CREATE INDEX idx_monitors_org_position
     ON monitors (organization_id, position ASC, id ASC);
@@ -140,12 +146,20 @@ CREATE INDEX idx_status_incidents_ongoing_updated_id
     ON status_incidents (updated_at DESC, id DESC)
     WHERE status != 'resolved';
 
+CREATE INDEX idx_status_incidents_org_ongoing_updated_id
+    ON status_incidents (organization_id, updated_at DESC, id DESC)
+    WHERE status != 'resolved';
+
+CREATE INDEX idx_status_incidents_org_updated_id
+    ON status_incidents (organization_id, updated_at DESC, id DESC);
+
 CREATE INDEX idx_status_incidents_status_created ON status_incidents (status, created_at DESC);
 
 CREATE INDEX idx_status_incidents_updated_id
     ON status_incidents (updated_at DESC, id DESC);
 
-CREATE INDEX idx_subscribers_confirmed ON subscribers (confirmed, created_at DESC);
+CREATE INDEX idx_subscribers_org_confirmed
+    ON subscribers (organization_id, confirmed, created_at DESC);
 
 CREATE TRIGGER trg_status_incidents_ad AFTER DELETE ON status_incidents BEGIN
     DELETE FROM status_incidents_fts WHERE incident_id = old.id;

@@ -8,9 +8,10 @@ use serde::Deserialize;
 use serde_json::json;
 use slabs::prelude::*;
 
+use crate::discovered_slabs::_layout::Brand;
 use crate::discovered_slabs::_organizations::{
-    accept_invitation_in_tx, bind_session_in_tx, invitation_id_from_token, load_invitation,
-    role_label, unique_org_slug,
+    accept_invitation_in_tx, apply_bound_session, bind_session_in_tx, invitation_id_from_token,
+    load_invitation, role_label, settings_id_for_org, unique_org_slug,
 };
 
 pub fn slab() -> SlabDef {
@@ -26,6 +27,8 @@ pub fn slab() -> SlabDef {
 struct SignupInput {
     #[serde(default)]
     name: String,
+    #[serde(default)]
+    organization_name: String,
     #[serde(default)]
     email: String,
     #[serde(default)]
@@ -71,11 +74,17 @@ async fn handle(
     SlabForm(input): SlabForm<SignupInput>,
 ) -> SlabResult<Response> {
     let name = input.name.trim().to_string();
+    let organization_name = input.organization_name.trim().to_string();
     let email = input.email.trim().to_lowercase();
+    let invitation_token = input.invitation.trim().to_string();
 
     let mut v = Validate::new();
     v.min_len("name", &name, 2);
     v.max_len("name", &name, 100);
+    if invitation_token.is_empty() && !organization_name.is_empty() {
+        v.min_len("organization_name", &organization_name, 2);
+        v.max_len("organization_name", &organization_name, 100);
+    }
     v.email("email", &email);
     v.min_len("password", &input.password, 8);
     v.max_len("password", &input.password, 128);
@@ -89,7 +98,6 @@ async fn handle(
         300,
     )?;
 
-    let invitation_token = input.invitation.trim().to_string();
     let invitation_id = if invitation_token.is_empty() {
         None
     } else {
@@ -131,11 +139,7 @@ async fn handle(
     } else {
         None
     };
-    let role = if invitation.is_some() {
-        "member"
-    } else {
-        "admin"
-    };
+    let role = invitation.as_ref().map_or("admin", |inv| inv.role.as_str());
 
     let user_id = id::new("usr");
     let created_at = ctx.clock.now_rfc3339();
@@ -152,33 +156,6 @@ async fn handle(
     .bind(&created_at)
     .execute(&mut *tx)
     .await?;
-
-    let existing_subscriber: Option<(String, i64)> =
-        sqlx::query_as("SELECT id, confirmed FROM subscribers WHERE email = ?")
-            .bind(&email)
-            .fetch_optional(&mut *tx)
-            .await?;
-
-    let new_subscriber_id = id::new("sub");
-    sqlx::query(
-        "INSERT INTO subscribers (id, email, confirmed, created_at, confirmed_at)
-         VALUES (?, ?, 1, ?, ?)
-         ON CONFLICT(email) DO UPDATE SET
-             confirmed = 1,
-             confirmed_at = COALESCE(confirmed_at, excluded.confirmed_at)",
-    )
-    .bind(&new_subscriber_id)
-    .bind(&email)
-    .bind(&created_at)
-    .bind(&created_at)
-    .execute(&mut *tx)
-    .await?;
-
-    let (subscriber_id, subscriber_note) = match existing_subscriber {
-        Some((id, 1)) => (id, "Already confirmed before signup"),
-        Some((id, _)) => (id, "Pending subscription confirmed on signup"),
-        None => (new_subscriber_id, "Subscribed and confirmed on signup"),
-    };
 
     let (org_id, org_name, org_slug, org_role, inviter_summary) =
         if let Some(invitation) = invitation.as_ref() {
@@ -216,16 +193,31 @@ async fn handle(
             )
         } else {
             let org_id = id::new("org");
-            let slug = unique_org_slug(&mut *tx, &name, &org_id).await?;
+            let org_name = if organization_name.is_empty() {
+                name.clone()
+            } else {
+                organization_name
+            };
+            let slug = unique_org_slug(&mut *tx, &org_name, &org_id).await?;
             sqlx::query(
                 "INSERT INTO organizations (id, name, slug, created_at, created_by) \
                  VALUES (?, ?, ?, ?, ?)",
             )
             .bind(&org_id)
-            .bind(&name)
+            .bind(&org_name)
             .bind(&slug)
             .bind(&created_at)
             .bind(&user_id)
+            .execute(&mut *tx)
+            .await?;
+            sqlx::query(
+                "INSERT INTO settings (id, site_name, tagline, logo_blob_id, updated_at) \
+                 VALUES (?, ?, ?, NULL, ?)",
+            )
+            .bind(settings_id_for_org(&org_id))
+            .bind(&org_name)
+            .bind(Brand::default().tagline)
+            .bind(&created_at)
             .execute(&mut *tx)
             .await?;
             sqlx::query(
@@ -244,11 +236,41 @@ async fn handle(
                     "organization.created",
                     "organization",
                     &org_id,
-                    &json!({ "name": name }),
+                    &json!({ "name": org_name }),
                 )
                 .await?;
-            (org_id, name.clone(), slug, "admin".to_string(), None)
+            (org_id, org_name, slug, "admin".to_string(), None)
         };
+
+    let existing_subscriber: Option<(String, i64)> = sqlx::query_as(
+        "SELECT id, confirmed FROM subscribers WHERE organization_id = ? AND email = ?",
+    )
+    .bind(&org_id)
+    .bind(&email)
+    .fetch_optional(&mut *tx)
+    .await?;
+
+    let new_subscriber_id = id::new("sub");
+    sqlx::query(
+        "INSERT INTO subscribers (id, organization_id, email, confirmed, created_at, confirmed_at)
+         VALUES (?, ?, ?, 1, ?, ?)
+         ON CONFLICT(organization_id, email) DO UPDATE SET
+             confirmed = 1,
+             confirmed_at = COALESCE(confirmed_at, excluded.confirmed_at)",
+    )
+    .bind(&new_subscriber_id)
+    .bind(&org_id)
+    .bind(&email)
+    .bind(&created_at)
+    .bind(&created_at)
+    .execute(&mut *tx)
+    .await?;
+
+    let (subscriber_id, subscriber_note) = match existing_subscriber {
+        Some((id, 1)) => (id, "Already confirmed before signup"),
+        Some((id, _)) => (id, "Pending subscription confirmed on signup"),
+        None => (new_subscriber_id, "Subscribed and confirmed on signup"),
+    };
 
     let bound = bind_session_in_tx(&ctx, &mut tx, &jar, &user_id, role, Some(&org_id)).await?;
 
@@ -340,7 +362,7 @@ async fn handle(
     } else {
         "Account created. You are subscribed to incident alerts."
     };
-    let jar = jar.add(bound.session_cookie).add(bound.org_cookie);
+    let jar = apply_bound_session(&ctx, jar, bound);
     Ok(htmx::flash_redirect(
         &ctx.auth,
         jar,
@@ -589,5 +611,69 @@ mod tests {
         assert!(text.contains("Invited by: usr_admin (usr_admin@example.test, usr_admin)"));
         assert!(text.contains("Organization role: Admin"));
         assert!(text.contains("Open Beacon: http://127.0.0.1:3000/dashboard"));
+    }
+
+    #[tokio::test]
+    async fn signup_uses_organization_name_and_never_joins_default_probes_org() {
+        let app = crate::test_app().await;
+        let stale_org_cookie = app
+            .ctx
+            .auth
+            .sign_cookie(
+                crate::discovered_slabs::_organizations::ORG_COOKIE,
+                crate::discovered_slabs::_organizations::DEFAULT_ORGANIZATION_ID,
+                std::time::Duration::from_secs(3600),
+            )
+            .unwrap();
+        let stale_header = format!("{}={}", stale_org_cookie.name(), stale_org_cookie.value());
+
+        let signup = app
+            .post_form_with_cookie(
+                "/signup",
+                &stale_header,
+                "name=Dana+Ops&organization_name=Acme+Ops&email=dana@example.com&password=strong-password-1",
+            )
+            .await;
+        signup.assert_redirect("/dashboard");
+
+        let memberships: Vec<(String, String, String)> = sqlx::query_as(
+            "SELECT m.organization_id, o.name, m.role \
+             FROM organization_members m \
+             JOIN organizations o ON o.id = m.organization_id \
+             JOIN users u ON u.id = m.user_id \
+             WHERE u.email = 'dana@example.com'",
+        )
+        .fetch_all(app.ctx.db.reader())
+        .await
+        .unwrap();
+        assert_eq!(memberships.len(), 1);
+        assert_ne!(
+            memberships[0].0,
+            crate::discovered_slabs::_organizations::DEFAULT_ORGANIZATION_ID
+        );
+        assert_eq!(memberships[0].1, "Acme Ops");
+        assert_eq!(memberships[0].2, "admin");
+
+        let (sub_org_id,): (String,) = sqlx::query_as(
+            "SELECT organization_id FROM subscribers WHERE email = 'dana@example.com'",
+        )
+        .fetch_one(app.ctx.db.reader())
+        .await
+        .unwrap();
+        assert_eq!(sub_org_id, memberships[0].0);
+
+        let (site_name,): (String,) = sqlx::query_as("SELECT site_name FROM settings WHERE id = ?")
+            .bind(&memberships[0].0)
+            .fetch_one(app.ctx.db.reader())
+            .await
+            .unwrap();
+        assert_eq!(site_name, "Acme Ops");
+
+        let (default_site_name,): (String,) =
+            sqlx::query_as("SELECT site_name FROM settings WHERE id = 'default'")
+                .fetch_one(app.ctx.db.reader())
+                .await
+                .unwrap();
+        assert_eq!(default_site_name, "Beacon Probes");
     }
 }

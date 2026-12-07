@@ -48,13 +48,14 @@ async fn handle(
 
     let mut tx = ctx.db.begin().await?;
 
-    // slabs:allow-unscoped: admin-only subscriber management
+    // slabs:allow-unscoped: current organization membership resolved before the query
     let row: Option<SubscriberRow> = sqlx::query_as(
         "SELECT id, email, confirmed, created_at, confirmed_at, invitation_sent_at
          FROM subscribers
-         WHERE id = ?",
+         WHERE id = ? AND organization_id = ?",
     )
     .bind(&subscriber_id)
+    .bind(&org.id)
     .fetch_optional(&mut *tx)
     .await?;
 
@@ -72,10 +73,11 @@ async fn handle(
     let updated = sqlx::query(
         "UPDATE subscribers
          SET invitation_sent_at = ?
-         WHERE id = ? AND confirmed = 0",
+         WHERE id = ? AND organization_id = ? AND confirmed = 0",
     )
     .bind(&now_rfc)
     .bind(&sub.id)
+    .bind(&org.id)
     .execute(&mut *tx)
     .await?;
 

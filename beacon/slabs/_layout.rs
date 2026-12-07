@@ -118,6 +118,26 @@ pub async fn load_brand(ctx: &AppCtx) -> Brand {
     }
 }
 
+pub async fn load_brand_for_org(
+    ctx: &AppCtx,
+    org: &crate::discovered_slabs::_organizations::CurrentOrganization,
+) -> Brand {
+    let settings_id = crate::discovered_slabs::_organizations::settings_id_for_org(&org.id);
+    match sqlx::query_as::<_, Brand>(
+        "SELECT site_name, tagline, logo_blob_id FROM settings WHERE id = ?",
+    )
+    .bind(settings_id)
+    .fetch_optional(ctx.db.reader())
+    .await
+    {
+        Ok(Some(brand)) => brand,
+        _ => Brand {
+            site_name: org.name.clone(),
+            ..Brand::default()
+        },
+    }
+}
+
 const BEACON_REPO_URL: &str = "https://github.com/slabsframework/reference-apps/tree/main/beacon";
 
 pub fn status_badge(status: &str) -> Markup {

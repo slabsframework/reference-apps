@@ -1,6 +1,5 @@
 use axum::{
     extract::{Path, State},
-    http::HeaderMap,
     response::{IntoResponse, Response},
 };
 use axum_extra::extract::CookieJar;
@@ -48,7 +47,6 @@ struct NavLeaf {
 async fn handle(
     State(ctx): State<AppCtx>,
     jar: CookieJar,
-    headers: HeaderMap,
     Path((book_id, _book_slug, leaf_id, _leaf_slug)): Path<(String, String, String, String)>,
 ) -> SlabResult<Response> {
     use crate::discovered_slabs::{_icons as icons, _layout as layout};
@@ -416,23 +414,22 @@ async fn handle(
 
     let title = format!("{} · {}", leaf.title, book.title);
     let description = format!("{} — from {}.", leaf.title, book.title);
-    // Mirrors the book page: only a published book's leaves are public and indexable.
-    let seo = if book.published {
+    // Mirrors the book page: only a published book's leaves are public and indexable, and
+    // absolute URLs come only from a pinned SLABS_PUBLIC_URL.
+    let seo = if book.published && ctx.has_pinned_public_url() {
         let canonical = ctx.public_url(
-            Some(&headers),
+            None,
             &crate::routes::web::show_leaf_page(&book.id, &book.slug, &leaf.id, &leaf.slug),
         );
         let book_url = ctx.public_url(
-            Some(&headers),
+            None,
             &crate::routes::web::show_book_page(&book.id, &book.slug),
         );
         let image = leaf
             .blob_id
             .as_deref()
             .filter(|_| leaf.kind == "picture")
-            .map(|blob_id| {
-                ctx.public_url(Some(&headers), &crate::routes::uploads::serve_blob(blob_id))
-            });
+            .map(|blob_id| ctx.public_url(None, &crate::routes::uploads::serve_blob(blob_id)));
         let mut book_data = serde_json::json!({
             "@type": "Book",
             "name": book.title,
@@ -463,6 +460,8 @@ async fn handle(
             image.as_deref(),
             &data,
         )?
+    } else if book.published {
+        layout::Seo::index()
     } else {
         layout::Seo::noindex()
     };
@@ -560,7 +559,7 @@ mod tests {
 
     #[tokio::test]
     async fn published_leaf_is_indexable_and_draft_leaf_is_noindex() {
-        let app = crate::test_app().await;
+        let app = crate::test_app_with_public_url("https://books.example.com").await;
         let setup = app
             .post_json(
                 "/api/first_run",
@@ -601,8 +600,10 @@ mod tests {
         }
 
         let public_html = app.get(&urls[0]).await.text();
-        assert!(public_html.contains("rel=\"canonical\" href=\""));
-        assert!(public_html.contains(&urls[0]));
+        assert!(public_html.contains(&format!(
+            "rel=\"canonical\" href=\"https://books.example.com{}\"",
+            urls[0]
+        )));
         assert!(public_html.contains("content=\"index, follow"));
         assert!(public_html.contains("\"isPartOf\""));
 

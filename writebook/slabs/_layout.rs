@@ -25,9 +25,24 @@ impl Seo {
         }
     }
 
+    /// Mark a public page indexable without a canonical link, Open Graph tags, or JSON-LD.
+    ///
+    /// Use it when `SLABS_PUBLIC_URL` is unset. Absolute URLs would then come from the
+    /// request's `Host` header, and a cache in front of the app could serve one request's
+    /// forged host to every later visitor.
+    pub fn index() -> Self {
+        Self {
+            robots: Robots::Index,
+            canonical: None,
+            head: Vec::new(),
+        }
+    }
+
     /// Mark a public page indexable with its canonical URL, Open Graph tags, and JSON-LD.
     ///
-    /// `image` is an absolute URL for `og:image`; pass `None` when the page has no picture.
+    /// Build every URL with `ctx.public_url(None, ..)`, and only when
+    /// `ctx.has_pinned_public_url()` is true. `image` is an absolute URL for `og:image`; pass
+    /// `None` when the page has no picture.
     pub fn indexable(
         canonical: &str,
         title: &str,

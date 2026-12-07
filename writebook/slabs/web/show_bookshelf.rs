@@ -1,6 +1,5 @@
 use axum::{
     extract::State,
-    http::HeaderMap,
     response::{IntoResponse, Response},
 };
 use axum_extra::extract::CookieJar;
@@ -29,11 +28,7 @@ struct BookCard {
     published: bool,
 }
 
-async fn handle(
-    State(ctx): State<AppCtx>,
-    jar: CookieJar,
-    headers: HeaderMap,
-) -> SlabResult<Response> {
+async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<Response> {
     use crate::discovered_slabs::{_icons as icons, _layout as layout};
 
     // slabs:allow-scan: accounts is a single-row singleton table
@@ -403,21 +398,26 @@ async fn handle(
 
     let title = format!("Library · {}", account.name);
     let description = format!("Published books and drafts in {}.", account.name);
-    let canonical = ctx.public_url(Some(&headers), crate::routes::web::show_bookshelf());
-    let seo = layout::Seo::indexable(
-        &canonical,
-        &title,
-        &description,
-        "website",
-        None,
-        &serde_json::json!({
-            "@context": "https://schema.org",
-            "@type": "CollectionPage",
-            "name": title,
-            "description": description,
-            "url": canonical,
-        }),
-    )?;
+    // Absolute URLs come only from a pinned SLABS_PUBLIC_URL, never from the Host header.
+    let seo = if ctx.has_pinned_public_url() {
+        let canonical = ctx.public_url(None, crate::routes::web::show_bookshelf());
+        layout::Seo::indexable(
+            &canonical,
+            &title,
+            &description,
+            "website",
+            None,
+            &serde_json::json!({
+                "@context": "https://schema.org",
+                "@type": "CollectionPage",
+                "name": title,
+                "description": description,
+                "url": canonical,
+            }),
+        )?
+    } else {
+        layout::Seo::index()
+    };
     Ok((
         jar,
         layout::page_with_seo(&ctx, &title, Some(&description), flash.as_ref(), seo, body),
@@ -462,7 +462,7 @@ mod tests {
 
     #[tokio::test]
     async fn setup_page_is_noindex_and_bookshelf_is_indexable() {
-        let app = crate::test_app().await;
+        let app = crate::test_app_with_public_url("https://books.example.com").await;
 
         let setup_html = app.get("/").await.text();
         assert!(setup_html.contains("content=\"noindex, follow\""));
@@ -480,9 +480,41 @@ mod tests {
         .await;
 
         let shelf = app.get("/").await.text();
-        assert!(shelf.contains("rel=\"canonical\""));
+        assert!(shelf.contains("rel=\"canonical\" href=\"https://books.example.com/\""));
         assert!(shelf.contains("content=\"index, follow"));
         assert!(shelf.contains("rel=\"icon\""));
         assert!(shelf.contains("rel=\"apple-touch-icon\""));
+    }
+
+    #[tokio::test]
+    async fn bookshelf_without_a_pinned_public_url_has_no_absolute_urls() {
+        let app = crate::test_app().await;
+        app.post_json(
+            "/api/first_run",
+            &json!({
+                "account_name": "Seo Press",
+                "admin_name": "Ada",
+                "admin_email": "ada@example.com",
+                "password": "super-secret-password"
+            }),
+        )
+        .await;
+
+        // Without SLABS_PUBLIC_URL the host would come from the request, so a forged Host
+        // header must not reach a canonical link, Open Graph tag, or JSON-LD block.
+        let shelf = app
+            .request(
+                axum::http::Request::get("/")
+                    .header("host", "attacker.example")
+                    .body(axum::body::Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .text();
+        assert!(shelf.contains("content=\"index, follow"));
+        assert!(!shelf.contains("rel=\"canonical\""));
+        assert!(!shelf.contains("og:url"));
+        assert!(!shelf.contains("application/ld+json"));
+        assert!(!shelf.contains("attacker.example"));
     }
 }

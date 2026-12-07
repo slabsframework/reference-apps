@@ -1,6 +1,5 @@
 use axum::{
     extract::{Path, State},
-    http::HeaderMap,
     response::{IntoResponse, Response},
 };
 use axum_extra::extract::CookieJar;
@@ -41,7 +40,6 @@ struct LeafRow {
 async fn handle(
     State(ctx): State<AppCtx>,
     jar: CookieJar,
-    headers: HeaderMap,
     Path((book_id, _slug)): Path<(String, String)>,
 ) -> SlabResult<Response> {
     use crate::discovered_slabs::{_icons as icons, _layout as layout};
@@ -467,15 +465,17 @@ async fn handle(
     };
     // Only a published book is public. Drafts shared with members stay noindex, and the
     // robots tag depends on the book rather than the viewer, so a crawler and a member who
-    // open the same published URL see the same directive.
-    let seo = if book.published {
+    // open the same published URL see the same directive. Canonical, Open Graph, and JSON-LD
+    // URLs come only from a pinned SLABS_PUBLIC_URL, never from the request's Host header.
+    let seo = if book.published && ctx.has_pinned_public_url() {
         let canonical = ctx.public_url(
-            Some(&headers),
+            None,
             &crate::routes::web::show_book_page(&book.id, &book.slug),
         );
-        let image = book.cover_blob_id.as_deref().map(|blob_id| {
-            ctx.public_url(Some(&headers), &crate::routes::uploads::serve_blob(blob_id))
-        });
+        let image = book
+            .cover_blob_id
+            .as_deref()
+            .map(|blob_id| ctx.public_url(None, &crate::routes::uploads::serve_blob(blob_id)));
         let mut data = serde_json::json!({
             "@context": "https://schema.org",
             "@type": "Book",
@@ -488,7 +488,7 @@ async fn handle(
                     "@type": "Chapter",
                     "name": leaf.title,
                     "url": ctx.public_url(
-                        Some(&headers),
+                        None,
                         &crate::routes::web::show_leaf_page(&book.id, &book.slug, &leaf.id, &leaf.slug),
                     ),
                 }))
@@ -516,6 +516,8 @@ async fn handle(
             image.as_deref(),
             &data,
         )?
+    } else if book.published {
+        layout::Seo::index()
     } else {
         layout::Seo::noindex()
     };
@@ -601,7 +603,7 @@ mod tests {
 
     #[tokio::test]
     async fn published_book_is_indexable_and_draft_is_noindex() {
-        let app = crate::test_app().await;
+        let app = crate::test_app_with_public_url("https://books.example.com").await;
         let setup = app
             .post_json(
                 "/api/first_run",
@@ -636,8 +638,9 @@ mod tests {
             .get(&format!("/b/{public_id}/{public_slug}"))
             .await
             .text();
-        assert!(html.contains("rel=\"canonical\""));
-        assert!(html.contains(&format!("/b/{public_id}/{public_slug}\"")));
+        assert!(html.contains(&format!(
+            "rel=\"canonical\" href=\"https://books.example.com/b/{public_id}/{public_slug}\""
+        )));
         assert!(html.contains("content=\"index, follow"));
         assert!(html.contains("property=\"og:title\""));
         assert!(html.contains("\"@type\":\"Book\""));

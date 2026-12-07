@@ -261,3 +261,17 @@ pub async fn boot(config: slabs::AppConfig) -> slabs::SlabResult<SlabsApp> {
 pub async fn test_app() -> slabs::test::TestApp {
     slabs::test::TestApp::boot("writebook", &MIGRATOR, collect_slabs(), collect_jobs()).await
 }
+
+/// Boot an isolated test app with `SLABS_PUBLIC_URL` pinned. Public pages emit canonical
+/// links, Open Graph tags, and JSON-LD only when the origin is configured.
+pub async fn test_app_with_public_url(public_url: &str) -> slabs::test::TestApp {
+    let public_url = public_url.to_owned();
+    slabs::test::TestApp::boot_with_config(
+        "writebook",
+        &MIGRATOR,
+        collect_slabs(),
+        collect_jobs(),
+        move |cfg| cfg.with_public_url(public_url),
+    )
+    .await
+}

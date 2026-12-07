@@ -14,6 +14,7 @@ use crate::discovered_slabs::_organizations::{
     accept_invitation_in_tx, apply_bound_session, bind_session_in_tx, default_organization_name,
     invitation_id_from_token, load_invitation, role_label, settings_id_for_org, unique_org_slug,
 };
+use crate::discovered_slabs::_passwords::{MAX_PASSWORD_CHARS, MIN_PASSWORD_CHARS};
 use crate::discovered_slabs::_subscriptions::enqueue_confirmation_email_in_tx;
 
 pub fn slab() -> SlabDef {
@@ -81,8 +82,12 @@ async fn handle(
     v.min_len("name", &name, 2);
     v.max_len("name", &name, 100);
     v.email("email", &email);
-    v.min_len("password", &input.password, 8);
-    v.max_len("password", &input.password, 128);
+    v.password_len(
+        "password",
+        &input.password,
+        MIN_PASSWORD_CHARS,
+        MAX_PASSWORD_CHARS,
+    );
     v.finish()?;
 
     ctx.rate_limit.check_in("signup_ip", &ip, 5, 3_600)?;
@@ -795,5 +800,43 @@ mod tests {
                 res.assert_status(StatusCode::TOO_MANY_REQUESTS);
             }
         }
+    }
+
+    #[tokio::test]
+    async fn password_length_counts_surrounding_spaces() {
+        let app = crate::test_app().await;
+
+        // Seven characters and a trailing space make eight. Trimming would count seven.
+        app.post_form(
+            "/signup",
+            "name=Spacey+Ops&email=spacey@example.com&password=passwor+",
+        )
+        .await
+        .assert_redirect("/dashboard");
+        let (hash,): (String,) =
+            sqlx::query_as("SELECT password_hash FROM users WHERE email = 'spacey@example.com'")
+                .fetch_one(app.ctx.db.reader())
+                .await
+                .unwrap();
+        assert!(app
+            .ctx
+            .auth
+            .verify_password("passwor ", &hash)
+            .await
+            .unwrap());
+        assert!(!app
+            .ctx
+            .auth
+            .verify_password("passwor", &hash)
+            .await
+            .unwrap());
+
+        // Seven characters including spaces are still too short.
+        app.post_form(
+            "/signup",
+            "name=Short+Ops&email=short@example.com&password=++abc++",
+        )
+        .await
+        .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
     }
 }

@@ -80,15 +80,35 @@
       }
     });
 
+    const MAX_FILES = 3;
+    const MAX_FILE_BYTES = 5 * 1024 * 1024;
+    const MAX_TOTAL_BYTES = 10 * 1024 * 1024;
+
     if (form) {
       form.addEventListener("submit", async (event) => {
         event.preventDefault();
         clearError();
 
-        if (fileInput && fileInput.files && fileInput.files.length > 3) {
-          showError("Attach at most 3 files.");
-          fileInput.focus();
-          return;
+        if (fileInput && fileInput.files) {
+          if (fileInput.files.length > MAX_FILES) {
+            showError("Attach at most 3 files.");
+            fileInput.focus();
+            return;
+          }
+          let totalBytes = 0;
+          for (const file of fileInput.files) {
+            if (file.size > MAX_FILE_BYTES) {
+              showError("Each attachment must be 5 MiB or smaller.");
+              fileInput.focus();
+              return;
+            }
+            totalBytes += file.size;
+            if (totalBytes > MAX_TOTAL_BYTES) {
+              showError("Total attachments must be 10 MiB or smaller.");
+              fileInput.focus();
+              return;
+            }
+          }
         }
 
         const originalLabel = submitBtn ? submitBtn.textContent : "";

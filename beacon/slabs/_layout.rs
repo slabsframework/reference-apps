@@ -1221,11 +1221,11 @@ pub fn bug_report_form(source_file: &str) -> Markup {
                     name="attachments"
                     type="file"
                     multiple
-                    accept="image/png,image/jpeg,image/webp,image/gif,video/mp4,video/webm,text/plain,.txt,.log"
+                    accept="image/png,image/jpeg,image/webp,image/gif,text/plain,.txt,.log"
                     aria-describedby="bug-report-attachments-hint"
                     class="input w-full";
                 p id="bug-report-attachments-hint" class="text-xs text-muted-foreground" {
-                    "Accepted formats: PNG, JPEG, WebP, GIF, MP4, WebM, TXT, and LOG."
+                    "PNG, JPEG, WebP, GIF, TXT, and LOG. Up to 5 MiB per file, 10 MiB total."
                 }
             }
             div id="bug-report-form-error" role="alert" aria-live="assertive" class="empty:hidden" data-bug-error="" {}

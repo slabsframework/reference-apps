@@ -236,7 +236,7 @@ async fn handle(
                 }
             }
 
-            dialog id="card-dialog" class="fz-dialog" {
+            dialog id="card-dialog" class="fz-dialog" aria-label="Card details" {
                 div id="card-dialog-body" {
                     p class="p-6 text-sm text-muted-foreground" { "Loading card…" }
                 }
@@ -321,5 +321,6 @@ mod tests {
         assert!(html.contains("Product · Fizzy"));
         assert!(html.contains("Ship board SSR"));
         assert!(html.contains("Up Next"));
+        assert!(html.contains(r#"id="card-dialog" class="fz-dialog" aria-label="Card details""#));
     }
 }

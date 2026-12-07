@@ -306,3 +306,24 @@ export const fizzyActions = weighted([
   [2, reload],
   [2, waitOnce],
 ]);
+
+// Open card details must stay named while loading and after HTMX replacement.
+const unnamedVisibleDialogs = extract((state) => {
+  const doc = state.document;
+  return [...doc.querySelectorAll("dialog[open], [role='dialog'], [role='alertdialog']")]
+    .filter((element) => {
+      const style = state.window.getComputedStyle(element);
+      return element.getClientRects().length > 0 &&
+        style.visibility !== "hidden" && style.visibility !== "collapse";
+    })
+    .filter((element) => {
+      const ids = (element.getAttribute("aria-labelledby") || "").trim().split(/\s+/).filter(Boolean);
+      return !ids.some((id) => Boolean(doc.getElementById(id)?.textContent?.trim())) &&
+        !element.getAttribute("aria-label")?.trim() && !element.getAttribute("title")?.trim();
+    })
+    .map((element) => element.id || element.tagName.toLowerCase());
+});
+
+export const visibleDialogsNamed = always(
+  () => unnamedVisibleDialogs.current.length === 0,
+);

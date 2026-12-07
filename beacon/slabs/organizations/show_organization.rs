@@ -64,7 +64,9 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
     } else {
         Vec::new()
     };
-    let at_capacity = (members.len() as i64) + (pending.len() as i64) >= MAX_PEOPLE;
+    let remaining_slots =
+        usize::try_from((MAX_PEOPLE - (members.len() as i64) - (pending.len() as i64)).max(0))
+            .unwrap_or(0);
 
     let theme = crate::discovered_slabs::_layout::resolve_theme(&ctx, &jar);
     let brand = crate::discovered_slabs::_layout::load_brand(&ctx).await;
@@ -73,7 +75,7 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
         &brand,
         Some(&session),
         theme,
-        "Organization",
+        "Organization members",
         flash.as_ref(),
         render_body(
             &org,
@@ -82,7 +84,7 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
             &pending,
             monitor_count,
             can_administer,
-            at_capacity,
+            remaining_slots,
         ),
     );
     Ok((jar, page))
@@ -95,13 +97,15 @@ fn render_body(
     pending: &[PendingInvite],
     monitor_count: i64,
     can_administer: bool,
-    at_capacity: bool,
+    remaining_slots: usize,
 ) -> Markup {
     maud! {
         div class="space-y-4" {
             div class="space-y-1" {
-                h1 class="text-2xl font-semibold tracking-[-0.025em]" { (org.name) }
+                h1 class="text-2xl font-semibold tracking-[-0.025em]" { "Organization members" }
                 p class="text-sm text-muted-foreground" {
+                    (org.name)
+                    " · "
                     (role_label(&org.role))
                     " · "
                     (monitor_count)
@@ -111,7 +115,7 @@ fn render_body(
                 }
             }
             (organization_switcher(org))
-            @if can_administer && !at_capacity {
+            @if can_administer && remaining_slots > 0 {
                 details class="card bc-disclosure" {
                     summary class="cursor-pointer flex items-center gap-3.5" {
                         span class="bc-disclosure-icon" aria-hidden="true" {
@@ -124,19 +128,56 @@ fn render_body(
                         }
                     }
                     section {
-                        form method="post" action=(crate::routes::organizations::invite_member()) class="space-y-4" {
-                            div class="space-y-1.5" {
-                                label for="invite-email" class="label" { "Email addresses" }
-                                textarea id="invite-email" name="email" rows="3" required aria-describedby="invite-email-help" class="textarea w-full" {}
-                                p id="invite-email-help" class="text-xs text-muted-foreground" { "Separate email addresses with commas or new lines. Pending invitations count toward the limit." }
+                        form
+                            method="post"
+                            action=(crate::routes::organizations::invite_member())
+                            data-invite-rows=""
+                            class="space-y-4"
+                        {
+                            div class="hidden sm:grid sm:grid-cols-[1fr_9rem] gap-2.5 text-xs font-medium text-muted-foreground" {
+                                span { "Email address" }
+                                span { "Role" }
                             }
-                            div class="space-y-1.5" {
-                                label for="invite-role" class="label" { "Role for everyone invited" }
-                                select id="invite-role" name="role" class="select w-full" {
-                                    option value="member" selected { "Member" }
-                                    option value="admin" { "Admin" }
+                            div class="space-y-2.5" data-invite-rows-list="" {
+                                @for slot in 1..=remaining_slots {
+                                    div
+                                        class="grid grid-cols-1 sm:grid-cols-[1fr_9rem] gap-2.5 items-start"
+                                        data-invite-row=(slot)
+                                        hidden[slot > 1]
+                                    {
+                                        div class="space-y-1" {
+                                            label for=(format!("invite-email-{slot}")) class="label sm:sr-only" {
+                                                "Email address " (slot)
+                                            }
+                                            input
+                                                id=(format!("invite-email-{slot}"))
+                                                name=(format!("email_{slot}"))
+                                                type="email"
+                                                autocomplete="off"
+                                                spellcheck="false"
+                                                placeholder="teammate@example.com"
+                                                required[slot == 1]
+                                                data-invite-email=""
+                                                class="input w-full";
+                                        }
+                                        div class="space-y-1" {
+                                            label for=(format!("invite-role-{slot}")) class="label sm:sr-only" {
+                                                "Role for email " (slot)
+                                            }
+                                            select
+                                                id=(format!("invite-role-{slot}"))
+                                                name=(format!("role_{slot}"))
+                                                class="select w-full"
+                                            {
+                                                option value="member" selected { "Member" }
+                                                option value="admin" { "Admin" }
+                                            }
+                                        }
+                                    }
                                 }
-                                p class="text-xs text-muted-foreground" { "Admins can invite and remove people and change their roles." }
+                            }
+                            p class="text-xs text-muted-foreground" {
+                                "Pick a role for each person. Another row appears as you fill each email, up to 5 people total. Admins can invite and remove people and change roles."
                             }
                             div class="flex justify-end" {
                                 button type="submit" class="btn w-full sm:w-auto" { "Send invitations" }
@@ -228,17 +269,29 @@ mod tests {
                 role: "admin".into(),
             },
         ];
-        let html = render_body(&org, "self", &members, &[], 0, true, false).into_string();
+        let html = render_body(&org, "self", &members, &[], 0, true, 2).into_string();
+        assert!(html.contains(">Organization members</h1>"));
         assert!(html.contains("Make admin"));
         assert!(html.contains("Make member"));
         assert_eq!(html.matches(">Remove person</button>").count(), 2);
         assert!(!html.contains("/organization/members/self"));
-        assert!(html.contains("id=\"invite-role\" name=\"role\""));
+        assert!(html.contains("data-invite-rows"));
+        assert!(html.contains("id=\"invite-email-1\" name=\"email_1\""));
+        assert!(html.contains("id=\"invite-role-1\" name=\"role_1\""));
+        assert!(html.contains("id=\"invite-email-2\" name=\"email_2\""));
+        assert!(html.contains("id=\"invite-role-2\" name=\"role_2\""));
+        assert!(!html.contains("invite-email-3"));
+        assert!(html.contains("data-invite-row=\"1\""));
+        assert!(html.contains("data-invite-row=\"2\" hidden"));
         assert!(html.contains("value=\"member\" selected"));
 
-        let html = render_body(&org, "member", &members, &[], 0, false, false).into_string();
+        let full_html = render_body(&org, "self", &members, &[], 0, true, 0).into_string();
+        assert!(!full_html.contains("data-invite-rows"));
+        assert!(full_html.contains("All 5 places are filled"));
+
+        let html = render_body(&org, "member", &members, &[], 0, false, 2).into_string();
         assert!(!html.contains("/organization/members/"));
-        assert!(!html.contains("invite-role"));
+        assert!(!html.contains("invite-role-1"));
     }
 
     #[tokio::test]
@@ -250,6 +303,8 @@ mod tests {
         let member_page = app.get_with_cookie("/organization", &member_cookie).await;
         member_page
             .assert_ok()
+            .assert_contains("<title>Organization members · Beacon Probes</title>")
+            .assert_contains(">Organization members</h1>")
             .assert_contains("Beacon Probes")
             .assert_contains("Only admins can invite or remove people and change roles.");
         assert!(!member_page.text().contains("Invite by email"));
@@ -265,9 +320,13 @@ mod tests {
         let admin_page = app.get_with_cookie("/organization", &admin_cookie).await;
         admin_page
             .assert_ok()
+            .assert_contains(">Organization members</h1>")
             .assert_contains("Alice Admin")
             .assert_contains("Invite by email")
+            .assert_contains("invite-email-1")
+            .assert_contains("invite-email-4")
             .assert_contains("Send invitations")
             .assert_contains("Admin");
+        assert!(!admin_page.text().contains("invite-email-5"));
     }
 }

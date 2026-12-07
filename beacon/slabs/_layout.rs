@@ -423,8 +423,8 @@ pub fn shell_themed(
                                 { "Monitors" }
                                 a
                                     href=(crate::routes::organizations::show_organization())
-                                    class=(nav_pill(title == "Organization"))
-                                    aria-current=[if title == "Organization" { Some("page") } else { None }]
+                                    class=(nav_pill(title == "Organization" || title == "Organization members"))
+                                    aria-current=[if title == "Organization" || title == "Organization members" { Some("page") } else { None }]
                                 { "Organization" }
                                 a
                                     href=(crate::routes::settings::show_settings())

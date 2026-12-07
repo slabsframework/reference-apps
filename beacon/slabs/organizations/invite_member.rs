@@ -20,10 +20,108 @@ struct InviteInput {
     email: String,
     #[serde(default = "default_role")]
     role: String,
+    #[serde(default)]
+    email_1: String,
+    #[serde(default = "default_role")]
+    role_1: String,
+    #[serde(default)]
+    email_2: String,
+    #[serde(default = "default_role")]
+    role_2: String,
+    #[serde(default)]
+    email_3: String,
+    #[serde(default = "default_role")]
+    role_3: String,
+    #[serde(default)]
+    email_4: String,
+    #[serde(default = "default_role")]
+    role_4: String,
+    #[serde(default)]
+    email_5: String,
+    #[serde(default = "default_role")]
+    role_5: String,
+}
+
+struct InviteEntry {
+    email: String,
+    role: String,
 }
 
 fn default_role() -> String {
     "member".to_string()
+}
+
+fn collect_invites(input: &InviteInput) -> SlabResult<Vec<InviteEntry>> {
+    let mut raw_entries: Vec<(String, String)> = Vec::new();
+    for (email_raw, role_raw) in [
+        (&input.email_1, &input.role_1),
+        (&input.email_2, &input.role_2),
+        (&input.email_3, &input.role_3),
+        (&input.email_4, &input.role_4),
+        (&input.email_5, &input.role_5),
+    ] {
+        let email = email_raw.trim().to_lowercase();
+        if !email.is_empty() {
+            let role = role_raw.trim();
+            let role = if role.is_empty() {
+                "member".to_string()
+            } else {
+                role.to_string()
+            };
+            raw_entries.push((email, role));
+        }
+    }
+
+    if !input.email.trim().is_empty() {
+        let bulk_role = input.role.trim();
+        let bulk_role = if bulk_role.is_empty() {
+            "member".to_string()
+        } else {
+            bulk_role.to_string()
+        };
+        for value in input.email.split([',', ';', '\n', '\r']) {
+            let email = value.trim().to_lowercase();
+            if !email.is_empty() {
+                raw_entries.push((email, bulk_role.clone()));
+            }
+        }
+    }
+
+    let mut invites: Vec<InviteEntry> = Vec::new();
+    for (email, role) in raw_entries {
+        if let Some(existing) = invites.iter().find(|entry| entry.email == email) {
+            if existing.role != role {
+                return Err(SlabError::validation(
+                    "email",
+                    format!("Choose one role for {email}."),
+                ));
+            }
+            continue;
+        }
+        invites.push(InviteEntry { email, role });
+    }
+
+    if invites.is_empty() {
+        return Err(SlabError::validation(
+            "email",
+            "Enter at least one email address.",
+        ));
+    }
+    if invites.len() > MAX_PEOPLE as usize {
+        return Err(SlabError::validation(
+            "email",
+            "Enter no more than 5 different email addresses.",
+        ));
+    }
+
+    let mut v = Validate::new();
+    for entry in &invites {
+        v.email("email", &entry.email);
+        v.one_of("role", &entry.role, &["admin", "member"]);
+    }
+    v.finish()?;
+
+    Ok(invites)
 }
 
 async fn handle(
@@ -41,32 +139,7 @@ async fn handle(
         ));
     }
 
-    let mut emails = Vec::new();
-    for value in input.email.split([',', ';', '\n', '\r']) {
-        let email = value.trim().to_lowercase();
-        if !email.is_empty() && !emails.contains(&email) {
-            emails.push(email);
-        }
-    }
-    if emails.is_empty() {
-        return Err(SlabError::validation(
-            "email",
-            "Enter at least one email address.",
-        ));
-    }
-    if emails.len() > MAX_PEOPLE as usize {
-        return Err(SlabError::validation(
-            "email",
-            "Enter no more than 5 different email addresses.",
-        ));
-    }
-    let role = input.role.trim().to_string();
-    let mut v = Validate::new();
-    for email in &emails {
-        v.email("email", email);
-    }
-    v.one_of("role", &role, &["admin", "member"]);
-    v.finish()?;
+    let invites = collect_invites(&input)?;
 
     ctx.rate_limit.check_pair(
         &format!("org_invite:ip:{ip}"),
@@ -97,7 +170,7 @@ async fn handle(
             "Only an organization admin can invite people.",
         ));
     }
-    for email in &emails {
+    for InviteEntry { email, role } in &invites {
         let already_member: Option<(i64,)> = sqlx::query_as(
             "SELECT 1 FROM organization_members m \
          JOIN users u ON u.id = m.user_id \
@@ -134,7 +207,7 @@ async fn handle(
         )
         .bind(&session.user_id)
         .bind(&now)
-        .bind(&role)
+        .bind(role)
         .bind(&id)
         .execute(&mut *tx)
         .await?;
@@ -166,7 +239,7 @@ async fn handle(
             .bind(email)
             .bind(&session.user_id)
             .bind(&now)
-            .bind(&role)
+            .bind(role)
             .execute(&mut *tx)
             .await?;
             id
@@ -207,10 +280,10 @@ async fn handle(
         &ctx.auth,
         jar,
         crate::routes::organizations::show_organization(),
-        &Flash::success(if emails.len() == 1 {
+        &Flash::success(if invites.len() == 1 {
             "Invitation sent.".to_string()
         } else {
-            format!("{} invitations sent.", emails.len())
+            format!("{} invitations sent.", invites.len())
         }),
     ))
 }
@@ -494,5 +567,47 @@ mod tests {
             ]
         );
         assert_eq!(app.enqueued_jobs().await.len(), 3);
+    }
+
+    #[tokio::test]
+    async fn per_row_invites_assign_individual_roles_and_reject_conflicting_duplicates() {
+        let app = crate::test_app().await;
+        let signup = app
+            .post_form(
+                "/signup",
+                "name=Alice&email=alice@example.com&password=strong-password-1",
+            )
+            .await;
+        let cookie = signup.session_cookie().unwrap();
+
+        app.post_form_with_cookie(
+            "/organization/invitations",
+            &cookie,
+            "email_1=bob@example.com&role_1=admin&email_2=bob@example.com&role_2=member",
+        )
+        .await
+        .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
+
+        app.post_form_with_cookie(
+            "/organization/invitations",
+            &cookie,
+            "email_1=bob@example.com&role_1=admin&email_2=carol@example.com&role_2=member&email_3=&role_3=admin",
+        )
+        .await
+        .assert_redirect("/organization");
+
+        let rows: Vec<(String, String)> =
+            sqlx::query_as("SELECT email, role FROM organization_invitations ORDER BY email")
+                .fetch_all(app.ctx.db.reader())
+                .await
+                .unwrap();
+        assert_eq!(
+            rows,
+            vec![
+                ("bob@example.com".to_string(), "admin".to_string()),
+                ("carol@example.com".to_string(), "member".to_string()),
+            ]
+        );
+        assert_eq!(app.enqueued_jobs().await.len(), 2);
     }
 }

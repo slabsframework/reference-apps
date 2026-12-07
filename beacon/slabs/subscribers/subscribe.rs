@@ -169,18 +169,20 @@ mod tests {
             emails[0].subject,
             "Confirm your Beacon Probes status subscription"
         );
-        assert!(emails[0].text_body.contains("/subscribe/confirm?id=sub_"));
+        assert!(emails[0]
+            .text_body
+            .contains("http://127.0.0.1:3000/subscribe/confirm?id=sub_"));
         assert!(emails[0].text_body.contains("&sig="));
         assert!(emails[0]
             .text_body
-            .contains("/subscribe/unsubscribe?id=sub_"));
+            .contains("http://127.0.0.1:3000/subscribe/unsubscribe?id=sub_"));
         let html = emails[0]
             .html_body
             .as_deref()
             .expect("html_body should be present");
         assert!(html.contains("Confirm subscription"));
-        assert!(html.contains("href=\"/subscribe/confirm?id=sub_"));
-        assert!(html.contains("href=\"/subscribe/unsubscribe?id=sub_"));
+        assert!(html.contains("href=\"http://127.0.0.1:3000/subscribe/confirm?id=sub_"));
+        assert!(html.contains("href=\"http://127.0.0.1:3000/subscribe/unsubscribe?id=sub_"));
     }
 
     #[tokio::test]

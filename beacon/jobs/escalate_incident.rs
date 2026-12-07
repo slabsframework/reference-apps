@@ -1,6 +1,7 @@
 use serde::Deserialize;
 use serde_json::{json, Value};
 use slabs::prelude::*;
+use std::time::Duration;
 
 pub fn job() -> JobDef {
     JobDef::new("escalate_incident", handle)
@@ -78,8 +79,16 @@ async fn handle(ctx: AppCtx, payload: Value) -> SlabResult<()> {
         .await?;
 
     if let Some(email) = target_email {
-        let view_path = crate::routes::incidents::show_incident(&incident.id);
-        let ack_path = crate::routes::incidents::acknowledge_incident(&incident.id);
+        let view_url = crate::public_url(
+            &ctx,
+            None,
+            &crate::routes::incidents::show_incident(&incident.id),
+        );
+        let signed_ack_path = ctx.auth.sign_url(
+            &crate::routes::incidents::acknowledge_incident(&incident.id),
+            Duration::from_secs(24 * 3600),
+        )?;
+        let ack_url = crate::public_url(&ctx, None, &signed_ack_path);
         ctx.jobs
             .enqueue_with_options_in_tx(
                 &mut tx,
@@ -89,10 +98,11 @@ async fn handle(ctx: AppCtx, payload: Value) -> SlabResult<()> {
                     "to": email,
                     "subject": format!("[ESCALATION] Unacknowledged incident: {}", incident.title),
                     "headline": format!("Escalation: {}", incident.title),
-                    "body": format!(
-                        "Incident {} is still unacknowledged.\nView: {view_path}\nAcknowledge: {ack_path}",
-                        incident.id
-                    ),
+                    "body": format!("Incident {} is still unacknowledged.", incident.id),
+                    "cta_label": "Acknowledge incident",
+                    "cta_url": ack_url,
+                    "footer_link_label": "View incident",
+                    "footer_link_url": view_url,
                 }),
                 5,
                 0,
@@ -162,6 +172,29 @@ mod tests {
         assert_eq!(emails.len(), 1);
         assert_eq!(emails[0].to_addr, "oncall@example.com");
         assert!(emails[0].subject.contains("ESCALATION"));
+        let ack_line = emails[0]
+            .text_body
+            .lines()
+            .find_map(|line| line.strip_prefix("Acknowledge incident: "))
+            .expect("signed acknowledge URL in escalation email");
+        assert!(ack_line.starts_with("http://") || ack_line.starts_with("https://"));
+        assert!(ack_line.contains(&format!("/incidents/{incident_id}/ack?")));
+        assert!(ack_line.contains("&sig="));
+        assert!(emails[0].text_body.contains(&format!(
+            "View incident: http://127.0.0.1:3000/incidents/{incident_id}"
+        )));
+        let html = emails[0].html_body.as_deref().expect("html_body");
+        assert!(html.contains(&format!(
+            "href=\"http://127.0.0.1:3000/incidents/{incident_id}/ack?"
+        )));
+        assert!(html.contains(&format!(
+            "href=\"http://127.0.0.1:3000/incidents/{incident_id}\""
+        )));
+
+        // Clicking the signed acknowledge URL from the email acknowledges the incident
+        app.get(ack_line)
+            .await
+            .assert_redirect(&format!("/incidents/{incident_id}"));
 
         let (deliveries,): (i64,) = sqlx::query_as(
             "SELECT COUNT(*) FROM slabs_webhook_deliveries WHERE action = 'incident.escalated'",

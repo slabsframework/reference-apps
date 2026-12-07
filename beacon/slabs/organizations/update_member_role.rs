@@ -1,4 +1,5 @@
 use axum::extract::{Path, State};
+use axum::http::HeaderMap;
 use axum::response::Response;
 use axum_extra::extract::CookieJar;
 use serde::Deserialize;
@@ -21,6 +22,7 @@ struct RoleInput {
 
 async fn handle(
     State(ctx): State<AppCtx>,
+    headers: HeaderMap,
     jar: CookieJar,
     Path(user_id): Path<String>,
     SlabForm(input): SlabForm<RoleInput>,
@@ -111,6 +113,11 @@ async fn handle(
             )
             .await?;
         let org_name = org.name.replace(['\n', '\r'], " ");
+        let org_url = crate::public_url(
+            &ctx,
+            Some(&headers),
+            crate::routes::organizations::show_organization(),
+        );
         ctx.jobs
             .enqueue_in_tx(
                 &mut tx,
@@ -123,6 +130,8 @@ async fn handle(
                         "An administrator changed your role in {org_name} from {} to {}.\nIf you did not expect this change, contact an administrator of {org_name}.",
                         role_label(&previous_role), role_label(&role),
                     ),
+                    "cta_label": "View organization",
+                    "cta_url": org_url,
                 }),
             )
             .await?;
@@ -215,6 +224,14 @@ mod tests {
         assert_eq!(emails[0].to_addr, format!("{bob}@example.com"));
         assert_eq!(emails[0].subject, "Your role in Acme changed");
         assert!(emails[0].text_body.contains("from Member to Admin"));
+        assert!(emails[0]
+            .text_body
+            .contains("View organization: http://127.0.0.1:3000/organization"));
+        assert!(emails[0]
+            .html_body
+            .as_deref()
+            .unwrap()
+            .contains("href=\"http://127.0.0.1:3000/organization\""));
         assert!(emails[0]
             .html_body
             .as_deref()

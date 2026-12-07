@@ -195,6 +195,10 @@ async fn beacon_end_to_end_monitoring_incidents_and_subscriptions_flow() {
         .as_str()
         .expect("cta_url in confirmation payload")
         .to_string();
+    assert!(
+        confirm_url.starts_with("http://") || confirm_url.starts_with("https://"),
+        "confirmation email must contain a full URL, got: {confirm_url}"
+    );
     app.run_job_now("send_alert_email", payload).await;
 
     let sent = app.sent_emails().await;

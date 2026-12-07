@@ -1,4 +1,4 @@
-use axum::http::{header, HeaderMap};
+use axum::http::HeaderMap;
 use serde_json::json;
 use slabs::prelude::*;
 use std::time::Duration;
@@ -7,31 +7,7 @@ pub const CONFIRMATION_TTL_SECS: u64 = 48 * 3600;
 pub const UNSUBSCRIBE_TTL_SECS: u64 = 365 * 86_400;
 
 pub fn resolve_public_base_url(ctx: &AppCtx, headers: &HeaderMap) -> String {
-    if let Ok(raw) = std::env::var("BEACON_PUBLIC_URL") {
-        let trimmed = raw.trim().trim_end_matches('/');
-        if trimmed.starts_with("https://") || trimmed.starts_with("http://") {
-            return trimmed.to_string();
-        }
-    }
-    if let Some(host) = headers
-        .get(header::HOST)
-        .and_then(|v| v.to_str().ok())
-        .map(str::trim)
-        .filter(|h| !h.is_empty() && !h.chars().any(|c| c.is_whitespace() || c.is_control()))
-    {
-        let proto = if ctx.config.cookie_secure
-            || headers
-                .get("x-forwarded-proto")
-                .and_then(|v| v.to_str().ok())
-                .is_some_and(|p| p.trim().eq_ignore_ascii_case("https"))
-        {
-            "https"
-        } else {
-            "http"
-        };
-        return format!("{proto}://{host}");
-    }
-    String::new()
+    crate::public_base_url(ctx, Some(headers))
 }
 
 pub async fn enqueue_confirmation_email_in_tx(
@@ -49,9 +25,8 @@ pub async fn enqueue_confirmation_email_in_tx(
         &format!("{}?id={sub_id}", crate::routes::subscribers::unsubscribe()),
         Duration::from_secs(UNSUBSCRIBE_TTL_SECS),
     )?;
-    let base_url = resolve_public_base_url(ctx, headers);
-    let confirm_url = format!("{base_url}{confirm_path}");
-    let unsub_url = format!("{base_url}{unsub_path}");
+    let confirm_url = crate::public_url(ctx, Some(headers), &confirm_path);
+    let unsub_url = crate::public_url(ctx, Some(headers), &unsub_path);
 
     ctx.jobs
         .enqueue_in_tx(

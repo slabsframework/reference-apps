@@ -256,8 +256,8 @@ async fn check_one_monitor(ctx: &AppCtx, monitor: &MonitorTarget) -> SlabResult<
                 )
                 .await?;
 
-            let subscribers: Vec<(String,)> = sqlx::query_as(
-                "SELECT email
+            let subscribers: Vec<(String, String)> = sqlx::query_as(
+                "SELECT id, email
                  FROM subscribers
                  WHERE confirmed = 1
                  ORDER BY created_at DESC
@@ -266,8 +266,17 @@ async fn check_one_monitor(ctx: &AppCtx, monitor: &MonitorTarget) -> SlabResult<
             .fetch_all(&mut *tx)
             .await?;
 
-            let incident_path = crate::routes::incidents::show_incident(&incident_id);
-            for (email,) in subscribers {
+            let incident_url = crate::public_url(
+                ctx,
+                None,
+                &crate::routes::incidents::show_incident(&incident_id),
+            );
+            for (sub_id, email) in subscribers {
+                let unsub_path = ctx.auth.sign_url(
+                    &format!("{}?id={sub_id}", crate::routes::subscribers::unsubscribe()),
+                    Duration::from_secs(365 * 86_400),
+                )?;
+                let unsub_url = crate::public_url(ctx, None, &unsub_path);
                 ctx.jobs
                     .enqueue_with_options_in_tx(
                         &mut tx,
@@ -277,7 +286,11 @@ async fn check_one_monitor(ctx: &AppCtx, monitor: &MonitorTarget) -> SlabResult<
                             "to": email,
                             "subject": format!("[Incident] {title}"),
                             "headline": title,
-                            "body": format!("{detail}\nView details: {incident_path}"),
+                            "body": detail,
+                            "cta_label": "View incident",
+                            "cta_url": incident_url,
+                            "footer_link_label": "Unsubscribe",
+                            "footer_link_url": unsub_url,
                         }),
                         5,
                         0,
@@ -442,7 +455,19 @@ mod tests {
 
         let jobs = app.enqueued_jobs().await;
         assert!(jobs.iter().any(|j| j.job_name == "escalate_incident"));
-        assert!(jobs.iter().any(|j| j.job_name == "send_alert_email"));
+        let alert_job = jobs
+            .iter()
+            .find(|j| j.job_name == "send_alert_email")
+            .expect("send_alert_email should be enqueued");
+        let payload: serde_json::Value = serde_json::from_str(&alert_job.payload_json).unwrap();
+        let cta_url = payload["cta_url"].as_str().expect("cta_url");
+        let unsub_url = payload["footer_link_url"]
+            .as_str()
+            .expect("footer_link_url");
+        assert!(cta_url.starts_with("http://") || cta_url.starts_with("https://"));
+        assert!(cta_url.contains("/incidents/inc_"));
+        assert!(unsub_url.starts_with("http://") || unsub_url.starts_with("https://"));
+        assert!(unsub_url.contains("/subscribe/unsubscribe?id="));
         assert!(jobs.iter().any(|j| j.job_name == "slabs.deliver_webhook"));
     }
 

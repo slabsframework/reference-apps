@@ -1,4 +1,4 @@
-use axum::http::{header, HeaderMap};
+use axum::http::HeaderMap;
 use axum_extra::extract::cookie::Cookie;
 use axum_extra::extract::CookieJar;
 use serde::{Deserialize, Serialize};
@@ -266,12 +266,7 @@ where
 
 pub fn invitation_link(ctx: &AppCtx, headers: &HeaderMap, token: &str) -> String {
     let path = format!("/invitations/{token}");
-    let base = public_base_url(ctx, headers);
-    if base.is_empty() {
-        path
-    } else {
-        format!("{base}{path}")
-    }
+    crate::public_url(ctx, Some(headers), &path)
 }
 
 pub fn organization_switcher(org: &CurrentOrganization) -> Markup {
@@ -367,36 +362,6 @@ async fn default_org_name(ctx: &AppCtx) -> SlabResult<String> {
     Ok(row
         .map(|(name,)| name)
         .unwrap_or_else(|| "Beacon Probes".to_string()))
-}
-
-fn public_base_url(ctx: &AppCtx, headers: &HeaderMap) -> String {
-    if let Ok(raw) = std::env::var("BEACON_PUBLIC_URL") {
-        let trimmed = raw.trim().trim_end_matches('/');
-        if trimmed.starts_with("https://") || trimmed.starts_with("http://") {
-            return trimmed.to_string();
-        }
-    }
-    if let Some(host) = headers
-        .get(header::HOST)
-        .and_then(|value| value.to_str().ok())
-        .map(str::trim)
-        .filter(|host| {
-            !host.is_empty() && !host.chars().any(|c| c.is_whitespace() || c.is_control())
-        })
-    {
-        let proto = if ctx.config.cookie_secure
-            || headers
-                .get("x-forwarded-proto")
-                .and_then(|value| value.to_str().ok())
-                .is_some_and(|proto| proto.trim().eq_ignore_ascii_case("https"))
-        {
-            "https"
-        } else {
-            "http"
-        };
-        return format!("{proto}://{host}");
-    }
-    String::new()
 }
 
 #[cfg(test)]

@@ -29,9 +29,15 @@ pub struct AlertEmailPayload {
     pub code: Option<String>,
 }
 
-fn is_safe_email_href(url: &str) -> bool {
+fn resolve_email_href(ctx: &AppCtx, url: &str) -> Option<String> {
     let trimmed = url.trim();
-    trimmed.starts_with("https://") || trimmed.starts_with("http://") || trimmed.starts_with('/')
+    if trimmed.starts_with("https://") || trimmed.starts_with("http://") {
+        Some(trimmed.to_string())
+    } else if trimmed.starts_with('/') && !trimmed.starts_with("//") {
+        Some(crate::public_url(ctx, None, trimmed))
+    } else {
+        None
+    }
 }
 
 async fn handle(ctx: AppCtx, payload: Value) -> SlabResult<()> {
@@ -41,14 +47,26 @@ async fn handle(ctx: AppCtx, payload: Value) -> SlabResult<()> {
     let cta = input
         .cta_label
         .as_deref()
-        .zip(input.cta_url.as_deref())
-        .filter(|(label, url)| !label.trim().is_empty() && is_safe_email_href(url));
+        .map(str::trim)
+        .filter(|label| !label.is_empty())
+        .zip(
+            input
+                .cta_url
+                .as_deref()
+                .and_then(|url| resolve_email_href(&ctx, url)),
+        );
 
     let footer_link = input
         .footer_link_label
         .as_deref()
-        .zip(input.footer_link_url.as_deref())
-        .filter(|(label, url)| !label.trim().is_empty() && is_safe_email_href(url));
+        .map(str::trim)
+        .filter(|label| !label.is_empty())
+        .zip(
+            input
+                .footer_link_url
+                .as_deref()
+                .and_then(|url| resolve_email_href(&ctx, url)),
+        );
 
     let sign_in_code = input
         .code
@@ -81,7 +99,7 @@ async fn handle(ctx: AppCtx, payload: Value) -> SlabResult<()> {
                     p style="margin:0 0 12px;color:#3f3f46;line-height:1.5;" { (line) }
                 }
             }
-            @if let Some((label, url)) = cta {
+            @if let Some((label, url)) = cta.as_ref() {
                 p style="margin:20px 0;" {
                     a
                         href=(url)
@@ -95,7 +113,7 @@ async fn handle(ctx: AppCtx, payload: Value) -> SlabResult<()> {
                     a href=(url) style="color:#3f3f46;" { (url) }
                 }
             }
-            @if let Some((label, url)) = footer_link {
+            @if let Some((label, url)) = footer_link.as_ref() {
                 p style="margin:20px 0 0;padding-top:12px;border-top:1px solid #e4e4e7;font-size:12px;color:#71717a;" {
                     a href=(url) style="color:#71717a;text-decoration:underline;" { (label) }
                 }
@@ -112,10 +130,10 @@ async fn handle(ctx: AppCtx, payload: Value) -> SlabResult<()> {
         ),
         None => format!("{}\n\n{}", input.headline, input.body),
     };
-    if let Some((label, url)) = cta {
+    if let Some((label, url)) = cta.as_ref() {
         text_body.push_str(&format!("\n\n{label}: {url}"));
     }
-    if let Some((label, url)) = footer_link {
+    if let Some((label, url)) = footer_link.as_ref() {
         text_body.push_str(&format!("\n{label}: {url}"));
     }
 
@@ -237,5 +255,82 @@ mod tests {
             "the code must stay inside the prompt sentence"
         );
         assert!(html.find("display:none").unwrap() < html.find("<h1").unwrap());
+    }
+
+    #[tokio::test]
+    async fn upgrades_relative_paths_to_full_urls_and_rejects_unsafe_schemes() {
+        let app = crate::test_app().await;
+
+        crate::with_public_url(Some("https://beaconprobes.com"), async {
+            assert_eq!(
+                super::resolve_email_href(&app.ctx, "/incidents/inc_123").as_deref(),
+                Some("https://beaconprobes.com/incidents/inc_123")
+            );
+            assert_eq!(
+                super::resolve_email_href(&app.ctx, "javascript:alert(1)"),
+                None
+            );
+            assert_eq!(
+                super::resolve_email_href(&app.ctx, "//evil.example/phish"),
+                None
+            );
+        })
+        .await;
+
+        app.run_job_now(
+            "send_alert_email",
+            json!({
+                "to": "ops@example.com",
+                "subject": "[Beacon] Link upgrade",
+                "headline": "Incident opened",
+                "body": "API check failed.",
+                "cta_label": "View incident",
+                "cta_url": "/incidents/inc_123",
+                "footer_link_label": "Unsubscribe",
+                "footer_link_url": "/subscribe/unsubscribe?id=sub_1",
+            }),
+        )
+        .await;
+
+        app.run_job_now(
+            "send_alert_email",
+            json!({
+                "to": "ops@example.com",
+                "subject": "[Beacon] Unsafe links",
+                "headline": "Unsafe links",
+                "body": "Only safe links render.",
+                "cta_label": "Bad scheme",
+                "cta_url": "javascript:alert(1)",
+                "footer_link_label": "Protocol relative",
+                "footer_link_url": "//evil.example/phish",
+            }),
+        )
+        .await;
+
+        let emails = app.sent_emails().await;
+        assert_eq!(emails.len(), 2);
+
+        let upgraded = emails
+            .iter()
+            .find(|e| e.subject == "[Beacon] Link upgrade")
+            .expect("upgraded email");
+        let unsafe_email = emails
+            .iter()
+            .find(|e| e.subject == "[Beacon] Unsafe links")
+            .expect("unsafe links email");
+
+        assert!(upgraded
+            .text_body
+            .contains("View incident: http://127.0.0.1:3000/incidents/inc_123"));
+        assert!(upgraded
+            .text_body
+            .contains("Unsubscribe: http://127.0.0.1:3000/subscribe/unsubscribe?id=sub_1"));
+        let html0 = upgraded.html_body.as_deref().expect("html_body");
+        assert!(html0.contains("href=\"http://127.0.0.1:3000/incidents/inc_123\""));
+        assert!(html0.contains("href=\"http://127.0.0.1:3000/subscribe/unsubscribe?id=sub_1\""));
+
+        let html1 = unsafe_email.html_body.as_deref().expect("html_body");
+        assert!(!html1.contains("javascript:"));
+        assert!(!html1.contains("evil.example"));
     }
 }

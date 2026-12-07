@@ -33,7 +33,11 @@ async fn handle(
     jar: CookieJar,
     SlabQuery(q): SlabQuery<UnsubQuery>,
 ) -> SlabResult<Response> {
-    if !ctx.auth.verify_signed_url(&uri.to_string()) {
+    let signed_target = uri
+        .path_and_query()
+        .map(axum::http::uri::PathAndQuery::as_str)
+        .unwrap_or_else(|| uri.path());
+    if !ctx.auth.verify_signed_url(signed_target) {
         return Err(SlabError::forbidden("invalid or expired unsubscribe link"));
     }
 

@@ -166,7 +166,7 @@ mod tests {
             .expect("invite email");
         let payload: Value = serde_json::from_str(&invite.payload_json).unwrap();
         let link = payload["cta_url"].as_str().expect("cta url");
-        assert!(link.starts_with("/invitations/"));
+        assert!(link.starts_with("http://127.0.0.1:3000/invitations/"));
 
         let page = app.get(link).await;
         page.assert_ok()

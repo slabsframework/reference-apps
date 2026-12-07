@@ -13,6 +13,7 @@ use super::_helpers::enqueue_confirmation_email_in_tx;
 use crate::discovered_slabs::_layout::{
     render_subscriber_row, subscriber_invitation_state, SubscriberRow,
 };
+use crate::discovered_slabs::_organizations::load_current_organization;
 
 pub fn slab() -> SlabDef {
     SlabDef::post("/settings/subscribers/{subscriber_id}/resend", handle)
@@ -35,7 +36,13 @@ async fn handle(
     jar: CookieJar,
     Path(subscriber_id): Path<String>,
 ) -> SlabResult<Response> {
-    let admin = ctx.auth.require_admin(&jar).await?;
+    let admin = ctx.auth.require_session(&jar).await?;
+    let org = load_current_organization(&ctx, &jar, &admin.user_id, &admin.role).await?;
+    if !org.can_administer() {
+        return Err(SlabError::forbidden(
+            "Only an organization admin can resend subscriber invitations.",
+        ));
+    }
     ctx.rate_limit
         .check(&format!("resend_invitation:{subscriber_id}"), 10, 300)?;
 
@@ -111,7 +118,7 @@ async fn handle(
     let toast_message = format!("Confirmation invitation sent to {}.", sub.email);
 
     if htmx::is_htmx(&headers) {
-        let mut resp = (StatusCode::OK, render_subscriber_row(&sub, now)).into_response();
+        let mut resp = (StatusCode::OK, render_subscriber_row(&sub, now, true)).into_response();
         let trigger_payload = json!({
             "beacon:toast": {
                 "kind": "success",

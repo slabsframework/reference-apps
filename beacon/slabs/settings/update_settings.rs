@@ -9,6 +9,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use slabs::prelude::*;
 
+use crate::discovered_slabs::_organizations::load_current_organization;
+
 pub fn slab() -> SlabDef {
     SlabDef::post("/settings", handle)
         .name("settings.update_settings")
@@ -34,6 +36,12 @@ async fn handle(
     SlabForm(input): SlabForm<UpdateSettingsInput>,
 ) -> SlabResult<Response> {
     let session = ctx.auth.require_session(&jar).await?;
+    let org = load_current_organization(&ctx, &jar, &session.user_id, &session.role).await?;
+    if !org.can_administer() {
+        return Err(SlabError::forbidden(
+            "Only an organization admin can update site branding.",
+        ));
+    }
 
     let site_name = input.site_name.trim().to_string();
     let tagline = input.tagline.trim().to_string();
@@ -101,7 +109,7 @@ async fn handle(
 #[cfg(test)]
 mod tests {
     #[tokio::test]
-    async fn signed_in_user_updates_branding() {
+    async fn only_organization_admin_updates_branding() {
         let app = crate::test_app().await;
 
         app.ctx
@@ -114,6 +122,15 @@ mod tests {
         app.post_plain_form_with_cookie(
             "/settings",
             &member_cookie,
+            "site_name=Member+Status&tagline=Should+fail",
+        )
+        .await
+        .assert_forbidden();
+
+        let admin_cookie = app.acting_as("usr_admin", "admin").await;
+        app.post_plain_form_with_cookie(
+            "/settings",
+            &admin_cookie,
             "site_name=Acme+Status&tagline=All+systems+monitored",
         )
         .await

@@ -10,6 +10,8 @@ use serde::Serialize;
 use serde_json::json;
 use slabs::prelude::*;
 
+use crate::discovered_slabs::_organizations::load_current_organization;
+
 pub fn slab() -> SlabDef {
     SlabDef::post("/settings/logo", handle)
         .name("settings.upload_logo")
@@ -30,6 +32,12 @@ async fn handle(
     mut multipart: Multipart,
 ) -> SlabResult<Response> {
     let session = ctx.auth.require_session(&jar).await?;
+    let org = load_current_organization(&ctx, &jar, &session.user_id, &session.role).await?;
+    if !org.can_administer() {
+        return Err(SlabError::forbidden(
+            "Only an organization admin can upload a brand logo.",
+        ));
+    }
 
     let mut logo_file: Option<(String, Bytes)> = None;
     while let Some(field) = multipart
@@ -157,6 +165,11 @@ mod tests {
 
         let member_cookie = app.acting_as("usr_member", "member").await;
         app.request(multipart_logo_request(&member_cookie, VALID_1X1_PNG))
+            .await
+            .assert_forbidden();
+
+        let admin_cookie = app.acting_as("usr_admin", "admin").await;
+        app.request(multipart_logo_request(&admin_cookie, VALID_1X1_PNG))
             .await
             .assert_redirect("/settings");
 

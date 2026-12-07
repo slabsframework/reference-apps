@@ -4,6 +4,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use slabs::prelude::*;
 
+use crate::discovered_slabs::_organizations::load_current_organization;
+
 pub fn slab() -> SlabDef {
     SlabDef::post("/api/webhooks", handle)
         .name("webhooks.register_webhook")
@@ -32,6 +34,12 @@ async fn handle(
     SlabJson(input): SlabJson<RegisterWebhookInput>,
 ) -> SlabResult<(StatusCode, Json<RegisterWebhookOutput>)> {
     let session = ctx.auth.require_session(&jar).await?;
+    let org = load_current_organization(&ctx, &jar, &session.user_id, &session.role).await?;
+    if !org.can_administer() {
+        return Err(SlabError::forbidden(
+            "Only an organization admin can register outgoing webhooks.",
+        ));
+    }
 
     let record = ctx
         .webhooks
@@ -86,7 +94,7 @@ mod tests {
             }),
         )
         .await
-        .assert_created();
+        .assert_forbidden();
 
         let admin_cookie = app.acting_as("usr_admin", "admin").await;
 

@@ -44,6 +44,37 @@
     tbody.prepend(tr);
   }
 
+  function appendTokenRow(tbodyId, data) {
+    const tbody = document.getElementById(tbodyId);
+    if (!tbody || !data || !data.id) return;
+
+    const wrap = document.getElementById("tokens-table-wrap");
+    if (wrap) wrap.classList.remove("hidden");
+
+    const tr = document.createElement("tr");
+    tr.setAttribute("data-token-id", String(data.id));
+
+    const descTd = document.createElement("td");
+    descTd.className = "font-medium break-words";
+    descTd.textContent = data.description || "";
+    tr.appendChild(descTd);
+
+    const permTd = document.createElement("td");
+    const badge = document.createElement("span");
+    const isWrite = data.permission === "write";
+    badge.className = isWrite ? "status-pill pill-pending" : "status-pill pill-up";
+    badge.textContent = isWrite ? "Read and write" : "Read-only";
+    permTd.appendChild(badge);
+    tr.appendChild(permTd);
+
+    const createdTd = document.createElement("td");
+    createdTd.className = "text-xs text-muted-foreground";
+    createdTd.textContent = "Just now";
+    tr.appendChild(createdTd);
+
+    tbody.prepend(tr);
+  }
+
   document.addEventListener("click", async (event) => {
     const copyBtn = event.target.closest("[data-copy-text]");
     if (!copyBtn) return;
@@ -69,6 +100,8 @@
     const outId = form.getAttribute("data-result-target");
     const out = outId ? document.getElementById(outId) : null;
     const webhookTableId = form.getAttribute("data-webhook-table");
+    const tokenTableId = form.getAttribute("data-token-table");
+    const tokenLimit = Number.parseInt(form.getAttribute("data-token-limit") || "", 10);
     const submitBtn = form.querySelector('button[type="submit"]');
     const originalLabel = submitBtn ? submitBtn.textContent : "";
 
@@ -119,6 +152,22 @@
       if (webhookTableId && data.id) {
         appendWebhookRow(webhookTableId, data);
       }
+      if (tokenTableId && data.id) {
+        appendTokenRow(tokenTableId, data);
+        const countEl = document.getElementById("token-count");
+        const activeCount =
+          typeof data.active_token_count === "number"
+            ? data.active_token_count
+            : (Number.parseInt(countEl ? countEl.textContent || "0" : "0", 10) || 0) + 1;
+        if (countEl) countEl.textContent = String(activeCount);
+        const limit =
+          typeof data.max_tokens === "number" ? data.max_tokens : tokenLimit;
+        if (Number.isFinite(limit) && activeCount >= limit) {
+          form.hidden = true;
+          const notice = document.getElementById("token-limit-notice");
+          if (notice) notice.hidden = false;
+        }
+      }
 
       if (out) {
         out.textContent = "";
@@ -129,7 +178,7 @@
         title.className = "font-semibold";
         const secret = data.token || data.signing_secret;
         title.textContent = secret
-          ? "Created — copy this secret now (shown once):"
+          ? "Created. Copy this secret now. It is shown once."
           : "Saved.";
         box.appendChild(title);
 

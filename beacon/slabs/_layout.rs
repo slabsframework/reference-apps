@@ -1124,7 +1124,11 @@ pub fn subscriber_invitation_state(
     }
 }
 
-pub fn render_subscriber_row(sub: &SubscriberRow, now: chrono::DateTime<chrono::Utc>) -> Markup {
+pub fn render_subscriber_row(
+    sub: &SubscriberRow,
+    now: chrono::DateTime<chrono::Utc>,
+    can_administer: bool,
+) -> Markup {
     let row_id = format!("subscriber-row-{}", sub.id);
     let confirmed = sub.confirmed != 0;
     let invite = if confirmed {
@@ -1160,19 +1164,21 @@ pub fn render_subscriber_row(sub: &SubscriberRow, now: chrono::DateTime<chrono::
                     }
                 }
             }
-            td class="text-right" {
-                @if !confirmed {
-                    form
-                        method="post"
-                        action=(crate::routes::subscribers::resend_invitation(&sub.id))
-                        hx-post=(crate::routes::subscribers::resend_invitation(&sub.id))
-                        hx-target=(format!("#subscriber-row-{}", sub.id))
-                        hx-swap="outerHTML"
-                        hx-disabled-elt="find button"
-                        class="inline-flex justify-end"
-                    {
-                        button type="submit" class="btn-outline btn-sm" {
-                            "Resend invitation"
+            @if can_administer {
+                td class="text-right" {
+                    @if !confirmed {
+                        form
+                            method="post"
+                            action=(crate::routes::subscribers::resend_invitation(&sub.id))
+                            hx-post=(crate::routes::subscribers::resend_invitation(&sub.id))
+                            hx-target=(format!("#subscriber-row-{}", sub.id))
+                            hx-swap="outerHTML"
+                            hx-disabled-elt="find button"
+                            class="inline-flex justify-end"
+                        {
+                            button type="submit" class="btn-outline btn-sm" {
+                                "Resend invitation"
+                            }
                         }
                     }
                 }

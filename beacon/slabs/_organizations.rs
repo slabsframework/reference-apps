@@ -10,6 +10,8 @@ pub const ORG_COOKIE: &str = "beacon_org";
 pub const MAX_MONITORS: i64 = 10;
 /// Five people total, including the creator and invitations that are still open.
 pub const MAX_PEOPLE: i64 = 5;
+/// Three active personal access tokens per user.
+pub const MAX_PERSONAL_ACCESS_TOKENS: i64 = 3;
 
 const SESSION_TTL_DAYS: i64 = 30;
 const COOKIE_TTL: Duration = Duration::from_secs(30 * 24 * 60 * 60);

@@ -2,7 +2,10 @@ use axum::extract::State;
 use axum_extra::extract::CookieJar;
 use slabs::prelude::*;
 
-use crate::discovered_slabs::_layout::{render_subscriber_row, SubscriberRow};
+use crate::discovered_slabs::_layout::{format_timestamp, render_subscriber_row, SubscriberRow};
+use crate::discovered_slabs::_organizations::{
+    load_current_organization, MAX_PERSONAL_ACCESS_TOKENS,
+};
 
 pub fn slab() -> SlabDef {
     SlabDef::get("/settings", handle)
@@ -20,8 +23,18 @@ struct WebhookSummary {
     created_at: String,
 }
 
+#[derive(Debug, sqlx::FromRow)]
+struct TokenSummary {
+    id: String,
+    description: String,
+    permission: String,
+    created_at: String,
+}
+
 async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(CookieJar, Markup)> {
     let session = ctx.auth.require_session(&jar).await?;
+    let org = load_current_organization(&ctx, &jar, &session.user_id, &session.role).await?;
+    let can_administer = org.can_administer();
     let (jar, flash) = htmx::take_flash(&ctx.auth, jar);
     let theme = crate::discovered_slabs::_layout::resolve_theme(&ctx, &jar);
 
@@ -36,6 +49,21 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
     .fetch_all(ctx.db.reader())
     .await?;
 
+    let now = ctx.clock.now();
+    let now_rfc = ctx.clock.now_rfc3339();
+    let tokens: Vec<TokenSummary> = sqlx::query_as(
+        "SELECT id, description, permission, created_at
+         FROM slabs_access_tokens
+         WHERE user_id = ? AND (expires_at IS NULL OR expires_at > ?)
+         ORDER BY created_at DESC",
+    )
+    .bind(&session.user_id)
+    .bind(&now_rfc)
+    .fetch_all(ctx.db.reader())
+    .await?;
+    let token_count = i64::try_from(tokens.len()).unwrap_or(0);
+    let at_token_limit = token_count >= MAX_PERSONAL_ACCESS_TOKENS;
+
     let (confirmed_subscribers,): (i64,) =
         sqlx::query_as("SELECT COUNT(*) FROM subscribers WHERE confirmed = 1")
             .fetch_one(ctx.db.reader())
@@ -47,7 +75,6 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
             .await?;
 
     let total_subscribers = confirmed_subscribers + pending_subscribers;
-    let now = ctx.clock.now();
 
     let subscribers: Vec<SubscriberRow> = sqlx::query_as(
         "SELECT id, email, confirmed, created_at, confirmed_at, invitation_sent_at
@@ -58,92 +85,100 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
     .fetch_all(ctx.db.reader())
     .await?;
 
+    let subtitle = if can_administer {
+        "Configure status page branding, webhooks, API tokens, and subscribers."
+    } else {
+        "Create personal access tokens and view outgoing webhooks and subscribers."
+    };
+
     let body = maud! {
         section class="space-y-7" {
             header class="space-y-1" {
                 h1 class="text-2xl font-semibold tracking-[-0.025em]" { "Settings" }
                 p class="text-sm text-muted-foreground" {
-                    "Configure status page branding, webhooks, API tokens, and subscribers."
+                    (subtitle)
                 }
             }
 
-            div class="grid gap-5 md:grid-cols-2" {
-                article class="card min-w-0" {
-                    header {
-                        h2 class="text-base font-semibold tracking-[-0.015em]" { "Site branding" }
-                        p { "Customize the title and tagline displayed across your public status page." }
-                    }
-                    section {
-                        form
-                            method="post"
-                            action=(crate::routes::settings::update_settings())
-                            class="form grid gap-4"
-                        {
-                            div class="grid gap-1.5" {
-                                label for="site-name" class="label" { "Site name" }
-                                input
-                                    id="site-name"
-                                    name="site_name"
-                                    type="text"
-                                    required
-                                    minlength="2"
-                                    maxlength="80"
-                                    value=(brand.site_name)
-                                    class="input w-full";
-                            }
-                            div class="grid gap-1.5" {
-                                label for="site-tagline" class="label" { "Tagline" }
-                                input
-                                    id="site-tagline"
-                                    name="tagline"
-                                    type="text"
-                                    required
-                                    maxlength="200"
-                                    value=(brand.tagline)
-                                    class="input w-full";
-                            }
-                            button type="submit" class="btn w-full sm:w-auto justify-self-start" {
-                                "Save branding"
+            @if can_administer {
+                div class="grid gap-5 md:grid-cols-2" {
+                    article class="card min-w-0" {
+                        header {
+                            h2 class="text-base font-semibold tracking-[-0.015em]" { "Site branding" }
+                            p { "Customize the title and tagline displayed across your public status page." }
+                        }
+                        section {
+                            form
+                                method="post"
+                                action=(crate::routes::settings::update_settings())
+                                class="form grid gap-4"
+                            {
+                                div class="grid gap-1.5" {
+                                    label for="site-name" class="label" { "Site name" }
+                                    input
+                                        id="site-name"
+                                        name="site_name"
+                                        type="text"
+                                        required
+                                        minlength="2"
+                                        maxlength="80"
+                                        value=(brand.site_name)
+                                        class="input w-full";
+                                }
+                                div class="grid gap-1.5" {
+                                    label for="site-tagline" class="label" { "Tagline" }
+                                    input
+                                        id="site-tagline"
+                                        name="tagline"
+                                        type="text"
+                                        required
+                                        maxlength="200"
+                                        value=(brand.tagline)
+                                        class="input w-full";
+                                }
+                                button type="submit" class="btn w-full sm:w-auto justify-self-start" {
+                                    "Save branding"
+                                }
                             }
                         }
                     }
-                }
 
-                article class="card min-w-0" {
-                    header {
-                        h2 class="text-base font-semibold tracking-[-0.015em]" { "Brand logo" }
-                        p { "Upload a PNG, JPEG, WebP, or GIF image. Beacon Probes resizes it to a 128x128 PNG." }
-                    }
-                    section class="space-y-4" {
-                        @if let Some(ref blob_id) = brand.logo_blob_id {
-                            div class="flex flex-wrap items-center gap-3 min-w-0" {
-                                img
-                                    src=(crate::routes::status::serve_logo(blob_id))
-                                    alt=(brand.site_name)
-                                    width="48"
-                                    height="48"
-                                    class="h-12 w-12 rounded-md border border-border object-cover shrink-0";
-                                span class="text-xs text-muted-foreground font-mono break-all" { "Current logo (" (blob_id) ")" }
-                            }
+                    article class="card min-w-0" {
+                        header {
+                            h2 class="text-base font-semibold tracking-[-0.015em]" { "Brand logo" }
+                            p { "Upload a PNG, JPEG, WebP, or GIF image. Beacon Probes resizes it to a 128x128 PNG." }
                         }
-                        form
-                            method="post"
-                            action=(crate::routes::settings::upload_logo())
-                            enctype="multipart/form-data"
-                            class="form grid gap-4"
-                        {
-                            div class="grid gap-1.5" {
-                                label for="brand-logo" class="label" { "Logo file" }
-                                input
-                                    id="brand-logo"
-                                    name="logo"
-                                    type="file"
-                                    required
-                                    accept="image/png,image/jpeg,image/webp,image/gif"
-                                    class="input w-full";
+                        section class="space-y-4" {
+                            @if let Some(ref blob_id) = brand.logo_blob_id {
+                                div class="flex flex-wrap items-center gap-3 min-w-0" {
+                                    img
+                                        src=(crate::routes::status::serve_logo(blob_id))
+                                        alt=(brand.site_name)
+                                        width="48"
+                                        height="48"
+                                        class="h-12 w-12 rounded-md border border-border object-cover shrink-0";
+                                    span class="text-xs text-muted-foreground font-mono break-all" { "Current logo (" (blob_id) ")" }
+                                }
                             }
-                            button type="submit" class="btn w-full sm:w-auto justify-self-start" {
-                                "Upload logo"
+                            form
+                                method="post"
+                                action=(crate::routes::settings::upload_logo())
+                                enctype="multipart/form-data"
+                                class="form grid gap-4"
+                            {
+                                div class="grid gap-1.5" {
+                                    label for="brand-logo" class="label" { "Logo file" }
+                                    input
+                                        id="brand-logo"
+                                        name="logo"
+                                        type="file"
+                                        required
+                                        accept="image/png,image/jpeg,image/webp,image/gif"
+                                        class="input w-full";
+                                }
+                                button type="submit" class="btn w-full sm:w-auto justify-self-start" {
+                                    "Upload logo"
+                                }
                             }
                         }
                     }
@@ -154,9 +189,13 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
                 header {
                     h2 class="text-base font-semibold tracking-[-0.015em]" { "Outgoing webhooks" }
                     p {
-                        "Receive HMAC-SHA256 signed event payloads via "
-                        code class="break-all font-mono" { "POST " (crate::routes::webhooks::register_webhook()) }
-                        "."
+                        @if can_administer {
+                            "Receive HMAC-SHA256 signed event payloads via "
+                            code class="break-all font-mono" { "POST " (crate::routes::webhooks::register_webhook()) }
+                            "."
+                        } @else {
+                            "HMAC-SHA256 signed event callbacks registered for this status page."
+                        }
                     }
                 }
                 section class="space-y-4" {
@@ -193,70 +232,113 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
                         }
                     }
 
-                    form
-                        method="post"
-                        action=(crate::routes::webhooks::register_webhook())
-                        data-json-form="true"
-                        data-result-target="webhook-form-result"
-                        data-webhook-table="webhooks-tbody"
-                        class="form grid gap-4 max-w-2xl pt-4 border-t border-border"
-                    {
-                        div class="grid gap-1.5" {
-                            label for="webhook-name" class="label" { "Webhook name" }
-                            input
-                                id="webhook-name"
-                                name="name"
-                                type="text"
-                                autocomplete="off"
-                                required
-                                placeholder="PagerDuty / Slack bridge"
-                                class="input w-full";
+                    @if can_administer {
+                        form
+                            method="post"
+                            action=(crate::routes::webhooks::register_webhook())
+                            data-json-form="true"
+                            data-result-target="webhook-form-result"
+                            data-webhook-table="webhooks-tbody"
+                            class="form grid gap-4 max-w-2xl pt-4 border-t border-border"
+                        {
+                            div class="grid gap-1.5" {
+                                label for="webhook-name" class="label" { "Webhook name" }
+                                input
+                                    id="webhook-name"
+                                    name="name"
+                                    type="text"
+                                    autocomplete="off"
+                                    required
+                                    placeholder="PagerDuty / Slack bridge"
+                                    class="input w-full";
+                            }
+                            div class="grid gap-1.5" {
+                                label for="webhook-url" class="label" { "HTTPS callback URL" }
+                                input
+                                    id="webhook-url"
+                                    name="url"
+                                    type="url"
+                                    autocomplete="off"
+                                    spellcheck="false"
+                                    required
+                                    placeholder="https://hooks.example.com/beacon"
+                                    class="input w-full";
+                            }
+                            div class="grid gap-1.5" {
+                                label for="webhook-actions" class="label" { "Subscribed actions" }
+                                input
+                                    id="webhook-actions"
+                                    name="subscribed_actions"
+                                    type="text"
+                                    spellcheck="false"
+                                    value="incident.created,incident.updated,incident.resolved,incident.escalated"
+                                    class="input w-full";
+                            }
+                            button type="submit" class="btn-outline w-full sm:w-auto justify-self-start" {
+                                "Register webhook"
+                            }
+                            div id="webhook-form-result" role="status" aria-live="polite" class="empty:hidden" {}
                         }
-                        div class="grid gap-1.5" {
-                            label for="webhook-url" class="label" { "HTTPS callback URL" }
-                            input
-                                id="webhook-url"
-                                name="url"
-                                type="url"
-                                autocomplete="off"
-                                spellcheck="false"
-                                required
-                                placeholder="https://hooks.example.com/beacon"
-                                class="input w-full";
-                        }
-                        div class="grid gap-1.5" {
-                            label for="webhook-actions" class="label" { "Subscribed actions" }
-                            input
-                                id="webhook-actions"
-                                name="subscribed_actions"
-                                type="text"
-                                spellcheck="false"
-                                value="incident.created,incident.resolved,incident.escalated"
-                                class="input w-full";
-                        }
-                        button type="submit" class="btn-outline w-full sm:w-auto justify-self-start" {
-                            "Register webhook"
-                        }
-                        div id="webhook-form-result" role="status" aria-live="polite" class="empty:hidden" {}
                     }
                 }
             }
 
             article class="card min-w-0" {
                 header {
-                    h2 class="text-base font-semibold tracking-[-0.015em]" { "Personal access tokens" }
-                    p {
-                        "Issue scoped Bearer tokens via "
-                        code class="break-all font-mono" { "POST " (crate::routes::auth::create_api_token()) }
-                        " for CI and automation."
+                    div class="flex flex-wrap items-start justify-between gap-3" {
+                        div class="space-y-0.5 min-w-0" {
+                            h2 class="text-base font-semibold tracking-[-0.015em]" { "Personal access tokens" }
+                            p {
+                                "Issue up to " (MAX_PERSONAL_ACCESS_TOKENS) " scoped Bearer tokens via "
+                                code class="break-all font-mono" { "POST " (crate::routes::auth::create_api_token()) }
+                                " for CI and automation."
+                            }
+                        }
+                        span id="token-count-pill" class="status-pill pill-pending" {
+                            span id="token-count" class="font-mono" { (token_count) }
+                            " of " (MAX_PERSONAL_ACCESS_TOKENS) " tokens"
+                        }
                     }
                 }
-                section {
+                section class="space-y-4" {
+                    div id="tokens-table-wrap" class=(if tokens.is_empty() { "overflow-x-auto hidden" } else { "overflow-x-auto" }) {
+                        table class="table w-full text-sm" {
+                            thead {
+                                tr {
+                                    th { "Description" }
+                                    th { "Permission" }
+                                    th { "Created" }
+                                }
+                            }
+                            tbody id="tokens-tbody" {
+                                @for token in &tokens {
+                                    tr data-token-id=(token.id) {
+                                        td class="font-medium break-words" { (token.description) }
+                                        td {
+                                            @if token.permission == "write" {
+                                                span class="status-pill pill-pending" { "Read and write" }
+                                            } @else {
+                                                span class="status-pill pill-up" { "Read-only" }
+                                            }
+                                        }
+                                        td class="text-xs text-muted-foreground" { (format_timestamp(&token.created_at)) }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    p id="token-limit-notice" class="text-sm text-muted-foreground" hidden[!at_token_limit] {
+                        "You have reached the limit of " (MAX_PERSONAL_ACCESS_TOKENS) " personal access tokens."
+                    }
                     form
+                        id="token-create-form"
                         method="post"
                         action=(crate::routes::auth::create_api_token())
                         data-json-form="true"
                         data-result-target="token-form-result"
+                        data-token-table="tokens-tbody"
+                        data-token-limit=(MAX_PERSONAL_ACCESS_TOKENS)
+                        hidden[at_token_limit]
                         class="form grid gap-4 max-w-2xl"
                     {
                         div class="grid gap-1.5" {
@@ -280,8 +362,8 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
                         button type="submit" class="btn-outline w-full sm:w-auto justify-self-start" {
                             "Create API token"
                         }
-                        div id="token-form-result" role="status" aria-live="polite" class="empty:hidden" {}
                     }
+                    div id="token-form-result" role="status" aria-live="polite" class="empty:hidden" {}
                 }
             }
 
@@ -319,12 +401,14 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
                                         th { "Email" }
                                         th { "Status" }
                                         th { "Invitation" }
-                                        th class="text-right" { "Action" }
+                                        @if can_administer {
+                                            th class="text-right" { "Action" }
+                                        }
                                     }
                                 }
                                 tbody id="subscribers-tbody" {
                                     @for sub in &subscribers {
-                                        (render_subscriber_row(sub, now))
+                                        (render_subscriber_row(sub, now, can_administer))
                                     }
                                 }
                             }
@@ -360,14 +444,15 @@ mod tests {
     use std::time::Duration;
 
     #[tokio::test]
-    async fn signed_in_user_renders_settings_forms() {
+    async fn admins_see_all_settings_and_members_only_see_tokens_and_subscribers() {
         let app = crate::test_app().await;
 
         app.get("/settings").await.assert_unauthorized();
 
-        let member_cookie = app.acting_as("usr_member", "member").await;
-        let res = app.get_with_cookie("/settings", &member_cookie).await;
-        res.assert_ok()
+        let admin_cookie = app.acting_as("usr_admin", "admin").await;
+        let admin_res = app.get_with_cookie("/settings", &admin_cookie).await;
+        admin_res
+            .assert_ok()
             .assert_contains("Site branding")
             .assert_contains("/settings/logo")
             .assert_contains("enctype=\"multipart/form-data\"")
@@ -382,7 +467,7 @@ mod tests {
             .assert_contains("/support/report_bug")
             .assert_contains("slabs/_layout.rs");
 
-        let html = res.text();
+        let html = admin_res.text();
         let main_start = html
             .find("<main id=\"main-content\"")
             .expect("main element");
@@ -411,6 +496,58 @@ mod tests {
             !main_html[..tokens_pos].contains("confirmed subscribers"),
             "loose subscriber pills must not appear in the page header"
         );
+
+        app.ctx
+            .webhooks
+            .register(
+                "global",
+                "Ops Slack",
+                "https://hooks.example.com/ops",
+                &["incident.created".to_string()],
+            )
+            .await
+            .unwrap();
+
+        let member_cookie = app.acting_as("usr_member", "member").await;
+        let member_res = app.get_with_cookie("/settings", &member_cookie).await;
+        member_res
+            .assert_ok()
+            .assert_contains("Outgoing webhooks")
+            .assert_contains("Ops Slack")
+            .assert_contains("https://hooks.example.com/ops")
+            .assert_contains("Personal access tokens")
+            .assert_contains("/api/tokens")
+            .assert_contains("id=\"subscribers-card\"");
+        let member_html = member_res.text();
+        assert!(!member_html.contains("Site branding"));
+        assert!(!member_html.contains("/settings/logo"));
+        assert!(!member_html.contains("/api/webhooks"));
+        assert!(!member_html.contains("Register webhook"));
+        assert!(!member_html.contains("id=\"webhook-name\""));
+    }
+
+    #[tokio::test]
+    async fn hides_token_form_when_user_reaches_three_token_limit() {
+        let app = crate::test_app().await;
+        let member_cookie = app.acting_as("usr_member", "member").await;
+
+        for idx in 1..=3 {
+            app.ctx
+                .auth
+                .issue_access_token("usr_member", "member", &format!("Token {idx}"), "read")
+                .await
+                .unwrap();
+        }
+
+        let res = app.get_with_cookie("/settings", &member_cookie).await;
+        res.assert_ok()
+            .assert_contains("id=\"token-count\" class=\"font-mono\">3</span> of 3 tokens")
+            .assert_contains("You have reached the limit of 3 personal access tokens.")
+            .assert_contains("Token 1")
+            .assert_contains("Token 3");
+        let html = res.text();
+        assert!(html.contains("id=\"token-create-form\""));
+        assert!(html.contains("data-token-limit=\"3\" hidden"));
     }
 
     #[tokio::test]
@@ -513,5 +650,20 @@ mod tests {
         assert!(confirmed_row.contains("confirmed@example.com"));
         assert!(confirmed_row.contains("Confirmed"));
         assert!(!confirmed_row.contains("Resend invitation"));
+
+        // Non-admin members can view subscribers, without the resend action column
+        let member_cookie = app.acting_as("usr_member", "member").await;
+        let member_res = app.get_with_cookie("/settings", &member_cookie).await;
+        member_res.assert_ok();
+        let member_html = member_res.text();
+        let member_card_start = member_html
+            .find("id=\"subscribers-card\"")
+            .expect("member subscribers card");
+        let member_card = &member_html[member_card_start..];
+        assert!(member_card.contains("expired@example.com"));
+        assert!(member_card.contains("pending@example.com"));
+        assert!(member_card.contains("confirmed@example.com"));
+        assert!(!member_card.contains("Resend invitation"));
+        assert!(!member_card.contains(">Action</th>"));
     }
 }

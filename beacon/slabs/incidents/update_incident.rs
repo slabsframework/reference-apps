@@ -5,7 +5,7 @@ use serde::Deserialize;
 use slabs::prelude::*;
 
 use crate::discovered_slabs::_organizations::{
-    load_current_organization, status_cache_key, webhook_scope_for_org, DEFAULT_ORGANIZATION_ID,
+    load_current_organization, status_cache_key, status_realtime_channel, webhook_scope_for_org,
 };
 
 pub fn slab() -> SlabDef {
@@ -136,20 +136,20 @@ async fn handle(
         );
     }
 
-    if org.id == DEFAULT_ORGANIZATION_ID {
-        let sse_payload = serde_json::json!({
-            "kind": "incident",
-            "incident_id": incident_id,
-            "status": status,
-            "severity": severity,
-            "version": next_version,
-            "updated_at": now,
-        })
-        .to_string();
-        let _sse_subs = ctx
-            .realtime
-            .publish_text("status:global", "status_update", sse_payload);
-    }
+    let sse_payload = serde_json::json!({
+        "kind": "incident",
+        "incident_id": incident_id,
+        "status": status,
+        "severity": severity,
+        "version": next_version,
+        "updated_at": now,
+    })
+    .to_string();
+    let _sse_subs = ctx.realtime.publish_text(
+        &status_realtime_channel(&org.id),
+        "status_update",
+        sse_payload,
+    );
 
     let _ws_subs = ctx.realtime.publish_json(
         &format!("incident:{incident_id}"),

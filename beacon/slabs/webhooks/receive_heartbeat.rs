@@ -8,7 +8,7 @@ use serde::Serialize;
 use serde_json::json;
 use slabs::prelude::*;
 
-use crate::discovered_slabs::_organizations::{status_cache_key, DEFAULT_ORGANIZATION_ID};
+use crate::discovered_slabs::_organizations::{status_cache_key, status_realtime_channel};
 
 pub fn slab() -> SlabDef {
     SlabDef::post("/webhooks/heartbeat/{monitor_id}", handle)
@@ -137,21 +137,19 @@ async fn handle(
         tracing::warn!(error = %err, "failed to invalidate status summary cache");
     }
 
-    if organization_id == DEFAULT_ORGANIZATION_ID {
-        let _subs = ctx.realtime.publish_json(
-            "status:global",
-            "status_update",
-            &json!({
-                "kind": "heartbeat",
-                "monitor_id": monitor_id,
-                "monitor_name": monitor_name,
-                "status": "up",
-                "status_code": 200,
-                "latency_ms": 0,
-                "checked_at": now,
-            }),
-        );
-    }
+    let _subs = ctx.realtime.publish_json(
+        &status_realtime_channel(&organization_id),
+        "status_update",
+        &json!({
+            "kind": "heartbeat",
+            "monitor_id": monitor_id,
+            "monitor_name": monitor_name,
+            "status": "up",
+            "status_code": 200,
+            "latency_ms": 0,
+            "checked_at": now,
+        }),
+    );
 
     Ok((
         StatusCode::OK,

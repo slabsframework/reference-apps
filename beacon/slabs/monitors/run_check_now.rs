@@ -6,7 +6,7 @@ use serde::Deserialize;
 use slabs::prelude::*;
 
 use crate::discovered_slabs::_organizations::{
-    load_current_organization, status_cache_key, DEFAULT_ORGANIZATION_ID,
+    load_current_organization, status_cache_key, status_realtime_channel,
 };
 use std::time::{Duration, Instant};
 
@@ -156,22 +156,22 @@ async fn handle(
         );
     }
 
-    if org.id == DEFAULT_ORGANIZATION_ID {
-        let event_payload = serde_json::json!({
-            "kind": "probe",
-            "monitor_id": monitor.id,
-            "monitor_name": monitor.name,
-            "url": monitor.url,
-            "status": status,
-            "status_code": status_code,
-            "latency_ms": latency_ms,
-            "checked_at": now,
-        })
-        .to_string();
-        let _subscribers =
-            ctx.realtime
-                .publish_text("status:global", "status_update", event_payload);
-    }
+    let event_payload = serde_json::json!({
+        "kind": "probe",
+        "monitor_id": monitor.id,
+        "monitor_name": monitor.name,
+        "url": monitor.url,
+        "status": status,
+        "status_code": status_code,
+        "latency_ms": latency_ms,
+        "checked_at": now,
+    })
+    .to_string();
+    let _subscribers = ctx.realtime.publish_text(
+        &status_realtime_channel(&org.id),
+        "status_update",
+        event_payload,
+    );
 
     if htmx::is_htmx(&headers) {
         let bounds = TimeWindowBounds::resolve(ctx.clock.now(), window, None);

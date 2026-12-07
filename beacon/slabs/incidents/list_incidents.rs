@@ -9,7 +9,7 @@ use crate::discovered_slabs::_layout::{
     severity_badge, shell_themed, status_badge, Brand, ShellNav,
 };
 use crate::discovered_slabs::_organizations::{
-    load_optional_organization, CurrentOrganization, DEFAULT_ORGANIZATION_ID,
+    resolve_viewer_scope, CurrentOrganization, ViewerScope,
 };
 
 pub fn slab() -> SlabDef {
@@ -117,13 +117,8 @@ async fn handle(
     let cursor = parse_cursor(pagination.cursor.as_deref());
     let ongoing_only = is_ongoing_filter(query.status.as_deref());
 
-    let session = ctx.auth.optional_session(&jar).await?;
-    let current_org = load_optional_organization(&ctx, &jar, session.as_ref()).await;
-    let scoped_org_id = match (session.is_some(), current_org.as_ref()) {
-        (true, Some(org)) => Some(org.id.as_str()),
-        (true, None) => None,
-        (false, _) => Some(DEFAULT_ORGANIZATION_ID),
-    };
+    let viewer = resolve_viewer_scope(&ctx, &jar, &headers).await?;
+    let scoped_org_id = viewer.organization_id();
 
     let fts_match = query.q.as_deref().and_then(slabs::db::fts5_query);
 
@@ -264,10 +259,10 @@ async fn handle(
     let page = CursorPage::from_rows(rows, limit_usize, encode_cursor);
     let (jar, flash) = htmx::take_flash(&ctx.auth, jar);
     let theme = resolve_theme(&ctx, &jar);
-    let brand = match current_org.as_ref() {
-        Some(org) => load_brand_for_org(&ctx, org).await,
-        None if session.is_some() => Brand::default(),
-        None => load_brand(&ctx).await,
+    let brand = match &viewer {
+        ViewerScope::Organization { org, .. } => load_brand_for_org(&ctx, org).await,
+        ViewerScope::NoOrganization { .. } => Brand::app_default(),
+        ViewerScope::PublicDefault => load_brand(&ctx).await,
     };
 
     let view = IncidentListView {
@@ -283,8 +278,8 @@ async fn handle(
             render_page(
                 &ctx,
                 &brand,
-                session.as_ref(),
-                current_org.as_ref(),
+                viewer.session(),
+                viewer.org(),
                 theme,
                 flash.as_ref(),
                 &view,
@@ -885,5 +880,68 @@ mod tests {
         assert!(!html.contains("+ Declare incident"));
         assert!(!html.contains("Open form"));
         assert!(!html.contains("Close form"));
+    }
+
+    #[tokio::test]
+    async fn bearer_incidents_request_scopes_to_token_organization_and_rejects_invalid_token() {
+        let app = crate::test_app().await;
+        seed_incident(
+            &app,
+            "inc_default_only",
+            "Default Org Incident",
+            "Default details.",
+        )
+        .await;
+
+        let signup = app
+            .post_form(
+                "/signup",
+                "name=Token+Admin&organization_name=Token+Inc+Org&email=tok-inc@example.com&password=strong-password-1",
+            )
+            .await;
+        let cookie = signup.session_cookie().expect("session cookie");
+
+        let token_res = app
+            .post_json_with_cookie(
+                "/api/tokens",
+                &cookie,
+                &serde_json::json!({
+                    "description": "Read incidents",
+                    "permission": "read",
+                }),
+            )
+            .await;
+        token_res.assert_created();
+        let token = token_res.json::<serde_json::Value>()["token"]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        app.post_plain_form_with_cookie(
+            "/incidents",
+            &cookie,
+            "title=Token+Org+Outage&severity=major&body_md=Private+org+outage.",
+        )
+        .await;
+
+        let req = Request::builder()
+            .method(Method::GET)
+            .uri("/incidents")
+            .header(header::AUTHORIZATION, format!("Bearer {token}"))
+            .header(header::ACCEPT, "application/json")
+            .body(Body::empty())
+            .unwrap();
+        let page: CursorPage<IncidentRow> = app.request(req).await.assert_ok().json();
+        assert_eq!(page.items.len(), 1);
+        assert_eq!(page.items[0].title, "Token Org Outage");
+
+        let bad_req = Request::builder()
+            .method(Method::GET)
+            .uri("/incidents")
+            .header(header::AUTHORIZATION, "Bearer slb_invalid_token")
+            .header(header::ACCEPT, "application/json")
+            .body(Body::empty())
+            .unwrap();
+        app.request(bad_req).await.assert_unauthorized();
     }
 }

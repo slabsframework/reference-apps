@@ -1,15 +1,14 @@
 use axum::extract::{Path, State};
+use axum::http::HeaderMap;
 use axum_extra::extract::CookieJar;
 use slabs::prelude::*;
 use std::time::Duration;
 
 use crate::discovered_slabs::_layout::{
     format_timestamp, icon_check, load_brand, load_brand_for_org, resolve_theme, severity_badge,
-    shell_themed, status_badge, ShellNav,
+    shell_themed, status_badge, Brand, ShellNav,
 };
-use crate::discovered_slabs::_organizations::{
-    load_optional_organization, DEFAULT_ORGANIZATION_ID,
-};
+use crate::discovered_slabs::_organizations::{resolve_viewer_scope, ViewerScope};
 
 pub fn slab() -> SlabDef {
     SlabDef::get("/incidents/{incident_id}", handle)
@@ -65,14 +64,12 @@ fn open_external_links_in_new_tab(mut markup: Markup) -> Markup {
 async fn handle(
     State(ctx): State<AppCtx>,
     jar: CookieJar,
+    headers: HeaderMap,
     Path(incident_id): Path<String>,
 ) -> SlabResult<(CookieJar, Markup)> {
-    let session = ctx.auth.optional_session(&jar).await?;
-    let current_org = load_optional_organization(&ctx, &jar, session.as_ref()).await;
-    let scoped_org_id = match (session.is_some(), current_org.as_ref()) {
-        (true, Some(org)) => org.id.as_str(),
-        (true, None) => return Err(SlabError::not_found("incident not found")),
-        (false, _) => DEFAULT_ORGANIZATION_ID,
+    let viewer = resolve_viewer_scope(&ctx, &jar, &headers).await?;
+    let Some(scoped_org_id) = viewer.organization_id() else {
+        return Err(SlabError::not_found("incident not found"));
     };
 
     let inc: IncidentDetail = sqlx::query_as(
@@ -91,6 +88,7 @@ async fn handle(
 
     let rendered_body = open_external_links_in_new_tab(slabs::html::render_markdown(&inc.body_md));
     let responders = ctx.realtime.list_presence(&format!("incident:{}", inc.id));
+    let session = viewer.session();
 
     let ack_url = if session.is_some() && inc.acknowledged_at.is_none() {
         Some(ctx.auth.sign_url(
@@ -103,9 +101,10 @@ async fn handle(
 
     let (jar, flash) = htmx::take_flash(&ctx.auth, jar);
     let theme = resolve_theme(&ctx, &jar);
-    let brand = match current_org.as_ref() {
-        Some(org) => load_brand_for_org(&ctx, org).await,
-        None => load_brand(&ctx).await,
+    let brand = match &viewer {
+        ViewerScope::Organization { org, .. } => load_brand_for_org(&ctx, org).await,
+        ViewerScope::NoOrganization { .. } => Brand::app_default(),
+        ViewerScope::PublicDefault => load_brand(&ctx).await,
     };
     let ws_endpoint = crate::routes::realtime::incident_ws(&inc.id);
 
@@ -229,8 +228,8 @@ async fn handle(
         }
 
         section class="card"
-            data-incident-warroom=[session.as_ref().map(|_| "")]
-            data-ws-url=[session.as_ref().map(|_| ws_endpoint.as_str())]
+            data-incident-warroom=[session.map(|_| "")]
+            data-ws-url=[session.map(|_| ws_endpoint.as_str())]
         {
             header class="flex flex-wrap items-start justify-between gap-3" {
                 div class="space-y-1" {
@@ -332,7 +331,7 @@ async fn handle(
         shell_themed(
             &ctx,
             &brand,
-            &ShellNav::new(session.as_ref(), current_org.as_ref(), &current_path),
+            &ShellNav::new(session, viewer.org(), &current_path),
             theme,
             &inc.title,
             flash.as_ref(),

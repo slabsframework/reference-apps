@@ -13,7 +13,7 @@ use crate::discovered_slabs::_layout::{
     shell_themed, status_badge, Brand, SeedProbe, ShellNav,
 };
 use crate::discovered_slabs::_organizations::{
-    load_optional_organization, CurrentOrganization, DEFAULT_ORGANIZATION_ID,
+    resolve_viewer_scope, CurrentOrganization, ViewerScope,
 };
 
 pub fn slab() -> SlabDef {
@@ -28,30 +28,31 @@ async fn handle(
     headers: HeaderMap,
     jar: CookieJar,
 ) -> SlabResult<(CookieJar, HtmlOrJson<StatusSnapshot>)> {
-    let session = ctx.auth.optional_session(&jar).await?;
+    let viewer = resolve_viewer_scope(&ctx, &jar, &headers).await?;
     let (jar, flash) = htmx::take_flash(&ctx.auth, jar);
 
     let theme = resolve_theme(&ctx, &jar);
 
-    let current_org = load_optional_organization(&ctx, &jar, session.as_ref()).await;
-    let (snapshot, brand) = if let Some(ref org) = current_org {
-        (
+    let (snapshot, brand) = match &viewer {
+        ViewerScope::Organization { org, .. } => (
             load_or_build_snapshot(&ctx, &org.id).await?,
             load_brand_for_org(&ctx, org).await,
-        )
-    } else if session.is_some() {
-        (empty_snapshot(&ctx), Brand::default())
-    } else {
-        (
-            load_or_build_snapshot(&ctx, DEFAULT_ORGANIZATION_ID).await?,
+        ),
+        ViewerScope::NoOrganization { .. } => (empty_snapshot(&ctx), Brand::app_default()),
+        ViewerScope::PublicDefault => (
+            load_or_build_snapshot(
+                &ctx,
+                crate::discovered_slabs::_organizations::DEFAULT_ORGANIZATION_ID,
+            )
+            .await?,
             load_brand(&ctx).await,
-        )
+        ),
     };
     let data_script = json_script("beacon-status-data", &snapshot)?;
 
     let nav = ShellNav::new(
-        session.as_ref(),
-        current_org.as_ref(),
+        viewer.session(),
+        viewer.org(),
         crate::routes::status::show_status(),
     );
     let body = HtmlOrJson::negotiate(
@@ -941,5 +942,62 @@ mod tests {
             sam_orgs,
             vec![("Nora's Organization".to_string(), "member".to_string())]
         );
+    }
+
+    #[tokio::test]
+    async fn bearer_dashboard_request_scopes_to_token_organization_and_rejects_invalid_token() {
+        let app = crate::test_app().await;
+        let _default_mon = seed_monitor(&app, "up").await;
+
+        let signup = app
+            .post_form(
+                "/signup",
+                "name=Token+Admin&organization_name=Token+Org&email=tok-dash@example.com&password=strong-password-1",
+            )
+            .await;
+        let cookie = signup.session_cookie().expect("session cookie");
+
+        let token_res = app
+            .post_json_with_cookie(
+                "/api/tokens",
+                &cookie,
+                &serde_json::json!({
+                    "description": "Read status",
+                    "permission": "read",
+                }),
+            )
+            .await;
+        token_res.assert_created();
+        let token = token_res.json::<serde_json::Value>()["token"]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        app.post_plain_form_with_cookie(
+            "/monitors",
+            &cookie,
+            "name=Token+API&url=https%3A%2F%2Ftoken.example.com%2Fhealth",
+        )
+        .await;
+
+        let req = Request::builder()
+            .method(Method::GET)
+            .uri("/dashboard")
+            .header(header::AUTHORIZATION, format!("Bearer {token}"))
+            .header(header::ACCEPT, "application/json")
+            .body(Body::empty())
+            .unwrap();
+        let snap: StatusSnapshot = app.request(req).await.assert_ok().json();
+        assert_eq!(snap.monitors.len(), 1);
+        assert_eq!(snap.monitors[0].name, "Token API");
+
+        let bad_req = Request::builder()
+            .method(Method::GET)
+            .uri("/dashboard")
+            .header(header::AUTHORIZATION, "Bearer slb_invalid_token")
+            .header(header::ACCEPT, "application/json")
+            .body(Body::empty())
+            .unwrap();
+        app.request(bad_req).await.assert_unauthorized();
     }
 }

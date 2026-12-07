@@ -11,8 +11,8 @@ use crate::discovered_slabs::_layout::{
     load_brand_for_org, resolve_theme, shell_themed, Brand, ShellNav,
 };
 use crate::discovered_slabs::_organizations::{
-    load_current_organization, status_cache_key, webhook_scope_for_org, CurrentOrganization,
-    DEFAULT_ORGANIZATION_ID,
+    load_current_organization, status_cache_key, status_realtime_channel, webhook_scope_for_org,
+    CurrentOrganization,
 };
 
 pub fn slab() -> SlabDef {
@@ -186,20 +186,20 @@ async fn handle(
         );
     }
 
-    if org.id == DEFAULT_ORGANIZATION_ID {
-        let event_payload = serde_json::json!({
-            "kind": "incident",
-            "incident_id": inc_id,
-            "title": title,
-            "severity": severity,
-            "status": "investigating",
-            "checked_at": now,
-        })
-        .to_string();
-        let _subscribers =
-            ctx.realtime
-                .publish_text("status:global", "status_update", event_payload);
-    }
+    let event_payload = serde_json::json!({
+        "kind": "incident",
+        "incident_id": inc_id,
+        "title": title,
+        "severity": severity,
+        "status": "investigating",
+        "checked_at": now,
+    })
+    .to_string();
+    let _subscribers = ctx.realtime.publish_text(
+        &status_realtime_channel(&org.id),
+        "status_update",
+        event_payload,
+    );
 
     if principal.auth_kind == "bearer" || wants_json(&headers) {
         let created = CreatedIncident {

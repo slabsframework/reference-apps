@@ -1,4 +1,4 @@
-use axum::http::HeaderMap;
+use axum::http::{header, HeaderMap};
 use axum_extra::extract::cookie::{Cookie, SameSite};
 use axum_extra::extract::CookieJar;
 use serde::{Deserialize, Serialize};
@@ -82,6 +82,98 @@ pub fn status_cache_key(org_id: &str) -> String {
         "beacon:status_summary".to_string()
     } else {
         format!("beacon:status_summary:{org_id}")
+    }
+}
+
+#[must_use]
+pub fn status_realtime_channel(org_id: &str) -> String {
+    format!("status:{org_id}")
+}
+
+#[derive(Debug)]
+pub enum ViewerScope {
+    /// Unauthenticated visitor viewing the public default Probes organization.
+    PublicDefault,
+    /// Authenticated user (session cookie or Bearer token) with an active organization.
+    Organization {
+        session: Option<Session>,
+        org: CurrentOrganization,
+    },
+    /// Authenticated user who does not belong to any organization.
+    NoOrganization { session: Option<Session> },
+}
+
+impl ViewerScope {
+    #[must_use]
+    pub fn organization_id(&self) -> Option<&str> {
+        match self {
+            Self::PublicDefault => Some(DEFAULT_ORGANIZATION_ID),
+            Self::Organization { org, .. } => Some(&org.id),
+            Self::NoOrganization { .. } => None,
+        }
+    }
+
+    #[must_use]
+    pub fn session(&self) -> Option<&Session> {
+        match self {
+            Self::Organization { session, .. } | Self::NoOrganization { session } => {
+                session.as_ref()
+            }
+            Self::PublicDefault => None,
+        }
+    }
+
+    #[must_use]
+    pub fn org(&self) -> Option<&CurrentOrganization> {
+        match self {
+            Self::Organization { org, .. } => Some(org),
+            Self::PublicDefault | Self::NoOrganization { .. } => None,
+        }
+    }
+
+    #[must_use]
+    pub fn is_authenticated(&self) -> bool {
+        !matches!(self, Self::PublicDefault)
+    }
+}
+
+/// Resolve organization scope for routes accessible to both public visitors and
+/// authenticated operators (session cookie or Bearer token).
+///
+/// Authenticated callers never fall back to the default Probes organization.
+pub async fn resolve_viewer_scope(
+    ctx: &AppCtx,
+    jar: &CookieJar,
+    headers: &HeaderMap,
+) -> SlabResult<ViewerScope> {
+    if headers.contains_key(header::AUTHORIZATION) {
+        let principal = ctx.auth.require_auth(jar, headers).await?;
+        let session = if principal.auth_kind == "session" {
+            ctx.auth.optional_session(jar).await?
+        } else {
+            None
+        };
+        return match load_current_organization(ctx, jar, &principal.user_id, &principal.role).await
+        {
+            Ok(org) => Ok(ViewerScope::Organization { session, org }),
+            Err(SlabError::Forbidden(_)) => Ok(ViewerScope::NoOrganization { session }),
+            Err(err) => Err(err),
+        };
+    }
+
+    let Some(session) = ctx.auth.optional_session(jar).await? else {
+        return Ok(ViewerScope::PublicDefault);
+    };
+
+    match load_current_organization(ctx, jar, &session.user_id, &session.role).await {
+        Ok(org) => Ok(ViewerScope::Organization {
+            session: Some(session),
+            org,
+        }),
+        Err(SlabError::Forbidden(_)) => Ok(ViewerScope::NoOrganization {
+            session: Some(session),
+        }),
+        Err(err) => Err(err),
     }
 }
 

@@ -167,7 +167,7 @@ mod tests {
         let token = app
             .ctx
             .auth
-            .sign_token("blob_download", &blob_id, Duration::from_secs(3600))
+            .sign_token("blob_download", &blob_id, Duration::from_hours(1))
             .unwrap();
         let signed_dl = app.get(&format!("/uploads/{blob_id}?token={token}")).await;
         assert_eq!(signed_dl.status, StatusCode::OK);
@@ -177,7 +177,7 @@ mod tests {
         let wrong_purpose = app
             .ctx
             .auth
-            .sign_token("other_purpose", &blob_id, Duration::from_secs(3600))
+            .sign_token("other_purpose", &blob_id, Duration::from_hours(1))
             .unwrap();
         let rejected = app
             .get(&format!("/uploads/{blob_id}?token={wrong_purpose}"))

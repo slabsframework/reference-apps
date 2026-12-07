@@ -226,6 +226,10 @@ mod tests {
         assert!(body.contains("/_slabs/vendor/basecoat.min.css"));
         assert!(body.contains("/_slabs/vendor/htmx.min.js"));
         assert!(body.contains("/_slabs/vendor/alpine.min.js"));
+        assert!(body.contains("name=\"robots\" content=\"noindex, nofollow\""));
+        assert!(!body.contains("rel=\"canonical\""));
+        assert!(body.contains("rel=\"icon\""));
+        assert!(body.contains("rel=\"apple-touch-icon\""));
     }
 
     #[tokio::test]

@@ -10,7 +10,7 @@ use crate::discovered_slabs::_layout;
 pub fn slab() -> SlabDef {
     SlabDef::post("/web/rooms", handle)
         .name("web.create_room_form")
-        .summary("HTMX form action creating a new room, setting a signed flash cookie, and redirecting via flash_redirect")
+        .summary("HTMX form action creating a new room, setting a signed flash cookie, and redirecting via flash_redirect_for")
 }
 
 #[derive(Debug, Deserialize)]
@@ -124,8 +124,9 @@ async fn handle(
         .scoped(&account_id)
         .publish_json("rooms", "room.created", &room);
 
-    Ok(htmx::flash_redirect(
+    Ok(htmx::flash_redirect_for(
         &ctx.auth,
+        &headers,
         jar,
         &crate::routes::rooms::show_room(&room_id),
         &Flash::success(format!("Created room #{name}.")),
@@ -181,19 +182,15 @@ mod tests {
         let ok = app
             .post_form_with_cookie("/web/rooms", &cookie, "name=Engineering")
             .await;
-        assert_eq!(ok.status, StatusCode::SEE_OTHER);
+        // HTMX gets 200 with HX-Redirect and no Location, so HTMX loads the page itself.
+        assert_eq!(ok.status, StatusCode::OK);
         let redirect = ok
             .headers
             .get("hx-redirect")
             .and_then(|v| v.to_str().ok())
             .unwrap();
         assert!(redirect.starts_with("/rooms/rm_"));
-        assert_eq!(
-            ok.headers
-                .get(header::LOCATION)
-                .and_then(|v| v.to_str().ok()),
-            Some(redirect)
-        );
+        assert!(ok.headers.get(header::LOCATION).is_none());
         assert!(ok.cookie("slabs_flash").is_some());
 
         let evt = rx.try_recv().expect("expected room.created event");
@@ -208,5 +205,16 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(count, 1);
+
+        // A plain form post still gets the 303 so the slab works with JavaScript off.
+        let plain = app
+            .post_plain_form_with_cookie("/web/rooms", &cookie, "name=Plain+Form")
+            .await;
+        assert_eq!(plain.status, StatusCode::SEE_OTHER);
+        assert!(plain
+            .headers
+            .get(header::LOCATION)
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|l| l.starts_with("/rooms/rm_")));
     }
 }

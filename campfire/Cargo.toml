@@ -2,7 +2,7 @@
 name = "campfire"
 version = "0.1.0"
 edition = "2021"
-rust-version = "1.85"
+rust-version = "1.94"
 license = "MIT"
 repository = "https://github.com/slabsframework/reference-apps"
 description = "Full-stack group chat (inspired by basecamp/once-campfire) built on Slabs Transaction Scripts"
@@ -31,13 +31,13 @@ http = "1"
 maud = { version = "0.27", features = ["axum"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-slabs = { package = "slabs-framework", version = "0.16.1" }
-sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "tls-rustls", "sqlite", "migrate", "chrono", "json", "macros"] }
+slabs = { package = "slabs-framework", version = "0.17.0" }
+sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "tls-rustls", "sqlite", "migrate", "chrono", "json", "macros"] }
 tokio = { version = "1", features = ["full"] }
 tracing = "0.1"
 
 [build-dependencies]
-slabs-build = "0.16.1"
+slabs-build = "0.17.0"
 
 [dev-dependencies]
 stateright = "0.31"

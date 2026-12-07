@@ -56,10 +56,14 @@ and `full_page` by placing a copy of that form inside the normal page layout. Re
 representation and HTTP 422. `Page::new` and `Page::bare().with_htmx(true)` configure
 422 swapping. Do not return only a fragment to a standard browser submission.
 
-On success, use a normal redirect for browser requests and an HTMX redirect/updated
-fragment for HTMX requests. Render non-field errors such as a concurrent-edit conflict
-in the summary too. Every listed error must have a visible explanation and, where
-applicable, a link to its field. Keep field IDs unique when forms coexist.
+On success, return `html::htmx::flash_redirect_for(&ctx.auth, &headers, jar, path, &flash)`
+or an updated fragment. It sends `303 See Other` to browser requests and `200 OK` with
+`HX-Redirect` to HTMX requests. Do not return a `303` to HTMX: the browser follows it
+inside the request and HTMX swaps the destination page into the form.
+
+Render non-field errors such as a concurrent-edit conflict in the summary too. Every
+listed error must have a visible explanation and, where applicable, a link to its
+field. Keep field IDs unique when forms coexist.
 
 ## External behavior: `assets/behaviors/forms.js`
 

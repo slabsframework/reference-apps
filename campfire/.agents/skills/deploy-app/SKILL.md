@@ -57,7 +57,9 @@ slabs deploy init --target fly
 slabs deploy init --target vps
 ```
 
-Always tag Docker images with the immutable git commit SHA (never `:latest`) and pass `SLABS_GIT_SHA` so metrics and incidents report the exact deployed revision:
+On Fly.io, build the image in CI, not on Fly.io's builder. `slabs deploy init --target fly` also writes `.github/workflows/deploy.yml`, which builds the image on a GitHub runner after CI passes on `main`, pushes `registry.fly.io/<app>:<sha>` with `SLABS_GIT_SHA` set, releases it with `flyctl deploy --image`, and checks that Fly.io runs the new commit. A `Cargo.lock` change recompiles every dependency, and Fly.io's builders are too slow for it: on 2026-12-07 one build took 42 minutes on the shared remote builder (8 shared CPUs with a combined baseline of 0.5 CPU, 7.35 of them throttled), and the Depot builder was still compiling after 28 minutes. The same build took about 4 minutes on a GitHub runner, and the full deploy about 5. Save a `fly tokens create deploy --app <app>` token as the `FLY_API_TOKEN` repository secret, and delete any other workflow that runs `flyctl deploy` on push.
+
+Always tag Docker images with the immutable git commit SHA (never `:latest`) and pass `SLABS_GIT_SHA` so incidents and error logs record the exact deployed revision. The Kamal config and the Fly.io workflow that `slabs deploy init` writes already do both. For any other build:
 
 ```bash
 SHA=$(git rev-parse --short HEAD)
@@ -72,7 +74,7 @@ Only one writer process may mount `/data/<app>.db` at a time. Never run two acti
 - **Kamal 2:** keep `boot.limit: 1`, `proxy.buffering` enabled, and `drain_timeout: 20`. `kamal-proxy` holds incoming HTTP requests with zero dropped connections while the old container drains on `SIGTERM` and the replacement passes `GET /health/ready`.
 - **Fly.io:** keep `[deploy] strategy = "immediate"` with `kill_signal = "SIGTERM"`, `kill_timeout = "20s"`, `/data` mount, and the `/health/ready` HTTP check.
 - **Railway / Render (single-replica PaaS):** attach one persistent volume mounted at `/data`. The scaffolded `docker-entrypoint.sh` honors `PORT` automatically (binding `0.0.0.0:$PORT` when `SLABS_BIND` is unset), fixes `/data` ownership once at boot, and immediately drops privileges to non-root user `10001:10001` via `setpriv --reuid=10001 --regid=10001 --clear-groups`.
-- **Bare VPS (Caddy + systemd):** place the new binary at `/opt/<app>/releases/<sha>/<app>`, flip `/opt/<app>/current` atomically with `ln -sfn`, and run `systemctl restart <app>`. `systemd` sends `SIGTERM` with `TimeoutStopSec=20s` and `ReadWritePaths=/data`, and Caddy checks `health_uri /health/ready`.
+- **Bare VPS (Caddy + systemd):** place the new binary at `/opt/<app>/releases/<sha>/<app>`, write `SLABS_GIT_SHA=<sha>` to `/opt/<app>/releases/<sha>/release.env` (the generated unit reads it), flip `/opt/<app>/current` atomically with `ln -sfn`, and run `systemctl restart <app>`. `systemd` sends `SIGTERM` with `TimeoutStopSec=20s` and `ReadWritePaths=/data`, and Caddy checks `health_uri /health/ready`.
 
 ## 6. Post-deploy verification
 
@@ -87,7 +89,7 @@ slabs incidents perf --url https://<domain>
 
 Confirm:
 
-- `/health/ready` returns `200 OK` and `/_slabs/metrics` reports healthy status on the new `SLABS_GIT_SHA`.
+- `/health/ready` returns `200 OK` and `/_slabs/metrics` reports healthy status.
 - `slabs incidents list --url https://<domain>` reports **0 new `open` incidents** on the deployed `SLABS_GIT_SHA`.
 - `slabs incidents perf --url https://<domain>` shows expected latency percentiles with no new regressions.
 

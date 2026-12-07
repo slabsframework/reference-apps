@@ -24,6 +24,9 @@ services:
         value: json
       - key: DATABASE_URL
         value: sqlite:///data/campfire.db?mode=rwc
+      # Render asks for this value on the first deploy, for example https://chat.example.com.
+      - key: SLABS_PUBLIC_URL
+        sync: false
       - key: SLABS_STORAGE_DIR
         value: /data/storage
       - key: SLABS_SECRET_KEY

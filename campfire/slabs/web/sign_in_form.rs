@@ -94,8 +94,9 @@ async fn handle(
         .await?;
     tx.commit().await?;
 
-    Ok(htmx::flash_redirect(
+    Ok(htmx::flash_redirect_for(
         &ctx.auth,
+        &headers,
         jar.add(cookie),
         crate::routes::rooms::show_home(),
         &Flash::success("Signed in."),
@@ -153,17 +154,12 @@ mod tests {
                 "email=alice%40example.com&password=password123",
             )
             .await;
-        assert_eq!(ok.status, StatusCode::SEE_OTHER);
+        assert_eq!(ok.status, StatusCode::OK);
         assert_eq!(
             ok.headers.get("hx-redirect").and_then(|v| v.to_str().ok()),
             Some("/")
         );
-        assert_eq!(
-            ok.headers
-                .get(header::LOCATION)
-                .and_then(|v| v.to_str().ok()),
-            Some("/")
-        );
+        assert!(ok.headers.get(header::LOCATION).is_none());
         let new_cookie = ok.session_cookie().expect("expected rotated cookie");
         assert_ne!(old_cookie, new_cookie);
 

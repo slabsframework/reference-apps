@@ -31,6 +31,8 @@ services:
     stop_grace_period: 20s
     env_file:
       - ../.env
+    environment:
+      SLABS_PUBLIC_URL: https://${CAMPFIRE_DOMAIN:-chat.example.com}
     volumes:
       - campfire_data:/data
 

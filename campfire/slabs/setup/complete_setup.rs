@@ -62,7 +62,7 @@ async fn handle(
             "must be alphanumeric or underscore",
         )
         .email("admin_email", &admin_email)
-        .min_len("password", &input.password, 8);
+        .password_len("password", &input.password, 8, 128);
     v.finish()?;
 
     // Pre-check account existence before expensive Argon2id hashing to prevent pre-auth CPU DoS.

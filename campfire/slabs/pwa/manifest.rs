@@ -15,10 +15,14 @@ pub fn slab() -> SlabDef {
 
 async fn handle(State(ctx): State<AppCtx>) -> impl IntoResponse {
     let icon_url = ctx.assets.url("icon.svg");
+    let png_icon_url = ctx.assets.url("icon-512.png");
     let body = json!({
+        "id": "/",
         "name": "Campfire",
         "short_name": "Campfire",
+        "description": "Real-time group chat for your team, built on Slabs.",
         "start_url": "/",
+        "scope": "/",
         "display": "standalone",
         "background_color": "#ffffff",
         "theme_color": "#ffffff",
@@ -28,6 +32,12 @@ async fn handle(State(ctx): State<AppCtx>) -> impl IntoResponse {
                 "sizes": "any",
                 "type": "image/svg+xml",
                 "purpose": "any maskable"
+            },
+            {
+                "src": png_icon_url,
+                "sizes": "512x512",
+                "type": "image/png",
+                "purpose": "any"
             }
         ]
     })
@@ -52,9 +62,18 @@ mod tests {
         let app = crate::test_app().await;
         let res = app.get("/manifest.webmanifest").await;
         assert_eq!(res.status, StatusCode::OK);
-        let body = res.text();
-        assert!(body.contains("\"display\":\"standalone\""));
-        assert!(body.contains("\"theme_color\":\"#ffffff\""));
-        assert!(body.contains("\"background_color\":\"#ffffff\""));
+        let manifest: serde_json::Value = serde_json::from_str(&res.text()).unwrap();
+        assert_eq!(manifest["id"], "/");
+        assert_eq!(manifest["scope"], "/");
+        assert_eq!(manifest["display"], "standalone");
+        assert_eq!(manifest["theme_color"], "#ffffff");
+        assert_eq!(manifest["background_color"], "#ffffff");
+        assert!(manifest["description"]
+            .as_str()
+            .is_some_and(|d| !d.is_empty()));
+        let icons = manifest["icons"].as_array().unwrap();
+        assert!(icons
+            .iter()
+            .any(|i| i["type"] == "image/png" && i["sizes"] == "512x512"));
     }
 }

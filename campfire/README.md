@@ -1,6 +1,6 @@
 # Campfire
 
-A full-stack group chat example that rebuilds [`basecamp/once-campfire`](https://github.com/basecamp/once-campfire) (Ruby on Rails) with [`slabsframework/slabs`](https://github.com/slabsframework/slabs) (`v0.16.1`). Every HTTP route lives in a self-contained slab under [`slabs/`](slabs/) with raw SQL, explicit SQLite transactions, and co-located tests.
+A full-stack group chat example that rebuilds [`basecamp/once-campfire`](https://github.com/basecamp/once-campfire) (Ruby on Rails) with [`slabsframework/slabs`](https://github.com/slabsframework/slabs) (`v0.17.0`). Every HTTP route lives in a self-contained slab under [`slabs/`](slabs/) with raw SQL, explicit SQLite transactions, and co-located tests.
 
 ## Key features
 
@@ -29,15 +29,16 @@ Open `http://127.0.0.1:3000` in your browser to complete first-run setup and cre
 
 ## Deploying to production
 
-See [`.env.example`](.env.example) for all required and optional production environment variables (including optional Litestream S3/R2 backups and `SLABS_METRICS_TOKEN` for `/_slabs/incidents`).
+See [`.env.example`](.env.example) for all required and optional production environment variables (including optional Litestream S3/R2 backups and `SLABS_METRICS_TOKEN` for `/_slabs/incidents`). Set `SLABS_PUBLIC_URL` to the public origin on every host, because `slabs doctor` and the boot log warn without it. When you build the image yourself, pass `--build-arg SLABS_GIT_SHA="$(git rev-parse HEAD)"` so incidents and error logs record the commit.
 
 - **Fly.io** (from inside `campfire/`):
   ```bash
   fly apps create my-campfire
+  # Edit SLABS_PUBLIC_URL in fly.toml to match your app's URL first.
   fly secrets set -a my-campfire SLABS_SECRET_KEY="$(openssl rand -hex 32)"
   fly deploy --app my-campfire
   ```
-- **Railway:** Create a service with Root Directory `campfire`, set Config File to `railway.toml`, attach a volume at `/data`, and set `SLABS_SECRET_KEY`.
+- **Railway:** Create a service with Root Directory `campfire`, set Config File to `railway.toml`, attach a volume at `/data`, and set `SLABS_SECRET_KEY` and `SLABS_PUBLIC_URL`.
 - **Render:** Deploy from [`render.yaml`](render.yaml) inside this directory.
 - **Linux VPS:** Copy `.env.example` to `.env`, set `SLABS_SECRET_KEY` and `CAMPFIRE_DOMAIN`, and run `docker compose -f deploy/docker-compose.yml up -d --build`.
 

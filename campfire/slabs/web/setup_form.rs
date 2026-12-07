@@ -94,7 +94,7 @@ async fn handle(
             "must be alphanumeric or underscore",
         )
         .email("admin_email", &admin_email)
-        .min_len("password", &input.password, 8);
+        .password_len("password", &input.password, 8, 128);
     if !v.is_empty() {
         return Ok(render_setup_error(&ctx, &headers, v.errors()));
     }
@@ -104,8 +104,9 @@ async fn handle(
         .fetch_one(ctx.db.reader())
         .await?;
     if precheck_existing > 0 {
-        return Ok(htmx::flash_redirect(
+        return Ok(htmx::flash_redirect_for(
             &ctx.auth,
+            &headers,
             jar,
             crate::routes::rooms::show_home(),
             &Flash::info("Workspace setup is already complete."),
@@ -119,8 +120,9 @@ async fn handle(
         .fetch_one(&mut *tx)
         .await?;
     if existing > 0 {
-        return Ok(htmx::flash_redirect(
+        return Ok(htmx::flash_redirect_for(
             &ctx.auth,
+            &headers,
             jar,
             crate::routes::rooms::show_home(),
             &Flash::info("Workspace setup is already complete."),
@@ -192,8 +194,9 @@ async fn handle(
 
     tx.commit().await?;
 
-    Ok(htmx::flash_redirect(
+    Ok(htmx::flash_redirect_for(
         &ctx.auth,
+        &headers,
         jar.add(cookie),
         &crate::routes::rooms::show_room(&room_id),
         &Flash::success(format!("Workspace {account_name} is ready.")),
@@ -234,7 +237,7 @@ mod tests {
                 "account_name=Acme&admin_name=Alice&admin_handle=%40Alice&admin_email=alice%40example.com&password=password123",
             )
             .await;
-        assert_eq!(ok.status, StatusCode::SEE_OTHER);
+        assert_eq!(ok.status, StatusCode::OK);
         let cookie = ok.session_cookie().expect("expected session cookie");
         let redirect = ok
             .headers
@@ -242,12 +245,7 @@ mod tests {
             .and_then(|v| v.to_str().ok())
             .unwrap();
         assert!(redirect.starts_with("/rooms/rm_"));
-        assert_eq!(
-            ok.headers
-                .get(header::LOCATION)
-                .and_then(|v| v.to_str().ok()),
-            Some(redirect)
-        );
+        assert!(ok.headers.get(header::LOCATION).is_none());
 
         let me = app.get_with_cookie("/api/auth/me", &cookie).await;
         assert_eq!(me.status, StatusCode::OK);
@@ -259,11 +257,28 @@ mod tests {
                 "account_name=Second&admin_name=Bob&admin_handle=bob&admin_email=bob%40example.com&password=password123",
             )
             .await;
-        assert_eq!(repeat.status, StatusCode::SEE_OTHER);
+        assert_eq!(repeat.status, StatusCode::OK);
         assert_eq!(
             repeat
                 .headers
                 .get("hx-redirect")
+                .and_then(|v| v.to_str().ok()),
+            Some("/")
+        );
+        assert!(repeat.headers.get(header::LOCATION).is_none());
+
+        // Without HTMX the same repeat answers with a 303 and Location.
+        let repeat_plain = app
+            .post_plain_form(
+                "/web/setup",
+                "account_name=Third&admin_name=Cy&admin_handle=cy&admin_email=cy%40example.com&password=password123",
+            )
+            .await;
+        assert_eq!(repeat_plain.status, StatusCode::SEE_OTHER);
+        assert_eq!(
+            repeat_plain
+                .headers
+                .get(header::LOCATION)
                 .and_then(|v| v.to_str().ok()),
             Some("/")
         );

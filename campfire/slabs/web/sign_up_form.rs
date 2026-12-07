@@ -89,7 +89,7 @@ async fn handle(
             "must be alphanumeric or underscore",
         )
         .email("email", &email)
-        .min_len("password", &input.password, 8);
+        .password_len("password", &input.password, 8, 128);
     if !v.is_empty() {
         return Ok(render_sign_up_error(&ctx, &headers, v.errors()));
     }
@@ -177,8 +177,9 @@ async fn handle(
         .await?;
     tx.commit().await?;
 
-    Ok(htmx::flash_redirect(
+    Ok(htmx::flash_redirect_for(
         &ctx.auth,
+        &headers,
         jar.add(cookie),
         crate::routes::rooms::show_home(),
         &Flash::success(format!("Welcome to {account_name}!")),
@@ -228,17 +229,12 @@ mod tests {
                 ),
             )
             .await;
-        assert_eq!(ok.status, StatusCode::SEE_OTHER);
+        assert_eq!(ok.status, StatusCode::OK);
         assert_eq!(
             ok.headers.get("hx-redirect").and_then(|v| v.to_str().ok()),
             Some("/")
         );
-        assert_eq!(
-            ok.headers
-                .get(header::LOCATION)
-                .and_then(|v| v.to_str().ok()),
-            Some("/")
-        );
+        assert!(ok.headers.get(header::LOCATION).is_none());
         let bob_cookie = ok.session_cookie().expect("expected session cookie");
         assert_eq!(app.drain_jobs().await, 1);
 
@@ -256,5 +252,28 @@ mod tests {
         assert_eq!(dup.status, StatusCode::UNPROCESSABLE_ENTITY);
         assert!(dup.text().contains("Email or handle is already taken."));
         assert!(dup.text().contains("data-form-errors=\"true\""));
+
+        // Leading and trailing spaces count toward the password length.
+        let spaces = app
+            .post_form(
+                "/web/sign-up",
+                &format!(
+                    "join_code={join_code}&name=Cy&handle=cy&email=cy%40example.com&password=a+++++++"
+                ),
+            )
+            .await;
+        assert_eq!(spaces.status, StatusCode::OK);
+        assert!(spaces.headers.get("hx-redirect").is_some());
+
+        let short = app
+            .post_form(
+                "/web/sign-up",
+                &format!(
+                    "join_code={join_code}&name=Di&handle=di&email=di%40example.com&password=+++++++"
+                ),
+            )
+            .await;
+        assert_eq!(short.status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(short.text().contains("data-field-error=\"password\""));
     }
 }

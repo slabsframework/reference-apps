@@ -116,7 +116,7 @@ async fn handle(
     let boost_rows: Vec<BoostRow> = if cursor_page.items.is_empty() {
         Vec::new()
     } else {
-        let mut qb: QueryBuilder<'_, sqlx::Sqlite> = QueryBuilder::new(
+        let mut qb: QueryBuilder<sqlx::Sqlite> = QueryBuilder::new(
             "SELECT message_id, emoji, COUNT(*) AS count FROM boosts WHERE message_id IN (",
         );
         let mut separated = qb.separated(", ");

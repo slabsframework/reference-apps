@@ -42,6 +42,8 @@ kill_timeout = "20s"
   DATABASE_URL = "sqlite:///data/campfire.db?mode=rwc"
   SLABS_STORAGE_DIR = "/data/storage"
   SLABS_LOG_FORMAT = "json"
+  # Public origin for absolute links and canonical URLs. Change it when you attach a custom domain.
+  SLABS_PUBLIC_URL = "https://slabs-campfire.fly.dev"
 
 [mounts]
   source = "campfire_data"

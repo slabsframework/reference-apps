@@ -1,4 +1,4 @@
-use axum::{extract::State, response::Response};
+use axum::{extract::State, http::HeaderMap, response::Response};
 use axum_extra::extract::CookieJar;
 use slabs::prelude::*;
 
@@ -9,10 +9,15 @@ pub fn slab() -> SlabDef {
         .public()
 }
 
-async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<Response> {
+async fn handle(
+    State(ctx): State<AppCtx>,
+    headers: HeaderMap,
+    jar: CookieJar,
+) -> SlabResult<Response> {
     let removal = ctx.auth.destroy_session(&jar).await?;
-    Ok(htmx::flash_redirect(
+    Ok(htmx::flash_redirect_for(
         &ctx.auth,
+        &headers,
         jar.add(removal),
         crate::routes::rooms::show_home(),
         &Flash::info("Signed out."),
@@ -56,7 +61,20 @@ mod tests {
             .unwrap();
         assert_eq!(app.request(csrf_req).await.status, StatusCode::FORBIDDEN);
 
-        // Same-origin sign-out revokes the session and sets HX-Redirect + Location: /
+        // A cookie write with neither Sec-Fetch-Site nor Origin fails closed.
+        let headerless_req = Request::builder()
+            .method(Method::POST)
+            .uri("/web/sign-out")
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .header(header::COOKIE, &cookie)
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(
+            app.request_raw(headerless_req).await.status,
+            StatusCode::FORBIDDEN
+        );
+
+        // Same-origin HTMX sign-out revokes the session and answers 200 with HX-Redirect: /
         let ok_req = Request::builder()
             .method(Method::POST)
             .uri("/web/sign-out")
@@ -67,17 +85,12 @@ mod tests {
             .body(Body::empty())
             .unwrap();
         let res = app.request(ok_req).await;
-        assert_eq!(res.status, StatusCode::SEE_OTHER);
+        assert_eq!(res.status, StatusCode::OK);
         assert_eq!(
             res.headers.get("hx-redirect").and_then(|v| v.to_str().ok()),
             Some("/")
         );
-        assert_eq!(
-            res.headers
-                .get(header::LOCATION)
-                .and_then(|v| v.to_str().ok()),
-            Some("/")
-        );
+        assert!(res.headers.get(header::LOCATION).is_none());
 
         let after = app.get_with_cookie("/api/auth/me", &cookie).await;
         assert_eq!(after.status, StatusCode::UNAUTHORIZED);

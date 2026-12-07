@@ -57,7 +57,7 @@ async fn handle(
             "must be alphanumeric or underscore",
         )
         .email("email", &email)
-        .min_len("password", &input.password, 8);
+        .password_len("password", &input.password, 8, 128);
     v.finish()?;
 
     // Pre-validate join code before expensive Argon2id hashing to prevent pre-auth CPU DoS.

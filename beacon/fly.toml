@@ -2,9 +2,10 @@
 #
 # Set required secrets before deploying:
 #   fly secrets set SLABS_SECRET_KEY="$(openssl rand -hex 32)"
-# Optional operator notifications (bug reports fall back to BEACON_SIGNUP_NOTIFY_EMAIL when unset):
+# Optional operator notifications. Bug report and incident emails go to
+# BEACON_SIGNUP_NOTIFY_EMAIL when SLABS_INCIDENT_NOTIFY_EMAIL is unset.
 #   fly secrets set BEACON_SIGNUP_NOTIFY_EMAIL="ops@example.com"
-#   fly secrets set BEACON_BUG_REPORT_NOTIFY_EMAIL="bugs@example.com"
+#   fly secrets set SLABS_INCIDENT_NOTIFY_EMAIL="bugs@example.com"
 #
 # On SIGTERM (`kill_timeout = "20s"`), Slabs drains in-flight requests and runs
 # `PRAGMA wal_checkpoint(TRUNCATE)` before exiting so the replacement machine

@@ -13,6 +13,7 @@ use slabs::prelude::*;
 use crate::discovered_slabs::_layout::{
     load_brand_for_viewer, resolve_theme, shell_themed, ShellNav,
 };
+use crate::discovered_slabs::_organizations::{load_optional_organization, CurrentOrganization};
 
 const MIN_DESCRIPTION_CHARS: usize = 3;
 const MAX_DESCRIPTION_CHARS: usize = 4_000;
@@ -175,12 +176,56 @@ fn sanitize_multiline(value: &str) -> String {
         .to_string()
 }
 
-fn header_value(headers: &HeaderMap, name: &str) -> Option<String> {
-    headers
-        .get(name)
-        .and_then(|v| v.to_str().ok())
-        .map(sanitize_line)
-        .filter(|v| !v.is_empty())
+/// Build the incident detail shown in `SLABS_INCIDENT_NOTIFY_EMAIL` alerts and
+/// `slabs incidents show`. Reporter context comes first because alert emails
+/// show only the first 600 characters of the detail.
+fn bug_report_detail(
+    user_id: &str,
+    account_role: &str,
+    reporter: Option<&(String, String)>,
+    org: Option<&CurrentOrganization>,
+    page: Option<&str>,
+    attachments: &[StoredAttachment],
+    description: &str,
+) -> String {
+    let mut lines = Vec::new();
+    match reporter {
+        Some((name, email)) => lines.push(format!(
+            "Reporter: {} ({}, {user_id})",
+            sanitize_line(name),
+            sanitize_line(email)
+        )),
+        None => lines.push(format!("Reporter user ID: {user_id}")),
+    }
+    lines.push(format!("Account role: {}", sanitize_line(account_role)));
+    if let Some(org) = org {
+        lines.push(format!(
+            "Organization: {} ({}, role: {})",
+            sanitize_line(&org.name),
+            org.id,
+            sanitize_line(&org.role)
+        ));
+    }
+    if let Some(path) = page {
+        lines.push(format!("Page: {}", sanitize_line(path)));
+    }
+    if attachments.is_empty() {
+        lines.push("Attachments: None".to_string());
+    } else {
+        lines.push(format!("Attachments ({}):", attachments.len()));
+        for att in attachments {
+            lines.push(format!(
+                "- {} ({}, {}, blob {})",
+                sanitize_line(&att.filename),
+                sanitize_line(&att.content_type),
+                format_byte_size(att.byte_size),
+                att.blob_id
+            ));
+        }
+    }
+    lines.push(String::new());
+    lines.push(sanitize_multiline(description));
+    lines.join("\n")
 }
 
 fn format_byte_size(byte_size: i64) -> String {
@@ -354,19 +399,39 @@ async fn handle(
         .clone()
         .unwrap_or_else(|| description.chars().take(120).collect());
 
+    let reporter: Option<(String, String)> =
+        sqlx::query_as("SELECT name, email FROM users WHERE id = ?")
+            .bind(&session.user_id)
+            .fetch_optional(ctx.db.reader())
+            .await?;
+    let current_org = load_optional_organization(&ctx, &jar, Some(&session)).await;
+    let detail = bug_report_detail(
+        &session.user_id,
+        &session.role,
+        reporter.as_ref(),
+        current_org.as_ref(),
+        referer_path.as_deref(),
+        &stored_attachments,
+        &description,
+    );
+
+    // Recording the incident sends the alert email: Slabs emails
+    // SLABS_INCIDENT_NOTIFY_EMAIL (or BEACON_SIGNUP_NOTIFY_EMAIL through
+    // `with_incident_notify_fallback`) when an incident opens.
     let (record, _) = ctx
         .incidents
         .record(IncidentInput {
             kind: "user_bug_report".to_string(),
-            source_file: resolved_source_file.clone(),
+            source_file: resolved_source_file,
             route_pattern: referer_path.clone(),
             status_code: None,
-            error_message: summary.clone(),
-            detail: Some(description.clone()),
+            error_message: summary,
+            detail: Some(detail),
             context_json: json!({
                 "title": title,
                 "reporter_user_id": session.user_id,
                 "reporter_role": session.role,
+                "organization_id": current_org.as_ref().map(|org| org.id.as_str()),
                 "referer_path": referer_path,
                 "user_agent": user_agent,
                 "git_sha": ctx.config.git_sha,
@@ -384,126 +449,6 @@ async fn handle(
         attachments = stored_attachments.len(),
         "recorded user bug report"
     );
-
-    let notify_recipients = crate::bug_report_notify_emails();
-    let mut cached_org = None;
-    let mut org_loaded = false;
-    if !notify_recipients.is_empty() {
-        let reporter: Option<(String, String)> =
-            sqlx::query_as("SELECT name, email FROM users WHERE id = ?")
-                .bind(&session.user_id)
-                .fetch_optional(ctx.db.reader())
-                .await?;
-        cached_org = crate::discovered_slabs::_organizations::load_optional_organization(
-            &ctx,
-            &jar,
-            Some(&session),
-        )
-        .await;
-        org_loaded = true;
-
-        let safe_summary = sanitize_line(&summary);
-        let subject_summary: String = if safe_summary.chars().count() > 100 {
-            let mut truncated: String = safe_summary.chars().take(97).collect();
-            truncated.push_str("...");
-            truncated
-        } else {
-            safe_summary.clone()
-        };
-        let mut lines = vec![
-            format!("Reference ID: {}", record.id),
-            format!("Status: {}", record.status),
-            format!("Summary: {safe_summary}"),
-        ];
-        if let Some((reporter_name, reporter_email)) = reporter {
-            lines.push(format!(
-                "Reporter: {} ({}, {})",
-                sanitize_line(&reporter_name),
-                sanitize_line(&reporter_email),
-                session.user_id
-            ));
-        } else {
-            lines.push(format!("Reporter user ID: {}", session.user_id));
-        }
-        lines.push(format!("Account role: {}", sanitize_line(&session.role)));
-        if let Some(org) = cached_org.as_ref() {
-            lines.push(format!(
-                "Organization: {} ({}, role: {})",
-                sanitize_line(&org.name),
-                org.id,
-                sanitize_line(&org.role)
-            ));
-        }
-        if let Some(ref path) = referer_path {
-            lines.push(format!("Page: {}", sanitize_line(path)));
-        }
-        lines.push(format!("Source file: {resolved_source_file}"));
-        lines.push(format!("Environment: {}", ctx.config.env.as_str()));
-        if let Some(ref sha) = ctx.config.git_sha {
-            lines.push(format!("Git SHA: {}", sanitize_line(sha)));
-        }
-        lines.push(format!("IP address: {}", sanitize_line(&ip)));
-        if let Some(ref ua) = user_agent {
-            lines.push(format!("User-Agent: {}", sanitize_line(ua)));
-        }
-        if let Some(host) = header_value(&headers, header::HOST.as_str()) {
-            lines.push(format!("Host: {host}"));
-        }
-        if let Some(region) = header_value(&headers, "fly-region") {
-            lines.push(format!("Fly region: {region}"));
-        }
-        if let Some(country) = header_value(&headers, "cf-ipcountry") {
-            lines.push(format!("Country: {country}"));
-        }
-        if stored_attachments.is_empty() {
-            lines.push("Attachments: None".to_string());
-        } else {
-            lines.push(format!("Attachments ({}):", stored_attachments.len()));
-            for att in &stored_attachments {
-                lines.push(format!(
-                    "- {} ({}, {}, blob {})",
-                    sanitize_line(&att.filename),
-                    sanitize_line(&att.content_type),
-                    format_byte_size(att.byte_size),
-                    att.blob_id
-                ));
-            }
-        }
-        lines.push("Description:".to_string());
-        lines.push(sanitize_multiline(&description));
-        lines.push(format!(
-            "Inspect via CLI: slabs incidents show {}",
-            record.id
-        ));
-
-        let cta_path = referer_path
-            .as_deref()
-            .filter(|p| p.starts_with('/') && !p.starts_with("//"))
-            .unwrap_or(crate::routes::status::show_status());
-        let cta_url = ctx.public_url(Some(&headers), cta_path);
-        let body = lines.join("\n");
-        let subject = format!("New Beacon bug report: {subject_summary}");
-
-        let mut tx = ctx.db.begin().await?;
-        for recipient in notify_recipients {
-            let _job_id = ctx
-                .jobs
-                .enqueue_in_tx(
-                    &mut tx,
-                    "send_alert_email",
-                    json!({
-                        "to": recipient,
-                        "subject": subject,
-                        "headline": "New bug report submitted",
-                        "body": body,
-                        "cta_label": "Open Beacon",
-                        "cta_url": cta_url,
-                    }),
-                )
-                .await?;
-        }
-        tx.commit().await?;
-    }
 
     if htmx::wants_json(&headers) {
         return Ok((
@@ -541,16 +486,6 @@ async fn handle(
     }
 
     let theme = resolve_theme(&ctx, &jar);
-    let current_org = if org_loaded {
-        cached_org
-    } else {
-        crate::discovered_slabs::_organizations::load_optional_organization(
-            &ctx,
-            &jar,
-            Some(&session),
-        )
-        .await
-    };
     let brand = load_brand_for_viewer(&ctx, current_org.as_ref()).await;
     Ok((
         StatusCode::CREATED,
@@ -643,6 +578,11 @@ mod tests {
         assert_eq!(inc.kind, "user_bug_report");
         assert_eq!(inc.source_file, "slabs/pages/show_home.rs");
         assert_eq!(inc.route_pattern.as_deref(), Some("/settings/profile"));
+        let detail = inc.detail.as_deref().unwrap();
+        assert!(detail.starts_with("Reporter user ID: usr_reporter\nAccount role: member\n"));
+        assert!(detail.contains("Page: /settings/profile"));
+        assert!(detail.contains("Attachments (1):\n- shot.png (image/png, 22 B, blob blb_"));
+        assert!(detail.ends_with("\n\nClicking save does nothing on mobile."));
 
         let ctx_val: serde_json::Value = serde_json::from_str(&inc.context_json).unwrap();
         assert_eq!(ctx_val["reporter_user_id"], "usr_reporter");
@@ -735,10 +675,40 @@ mod tests {
             .assert_contains("/support/report_bug");
     }
 
+    fn report_request(cookie_value: &str, boundary: &str, body: Vec<u8>) -> Request<Body> {
+        Request::builder()
+            .method(Method::POST)
+            .uri("/support/report_bug")
+            .header(
+                header::COOKIE,
+                format!("{SESSION_COOKIE_NAME}={cookie_value}"),
+            )
+            .header(header::ACCEPT, "application/json")
+            .header(
+                header::CONTENT_TYPE,
+                format!("multipart/form-data; boundary={boundary}"),
+            )
+            .header(
+                header::REFERER,
+                "https://beaconprobes.com/dashboard?tab=monitors",
+            )
+            .body(Body::from(body))
+            .unwrap()
+    }
+
+    /// Slabs sends incident emails from a background task, so poll the outbox.
+    async fn wait_for_email(app: &slabs::test::TestApp) {
+        slabs::test::eventually(std::time::Duration::from_secs(2), || async {
+            !app.sent_emails().await.is_empty()
+        })
+        .await;
+    }
+
     #[tokio::test]
-    async fn notifies_configured_recipient_with_bug_report_details() {
+    async fn emails_incident_recipients_with_reporter_details() {
         let app =
-            crate::test_app_with_config(|c| c.with_public_url("https://beaconprobes.com")).await;
+            crate::test_app_with_config(|c| c.with_incident_notify_email("bugs@example.test"))
+                .await;
         let (_session, cookie) = app
             .ctx
             .auth
@@ -760,74 +730,43 @@ mod tests {
         body.extend_from_slice(b"\x89PNG\r\n\x1a\nfake-png-bytes");
         body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
 
-        let incident_id = crate::with_signup_notify_email(Some("signup@example.test"), async {
-            crate::with_bug_report_notify_email(Some("bugs@example.test"), async {
-                let req = Request::builder()
-                    .method(Method::POST)
-                    .uri("/support/report_bug")
-                    .header(
-                        header::COOKIE,
-                        format!("{SESSION_COOKIE_NAME}={}", cookie.value()),
-                    )
-                    .header(header::ACCEPT, "application/json")
-                    .header(
-                        header::CONTENT_TYPE,
-                        format!("multipart/form-data; boundary={boundary}"),
-                    )
-                    .header(header::HOST, "beaconprobes.com")
-                    .header(
-                        header::REFERER,
-                        "https://beaconprobes.com/dashboard?tab=monitors",
-                    )
-                    .header(header::USER_AGENT, "BeaconBrowser/1.0")
-                    .header("fly-region", "iad")
-                    .body(Body::from(body))
-                    .unwrap();
+        let res = app
+            .request(report_request(cookie.value(), boundary, body))
+            .await;
+        assert_eq!(res.status, StatusCode::CREATED);
+        let payload: serde_json::Value = serde_json::from_slice(&res.bytes).unwrap();
+        let incident_id = payload["id"].as_str().unwrap();
 
-                let res = app.request(req).await;
-                assert_eq!(res.status, StatusCode::CREATED);
-                let payload: serde_json::Value = serde_json::from_slice(&res.bytes).unwrap();
-                assert_eq!(app.drain_jobs().await, 1);
-                payload["id"].as_str().unwrap().to_string()
-            })
-            .await
-        })
-        .await;
-
+        wait_for_email(&app).await;
         let email = app.last_sent_email().await.expect("bug report email");
         assert_eq!(email.to_addr, "bugs@example.test");
-        assert_eq!(
-            email.subject,
-            "New Beacon bug report: Dashboard chart freezes"
-        );
+        assert!(email.subject.contains("incident.opened (user_bug_report)"));
+        assert!(email.subject.ends_with("Dashboard chart freezes"));
         let text = &email.text_body;
-        assert!(text.contains(&format!("Reference ID: {incident_id}")));
-        assert!(text.contains("Status: open"));
-        assert!(text.contains("Summary: Dashboard chart freezes"));
+        assert!(text.contains(&format!("Incident ID: {incident_id}")));
+        assert!(text.contains("Source file: slabs/_layout.rs"));
         assert!(text.contains("Reporter: usr_member (usr_member@example.test, usr_member)"));
         assert!(text.contains("Account role: member"));
         assert!(text.contains("Organization: Beacon Probes (org_beacon, role: member)"));
         assert!(text.contains("Page: /dashboard"));
-        assert!(text.contains("Source file: slabs/_layout.rs"));
-        assert!(text.contains("Host: beaconprobes.com"));
-        assert!(text.contains("User-Agent: BeaconBrowser/1.0"));
-        assert!(text.contains("Fly region: iad"));
         assert!(text.contains("Attachments (1):"));
         assert!(text.contains("- chart.png (image/png, 22 B, blob blb_"));
         assert!(text.contains("Expected 24h latency chart to render."));
         assert!(text.contains("Instead the panel stayed blank."));
-        assert!(text.contains(&format!(
-            "Inspect via CLI: slabs incidents show {incident_id}"
-        )));
-        assert!(text.contains("Open Beacon: https://beaconprobes.com/dashboard"));
-        let html = email.html_body.as_deref().expect("html_body");
-        assert!(html.contains("href=\"https://beaconprobes.com/dashboard\""));
+        assert!(text.contains(&format!("slabs incidents show {incident_id}")));
+        assert!(email
+            .html_body
+            .as_deref()
+            .is_some_and(|html| html.contains("Reporter: usr_member")));
     }
 
     #[tokio::test]
-    async fn falls_back_to_signup_notify_email_when_bug_report_email_is_unset() {
-        let app =
-            crate::test_app_with_config(|c| c.with_public_url("https://beaconprobes.com")).await;
+    async fn falls_back_to_signup_notify_email_when_slabs_incident_email_is_unset() {
+        let app = crate::with_signup_notify_email(
+            Some("owner@example.test"),
+            crate::test_app_with_config(crate::with_incident_notify_fallback),
+        )
+        .await;
         let (_session, cookie) = app
             .ctx
             .auth
@@ -839,42 +778,16 @@ mod tests {
         let body = format!(
             "--{boundary}\r\nContent-Disposition: form-data; name=\"description\"\r\n\r\nAlert email link returned 404.\r\n--{boundary}--\r\n"
         );
-
-        crate::with_signup_notify_email(Some("owner@example.test"), async {
-            crate::with_bug_report_notify_email(None, async {
-                let req = Request::builder()
-                    .method(Method::POST)
-                    .uri("/support/report_bug")
-                    .header(
-                        header::COOKIE,
-                        format!("{SESSION_COOKIE_NAME}={}", cookie.value()),
-                    )
-                    .header(header::ACCEPT, "application/json")
-                    .header(
-                        header::CONTENT_TYPE,
-                        format!("multipart/form-data; boundary={boundary}"),
-                    )
-                    .body(Body::from(body))
-                    .unwrap();
-
-                let res = app.request(req).await;
-                assert_eq!(res.status, StatusCode::CREATED);
-                assert_eq!(app.drain_jobs().await, 1);
-            })
+        let res = app
+            .request(report_request(cookie.value(), boundary, body.into_bytes()))
             .await;
-        })
-        .await;
+        assert_eq!(res.status, StatusCode::CREATED);
 
+        wait_for_email(&app).await;
         let email = app.last_sent_email().await.expect("fallback email");
         assert_eq!(email.to_addr, "owner@example.test");
-        assert_eq!(
-            email.subject,
-            "New Beacon bug report: Alert email link returned 404."
-        );
+        assert!(email.subject.ends_with("Alert email link returned 404."));
         assert!(email.text_body.contains("Attachments: None"));
-        assert!(email
-            .text_body
-            .contains("Open Beacon: https://beaconprobes.com/dashboard"));
     }
 
     #[tokio::test]
@@ -891,32 +804,13 @@ mod tests {
         let body = format!(
             "--{boundary}\r\nContent-Disposition: form-data; name=\"description\"\r\n\r\nMinor alignment glitch.\r\n--{boundary}--\r\n"
         );
-
-        crate::with_signup_notify_email(None, async {
-            crate::with_bug_report_notify_email(None, async {
-                let req = Request::builder()
-                    .method(Method::POST)
-                    .uri("/support/report_bug")
-                    .header(
-                        header::COOKIE,
-                        format!("{SESSION_COOKIE_NAME}={}", cookie.value()),
-                    )
-                    .header(header::ACCEPT, "application/json")
-                    .header(
-                        header::CONTENT_TYPE,
-                        format!("multipart/form-data; boundary={boundary}"),
-                    )
-                    .body(Body::from(body))
-                    .unwrap();
-
-                let res = app.request(req).await;
-                assert_eq!(res.status, StatusCode::CREATED);
-                assert_eq!(app.drain_jobs().await, 0);
-            })
+        let res = app
+            .request(report_request(cookie.value(), boundary, body.into_bytes()))
             .await;
-        })
-        .await;
+        assert_eq!(res.status, StatusCode::CREATED);
+        assert_eq!(app.drain_jobs().await, 0);
 
+        // With no recipients, Slabs skips the email before spawning any send.
         assert!(app.sent_emails().await.is_empty());
     }
 

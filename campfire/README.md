@@ -1,6 +1,6 @@
 # Campfire
 
-A full-stack group chat example that rebuilds [`basecamp/once-campfire`](https://github.com/basecamp/once-campfire) (Ruby on Rails) with [`slabsframework/slabs`](https://github.com/slabsframework/slabs) (`v0.15.6`). Every HTTP route lives in a self-contained slab under [`slabs/`](slabs/) with raw SQL, explicit SQLite transactions, and co-located tests.
+A full-stack group chat example that rebuilds [`basecamp/once-campfire`](https://github.com/basecamp/once-campfire) (Ruby on Rails) with [`slabsframework/slabs`](https://github.com/slabsframework/slabs) (`v0.16.1`). Every HTTP route lives in a self-contained slab under [`slabs/`](slabs/) with raw SQL, explicit SQLite transactions, and co-located tests.
 
 ## Key features
 
@@ -9,6 +9,7 @@ A full-stack group chat example that rebuilds [`basecamp/once-campfire`](https:/
 - **Live messaging and presence:** Post messages over JSON or HTMX forms, stream live updates over Server-Sent Events (`slabs/realtime/room_sse.rs`) and WebSockets with live room presence (`slabs/realtime/room_ws.rs`), and parse `@mentions` in the `notify_mentions` background job.
 - **Emoji boosts, file uploads, and bug reports:** Toggle per-message emoji reactions, attach uploaded files backed by `slabs_blobs`, and file authenticated user bug reports (`slabs/support/report_bug.rs`) into `slabs_incidents` with isolated `bug_report` blob attachments.
 - **Full-text search and bots:** Search room history through SQLite FTS5 (`messages_fts`) and create token-authenticated webhook bots that post into rooms.
+- **Abuse limits:** Each route family has its own rate-limit namespace. Members hold at most 10 live streams and 10 sockets each. Uploads stop at 512 MiB stored by default (`CAMPFIRE_MAX_UPLOAD_STORAGE_BYTES`), and welcome and @mention emails count against each workspace's daily mail cap (`SLABS_MAIL_MAX_*`). The numbers live in [`slabs/_limits.rs`](slabs/_limits.rs).
 
 ## Structure
 

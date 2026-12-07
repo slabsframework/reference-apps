@@ -172,3 +172,18 @@ pub async fn boot(config: slabs::AppConfig) -> slabs::SlabResult<SlabsApp> {
 pub async fn test_app() -> slabs::test::TestApp {
     slabs::test::TestApp::boot("campfire", &MIGRATOR, collect_slabs(), collect_jobs()).await
 }
+
+/// Boots the test app with a customized [`AppConfig`], for example to set mail quotas.
+#[cfg(test)]
+pub async fn test_app_with_config(
+    configure: impl FnOnce(AppConfig) -> AppConfig,
+) -> slabs::test::TestApp {
+    slabs::test::TestApp::boot_with_config(
+        "campfire",
+        &MIGRATOR,
+        collect_slabs(),
+        collect_jobs(),
+        configure,
+    )
+    .await
+}

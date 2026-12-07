@@ -44,13 +44,7 @@ async fn handle(
     SlabJson(input): SlabJson<Input>,
 ) -> SlabResult<(StatusCode, CookieJar, Json<Output>)> {
     let email = input.email.trim().to_lowercase();
-    ctx.rate_limit.check_pair(
-        &format!("sign_in:ip:{ip}"),
-        20,
-        &format!("sign_in:email:{email}"),
-        10,
-        60,
-    )?;
+    crate::discovered_slabs::_limits::check_sign_in(&ctx, &ip, &email)?;
 
     let user: Option<UserRow> = sqlx::query_as(
         "SELECT id, handle, name, email, password_hash, role FROM users WHERE email = ?",

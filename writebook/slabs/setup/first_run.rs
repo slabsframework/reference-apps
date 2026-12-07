@@ -40,13 +40,10 @@ async fn handle(
     let admin_name = input.admin_name.trim();
     let admin_email = input.admin_email.trim().to_lowercase();
 
-    ctx.rate_limit.check_pair(
-        &format!("first_run:ip:{ip}"),
-        10,
-        &format!("first_run:email:{admin_email}"),
-        5,
-        60,
-    )?;
+    ctx.rate_limit
+        .check_in("first_run_ip", &ip.to_string(), 10, 60)?;
+    ctx.rate_limit
+        .check_in("first_run_email", &admin_email, 5, 60)?;
 
     let mut v = Validate::new();
     v.required("account_name", account_name)

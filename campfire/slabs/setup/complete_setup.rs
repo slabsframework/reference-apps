@@ -35,8 +35,7 @@ async fn handle(
     jar: CookieJar,
     SlabJson(input): SlabJson<Input>,
 ) -> SlabResult<(StatusCode, CookieJar, Json<Output>)> {
-    ctx.rate_limit
-        .check_pair(&format!("setup:ip:{ip}"), 10, "setup:global", 20, 60)?;
+    crate::discovered_slabs::_limits::check_setup(&ctx, &ip)?;
 
     let account_name = input.account_name.trim();
     let admin_name = input.admin_name.trim();

@@ -211,11 +211,16 @@ async fn handle(
     mut multipart: Multipart,
 ) -> SlabResult<Response> {
     let session = ctx.auth.require_session(&jar).await?;
-    ctx.rate_limit.check_pair(
-        &format!("bug_report:ip:{ip}"),
-        RATE_LIMIT_MAX_REPORTS,
-        &format!("bug_report:user:{}", session.user_id),
-        RATE_LIMIT_MAX_REPORTS,
+    ctx.rate_limit.check_in(
+        "bug_report_ip",
+        &ip.to_string(),
+        u64::from(RATE_LIMIT_MAX_REPORTS),
+        RATE_LIMIT_WINDOW_SECS,
+    )?;
+    ctx.rate_limit.check_in(
+        "bug_report_user",
+        &session.user_id,
+        u64::from(RATE_LIMIT_MAX_REPORTS),
         RATE_LIMIT_WINDOW_SECS,
     )?;
 

@@ -6,6 +6,11 @@ use axum::{
 use axum_extra::extract::CookieJar;
 use slabs::prelude::*;
 
+/// Open live streams one user may hold, enough for several tabs.
+const SSE_MAX_PER_USER: usize = 10;
+/// Open live streams the whole server accepts.
+const SSE_MAX_GLOBAL: usize = 1_000;
+
 pub fn slab() -> SlabDef {
     SlabDef::get("/boards/{board_id}/events", handle)
         .name("boards.board_sse")
@@ -35,7 +40,13 @@ async fn handle(
         return Err(SlabError::forbidden("no access to this board"));
     }
 
-    Ok(ctx.realtime.scoped(&board_id).sse_stream("events"))
+    let guard =
+        ctx.realtime
+            .acquire_sse_slot(&principal.user_id, SSE_MAX_PER_USER, SSE_MAX_GLOBAL)?;
+    Ok(ctx
+        .realtime
+        .scoped(&board_id)
+        .sse_stream_guarded("events", guard))
 }
 
 #[cfg(test)]
@@ -77,6 +88,23 @@ mod tests {
             .await;
         assert_eq!(missing.status, StatusCode::FORBIDDEN);
 
+        // A user who already holds the per-user maximum gets 429 until a stream closes.
+        let user_id = user["user_id"].as_str().unwrap().to_string();
+        let held: Vec<_> = (0..super::SSE_MAX_PER_USER)
+            .map(|_| {
+                app.ctx
+                    .realtime
+                    .acquire_sse_slot(&user_id, super::SSE_MAX_PER_USER, super::SSE_MAX_GLOBAL)
+                    .unwrap()
+            })
+            .collect();
+        let capped = app
+            .get_with_cookie(&format!("/boards/{board_id}/events"), &cookie)
+            .await;
+        assert_eq!(capped.status, StatusCode::TOO_MANY_REQUESTS);
+        drop(held);
+        assert_eq!(app.ctx.realtime.active_sse_connections(), 0);
+
         // Bind an ephemeral loopback server so we can read SSE headers without collecting an infinite body
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
@@ -105,6 +133,7 @@ mod tests {
             head.contains("content-type: text/event-stream"),
             "got: {head}"
         );
+        assert_eq!(app.ctx.realtime.active_sse_connections(), 1);
 
         server.abort();
     }

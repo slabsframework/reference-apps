@@ -80,13 +80,10 @@ async fn handle(
         return Ok(htmx::form_error_response(&headers, partial, full_page));
     }
 
-    ctx.rate_limit.check_pair(
-        &format!("magic_consume:ip:{ip}"),
-        20,
-        &format!("magic_consume:email:{email}"),
-        10,
-        300,
-    )?;
+    ctx.rate_limit
+        .check_in("magic_consume_ip", &ip.to_string(), 20, 300)?;
+    ctx.rate_limit
+        .check_in("magic_consume_email", &email, 10, 300)?;
 
     let user_exists: Option<(String,)> = sqlx::query_as("SELECT id FROM users WHERE email = ?")
         .bind(&email)

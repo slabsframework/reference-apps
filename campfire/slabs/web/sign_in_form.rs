@@ -58,13 +58,7 @@ async fn handle(
     SlabForm(input): SlabForm<Input>,
 ) -> SlabResult<Response> {
     let email = input.email.trim().to_lowercase();
-    ctx.rate_limit.check_pair(
-        &format!("sign_in:ip:{ip}"),
-        20,
-        &format!("sign_in:email:{email}"),
-        10,
-        60,
-    )?;
+    crate::discovered_slabs::_limits::check_sign_in(&ctx, &ip, &email)?;
 
     let mut v = Validate::new();
     v.email("email", &email)

@@ -8,6 +8,10 @@ use serde::Serialize;
 use slabs::prelude::*;
 use std::time::Duration;
 
+use crate::discovered_slabs::_limits::{
+    ensure_upload_capacity, max_upload_storage_bytes, UPLOAD_SCOPE,
+};
+
 pub fn slab() -> SlabDef {
     SlabDef::post("/api/uploads", handle)
         .name("uploads.upload_file")
@@ -31,12 +35,13 @@ async fn handle(
     mut multipart: Multipart,
 ) -> SlabResult<(StatusCode, Json<Output>)> {
     let session = ctx.auth.require_session(&jar).await?;
-    ctx.rate_limit.check_pair(
-        &format!("upload:ip:{ip}"),
-        20,
-        &format!("upload:user:{}", session.user_id),
-        20,
-        60,
+    ctx.rate_limit.check_in("upload_ip", &ip, 20, 60)?;
+    ctx.rate_limit
+        .check_in("upload_user", &session.user_id, 20, 60)?;
+
+    ensure_upload_capacity(
+        ctx.storage.scope_usage_bytes(UPLOAD_SCOPE).await?,
+        max_upload_storage_bytes(),
     )?;
 
     let (account_id,): (String,) = sqlx::query_as("SELECT account_id FROM users WHERE id = ?")
@@ -56,7 +61,7 @@ async fn handle(
                 .unwrap_or_else(|| "upload.bin".to_string());
             let content_type = field.content_type().map(ToString::to_string);
 
-            let uploads = ctx.storage.scoped("campfire_upload");
+            let uploads = ctx.storage.scoped(UPLOAD_SCOPE);
             let blob = uploads
                 .put_stream(&filename, content_type.as_deref(), field)
                 .await?;

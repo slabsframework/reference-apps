@@ -49,13 +49,10 @@ async fn handle(
     mut multipart: Multipart,
 ) -> SlabResult<(StatusCode, Json<Output>)> {
     let principal = ctx.auth.require_write_auth(&jar, &headers).await?;
-    ctx.rate_limit.check_pair(
-        &format!("upload_pic:ip:{ip}"),
-        20,
-        &format!("upload_pic:user:{}", principal.user_id),
-        20,
-        60,
-    )?;
+    ctx.rate_limit
+        .check_in("upload_pic_ip", &ip.to_string(), 20, 60)?;
+    ctx.rate_limit
+        .check_in("upload_pic_user", &principal.user_id, 20, 60)?;
 
     let book: Option<(bool, bool)> = sqlx::query_as(
         "SELECT (published != 0) AS published, (everyone_access != 0) AS everyone_access

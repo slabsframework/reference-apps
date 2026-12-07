@@ -42,13 +42,9 @@ async fn handle(
     SlabJson(input): SlabJson<Input>,
 ) -> SlabResult<(StatusCode, CookieJar, Json<Output>)> {
     let email = input.email.trim().to_lowercase();
-    ctx.rate_limit.check_pair(
-        &format!("sign_in:ip:{ip}"),
-        20,
-        &format!("sign_in:email:{email}"),
-        5,
-        60,
-    )?;
+    ctx.rate_limit
+        .check_in("sign_in_ip", &ip.to_string(), 20, 60)?;
+    ctx.rate_limit.check_in("sign_in_email", &email, 5, 60)?;
 
     let user: Option<UserRow> = sqlx::query_as(
         "SELECT id, name, email, password_hash, role
@@ -155,5 +151,45 @@ mod tests {
             .post_json_with_cookie("/api/books", &cookie, &json!({ "title": "Auth Check" }))
             .await;
         assert_eq!(authed.status, StatusCode::CREATED);
+    }
+
+    #[tokio::test]
+    async fn throttles_one_email_without_blocking_others() {
+        let app = crate::test_app().await;
+        app.post_json(
+            "/api/first_run",
+            &json!({
+                "account_name": "Throttle Press",
+                "admin_name": "Ada",
+                "admin_email": "ada@example.com",
+                "password": "super-secret-password"
+            }),
+        )
+        .await;
+
+        for _ in 0..5 {
+            let res = app
+                .post_json(
+                    "/api/session",
+                    &json!({ "email": "target@example.com", "password": "wrong-password" }),
+                )
+                .await;
+            assert_eq!(res.status, StatusCode::UNAUTHORIZED);
+        }
+        let throttled = app
+            .post_json(
+                "/api/session",
+                &json!({ "email": "target@example.com", "password": "wrong-password" }),
+            )
+            .await;
+        assert_eq!(throttled.status, StatusCode::TOO_MANY_REQUESTS);
+
+        let other = app
+            .post_json(
+                "/api/session",
+                &json!({ "email": "ada@example.com", "password": "super-secret-password" }),
+            )
+            .await;
+        assert_eq!(other.status, StatusCode::OK);
     }
 }

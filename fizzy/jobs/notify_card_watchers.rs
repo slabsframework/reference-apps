@@ -83,13 +83,17 @@ async fn run(ctx: AppCtx, raw: Value) -> SlabResult<()> {
 
     for (_user_id, _name, email) in recipients {
         ctx.mail
-            .send(Email {
-                from: ctx.mail.default_from().to_string(),
-                to: email,
-                subject: format!("[Fizzy] {}", payload.summary),
-                text_body: format!("{}\n\nAction: {}", payload.summary, payload.action),
-                html_body: Some(html_doc.clone()),
-            })
+            .send_with_quota(
+                Email {
+                    from: ctx.mail.default_from().to_string(),
+                    to: email,
+                    subject: format!("[Fizzy] {}", payload.summary),
+                    text_body: format!("{}\n\nAction: {}", payload.summary, payload.action),
+                    html_body: Some(html_doc.clone()),
+                },
+                Some(&payload.account_id),
+                false,
+            )
             .await?;
     }
 

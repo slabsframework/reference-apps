@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use slabs::prelude::*;
 
-const MAX_WEBHOOKS_PER_BOARD: usize = 20;
+const MAX_WEBHOOKS_PER_BOARD: i64 = 20;
 
 pub fn slab() -> SlabDef {
     SlabDef::post("/api/boards/{board_id}/webhooks", handle)
@@ -45,13 +45,10 @@ async fn handle(
 ) -> SlabResult<(StatusCode, Json<Output>)> {
     let principal = ctx.auth.require_write_auth(&jar, &headers).await?;
 
-    ctx.rate_limit.check_pair(
-        &format!("webhook_create:ip:{ip}"),
-        20,
-        &format!("webhook_create:user:{}", principal.user_id),
-        20,
-        60,
-    )?;
+    ctx.rate_limit
+        .check_in("webhook_create_ip", &ip.to_string(), 20, 60)?;
+    ctx.rate_limit
+        .check_in("webhook_create_user", &principal.user_id, 20, 60)?;
 
     let name = input.name.trim();
     let mut v = Validate::new();
@@ -85,17 +82,23 @@ async fn handle(
         ));
     }
 
-    let board_webhooks = ctx.webhooks.scoped(&board_id);
-    if board_webhooks.list().await?.len() >= MAX_WEBHOOKS_PER_BOARD {
-        return Err(SlabError::validation(
-            "board_id",
-            "maximum of 20 webhooks per board reached",
-        ));
-    }
-
-    let hook = board_webhooks
-        .register(name, &input.url, &input.subscribed_actions)
-        .await?;
+    // The framework counts existing webhooks in the same transaction as the insert, so
+    // concurrent requests cannot push a board past the cap. A full board returns 409.
+    let options = RegisterWebhookOptions::new().max_per_scope(MAX_WEBHOOKS_PER_BOARD);
+    let hook = ctx
+        .webhooks
+        .scoped(&board_id)
+        .register_with_options(name, &input.url, &input.subscribed_actions, &options)
+        .await
+        .map_err(|err| {
+            if err.status_code() == StatusCode::CONFLICT {
+                SlabError::conflict(format!(
+                    "This board already has {MAX_WEBHOOKS_PER_BOARD} webhooks. Delete one before adding another."
+                ))
+            } else {
+                err
+            }
+        })?;
 
     let mut tx = ctx.db.begin().await?;
     ctx.audit
@@ -253,5 +256,61 @@ mod tests {
             )
             .await;
         assert_eq!(forbidden.status, StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
+    async fn rejects_registration_when_board_is_full() {
+        let app = crate::test_app().await;
+        app.post_json(
+            "/api/auth/magic-link",
+            &json!({ "email": "whfull@example.com" }),
+        )
+        .await;
+        let code = app.sent_emails().await[0]
+            .subject
+            .rsplit(": ")
+            .next()
+            .unwrap()
+            .to_string();
+        let res = app
+            .post_json(
+                "/api/auth/magic-link/consume",
+                &json!({ "email": "whfull@example.com", "code": code, "name": "Admin" }),
+            )
+            .await;
+        let cookie = res.session_cookie().unwrap();
+        let body: Value = res.json();
+        let board_id = body["default_board_id"].as_str().unwrap();
+
+        let actions = vec!["card_published".to_string()];
+        let options = slabs::prelude::RegisterWebhookOptions::new()
+            .max_per_scope(super::MAX_WEBHOOKS_PER_BOARD);
+        for i in 0..super::MAX_WEBHOOKS_PER_BOARD {
+            app.ctx
+                .webhooks
+                .scoped(board_id)
+                .register_with_options(
+                    &format!("Hook {i}"),
+                    "https://hooks.example.com/fizzy",
+                    &actions,
+                    &options,
+                )
+                .await
+                .unwrap();
+        }
+
+        let full = app
+            .post_json_with_cookie(
+                &format!("/api/boards/{board_id}/webhooks"),
+                &cookie,
+                &json!({
+                    "name": "One too many",
+                    "url": "https://hooks.example.com/fizzy",
+                    "subscribed_actions": ["card_closed"]
+                }),
+            )
+            .await;
+        assert_eq!(full.status, StatusCode::CONFLICT);
+        assert!(full.text().contains("This board already has 20 webhooks."));
     }
 }

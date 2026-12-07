@@ -2,6 +2,8 @@ use serde::Deserialize;
 use serde_json::Value;
 use slabs::prelude::*;
 
+use crate::discovered_slabs::_limits::mail_scope;
+
 pub fn job() -> JobDef {
     JobDef::new("send_welcome_email", run)
         .queue("mail")
@@ -18,13 +20,13 @@ async fn run(ctx: AppCtx, raw: Value) -> SlabResult<()> {
     let payload: Payload = serde_json::from_value(raw)
         .map_err(|e| SlabError::bad_request(format!("invalid payload: {e}")))?;
 
-    let user: Option<(String, String, String)> =
-        sqlx::query_as("SELECT name, handle, email FROM users WHERE id = ?")
+    let user: Option<(String, String, String, String)> =
+        sqlx::query_as("SELECT name, handle, email, account_id FROM users WHERE id = ?")
             .bind(&payload.user_id)
             .fetch_optional(ctx.db.reader())
             .await?;
 
-    let Some((name, handle, email)) = user else {
+    let Some((name, handle, email, account_id)) = user else {
         return Ok(());
     };
 
@@ -49,17 +51,23 @@ async fn run(ctx: AppCtx, raw: Value) -> SlabResult<()> {
         },
     );
 
+    // Anyone with a join code can trigger this email, so it counts against the workspace's
+    // daily budget. The mailer drops it and logs a warning when a cap is spent.
     ctx.mail
-        .send(Email {
-            from: ctx.mail.default_from().to_string(),
-            to: email,
-            subject,
-            text_body: format!(
-                "Hi {name} (@{handle}),\n\nWelcome to {} on Campfire (powered by Slabs)!",
-                payload.account_name
-            ),
-            html_body: Some(html_doc.into_string()),
-        })
+        .send_with_quota(
+            Email {
+                from: ctx.mail.default_from().to_string(),
+                to: email,
+                subject,
+                text_body: format!(
+                    "Hi {name} (@{handle}),\n\nWelcome to {} on Campfire (powered by Slabs)!",
+                    payload.account_name
+                ),
+                html_body: Some(html_doc.into_string()),
+            },
+            Some(&mail_scope("welcome", &account_id)),
+            false,
+        )
         .await?;
 
     Ok(())

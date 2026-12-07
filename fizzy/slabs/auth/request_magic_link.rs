@@ -29,13 +29,9 @@ async fn handle(
     v.email("email", &email);
     v.finish()?;
 
-    ctx.rate_limit.check_pair(
-        &format!("magic_req:ip:{ip}"),
-        20,
-        &format!("magic_req:email:{email}"),
-        5,
-        60,
-    )?;
+    ctx.rate_limit
+        .check_in("magic_req_ip", &ip.to_string(), 20, 60)?;
+    ctx.rate_limit.check_in("magic_req_email", &email, 5, 60)?;
 
     let existing: Option<(String,)> = sqlx::query_as("SELECT id FROM users WHERE email = ?")
         .bind(&email)
@@ -69,16 +65,20 @@ async fn handle(
     );
 
     ctx.mail
-        .send(Email {
-            from: ctx.mail.default_from().to_string(),
-            to: issued.email.clone(),
-            subject: format!("Your Fizzy sign-in code: {}", issued.code),
-            text_body: format!(
-                "Enter this 6-character code to continue in Fizzy:\n\n  {}\n\nExpires at {}.",
-                issued.code, issued.expires_at
-            ),
-            html_body: Some(html_doc.into_string()),
-        })
+        .send_with_quota(
+            Email {
+                from: ctx.mail.default_from().to_string(),
+                to: issued.email.clone(),
+                subject: format!("Your Fizzy sign-in code: {}", issued.code),
+                text_body: format!(
+                    "Enter this 6-character code to continue in Fizzy:\n\n  {}\n\nExpires at {}.",
+                    issued.code, issued.expires_at
+                ),
+                html_body: Some(html_doc.into_string()),
+            },
+            None,
+            true,
+        )
         .await?;
 
     Ok((StatusCode::CREATED, Json(Output { sent: true })))
@@ -128,5 +128,28 @@ mod tests {
         assert_eq!(existing_res.status, StatusCode::CREATED);
         let existing_body: Value = existing_res.json();
         assert_eq!(existing_body, json!({ "sent": true }));
+    }
+
+    #[tokio::test]
+    async fn throttles_per_email_without_blocking_other_emails() {
+        let app = crate::test_app().await;
+        let send = |email: &'static str| {
+            let app = &app;
+            async move {
+                app.post_json("/api/auth/magic-link", &json!({ "email": email }))
+                    .await
+                    .status
+            }
+        };
+
+        for _ in 0..5 {
+            assert_eq!(send("flood@example.com").await, StatusCode::CREATED);
+        }
+        assert_eq!(
+            send("flood@example.com").await,
+            StatusCode::TOO_MANY_REQUESTS
+        );
+        // Each email has its own bucket, so a flood on one address leaves others alone.
+        assert_eq!(send("other@example.com").await, StatusCode::CREATED);
     }
 }

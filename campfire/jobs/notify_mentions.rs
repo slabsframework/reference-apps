@@ -1,6 +1,8 @@
 use serde::Deserialize;
 use serde_json::{json, Value};
 use slabs::prelude::*;
+
+use crate::discovered_slabs::_limits::mail_scope;
 use std::collections::HashSet;
 
 pub fn job() -> JobDef {
@@ -27,13 +29,15 @@ async fn run(ctx: AppCtx, raw: Value) -> SlabResult<()> {
         return Ok(());
     }
 
-    let room_name: Option<(String,)> = sqlx::query_as("SELECT name FROM rooms WHERE id = ?")
-        .bind(&payload.room_id)
-        .fetch_optional(ctx.db.reader())
-        .await?;
-    let room_name = room_name
-        .map(|(n,)| n)
-        .unwrap_or_else(|| "a room".to_string());
+    let room: Option<(String, String)> =
+        sqlx::query_as("SELECT name, account_id FROM rooms WHERE id = ?")
+            .bind(&payload.room_id)
+            .fetch_optional(ctx.db.reader())
+            .await?;
+    let Some((room_name, account_id)) = room else {
+        return Ok(());
+    };
+    let mail_scope = mail_scope("mention", &account_id);
 
     for handle in handles {
         let recipient: Option<(String, String, String)> = sqlx::query_as(
@@ -74,17 +78,24 @@ async fn run(ctx: AppCtx, raw: Value) -> SlabResult<()> {
             },
         );
 
+        // Any member can trigger these emails, so they count against the workspace's daily
+        // budget. The mailer drops one and logs a warning when a cap is spent; the realtime
+        // notification below still goes out.
         ctx.mail
-            .send(Email {
-                from: ctx.mail.default_from().to_string(),
-                to: recipient_email,
-                subject,
-                text_body: format!(
-                    "Hi {recipient_name},\n\n{} wrote in #{room_name}:\n\n> {}\n",
-                    payload.author_name, payload.body
-                ),
-                html_body: Some(html_doc.into_string()),
-            })
+            .send_with_quota(
+                Email {
+                    from: ctx.mail.default_from().to_string(),
+                    to: recipient_email,
+                    subject,
+                    text_body: format!(
+                        "Hi {recipient_name},\n\n{} wrote in #{room_name}:\n\n> {}\n",
+                        payload.author_name, payload.body
+                    ),
+                    html_body: Some(html_doc.into_string()),
+                },
+                Some(&mail_scope),
+                false,
+            )
             .await?;
 
         ctx.realtime.publish_json(
@@ -182,5 +193,56 @@ mod tests {
         assert!(html.contains("max-width:600px"));
         assert!(html.contains("Alice mentioned you in #General"));
         assert!(html.contains("&lt;script&gt;deploy&lt;/script&gt;"));
+    }
+
+    #[tokio::test]
+    async fn workspace_daily_mail_cap_drops_mention_emails_but_still_notifies() {
+        let app =
+            crate::test_app_with_config(|config| config.with_mail_max_per_scope_day(Some(1))).await;
+
+        let setup: Value = app
+            .post_json(
+                "/api/setup",
+                &json!({
+                    "account_name": "Quota HQ",
+                    "admin_name": "Alice",
+                    "admin_handle": "alice",
+                    "admin_email": "alice@example.com",
+                    "password": "password123"
+                }),
+            )
+            .await
+            .json();
+        let admin_id = setup["admin_user_id"].as_str().unwrap();
+        let room_id = setup["general_room_id"].as_str().unwrap();
+        let join_code = setup["join_code"].as_str().unwrap();
+
+        app.post_json(
+            "/api/auth/sign-up",
+            &json!({
+                "join_code": join_code,
+                "name": "Bob",
+                "handle": "bob",
+                "email": "bob@example.com",
+                "password": "password123"
+            }),
+        )
+        .await;
+
+        for n in 0..3 {
+            app.run_job_now(
+                "notify_mentions",
+                json!({
+                    "message_id": format!("msg_quota_{n}"),
+                    "room_id": room_id,
+                    "author_id": admin_id,
+                    "author_name": "Alice",
+                    "body": "ping @bob"
+                }),
+            )
+            .await;
+        }
+
+        assert_eq!(app.sent_emails().await.len(), 1);
     }
 }

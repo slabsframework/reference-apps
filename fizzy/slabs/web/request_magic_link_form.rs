@@ -49,13 +49,9 @@ async fn handle(
         return Ok(htmx::form_error_response(&headers, partial, full_page));
     }
 
-    ctx.rate_limit.check_pair(
-        &format!("magic_req:ip:{ip}"),
-        20,
-        &format!("magic_req:email:{email}"),
-        5,
-        60,
-    )?;
+    ctx.rate_limit
+        .check_in("magic_req_ip", &ip.to_string(), 20, 60)?;
+    ctx.rate_limit.check_in("magic_req_email", &email, 5, 60)?;
 
     let existing: Option<(String,)> = sqlx::query_as("SELECT id FROM users WHERE email = ?")
         .bind(&email)
@@ -88,13 +84,17 @@ async fn handle(
     );
 
     ctx.mail
-        .send(Email {
-            from: ctx.mail.default_from().to_string(),
-            to: issued.email.clone(),
-            subject: format!("Your Fizzy sign-in code: {}", issued.code),
-            text_body: format!("Enter this 6-character code: {}", issued.code),
-            html_body: Some(html_doc.into_string()),
-        })
+        .send_with_quota(
+            Email {
+                from: ctx.mail.default_from().to_string(),
+                to: issued.email.clone(),
+                subject: format!("Your Fizzy sign-in code: {}", issued.code),
+                text_body: format!("Enter this 6-character code: {}", issued.code),
+                html_body: Some(html_doc.into_string()),
+            },
+            None,
+            true,
+        )
         .await?;
 
     Ok(maud! {

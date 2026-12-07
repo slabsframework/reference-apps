@@ -54,20 +54,16 @@ async fn handle(
     SlabJson(input): SlabJson<Input>,
 ) -> SlabResult<(StatusCode, Json<Output>)> {
     let Some(token) = extract_bearer_token(&headers) else {
-        ctx.rate_limit.check(&format!("bot_msg:ip:{ip}"), 60, 60)?;
+        ctx.rate_limit.check_in("bot_msg_ip", &ip, 60, 60)?;
         return Err(SlabError::unauthorized(
             "missing Authorization: Bearer <token> header",
         ));
     };
 
     let token_hash = ctx.auth.hash_token(token);
-    ctx.rate_limit.check_pair(
-        &format!("bot_msg:ip:{ip}"),
-        60,
-        &format!("bot_msg:token:{token_hash}"),
-        60,
-        60,
-    )?;
+    ctx.rate_limit.check_in("bot_msg_ip", &ip, 60, 60)?;
+    ctx.rate_limit
+        .check_in("bot_msg_token", &token_hash, 60, 60)?;
 
     let body = input.body.trim();
     let mut v = Validate::new();
@@ -87,8 +83,7 @@ async fn handle(
         return Err(SlabError::unauthorized("invalid bot token"));
     };
 
-    ctx.rate_limit
-        .check(&format!("bot_msg:bot:{bot_id}"), 60, 60)?;
+    ctx.rate_limit.check_in("bot_msg_bot", &bot_id, 60, 60)?;
 
     let room_exists: Option<(i64,)> =
         sqlx::query_as("SELECT 1 FROM rooms WHERE id = ? AND account_id = ? AND kind = 'open'")

@@ -72,13 +72,7 @@ async fn handle(
     let handle = input.handle.trim().trim_start_matches('@').to_lowercase();
     let email = input.email.trim().to_lowercase();
 
-    ctx.rate_limit.check_pair(
-        &format!("sign_up:ip:{ip}"),
-        10,
-        &format!("sign_up:email:{email}"),
-        5,
-        60,
-    )?;
+    crate::discovered_slabs::_limits::check_sign_up(&ctx, &ip, &email)?;
 
     let mut v = Validate::new();
     v.required("join_code", join_code)

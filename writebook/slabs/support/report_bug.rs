@@ -16,6 +16,7 @@ const MAX_TITLE_CHARS: usize = 200;
 const MAX_ATTACHMENTS: usize = 3;
 const MAX_ATTACHMENT_BYTES: usize = 5 * 1024 * 1024;
 const MAX_TOTAL_ATTACHMENT_BYTES: usize = 10 * 1024 * 1024;
+const MAX_BUG_REPORT_STORAGE_BYTES: i64 = 256 * 1024 * 1024;
 const RATE_LIMIT_MAX_REPORTS: u32 = 5;
 const RATE_LIMIT_WINDOW_SECS: u64 = 900;
 
@@ -213,11 +214,16 @@ async fn handle(
     mut multipart: Multipart,
 ) -> SlabResult<Response> {
     let session = ctx.auth.require_session(&jar).await?;
-    ctx.rate_limit.check_pair(
-        &format!("bug_report:ip:{ip}"),
-        RATE_LIMIT_MAX_REPORTS,
-        &format!("bug_report:user:{}", session.user_id),
-        RATE_LIMIT_MAX_REPORTS,
+    ctx.rate_limit.check_in(
+        "bug_report_ip",
+        &ip.to_string(),
+        u64::from(RATE_LIMIT_MAX_REPORTS),
+        RATE_LIMIT_WINDOW_SECS,
+    )?;
+    ctx.rate_limit.check_in(
+        "bug_report_user",
+        &session.user_id,
+        u64::from(RATE_LIMIT_MAX_REPORTS),
         RATE_LIMIT_WINDOW_SECS,
     )?;
 
@@ -309,6 +315,17 @@ async fn handle(
         v.max_len("title", t, MAX_TITLE_CHARS);
     }
     v.finish()?;
+
+    if !pending_attachments.is_empty() {
+        let used = ctx.storage.scope_usage_bytes("bug_report").await?;
+        if used.saturating_add(i64::try_from(total_attachment_bytes).unwrap_or(i64::MAX))
+            > MAX_BUG_REPORT_STORAGE_BYTES
+        {
+            return Err(SlabError::payload_too_large(
+                "Bug report attachment storage is full. Submit the report without attachments.",
+            ));
+        }
+    }
 
     let mut stored_attachments = Vec::with_capacity(pending_attachments.len());
     for att in pending_attachments {
@@ -537,6 +554,53 @@ mod tests {
                 .status,
             StatusCode::NOT_FOUND
         );
+    }
+
+    #[tokio::test]
+    async fn rejects_attachments_when_bug_report_storage_is_full() {
+        let app = crate::test_app().await;
+        let (_session, cookie) = app
+            .ctx
+            .auth
+            .create_session("usr_reporter", "admin", 1)
+            .await
+            .unwrap();
+        let cookie_header = format!("{SESSION_COOKIE_NAME}={}", cookie.value());
+
+        sqlx::query(
+            "INSERT INTO slabs_blobs (id, filename, content_type, byte_size, checksum_sha256, storage_key, scope, created_at)
+             VALUES ('blb_full', 'big.png', 'image/png', ?, 'x', 'full-key', 'bug_report', '2026-01-01T00:00:00Z')",
+        )
+        .bind(super::MAX_BUG_REPORT_STORAGE_BYTES)
+        .execute(app.ctx.db.writer())
+        .await
+        .unwrap();
+
+        let boundary = "SLABSFULLBOUNDARY";
+        let mut body = Vec::new();
+        body.extend_from_slice(
+            format!(
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"description\"\r\n\r\nUpload stalls on the cover page.\r\n\
+                 --{boundary}\r\nContent-Disposition: form-data; name=\"attachments\"; filename=\"shot.png\"\r\nContent-Type: image/png\r\n\r\n"
+            )
+            .as_bytes(),
+        );
+        body.extend_from_slice(b"\x89PNG\r\n\x1a\nfake-png-bytes");
+        body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+
+        let req = Request::builder()
+            .method(Method::POST)
+            .uri("/support/report_bug")
+            .header(header::COOKIE, &cookie_header)
+            .header(header::ACCEPT, "application/json")
+            .header(
+                header::CONTENT_TYPE,
+                format!("multipart/form-data; boundary={boundary}"),
+            )
+            .body(Body::from(body))
+            .unwrap();
+        let res = app.request(req).await;
+        assert_eq!(res.status, StatusCode::PAYLOAD_TOO_LARGE);
     }
 
     #[tokio::test]

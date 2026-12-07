@@ -5,6 +5,8 @@ use axum::{
 use axum_extra::extract::CookieJar;
 use slabs::prelude::*;
 
+use crate::discovered_slabs::_limits::{MAX_SSE_GLOBAL, MAX_SSE_PER_USER};
+
 pub fn slab() -> SlabDef {
     SlabDef::get("/rooms/{room_id}/events", handle)
         .name("realtime.room_sse")
@@ -35,7 +37,12 @@ async fn handle(
         return Err(SlabError::forbidden("no access to this room"));
     }
 
-    Ok(ctx.realtime.sse_stream(&format!("room:{room_id}")))
+    let guard =
+        ctx.realtime
+            .acquire_sse_slot(&session.user_id, MAX_SSE_PER_USER, MAX_SSE_GLOBAL)?;
+    Ok(ctx
+        .realtime
+        .sse_stream_guarded(&format!("room:{room_id}"), guard))
 }
 
 #[cfg(test)]
@@ -143,5 +150,49 @@ mod tests {
         assert!(received.contains("<p>live-sse</p>"));
 
         server.abort();
+    }
+
+    #[tokio::test]
+    async fn room_sse_caps_concurrent_streams_per_user() {
+        use crate::discovered_slabs::_limits::{MAX_SSE_GLOBAL, MAX_SSE_PER_USER};
+
+        let app = crate::test_app().await;
+        let setup_res = app
+            .post_json(
+                "/api/setup",
+                &json!({
+                    "account_name": "SSE Cap HQ",
+                    "admin_name": "Alice",
+                    "admin_handle": "alice",
+                    "admin_email": "alice@example.com",
+                    "password": "password123"
+                }),
+            )
+            .await;
+        let cookie = setup_res.session_cookie().unwrap();
+        let setup: Value = setup_res.json();
+        let general_id = setup["general_room_id"].as_str().unwrap();
+        let admin_user_id = setup["admin_user_id"].as_str().unwrap();
+
+        let mut guards: Vec<_> = (0..MAX_SSE_PER_USER)
+            .map(|_| {
+                app.ctx
+                    .realtime
+                    .acquire_sse_slot(admin_user_id, MAX_SSE_PER_USER, MAX_SSE_GLOBAL)
+                    .unwrap()
+            })
+            .collect();
+
+        let blocked = app
+            .get_with_cookie(&format!("/rooms/{general_id}/events"), &cookie)
+            .await;
+        assert_eq!(blocked.status, StatusCode::TOO_MANY_REQUESTS);
+
+        // Dropping one stream frees a slot immediately.
+        guards.pop();
+        app.ctx
+            .realtime
+            .acquire_sse_slot(admin_user_id, MAX_SSE_PER_USER, MAX_SSE_GLOBAL)
+            .unwrap();
     }
 }

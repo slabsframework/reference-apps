@@ -28,7 +28,7 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<Json<Ou
     let session = ctx.auth.require_session(&jar).await?;
     let user_cache = ctx.cache.scoped(&session.user_id);
 
-    if let Some(cached) = user_cache.get_json::<Output>("rooms_list").await? {
+    if let Some(cached) = user_cache.get_memory_json::<Output>("rooms_list")? {
         return Ok(Json(cached));
     }
 
@@ -52,7 +52,7 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<Json<Ou
     .await?;
 
     let output = Output { rooms };
-    user_cache.set_json("rooms_list", &output, 30).await?;
+    user_cache.set_memory_json("rooms_list", &output, 30)?;
 
     Ok(Json(output))
 }

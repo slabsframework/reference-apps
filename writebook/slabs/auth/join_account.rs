@@ -42,13 +42,9 @@ async fn handle(
     let email = input.email.trim().to_lowercase();
     let code = join_code.trim();
 
-    ctx.rate_limit.check_pair(
-        &format!("join:ip:{ip}"),
-        10,
-        &format!("join:email:{email}"),
-        5,
-        60,
-    )?;
+    ctx.rate_limit
+        .check_in("join_ip", &ip.to_string(), 10, 60)?;
+    ctx.rate_limit.check_in("join_email", &email, 5, 60)?;
 
     let mut v = Validate::new();
     v.required("name", name)

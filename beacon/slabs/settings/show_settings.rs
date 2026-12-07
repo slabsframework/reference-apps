@@ -192,10 +192,12 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
                         @if can_administer {
                             "Receive HMAC-SHA256 signed event payloads via "
                             code class="break-all font-mono" { "POST " (crate::routes::webhooks::register_webhook()) }
-                            "."
+                            ". "
                         } @else {
-                            "HMAC-SHA256 signed event callbacks registered for this status page."
+                            "HMAC-SHA256 signed event callbacks registered for this status page. "
                         }
+                        a href=(format!("{}#outgoing-webhooks", crate::routes::docs::show_docs())) class="underline underline-offset-4 hover:text-foreground" { "Read webhook docs" }
+                        "."
                     }
                 }
                 section class="space-y-4" {
@@ -291,7 +293,9 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
                             p {
                                 "Issue up to " (MAX_PERSONAL_ACCESS_TOKENS) " scoped Bearer tokens via "
                                 code class="break-all font-mono" { "POST " (crate::routes::auth::create_api_token()) }
-                                " for CI and automation."
+                                " for CI and automation. "
+                                a href=(format!("{}#api-endpoints", crate::routes::docs::show_docs())) class="underline underline-offset-4 hover:text-foreground" { "Read API docs" }
+                                "."
                             }
                         }
                         span id="token-count-pill" class="status-pill pill-pending" {

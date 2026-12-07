@@ -119,6 +119,7 @@ const pageSnapshot = extract((state) => {
 
   const adminSelectors = [
     'a[href="/settings"]',
+    'a[href="/docs"]',
     'form[action="/settings"]',
     'form[action="/settings/logo"]',
     'form[action="/api/webhooks"]',

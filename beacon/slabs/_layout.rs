@@ -431,6 +431,11 @@ pub fn shell_themed(
                                     class=(nav_pill(title == "Settings"))
                                     aria-current=[if title == "Settings" { Some("page") } else { None }]
                                 { "Settings" }
+                                a
+                                    href=(crate::routes::docs::show_docs())
+                                    class=(nav_pill(title == "Docs"))
+                                    aria-current=[if title == "Docs" { Some("page") } else { None }]
+                                { "Docs" }
                             }
 
                             span class="bc-nav-sep hidden sm:inline-block" aria-hidden="true" {}
@@ -924,7 +929,7 @@ pub fn render_marketing_bento() -> Markup {
                     }
                     h3 class="text-sm font-semibold text-foreground" { "Branded and scriptable" }
                     p class="text-xs leading-relaxed text-muted-foreground" {
-                        "Upload your logo and tagline, with light and dark themes built in. Manage monitors through scripts with scoped API keys. Every change goes into an audit log."
+                        "Upload your logo and tagline, with light and dark themes built in. Manage monitors and incidents through the JSON API with scoped tokens, or connect signed webhooks. Every change goes into an audit log."
                     }
                 }
             }

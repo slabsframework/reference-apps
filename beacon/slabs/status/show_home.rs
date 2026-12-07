@@ -107,6 +107,9 @@ mod tests {
             .assert_contains("Sign in");
 
         let anon_html = html_res.text();
+        assert!(anon_html.contains("JSON API"));
+        assert!(anon_html.contains("signed webhooks"));
+        assert!(!anon_html.contains("href=\"/docs\""));
         assert!(!anon_html.contains("Subscribe to alerts"));
         assert!(!anon_html.contains("#subscribe"));
         assert!(!anon_html.contains("id=\"live-status\""));
@@ -125,6 +128,7 @@ mod tests {
             .assert_contains("<title>Beacon Probes</title>")
             .assert_contains("Open dashboard");
         let authed_html = authed_res.text();
+        assert!(authed_html.contains("href=\"/docs\""));
         assert!(!authed_html.contains(">Sign in<"));
         assert!(!authed_html.contains("Create an account"));
         assert!(!authed_html.contains("href=\"/login\""));

@@ -27,7 +27,7 @@ const MAX_TITLE_CHARS: usize = 200;
 const MAX_ATTACHMENTS: usize = 3;
 const MAX_ATTACHMENT_BYTES: usize = 5 * 1024 * 1024;
 const MAX_TOTAL_ATTACHMENT_BYTES: usize = 10 * 1024 * 1024;
-const RATE_LIMIT_MAX_REPORTS: u32 = 5;
+const RATE_LIMIT_MAX_REPORTS: u64 = 5;
 const RATE_LIMIT_WINDOW_SECS: u64 = 900;
 const MAX_BUG_REPORTS_PER_DAY_GLOBAL: u64 = 100;
 
@@ -59,9 +59,8 @@ struct PendingAttachment {
     bytes: Bytes,
 }
 
-/// Build the incident detail shown in `SLABS_INCIDENT_NOTIFY_EMAIL` alerts and
-/// `slabs incidents show`. Reporter context comes first because alert emails
-/// show only the first 600 characters of the detail.
+/// Build the incident detail shown in operator bug-report emails and
+/// `slabs incidents show`. Reporter context comes first for fast triage.
 fn bug_report_detail(
     user_id: &str,
     account_role: &str,
@@ -119,10 +118,15 @@ async fn handle(
     mut multipart: Multipart,
 ) -> SlabResult<Response> {
     let session = ctx.auth.require_session(&jar).await?;
-    ctx.rate_limit.check_pair(
-        &format!("bug_report:ip:{ip}"),
+    ctx.rate_limit.check_in(
+        "bug_report_ip",
+        &ip,
         RATE_LIMIT_MAX_REPORTS,
-        &format!("bug_report:user:{}", session.user_id),
+        RATE_LIMIT_WINDOW_SECS,
+    )?;
+    ctx.rate_limit.check_in(
+        "bug_report_user",
+        &session.user_id,
         RATE_LIMIT_MAX_REPORTS,
         RATE_LIMIT_WINDOW_SECS,
     )?;
@@ -308,9 +312,7 @@ async fn handle(
         &description,
     );
 
-    // Recording the incident sends the alert email: Slabs emails
-    // SLABS_INCIDENT_NOTIFY_EMAIL (or BEACON_SIGNUP_NOTIFY_EMAIL through
-    // `with_incident_notify_fallback`) when an incident opens.
+    let safe_summary = sanitize_line(&summary);
     let (record, _) = match ctx
         .incidents
         .record(IncidentInput {
@@ -318,8 +320,8 @@ async fn handle(
             source_file: resolved_source_file,
             route_pattern: referer_path.clone(),
             status_code: None,
-            error_message: sanitize_line(&summary),
-            detail: Some(detail),
+            error_message: safe_summary.clone(),
+            detail: Some(detail.clone()),
             context_json: json!({
                 "title": title,
                 "reporter_user_id": session.user_id,
@@ -350,6 +352,37 @@ async fn handle(
             return Err(err);
         }
     };
+
+    let notify_recipients = crate::signup_notify_emails();
+    if !notify_recipients.is_empty() {
+        let subject = format!("[Beacon Probes] Bug report: {safe_summary}");
+        let email_body = format!(
+            "Incident ID: {}\nSource file: {}\n\n{}\n\nInspect with: slabs incidents show {}",
+            record.id, record.source_file, detail, record.id
+        );
+        for recipient in notify_recipients {
+            if let Err(err) = ctx
+                .jobs
+                .enqueue(
+                    "send_alert_email",
+                    json!({
+                        "to": recipient,
+                        "subject": subject,
+                        "headline": format!("Bug report: {safe_summary}"),
+                        "body": email_body,
+                    }),
+                )
+                .await
+            {
+                tracing::warn!(
+                    error = %err,
+                    incident_id = %record.id,
+                    recipient = %recipient,
+                    "failed to enqueue bug report notification email"
+                );
+            }
+        }
+    }
 
     tracing::info!(
         incident_id = %record.id,
@@ -526,7 +559,7 @@ mod tests {
             .ctx
             .auth
             .sign_cookie(
-                slabs::THEME_COOKIE_NAME,
+                crate::discovered_slabs::_layout::THEME_COOKIE_NAME,
                 "dark",
                 std::time::Duration::from_secs(3600),
             )
@@ -604,19 +637,9 @@ mod tests {
             .unwrap()
     }
 
-    /// Slabs sends incident emails from a background task, so poll the outbox.
-    async fn wait_for_email(app: &slabs::test::TestApp) {
-        slabs::test::eventually(std::time::Duration::from_secs(2), || async {
-            !app.sent_emails().await.is_empty()
-        })
-        .await;
-    }
-
     #[tokio::test]
-    async fn emails_incident_recipients_with_reporter_details() {
-        let app =
-            crate::test_app_with_config(|c| c.with_incident_notify_email("bugs@example.test"))
-                .await;
+    async fn emails_operator_recipients_with_reporter_details() {
+        let app = crate::test_app().await;
         let (_session, cookie) = app
             .ctx
             .auth
@@ -638,17 +661,19 @@ mod tests {
         body.extend_from_slice(b"\x89PNG\r\n\x1a\nfake-png-bytes");
         body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
 
-        let res = app
-            .request(report_request(cookie.value(), boundary, body))
-            .await;
+        let res = crate::with_signup_notify_email(
+            Some("bugs@example.test"),
+            app.request(report_request(cookie.value(), boundary, body)),
+        )
+        .await;
         assert_eq!(res.status, StatusCode::CREATED);
         let payload: serde_json::Value = serde_json::from_slice(&res.bytes).unwrap();
         let incident_id = payload["id"].as_str().unwrap();
 
-        wait_for_email(&app).await;
+        assert_eq!(app.drain_jobs().await, 1);
         let email = app.last_sent_email().await.expect("bug report email");
         assert_eq!(email.to_addr, "bugs@example.test");
-        assert!(email.subject.contains("incident.opened (user_bug_report)"));
+        assert!(email.subject.contains("Bug report:"));
         assert!(email.subject.ends_with("Dashboard chart freezes"));
         let text = &email.text_body;
         assert!(text.contains(&format!("Incident ID: {incident_id}")));
@@ -669,36 +694,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn falls_back_to_signup_notify_email_when_slabs_incident_email_is_unset() {
-        let app = crate::with_signup_notify_email(
-            Some("owner@example.test"),
-            crate::test_app_with_config(crate::with_incident_notify_fallback),
-        )
-        .await;
-        let (_session, cookie) = app
-            .ctx
-            .auth
-            .create_session("usr_member", "member", 1)
-            .await
-            .unwrap();
-
-        let boundary = "SLABSBUGFALLBACK";
-        let body = format!(
-            "--{boundary}\r\nContent-Disposition: form-data; name=\"description\"\r\n\r\nAlert email link returned 404.\r\n--{boundary}--\r\n"
-        );
-        let res = app
-            .request(report_request(cookie.value(), boundary, body.into_bytes()))
-            .await;
-        assert_eq!(res.status, StatusCode::CREATED);
-
-        wait_for_email(&app).await;
-        let email = app.last_sent_email().await.expect("fallback email");
-        assert_eq!(email.to_addr, "owner@example.test");
-        assert!(email.subject.ends_with("Alert email link returned 404."));
-        assert!(email.text_body.contains("Attachments: None"));
-    }
-
-    #[tokio::test]
     async fn skips_notification_when_no_notify_email_is_configured() {
         let app = crate::test_app().await;
         let (_session, cookie) = app
@@ -712,13 +707,14 @@ mod tests {
         let body = format!(
             "--{boundary}\r\nContent-Disposition: form-data; name=\"description\"\r\n\r\nMinor alignment glitch.\r\n--{boundary}--\r\n"
         );
-        let res = app
-            .request(report_request(cookie.value(), boundary, body.into_bytes()))
-            .await;
+        let res = crate::with_signup_notify_email(
+            None,
+            app.request(report_request(cookie.value(), boundary, body.into_bytes())),
+        )
+        .await;
         assert_eq!(res.status, StatusCode::CREATED);
         assert_eq!(app.drain_jobs().await, 0);
 
-        // With no recipients, Slabs skips the email before spawning any send.
         assert!(app.sent_emails().await.is_empty());
     }
 

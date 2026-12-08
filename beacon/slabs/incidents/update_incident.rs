@@ -1,4 +1,5 @@
 use axum::extract::{Path, State};
+use axum::http::HeaderMap;
 use axum::response::Response;
 use axum_extra::extract::CookieJar;
 use serde::Deserialize;
@@ -25,6 +26,7 @@ struct UpdateIncidentInput {
 
 async fn handle(
     State(ctx): State<AppCtx>,
+    headers: HeaderMap,
     jar: CookieJar,
     Path(incident_id): Path<String>,
     SlabForm(input): SlabForm<UpdateIncidentInput>,
@@ -168,6 +170,7 @@ async fn handle(
 
     Ok(htmx::flash_redirect(
         &ctx.auth,
+        &headers,
         jar,
         &crate::routes::incidents::show_incident(&incident_id),
         &Flash::success("Incident updated."),
@@ -206,7 +209,7 @@ mod tests {
         let inc_id = seed_incident(&app).await;
 
         let ok_resp = app
-            .post_form_with_cookie(
+            .post_plain_form_with_cookie(
                 &format!("/incidents/{inc_id}/edit"),
                 &cookie,
                 "status=resolved&severity=major&body_md=Issue+mitigated+and+verified&version=1",

@@ -1,4 +1,5 @@
 use axum::extract::{Path, State};
+use axum::http::HeaderMap;
 use axum::response::Response;
 use axum_extra::extract::CookieJar;
 use serde::Deserialize;
@@ -26,6 +27,7 @@ struct AcceptInput {
 async fn handle(
     State(ctx): State<AppCtx>,
     ClientIp(ip): ClientIp,
+    headers: HeaderMap,
     jar: CookieJar,
     Path(token): Path<String>,
     SlabForm(input): SlabForm<AcceptInput>,
@@ -117,6 +119,7 @@ async fn handle(
     };
     Ok(htmx::flash_redirect(
         &ctx.auth,
+        &headers,
         jar,
         crate::routes::organizations::show_organization(),
         &Flash::success(message),

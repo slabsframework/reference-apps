@@ -1,6 +1,6 @@
 use axum::{
     extract::State,
-    http::StatusCode,
+    http::{HeaderMap, StatusCode},
     response::{IntoResponse, Redirect, Response},
 };
 use axum_extra::extract::CookieJar;
@@ -31,6 +31,7 @@ struct RequestCodeInput {
 async fn handle(
     State(ctx): State<AppCtx>,
     ClientIp(ip): ClientIp,
+    headers: HeaderMap,
     jar: CookieJar,
     SlabForm(input): SlabForm<RequestCodeInput>,
 ) -> SlabResult<Response> {
@@ -78,6 +79,7 @@ async fn handle(
     if input.resend == "1" {
         return Ok(htmx::flash_redirect(
             &ctx.auth,
+            &headers,
             jar,
             code_page,
             &Flash::info(

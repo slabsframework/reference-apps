@@ -89,12 +89,7 @@ async fn handle(
             "must be alphanumeric or underscore",
         )
         .email("email", &email)
-        .password_len(
-            "password",
-            &input.password,
-            8,
-            ctx.auth.max_password_chars(),
-        );
+        .password_len("password", &input.password, 8, 128);
     if !v.is_empty() {
         return Ok(render_sign_up_error(&ctx, &headers, v.errors()));
     }
@@ -182,7 +177,7 @@ async fn handle(
         .await?;
     tx.commit().await?;
 
-    Ok(htmx::flash_redirect_for(
+    Ok(htmx::flash_redirect(
         &ctx.auth,
         &headers,
         jar.add(cookie),

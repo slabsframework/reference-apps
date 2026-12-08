@@ -56,7 +56,7 @@ and `full_page` by placing a copy of that form inside the normal page layout. Re
 representation and HTTP 422. `Page::new` and `Page::bare().with_htmx(true)` configure
 422 swapping. Do not return only a fragment to a standard browser submission.
 
-On success, return `html::htmx::flash_redirect_for(&ctx.auth, &headers, jar, path, &flash)`
+On success, return `html::htmx::flash_redirect(&ctx.auth, &headers, jar, path, &flash)`
 or an updated fragment. It sends `303 See Other` to browser requests and `200 OK` with
 `HX-Redirect` to HTMX requests. Do not return a `303` to HTMX: the browser follows it
 inside the request and HTMX swaps the destination page into the form.

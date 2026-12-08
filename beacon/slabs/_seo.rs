@@ -1,5 +1,6 @@
 use axum::http::HeaderMap;
 use serde_json::{json, Value};
+use slabs::json_ld;
 use slabs::prelude::*;
 
 pub const BEACON_REPO_URL: &str =

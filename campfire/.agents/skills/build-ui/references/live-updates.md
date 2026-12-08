@@ -118,6 +118,20 @@ mean its changes have been saved. If the product requires editable live rows, tr
 that editing state explicitly and defer refresh until saving/canceling finishes.
 Do not steal focus or scroll the page on every event.
 
+## Flash toast notifications
+
+When enhancing `html::flash_banner(flash)` into a floating auto-dismissing toast:
+
+- Render the banner inside a landmark container (`data-flash-toaster`, `role="status"`,
+  `aria-live="polite"`) with a plain close `<button type="button" data-toast-close>` so
+  the message stays readable and dismissible without JavaScript.
+- In `assets/behaviors/flash-toast.js`, pause the auto-dismiss timer on `mouseenter` and
+  `focusin`, resume on `mouseleave`/`focusout` (clamping remaining time to at least 1.2s),
+  dismiss on `Escape` when focused, and skip exit transitions when
+  `matchMedia("(prefers-reduced-motion: reduce)").matches` is true.
+- Bind toasts idempotently (`dataset.toastBound = "true"`) on initial load and on
+  `htmx:afterSwap` so OOB flash banners receive the same behavior without duplicate timers.
+
 ## Verify
 
 - Initial HTML contains useful content without JavaScript; Refresh follows a real URL.

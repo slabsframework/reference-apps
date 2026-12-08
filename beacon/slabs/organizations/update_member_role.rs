@@ -157,7 +157,7 @@ async fn handle(
 
     tx.commit().await?;
 
-    Ok(htmx::flash_redirect_for(
+    Ok(htmx::flash_redirect(
         &ctx.auth,
         &headers,
         jar,
@@ -392,13 +392,14 @@ mod tests {
             &Method::POST,
             &format!("{path}/remove"),
         );
-        let plain_csrf = html::csrf_token(&app.ctx.auth, &alice.session_id);
+        let wrong_route =
+            html::action_token(&app.ctx.auth, &alice.session_id, &Method::POST, "/logout");
         for token in [
             String::new(),
             "invalid".to_string(),
             for_carol,
             for_removal,
-            plain_csrf,
+            wrong_route,
         ] {
             app.post_form_with_cookie(
                 &path,

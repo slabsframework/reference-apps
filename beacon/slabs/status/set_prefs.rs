@@ -7,6 +7,8 @@ use axum_extra::extract::CookieJar;
 use serde::Deserialize;
 use slabs::prelude::*;
 
+use crate::discovered_slabs::_layout::set_theme_cookie;
+
 pub fn slab() -> SlabDef {
     SlabDef::post("/prefs", handle)
         .name("status.set_prefs")
@@ -44,7 +46,7 @@ async fn handle(
     v.finish()?;
 
     if let Some(t) = theme {
-        jar = set_theme_cookie(&ctx.auth, jar, Theme::parse_theme(t))?;
+        jar = set_theme_cookie(&ctx, jar, Theme::parse_theme(t))?;
     }
 
     let message = match theme {
@@ -63,6 +65,7 @@ async fn handle(
 
     Ok(htmx::flash_redirect(
         &ctx.auth,
+        &headers,
         jar,
         redirect_to,
         &Flash::success(message),

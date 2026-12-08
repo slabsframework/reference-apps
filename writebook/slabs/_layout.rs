@@ -1,3 +1,4 @@
+use slabs::json_ld;
 use slabs::prelude::*;
 
 const DEFAULT_DESCRIPTION: &str = "Book publishing platform built on Slabs Transaction Scripts.";

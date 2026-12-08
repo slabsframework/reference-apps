@@ -10,7 +10,7 @@ use crate::discovered_slabs::_layout;
 pub fn slab() -> SlabDef {
     SlabDef::post("/web/rooms", handle)
         .name("web.create_room_form")
-        .summary("HTMX form action creating a new room, setting a signed flash cookie, and redirecting via flash_redirect_for")
+        .summary("HTMX form action creating a new room, setting a signed flash cookie, and redirecting via flash_redirect")
 }
 
 #[derive(Debug, Deserialize)]
@@ -124,7 +124,7 @@ async fn handle(
         .scoped(&account_id)
         .publish_json("rooms", "room.created", &room);
 
-    Ok(htmx::flash_redirect_for(
+    Ok(htmx::flash_redirect(
         &ctx.auth,
         &headers,
         jar,

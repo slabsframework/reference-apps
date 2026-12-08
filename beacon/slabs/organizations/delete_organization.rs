@@ -190,7 +190,7 @@ async fn handle(
 
     cleanup_deleted_organization_assets(&ctx, &cleanup).await;
 
-    Ok(htmx::flash_redirect_for(
+    Ok(htmx::flash_redirect(
         &ctx.auth,
         &headers,
         jar,
@@ -911,14 +911,12 @@ mod tests {
                     .unwrap(),
             ),
             (
-                "organization_access_tokens",
-                sqlx::query_scalar(
-                    "SELECT COUNT(*) FROM organization_access_tokens WHERE organization_id = ?",
-                )
-                .bind(&org_id)
-                .fetch_one(app.ctx.db.reader())
-                .await
-                .unwrap(),
+                "slabs_access_tokens (scoped)",
+                sqlx::query_scalar("SELECT COUNT(*) FROM slabs_access_tokens WHERE scope = ?")
+                    .bind(&org_id)
+                    .fetch_one(app.ctx.db.reader())
+                    .await
+                    .unwrap(),
             ),
         ];
         for (table, count) in checks {
@@ -959,7 +957,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_plain_csrf_token_cannot_delete_the_organization() {
+    async fn an_action_token_for_another_route_cannot_delete_the_organization() {
         let app = crate::test_app().await;
         let (org_id, user_ids) = seed_custom_org(&app, "Acme Ops", "acme-ops").await;
         let (session, cookie) = app
@@ -969,12 +967,17 @@ mod tests {
             .await
             .unwrap();
         let cookie_hdr = format!("{}={}", cookie.name(), cookie.value());
-        let plain = html::csrf_token(&app.ctx.auth, &session.id);
+        let other = html::action_token(
+            &app.ctx.auth,
+            &session.id,
+            &axum::http::Method::POST,
+            "/logout",
+        );
 
         app.post_form_with_cookie(
             "/organization/delete",
             &cookie_hdr,
-            &format!("organization_id={org_id}&csrf_token={plain}"),
+            &format!("organization_id={org_id}&csrf_token={other}"),
         )
         .await
         .assert_forbidden();

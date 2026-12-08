@@ -276,7 +276,7 @@ async fn handle(
         .await?;
     tx.commit().await?;
 
-    Ok(htmx::flash_redirect_for(
+    Ok(htmx::flash_redirect(
         &ctx.auth,
         &headers,
         jar.add(cookie),

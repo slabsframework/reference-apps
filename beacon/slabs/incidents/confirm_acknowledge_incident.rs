@@ -1,5 +1,5 @@
 use axum::extract::{Path, State};
-use axum::http::Uri;
+use axum::http::{HeaderMap, Uri};
 use axum::response::Response;
 use axum_extra::extract::CookieJar;
 use slabs::prelude::*;
@@ -15,6 +15,7 @@ pub fn slab() -> SlabDef {
 
 async fn handle(
     State(ctx): State<AppCtx>,
+    headers: HeaderMap,
     jar: CookieJar,
     uri: Uri,
     Path(incident_id): Path<String>,
@@ -67,6 +68,7 @@ async fn handle(
 
     Ok(htmx::flash_redirect(
         &ctx.auth,
+        &headers,
         jar,
         &crate::routes::incidents::show_incident(&incident_id),
         &Flash::success("Incident acknowledged."),

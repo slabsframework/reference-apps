@@ -1,6 +1,10 @@
 use std::collections::BTreeMap;
 
-use axum::{extract::State, http::HeaderMap, response::Response};
+use axum::{
+    extract::State,
+    http::{HeaderMap, Method, Uri},
+    response::Response,
+};
 use axum_extra::extract::CookieJar;
 use serde::Deserialize;
 use slabs::prelude::*;
@@ -46,7 +50,12 @@ async fn error_response(
     form: &ChangePasswordForm<'_>,
     errors: &BTreeMap<String, Vec<String>>,
 ) -> Response {
-    let csrf_token = html::csrf_token(&ctx.auth, &session.id);
+    let csrf_token = html::action_token(
+        &ctx.auth,
+        &session.id,
+        &Method::POST,
+        crate::routes::settings::update_password(),
+    );
     let partial = render_change_password_form(form, &csrf_token, errors);
     let full_page = render_change_password_page(ctx, jar, session, None, form, errors).await;
     htmx::form_error_response(headers, partial, full_page)
@@ -56,6 +65,7 @@ async fn handle(
     State(ctx): State<AppCtx>,
     ClientIp(ip): ClientIp,
     headers: HeaderMap,
+    uri: Uri,
     jar: CookieJar,
     SlabForm(input): SlabForm<UpdatePasswordInput>,
 ) -> SlabResult<Response> {
@@ -65,7 +75,13 @@ async fn handle(
         .check_in("password_change_ip", &ip, 30, 300)?;
     ctx.rate_limit
         .check_in("password_change_user", &session.user_id, 10, 300)?;
-    html::verify_csrf(&ctx.auth, &session.id, &input.csrf_token)?;
+    html::verify_action_token(
+        &ctx.auth,
+        &session.id,
+        &Method::POST,
+        uri.path(),
+        &input.csrf_token,
+    )?;
 
     let (email, stored_hash): (String, String) =
         sqlx::query_as("SELECT email, password_hash FROM users WHERE id = ?")
@@ -135,7 +151,7 @@ async fn handle(
         message.push_str(" Your personal access tokens were deleted.");
     }
     let jar = apply_bound_session(&ctx, jar, bound);
-    Ok(htmx::flash_redirect_for(
+    Ok(htmx::flash_redirect(
         &ctx.auth,
         &headers,
         jar,
@@ -179,7 +195,15 @@ mod tests {
             .await
             .unwrap();
         let cookie_hdr = format!("{}={}", cookie.name(), cookie.value());
-        (cookie_hdr, html::csrf_token(&app.ctx.auth, &session.id))
+        (
+            cookie_hdr,
+            html::action_token(
+                &app.ctx.auth,
+                &session.id,
+                &axum::http::Method::POST,
+                "/account/password",
+            ),
+        )
     }
 
     fn form(csrf: &str, current: &str, new: &str, confirm: &str) -> String {

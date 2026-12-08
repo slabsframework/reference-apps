@@ -317,15 +317,11 @@ pub async fn delete_organization_in_tx(
         .execute(&mut **tx)
         .await?;
 
-    // Revoke every personal access token bound to this organization. Deleting the
-    // organization only drops the binding, so the tokens themselves go first.
-    sqlx::query(
-        "DELETE FROM slabs_access_tokens WHERE id IN \
-         (SELECT token_id FROM organization_access_tokens WHERE organization_id = ?)",
-    )
-    .bind(organization_id)
-    .execute(&mut **tx)
-    .await?;
+    // Revoke every personal access token bound to this organization.
+    ctx.auth
+        .scoped(organization_id)
+        .revoke_access_tokens_in_tx(tx)
+        .await?;
 
     // Deleting webhooks cascades slabs_webhook_deliveries via foreign key.
     ctx.webhooks
@@ -450,14 +446,14 @@ pub async fn load_current_organization(
 pub async fn load_principal_organization(
     ctx: &AppCtx,
     jar: &CookieJar,
-    headers: &HeaderMap,
+    _headers: &HeaderMap,
     principal: &Principal,
 ) -> SlabResult<CurrentOrganization> {
     if principal.auth_kind != "bearer" {
         return load_current_organization(ctx, jar, &principal.user_id, &principal.role).await;
     }
 
-    let Some(organization_id) = bearer_token_organization(ctx, headers).await? else {
+    let Some(organization_id) = principal.scope.as_deref() else {
         return Err(SlabError::forbidden(
             "This token is not linked to an organization. Create a new token in Account.",
         ));
@@ -480,38 +476,6 @@ pub async fn load_principal_organization(
         role,
         memberships,
     })
-}
-
-/// Look up the organization bound to the request's `Authorization: Bearer` token.
-async fn bearer_token_organization(
-    ctx: &AppCtx,
-    headers: &HeaderMap,
-) -> SlabResult<Option<String>> {
-    let Some(raw_token) = bearer_token(headers) else {
-        return Ok(None);
-    };
-    let token_hash = ctx.auth.hash_token(raw_token);
-    // slabs:allow-unscoped: resolves the organization from the caller's own token digest
-    let organization_id = sqlx::query_scalar(
-        "SELECT b.organization_id \
-         FROM slabs_access_tokens t \
-         JOIN organization_access_tokens b ON b.token_id = t.id \
-         WHERE t.token_hash = ?",
-    )
-    .bind(&token_hash)
-    .fetch_optional(ctx.db.reader())
-    .await?;
-    Ok(organization_id)
-}
-
-/// Extract the raw token the same way `ctx.auth.optional_auth` does.
-fn bearer_token(headers: &HeaderMap) -> Option<&str> {
-    let value = headers.get(header::AUTHORIZATION)?.to_str().ok()?;
-    let prefix = value.get(..7)?;
-    if !prefix.eq_ignore_ascii_case("bearer ") {
-        return None;
-    }
-    value.get(7..).map(str::trim)
 }
 
 pub async fn load_optional_organization(

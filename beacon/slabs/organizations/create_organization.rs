@@ -169,7 +169,7 @@ async fn handle(
     let jar = apply_bound_session(&ctx, jar, bound);
     tx.commit().await?;
 
-    Ok(htmx::flash_redirect_for(
+    Ok(htmx::flash_redirect(
         &ctx.auth,
         &headers,
         jar,

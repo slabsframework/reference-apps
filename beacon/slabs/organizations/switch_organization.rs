@@ -1,4 +1,5 @@
 use axum::extract::State;
+use axum::http::HeaderMap;
 use axum::response::Response;
 use axum_extra::extract::CookieJar;
 use serde::Deserialize;
@@ -25,6 +26,7 @@ struct SwitchInput {
 
 async fn handle(
     State(ctx): State<AppCtx>,
+    headers: HeaderMap,
     jar: CookieJar,
     SlabForm(input): SlabForm<SwitchInput>,
 ) -> SlabResult<Response> {
@@ -78,6 +80,7 @@ async fn handle(
 
     Ok(htmx::flash_redirect(
         &ctx.auth,
+        &headers,
         jar,
         &destination,
         &Flash::success(format!("Switched to {target_name}.")),

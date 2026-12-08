@@ -249,6 +249,7 @@ async fn handle(
 
     Ok(htmx::flash_redirect(
         &ctx.auth,
+        &headers,
         jar,
         &crate::routes::incidents::show_incident(&inc_id),
         &Flash::success("Incident declared."),

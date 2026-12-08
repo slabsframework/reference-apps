@@ -185,6 +185,7 @@ async fn handle(
 
     Ok(htmx::flash_redirect(
         &ctx.auth,
+        &headers,
         jar,
         crate::routes::status::show_status(),
         &Flash::success("Check your inbox for a confirmation link."),

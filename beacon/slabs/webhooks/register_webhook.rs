@@ -1,10 +1,13 @@
-use axum::{extract::State, http::StatusCode, Json};
+use axum::{
+    extract::State,
+    http::{Method, StatusCode},
+    Json,
+};
 use axum_extra::extract::CookieJar;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use slabs::prelude::*;
 
-use crate::discovered_slabs::_action_tokens::delete_token;
 use crate::discovered_slabs::_limits::{ALLOWED_WEBHOOK_ACTIONS, MAX_WEBHOOKS_PER_ORG};
 use crate::discovered_slabs::_organizations::{
     load_current_organization, require_verified_email, webhook_scope_for_org,
@@ -97,7 +100,7 @@ async fn handle(
     tx.commit().await?;
 
     let delete_url = crate::routes::webhooks::delete_webhook(&record.id);
-    let delete_token = delete_token(&ctx, &session.id, &delete_url);
+    let delete_token = html::action_token(&ctx.auth, &session.id, &Method::DELETE, &delete_url);
 
     Ok((
         StatusCode::CREATED,
@@ -181,11 +184,11 @@ mod tests {
 
     #[tokio::test]
     async fn registration_returns_working_session_bound_delete_token() {
-        use crate::discovered_slabs::_action_tokens::ACTION_TOKEN_HEADER;
         use axum::{
             body::Body,
             http::{header, Method, Request},
         };
+        use slabs::ACTION_TOKEN_HEADER;
 
         let app = crate::test_app().await;
         let admin_cookie = app.acting_as("usr_admin", "admin").await;

@@ -126,6 +126,7 @@ async fn handle(
 
     Ok(htmx::flash_redirect(
         &ctx.auth,
+        &headers,
         jar,
         crate::routes::settings::show_settings(),
         &Flash::info(toast_message),

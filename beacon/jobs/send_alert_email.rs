@@ -33,13 +33,42 @@ pub struct AlertEmailPayload {
     pub code: Option<String>,
 }
 
+fn resolve_email_url(ctx: &AppCtx, raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.chars().any(char::is_control) {
+        return None;
+    }
+    if trimmed.starts_with('/') && !trimmed.starts_with("//") {
+        return Some(ctx.public_url(None, trimmed));
+    }
+    if trimmed.starts_with("https://") || trimmed.starts_with("http://") {
+        return Some(trimmed.to_string());
+    }
+    None
+}
+
+fn email_cta(label: &str, url: &str) -> Markup {
+    maud! {
+        p style="margin:20px 0 0;" {
+            a href=(url) style="display:inline-block;padding:10px 18px;border-radius:6px;background-color:#18181b;color:#ffffff;font-size:14px;font-weight:600;text-decoration:none;" {
+                (label)
+            }
+        }
+    }
+}
+
+fn email_link(label: &str, url: &str) -> Markup {
+    maud! {
+        a href=(url) style="color:#52525b;text-decoration:underline;" { (label) }
+    }
+}
+
 async fn handle(ctx: AppCtx, payload: Value) -> SlabResult<()> {
     let input: AlertEmailPayload = serde_json::from_value(payload)
         .map_err(|e| SlabError::bad_request(format!("invalid send_alert_email payload: {e}")))?;
 
     let is_auth =
         input.is_auth_email || input.code.as_deref().is_some_and(|c| !c.trim().is_empty());
-    let base_url = ctx.public_base_url(None);
     let cta = input
         .cta_label
         .as_deref()
@@ -49,7 +78,7 @@ async fn handle(ctx: AppCtx, payload: Value) -> SlabResult<()> {
             input
                 .cta_url
                 .as_deref()
-                .and_then(|url| resolve_email_url(&base_url, url)),
+                .and_then(|url| resolve_email_url(&ctx, url)),
         );
 
     let footer_link = input
@@ -61,7 +90,7 @@ async fn handle(ctx: AppCtx, payload: Value) -> SlabResult<()> {
             input
                 .footer_link_url
                 .as_deref()
-                .and_then(|url| resolve_email_url(&base_url, url)),
+                .and_then(|url| resolve_email_url(&ctx, url)),
         );
 
     let sign_in_code = input

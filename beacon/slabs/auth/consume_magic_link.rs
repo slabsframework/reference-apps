@@ -1,4 +1,4 @@
-use axum::{extract::State, response::Response};
+use axum::{extract::State, http::HeaderMap, response::Response};
 use axum_extra::extract::CookieJar;
 use serde::Deserialize;
 use slabs::prelude::*;
@@ -29,6 +29,7 @@ struct VerifyInput {
 async fn handle(
     State(ctx): State<AppCtx>,
     ClientIp(ip): ClientIp,
+    headers: HeaderMap,
     jar: CookieJar,
     SlabForm(input): SlabForm<VerifyInput>,
 ) -> SlabResult<Response> {
@@ -52,6 +53,7 @@ async fn handle(
     let Some(consumed) = consumed else {
         return Ok(htmx::flash_redirect(
             &ctx.auth,
+            &headers,
             jar,
             crate::routes::auth::show_login(),
             &Flash::error("Invalid or expired sign-in code."),
@@ -67,6 +69,7 @@ async fn handle(
     let Some((user_id, role)) = user else {
         return Ok(htmx::flash_redirect(
             &ctx.auth,
+            &headers,
             jar,
             crate::routes::auth::show_login(),
             &Flash::error("Invalid or expired sign-in code."),
@@ -124,7 +127,13 @@ async fn handle(
         crate::routes::organizations::list_organizations()
     };
     let jar = apply_bound_session(&ctx, jar, bound);
-    Ok(htmx::flash_redirect(&ctx.auth, jar, destination, &flash))
+    Ok(htmx::flash_redirect(
+        &ctx.auth,
+        &headers,
+        jar,
+        destination,
+        &flash,
+    ))
 }
 
 #[cfg(test)]

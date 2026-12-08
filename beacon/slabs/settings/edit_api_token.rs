@@ -35,8 +35,7 @@ async fn handle(
     let token: AccountToken = sqlx::query_as(
         "SELECT t.id, t.description, t.permission, t.created_at, o.name AS organization_name \
          FROM slabs_access_tokens t \
-         LEFT JOIN organization_access_tokens b ON b.token_id = t.id \
-         LEFT JOIN organizations o ON o.id = b.organization_id \
+         LEFT JOIN organizations o ON o.id = t.scope \
          WHERE t.id = ? AND t.user_id = ? AND (t.expires_at IS NULL OR t.expires_at > ?)",
     )
     .bind(&token_id)

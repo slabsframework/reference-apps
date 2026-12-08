@@ -15,9 +15,21 @@ use crate::discovered_slabs::_seo::{
 };
 
 const HEARTBEAT_SECRET_COOKIE_NAME: &str = "beacon_hb_secret";
+pub const THEME_COOKIE_NAME: &str = "slabs_theme";
+const THEME_COOKIE_TTL: std::time::Duration = std::time::Duration::from_secs(60 * 60 * 24 * 365);
 
 pub fn resolve_theme(ctx: &AppCtx, jar: &CookieJar) -> Theme {
-    read_theme_cookie(&ctx.auth, jar, ctx.config.default_theme)
+    ctx.auth
+        .verify_cookie(jar, THEME_COOKIE_NAME)
+        .map(|value| Theme::parse_theme(&value))
+        .unwrap_or(ctx.config.default_theme)
+}
+
+pub fn set_theme_cookie(ctx: &AppCtx, jar: CookieJar, theme: Theme) -> SlabResult<CookieJar> {
+    let cookie = ctx
+        .auth
+        .sign_cookie(THEME_COOKIE_NAME, theme.as_str(), THEME_COOKIE_TTL)?;
+    Ok(jar.add(cookie))
 }
 
 /// Store a one-time encrypted heartbeat secret in a signed HttpOnly cookie scoped to `monitor_id`
@@ -626,7 +638,7 @@ pub fn shell_themed_with_seo(
                                             aria-current=[on_account_page.then_some("page")]
                                         { "Account" }
                                         form method="post" action=(crate::routes::auth::logout()) class="bc-account-form" {
-                                            input type="hidden" name="csrf_token" value=(html::csrf_token(&ctx.auth, &ses.id));
+                                            input type="hidden" name="csrf_token" value=(html::action_token(&ctx.auth, &ses.id, &axum::http::Method::POST, crate::routes::auth::logout()));
                                             button type="submit" class="bc-account-menu-item bc-account-menu-logout" {
                                                 "Log out"
                                             }

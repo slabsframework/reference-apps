@@ -239,6 +239,7 @@ async fn handle(
 
     Ok(htmx::flash_redirect(
         &ctx.auth,
+        &headers,
         jar,
         &build_monitor_href(&monitor.id, window, None, None, None),
         &Flash::info(format!("Check completed: {status} ({latency_ms} ms)")),

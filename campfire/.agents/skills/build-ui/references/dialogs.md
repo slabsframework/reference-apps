@@ -102,16 +102,45 @@ confirmation. A full navigation after success requires no custom cleanup.
 .confirm-dialog:not([open]) { display: none; }
 .confirm-dialog {
   max-inline-size: min(32rem, calc(100% - 2rem));
-  max-block-size: calc(100% - 2rem);
+  max-block-size: calc(100dvh - 2rem);
+  margin: auto;
   overflow: auto;
+  overscroll-behavior: contain;
   padding: 1.5rem;
 }
 .confirm-dialog::backdrop { background: rgb(0 0 0 / 0.5); }
 .confirm-dialog :focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
+
+/* If card sections trim first/last child margins, exclude <dialog> so top-layer
+   auto-margin centering is never overridden into an edge-pinned box: */
+.card > section > :first-child:not(dialog) { margin-top: 0; }
+.card > section > :last-child:not(dialog) { margin-bottom: 0; }
+
+/* On narrow phones, attach the dialog to the bottom edge as a full-width sheet so
+   stacked confirmation buttons stay within thumb reach. */
+@media (max-width: 640px) {
+  .confirm-dialog {
+    width: 100%;
+    max-inline-size: 100%;
+    max-block-size: calc(100dvh - 1rem);
+    margin: auto 0 0;
+    border-block-end: 0;
+    border-radius: 1rem 1rem 0 0;
+  }
+}
+
+/* Gate entrance animations on prefers-reduced-motion: no-preference. */
+@media (prefers-reduced-motion: no-preference) {
+  .confirm-dialog { animation: dialog-in 160ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+}
+@keyframes dialog-in {
+  from { opacity: 0; transform: translateY(0.5rem); }
+  to { opacity: 1; transform: translateY(0); }
+}
 ```
 
-No motion or new dialog attributes are required. Unsupported dialog APIs leave the
-confirmation link intact; JavaScript-disabled users receive the full page.
+Unsupported dialog APIs leave the confirmation link intact; JavaScript-disabled users
+receive the full page.
 
 ## Verify
 

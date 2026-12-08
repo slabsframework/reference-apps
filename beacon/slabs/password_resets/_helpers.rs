@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use axum::response::Response;
+use axum::{http::HeaderMap, response::Response};
 use axum_extra::extract::CookieJar;
 use slabs::prelude::*;
 
@@ -114,9 +114,10 @@ pub fn clear_grant(ctx: &AppCtx, jar: CookieJar) -> CookieJar {
 }
 
 /// Send the browser back to the first step after its cookie expired.
-pub fn start_over(ctx: &AppCtx, jar: CookieJar) -> Response {
+pub fn start_over(ctx: &AppCtx, headers: &HeaderMap, jar: CookieJar) -> Response {
     htmx::flash_redirect(
         &ctx.auth,
+        headers,
         jar,
         crate::routes::password_resets::show_forgot(),
         &Flash::error("Your reset code expired. Enter your email address to get a new one."),

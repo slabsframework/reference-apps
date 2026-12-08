@@ -99,6 +99,7 @@ async fn handle(
 
     Ok(htmx::flash_redirect(
         &ctx.auth,
+        &headers,
         jar,
         crate::routes::auth::show_login(),
         &Flash::info(message),

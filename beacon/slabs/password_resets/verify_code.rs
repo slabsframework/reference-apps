@@ -1,6 +1,6 @@
 use axum::{
     extract::State,
-    http::StatusCode,
+    http::{HeaderMap, StatusCode},
     response::{IntoResponse, Redirect, Response},
 };
 use axum_extra::extract::CookieJar;
@@ -25,11 +25,12 @@ struct VerifyCodeInput {
 async fn handle(
     State(ctx): State<AppCtx>,
     ClientIp(ip): ClientIp,
+    headers: HeaderMap,
     jar: CookieJar,
     SlabForm(input): SlabForm<VerifyCodeInput>,
 ) -> SlabResult<Response> {
     let Some(email) = remembered_email(&ctx, &jar) else {
-        return Ok(start_over(&ctx, jar));
+        return Ok(start_over(&ctx, &headers, jar));
     };
     ctx.rate_limit
         .check_in("password_reset_verify_ip", &ip, 15, 300)?;

@@ -85,6 +85,10 @@ ENV SLABS_ASSETS_DIR=/app/assets
 ENV SLABS_PUBLIC_DIR=/app/public
 ENV SLABS_LOG_FORMAT=json
 ENV SLABS_GIT_SHA=${SLABS_GIT_SHA}
+# Cap glibc per-thread arenas and fix the mmap threshold at 1 MiB so large freed buffers
+# return to the OS immediately instead of inflating container RSS.
+ENV MALLOC_ARENA_MAX=2
+ENV MALLOC_MMAP_THRESHOLD_=1048576
 EXPOSE 3000
 HEALTHCHECK --interval=15s --timeout=3s --start-period=10s --retries=3 \
   CMD curl -fsS "http://127.0.0.1:${PORT:-3000}/health/ready" || exit 1

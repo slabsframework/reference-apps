@@ -58,21 +58,6 @@ pub fn signup_notify_emails() -> Vec<String> {
     parse_notify_emails(&raw, "BEACON_SIGNUP_NOTIFY_EMAIL")
 }
 
-/// Send Slabs incident emails (bug reports, 5xx errors, panics, dead jobs) to
-/// `BEACON_SIGNUP_NOTIFY_EMAIL` when `SLABS_INCIDENT_NOTIFY_EMAIL` is unset, so
-/// deployments that only configured signup alerts still hear about bug reports.
-pub fn with_incident_notify_fallback(config: slabs::AppConfig) -> slabs::AppConfig {
-    if !config.incident_notify_emails.is_empty() {
-        return config;
-    }
-    let fallback = signup_notify_emails();
-    if fallback.is_empty() {
-        config
-    } else {
-        config.with_incident_notify_emails(fallback)
-    }
-}
-
 fn demo_incidents_enabled() -> bool {
     std::env::var("BEACON_SEED_DEMO_INCIDENTS")
         .ok()
@@ -151,7 +136,6 @@ async fn seed_demo_incidents(ctx: &slabs::prelude::AppCtx) -> slabs::SlabResult<
 }
 
 pub async fn boot(config: slabs::AppConfig) -> slabs::SlabResult<SlabsApp> {
-    let config = with_incident_notify_fallback(config);
     let app = SlabsApp::boot(config, &MIGRATOR, collect_slabs(), collect_jobs()).await?;
     if demo_incidents_enabled() {
         seed_demo_incidents(&app.ctx).await?;
@@ -218,18 +202,23 @@ pub async fn org_token(
     description: &str,
     permission: &str,
 ) -> (String, String) {
+    let mut tx = app.ctx.db.begin().await.expect("begin test token tx");
     let issued = app
         .ctx
         .auth
-        .issue_access_token(user_id, "member", description, permission)
+        .scoped(organization_id)
+        .issue_access_token_in_tx(
+            &mut tx,
+            user_id,
+            "member",
+            description,
+            permission,
+            None,
+            None,
+        )
         .await
         .expect("issue test bearer token");
-    sqlx::query("INSERT INTO organization_access_tokens (token_id, organization_id) VALUES (?, ?)")
-        .bind(&issued.id)
-        .bind(organization_id)
-        .execute(app.ctx.db.writer())
-        .await
-        .expect("bind test bearer token to organization");
+    tx.commit().await.expect("commit test token tx");
     (issued.id, issued.token)
 }
 
@@ -342,32 +331,6 @@ mod tests {
                 );
             },
         )
-        .await;
-    }
-
-    #[tokio::test]
-    async fn incident_notify_fallback_uses_signup_recipients_only_when_slabs_var_is_unset() {
-        let base = || slabs::AppConfig::for_test("beacon", std::env::temp_dir());
-
-        with_signup_notify_email(None, async {
-            assert!(with_incident_notify_fallback(base())
-                .incident_notify_emails
-                .is_empty());
-        })
-        .await;
-
-        with_signup_notify_email(Some("Owner@Example.com, not-an-email"), async {
-            assert_eq!(
-                with_incident_notify_fallback(base()).incident_notify_emails,
-                vec!["owner@example.com".to_string()]
-            );
-
-            let explicit = base().with_incident_notify_email("bugs@example.com, qa@example.com");
-            assert_eq!(
-                with_incident_notify_fallback(explicit).incident_notify_emails,
-                vec!["bugs@example.com".to_string(), "qa@example.com".to_string()]
-            );
-        })
         .await;
     }
 }

@@ -174,6 +174,7 @@ async fn handle(
 
     Ok(htmx::flash_redirect(
         &ctx.auth,
+        &headers,
         jar,
         &redirect_target,
         &flash,

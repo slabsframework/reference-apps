@@ -372,8 +372,7 @@ where
     let rows = sqlx::query_as(
         "SELECT t.id, t.description, t.permission, t.created_at, o.name AS organization_name \
          FROM slabs_access_tokens t \
-         LEFT JOIN organization_access_tokens b ON b.token_id = t.id \
-         LEFT JOIN organizations o ON o.id = b.organization_id \
+         LEFT JOIN organizations o ON o.id = t.scope \
          WHERE t.user_id = ? AND (t.expires_at IS NULL OR t.expires_at > ?) \
          ORDER BY t.created_at DESC, t.id DESC",
     )
@@ -670,7 +669,12 @@ pub async fn render_change_password_page(
     let current_org = load_optional_organization(ctx, jar, Some(session)).await;
     let brand = load_brand_for_viewer(ctx, current_org.as_ref()).await;
     let theme = resolve_theme(ctx, jar);
-    let csrf_token = html::csrf_token(&ctx.auth, &session.id);
+    let csrf_token = html::action_token(
+        &ctx.auth,
+        &session.id,
+        &axum::http::Method::POST,
+        crate::routes::settings::update_password(),
+    );
 
     let body = maud! {
         section class="mx-auto max-w-xl space-y-5" {

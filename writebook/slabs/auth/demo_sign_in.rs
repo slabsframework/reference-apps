@@ -1,4 +1,4 @@
-use axum::{extract::State, response::Response};
+use axum::{extract::State, http::HeaderMap, response::Response};
 use axum_extra::extract::CookieJar;
 use slabs::prelude::*;
 
@@ -9,7 +9,11 @@ pub fn slab() -> SlabDef {
         .public()
 }
 
-async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<Response> {
+async fn handle(
+    State(ctx): State<AppCtx>,
+    headers: HeaderMap,
+    jar: CookieJar,
+) -> SlabResult<Response> {
     if !crate::is_demo_mode() {
         return Err(SlabError::not_found("demo mode is not enabled"));
     }
@@ -34,6 +38,7 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<Respons
     let jar = jar.add(cookie);
     Ok(htmx::flash_redirect(
         &ctx.auth,
+        &headers,
         jar,
         crate::routes::web::show_bookshelf(),
         &Flash::info("Signed in to the read-only demo account."),

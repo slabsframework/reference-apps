@@ -94,12 +94,7 @@ async fn handle(
             "must be alphanumeric or underscore",
         )
         .email("admin_email", &admin_email)
-        .password_len(
-            "password",
-            &input.password,
-            8,
-            ctx.auth.max_password_chars(),
-        );
+        .password_len("password", &input.password, 8, 128);
     if !v.is_empty() {
         return Ok(render_setup_error(&ctx, &headers, v.errors()));
     }
@@ -109,7 +104,7 @@ async fn handle(
         .fetch_one(ctx.db.reader())
         .await?;
     if precheck_existing > 0 {
-        return Ok(htmx::flash_redirect_for(
+        return Ok(htmx::flash_redirect(
             &ctx.auth,
             &headers,
             jar,
@@ -125,7 +120,7 @@ async fn handle(
         .fetch_one(&mut *tx)
         .await?;
     if existing > 0 {
-        return Ok(htmx::flash_redirect_for(
+        return Ok(htmx::flash_redirect(
             &ctx.auth,
             &headers,
             jar,
@@ -199,7 +194,7 @@ async fn handle(
 
     tx.commit().await?;
 
-    Ok(htmx::flash_redirect_for(
+    Ok(htmx::flash_redirect(
         &ctx.auth,
         &headers,
         jar.add(cookie),

@@ -167,7 +167,7 @@ async fn handle(
         many => format!("Account and {} organizations deleted.", many.len()),
     };
 
-    Ok(htmx::flash_redirect_for(
+    Ok(htmx::flash_redirect(
         &ctx.auth,
         &headers,
         jar,
@@ -699,7 +699,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_plain_csrf_token_cannot_delete_the_account() {
+    async fn an_action_token_for_another_route_cannot_delete_the_account() {
         let app = crate::test_app().await;
         let (session, cookie) = app
             .ctx
@@ -708,12 +708,17 @@ mod tests {
             .await
             .unwrap();
         let cookie_hdr = format!("{}={}", cookie.name(), cookie.value());
-        let plain = html::csrf_token(&app.ctx.auth, &session.id);
+        let other = html::action_token(
+            &app.ctx.auth,
+            &session.id,
+            &axum::http::Method::POST,
+            "/logout",
+        );
 
         app.post_form_with_cookie(
             "/settings/account/delete",
             &cookie_hdr,
-            &format!("csrf_token={plain}"),
+            &format!("csrf_token={other}"),
         )
         .await
         .assert_forbidden();

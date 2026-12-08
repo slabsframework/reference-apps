@@ -1,11 +1,10 @@
 use axum::extract::State;
-use axum::http::HeaderMap;
+use axum::http::{HeaderMap, Method};
 use axum_extra::extract::CookieJar;
 use serde::{Deserialize, Serialize};
 use slabs::prelude::*;
 
 use super::_helpers::{paused_badge, toggle_monitor_form};
-use crate::discovered_slabs::_action_tokens::delete_token_headers;
 use crate::discovered_slabs::_layout::{
     icon_grip_vertical, icon_minus, icon_plus, load_brand_for_org, resolve_theme, shell_themed,
     status_badge, Brand, ShellNav,
@@ -354,7 +353,7 @@ fn render_page(
                                     button type="button"
                                         class="btn-destructive btn-sm"
                                         hx-delete=(delete_path)
-                                        hx-headers=(delete_token_headers(ctx, &session.id, &delete_path))
+                                        hx-headers=(htmx::action_token_headers(&ctx.auth, &session.id, &Method::DELETE, &delete_path))
                                         hx-confirm=(format!("Delete monitor {}?", m.name))
                                     { "Delete" }
                                 }

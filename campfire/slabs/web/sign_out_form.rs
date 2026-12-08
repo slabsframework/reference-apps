@@ -15,7 +15,7 @@ async fn handle(
     jar: CookieJar,
 ) -> SlabResult<Response> {
     let removal = ctx.auth.destroy_session(&jar).await?;
-    Ok(htmx::flash_redirect_for(
+    Ok(htmx::flash_redirect(
         &ctx.auth,
         &headers,
         jar.add(removal),

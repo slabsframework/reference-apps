@@ -16,7 +16,7 @@ async fn handle(
 ) -> SlabResult<Response> {
     let removal = ctx.auth.destroy_session(&jar).await?;
     let jar = jar.add(removal);
-    Ok(htmx::flash_redirect_for(
+    Ok(htmx::flash_redirect(
         &ctx.auth,
         &headers,
         jar,

@@ -58,122 +58,71 @@ async fn handle(
     v.one_of("permission", &input.permission, &["read", "write"]);
     v.finish()?;
 
-    // The limit counts tokens across every organization the user belongs to.
+    // Check the cross-organization token cap, issue the org-scoped token, and audit it
+    // atomically inside one `BEGIN IMMEDIATE` transaction.
+    let max_tokens_u64 = u64::try_from(MAX_PERSONAL_ACCESS_TOKENS).unwrap_or(5);
     let now = ctx.clock.now_rfc3339();
-    let (active_tokens,): (i64,) = sqlx::query_as(
+    let mut tx = ctx.db.begin().await?;
+    let (active_before,): (i64,) = sqlx::query_as(
         "SELECT COUNT(*) FROM slabs_access_tokens \
          WHERE user_id = ? AND (expires_at IS NULL OR expires_at > ?)",
     )
     .bind(&session.user_id)
     .bind(&now)
-    .fetch_one(ctx.db.reader())
+    .fetch_one(&mut *tx)
     .await?;
-    if active_tokens >= MAX_PERSONAL_ACCESS_TOKENS {
+    if active_before >= MAX_PERSONAL_ACCESS_TOKENS {
         return Err(token_limit_error());
     }
 
     let issued = ctx
         .auth
-        .issue_access_token_with_expiry(
+        .scoped(&org.id)
+        .issue_access_token_in_tx(
+            &mut tx,
             &session.user_id,
             &org.role,
             description,
             &input.permission,
             input.ttl_days,
+            Some(max_tokens_u64),
         )
-        .await?;
-
-    let binding = IssuedToken {
-        id: &issued.id,
-        permission: &issued.permission,
-        description: &issued.description,
-        ttl_days: input.ttl_days,
-    };
-    match bind_issued_token(&ctx, &session.user_id, &org.id, &binding, &now).await {
-        Ok(active_after) => Ok((
-            StatusCode::CREATED,
-            Json(CreatedTokenResponse {
-                id: issued.id,
-                token: issued.token,
-                permission: issued.permission,
-                description: issued.description,
-                organization_id: org.id,
-                organization_name: org.name,
-                active_token_count: active_after,
-                max_tokens: MAX_PERSONAL_ACCESS_TOKENS,
-            }),
-        )),
-        Err(err) => {
-            // The framework issues the token outside this transaction. Revoke it so a
-            // failed binding never leaves an unusable token counting against the limit.
-            if let Err(revoke_err) = ctx
-                .auth
-                .revoke_access_token(&issued.id, &session.user_id)
-                .await
-            {
-                tracing::warn!(
-                    error = %revoke_err,
-                    token_id = %issued.id,
-                    "failed to revoke personal access token after a failed organization binding"
-                );
-            }
-            Err(err)
-        }
-    }
-}
-
-struct IssuedToken<'a> {
-    id: &'a str,
-    permission: &'a str,
-    description: &'a str,
-    ttl_days: Option<i64>,
-}
-
-/// Re-check the limit, bind the new token to `organization_id`, and audit it in
-/// one `BEGIN IMMEDIATE` transaction. Returns the user's active token count.
-async fn bind_issued_token(
-    ctx: &AppCtx,
-    user_id: &str,
-    organization_id: &str,
-    issued: &IssuedToken<'_>,
-    now: &str,
-) -> SlabResult<i64> {
-    let mut tx = ctx.db.begin().await?;
-    let (active_after,): (i64,) = sqlx::query_as(
-        "SELECT COUNT(*) FROM slabs_access_tokens \
-         WHERE user_id = ? AND (expires_at IS NULL OR expires_at > ?)",
-    )
-    .bind(user_id)
-    .bind(now)
-    .fetch_one(&mut *tx)
-    .await?;
-    if active_after > MAX_PERSONAL_ACCESS_TOKENS {
-        return Err(token_limit_error());
-    }
-
-    sqlx::query("INSERT INTO organization_access_tokens (token_id, organization_id) VALUES (?, ?)")
-        .bind(issued.id)
-        .bind(organization_id)
-        .execute(&mut *tx)
-        .await?;
+        .await
+        .map_err(|err| match err {
+            SlabError::Conflict(_) => token_limit_error(),
+            other => other,
+        })?;
 
     ctx.audit
         .record_in_tx(
             &mut tx,
-            Some(user_id),
+            Some(&session.user_id),
             "user.token_created",
             "access_token",
-            issued.id,
+            &issued.id,
             &json!({
                 "permission": issued.permission,
                 "description": issued.description,
-                "organization_id": organization_id,
-                "ttl_days": issued.ttl_days,
+                "organization_id": org.id,
+                "ttl_days": input.ttl_days,
             }),
         )
         .await?;
     tx.commit().await?;
-    Ok(active_after)
+
+    Ok((
+        StatusCode::CREATED,
+        Json(CreatedTokenResponse {
+            id: issued.id,
+            token: issued.token,
+            permission: issued.permission,
+            description: issued.description,
+            organization_id: org.id,
+            organization_name: org.name,
+            active_token_count: active_before + 1,
+            max_tokens: MAX_PERSONAL_ACCESS_TOKENS,
+        }),
+    ))
 }
 
 #[cfg(test)]
@@ -220,14 +169,13 @@ mod tests {
     }
 
     async fn bound_organization(app: &slabs::test::TestApp, token_id: &str) -> String {
-        let (org_id,): (String,) = sqlx::query_as(
-            "SELECT organization_id FROM organization_access_tokens WHERE token_id = ?",
-        )
-        .bind(token_id)
-        .fetch_one(app.ctx.db.reader())
-        .await
-        .unwrap();
-        org_id
+        let (org_id,): (Option<String>,) =
+            sqlx::query_as("SELECT scope FROM slabs_access_tokens WHERE id = ?")
+                .bind(token_id)
+                .fetch_one(app.ctx.db.reader())
+                .await
+                .unwrap();
+        org_id.expect("token should have an organization scope")
     }
 
     #[tokio::test]

@@ -1,4 +1,10 @@
-use axum::{extract::State, http::HeaderMap, response::Response};
+use std::time::Duration;
+
+use axum::{
+    extract::State,
+    http::{header, HeaderMap, HeaderValue, StatusCode},
+    response::{IntoResponse, Response},
+};
 use slabs::prelude::*;
 
 pub fn slab() -> SlabDef {
@@ -11,10 +17,23 @@ pub fn slab() -> SlabDef {
 async fn handle(State(ctx): State<AppCtx>, headers: HeaderMap) -> SlabResult<Response> {
     // Draft and member-only pages carry a noindex tag instead of a Disallow rule: a crawler that
     // obeys robots.txt never fetches a blocked page, so it would never read the tag.
-    RobotsTxt::new()
-        .group(RobotsGroup::new("*").allow("/").disallow("/api/"))
-        .sitemap("/sitemap.xml")
-        .respond(&ctx, &headers)
+    let sitemap_url = ctx.public_url(Some(&headers), "/sitemap.xml");
+    let body = format!("User-agent: *\nAllow: /\nDisallow: /api/\n\nSitemap: {sitemap_url}\n");
+    Ok((
+        StatusCode::OK,
+        [
+            (
+                header::CONTENT_TYPE,
+                HeaderValue::from_static("text/plain; charset=utf-8"),
+            ),
+            (
+                header::CACHE_CONTROL,
+                ctx.cache_control_for_public_urls(Duration::from_secs(3600)),
+            ),
+        ],
+        body,
+    )
+        .into_response())
 }
 
 #[cfg(test)]

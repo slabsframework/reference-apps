@@ -57,12 +57,7 @@ async fn handle(
             "must be alphanumeric or underscore",
         )
         .email("email", &email)
-        .password_len(
-            "password",
-            &input.password,
-            8,
-            ctx.auth.max_password_chars(),
-        );
+        .password_len("password", &input.password, 8, 128);
     v.finish()?;
 
     // Pre-validate join code before expensive Argon2id hashing to prevent pre-auth CPU DoS.

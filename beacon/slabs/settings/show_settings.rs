@@ -59,7 +59,12 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
 
     let account_orgs = load_account_organizations(ctx.db.reader(), &session.user_id).await?;
     let delete_impact = DeleteAccountImpact::from_organizations(account_orgs);
-    let csrf_token = html::csrf_token(&ctx.auth, &session.id);
+    let csrf_token = html::action_token(
+        &ctx.auth,
+        &session.id,
+        &Method::POST,
+        crate::routes::settings::update_password(),
+    );
     let delete_token = html::action_token(
         &ctx.auth,
         &session.id,

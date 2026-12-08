@@ -1,4 +1,10 @@
-use axum::{extract::State, http::HeaderMap, response::Response};
+use std::time::Duration;
+
+use axum::{
+    extract::State,
+    http::{header, HeaderMap, HeaderValue},
+    response::{IntoResponse, Response},
+};
 use slabs::prelude::*;
 
 pub fn slab() -> SlabDef {
@@ -46,28 +52,44 @@ const AI_CRAWLERS: &[&str] = &[
     "Applebot-Extended",
 ];
 
-fn group(user_agent: &str) -> RobotsGroup {
-    DISALLOWED_PATHS
-        .iter()
-        .fold(RobotsGroup::new(user_agent).allow("/"), |group, path| {
-            group.disallow(*path)
-        })
+fn push_group(body: &mut String, user_agent: &str) {
+    body.push_str("User-agent: ");
+    body.push_str(user_agent);
+    body.push_str("\nAllow: /\n");
+    for path in DISALLOWED_PATHS {
+        body.push_str("Disallow: ");
+        body.push_str(path);
+        body.push('\n');
+    }
+    body.push('\n');
 }
 
 async fn handle(State(ctx): State<AppCtx>, headers: HeaderMap) -> SlabResult<Response> {
     let llms_url = ctx.public_url(Some(&headers), crate::routes::seo::llms_txt());
+    let sitemap_url = ctx.public_url(Some(&headers), crate::routes::seo::sitemap_xml());
 
-    AI_CRAWLERS
-        .iter()
-        .fold(
-            RobotsTxt::new()
-                .comment("Beacon Probes crawler policy")
-                .comment(format!("AI overview: {llms_url}"))
-                .group(group("*")),
-            |robots, bot| robots.group(group(bot)),
-        )
-        .sitemap(crate::routes::seo::sitemap_xml())
-        .respond(&ctx, &headers)
+    let mut body = String::new();
+    body.push_str("# Beacon Probes crawler policy\n# AI overview: ");
+    body.push_str(&llms_url);
+    body.push_str("\n\n");
+    push_group(&mut body, "*");
+    for bot in AI_CRAWLERS {
+        push_group(&mut body, bot);
+    }
+    body.push_str("Sitemap: ");
+    body.push_str(&sitemap_url);
+    body.push('\n');
+
+    let mut resp_headers = HeaderMap::new();
+    resp_headers.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("text/plain; charset=utf-8"),
+    );
+    resp_headers.insert(
+        header::CACHE_CONTROL,
+        ctx.cache_control_for_public_urls(Duration::from_secs(3_600)),
+    );
+    Ok((resp_headers, body).into_response())
 }
 
 #[cfg(test)]

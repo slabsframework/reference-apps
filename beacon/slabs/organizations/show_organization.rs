@@ -1,8 +1,7 @@
-use axum::extract::State;
+use axum::{extract::State, http::Method};
 use axum_extra::extract::CookieJar;
 use slabs::prelude::*;
 
-use crate::discovered_slabs::_action_tokens::delete_token_headers;
 use crate::discovered_slabs::_layout::{
     icon_minus, icon_plus, load_brand_for_org, render_subscriber_row, Brand, SubscriberRow,
 };
@@ -91,9 +90,10 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
     let webhook_delete_headers: Vec<String> = webhooks
         .iter()
         .map(|hook| {
-            delete_token_headers(
-                &ctx,
+            htmx::action_token_headers(
+                &ctx.auth,
                 &session.id,
+                &Method::DELETE,
                 &crate::routes::webhooks::delete_webhook(&hook.id),
             )
         })

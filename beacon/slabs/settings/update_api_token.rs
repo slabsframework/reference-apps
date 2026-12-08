@@ -45,19 +45,12 @@ async fn handle(
 
     // Tokens belong to the user, not the active organization, so any of the
     // user's own active tokens can be renamed from any organization.
-    let now = ctx.clock.now_rfc3339();
     let mut tx = ctx.db.begin().await?;
-    let updated = sqlx::query(
-        "UPDATE slabs_access_tokens SET description = ? \
-         WHERE id = ? AND user_id = ? AND (expires_at IS NULL OR expires_at > ?)",
-    )
-    .bind(&description)
-    .bind(&token_id)
-    .bind(&session.user_id)
-    .bind(&now)
-    .execute(&mut *tx)
-    .await?;
-    if updated.rows_affected() == 0 {
+    if !ctx
+        .auth
+        .rename_access_token_in_tx(&mut tx, &token_id, &session.user_id, &description)
+        .await?
+    {
         return Err(SlabError::not_found("Token not found."));
     }
 
@@ -84,7 +77,7 @@ async fn handle(
             .into_response());
     }
 
-    Ok(htmx::flash_redirect_for(
+    Ok(htmx::flash_redirect(
         &ctx.auth,
         &headers,
         jar,

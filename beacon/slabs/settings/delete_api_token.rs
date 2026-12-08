@@ -24,7 +24,7 @@ async fn handle(
         .check(&format!("token_delete:{}", session.user_id), 30, 300)?;
 
     // Tokens belong to the user, so any of their own tokens can be deleted from
-    // any organization. The organization binding cascades with the token row.
+    // any organization.
     let mut tx = ctx.db.begin().await?;
     let token: Option<(String,)> =
         sqlx::query_as("SELECT description FROM slabs_access_tokens WHERE id = ? AND user_id = ?")
@@ -36,10 +36,8 @@ async fn handle(
         return Err(SlabError::not_found("Token not found."));
     };
 
-    sqlx::query("DELETE FROM slabs_access_tokens WHERE id = ? AND user_id = ?")
-        .bind(&token_id)
-        .bind(&session.user_id)
-        .execute(&mut *tx)
+    ctx.auth
+        .revoke_access_token_in_tx(&mut tx, &token_id, &session.user_id)
         .await?;
 
     ctx.audit
@@ -54,7 +52,7 @@ async fn handle(
         .await?;
     tx.commit().await?;
 
-    Ok(htmx::flash_redirect_for(
+    Ok(htmx::flash_redirect(
         &ctx.auth,
         &headers,
         jar,
@@ -65,20 +63,14 @@ async fn handle(
 
 #[cfg(test)]
 mod tests {
-    async fn token_rows(app: &slabs::test::TestApp, token_id: &str) -> (i64, i64) {
+    async fn token_rows(app: &slabs::test::TestApp, token_id: &str) -> i64 {
         let (tokens,): (i64,) =
             sqlx::query_as("SELECT COUNT(*) FROM slabs_access_tokens WHERE id = ?")
                 .bind(token_id)
                 .fetch_one(app.ctx.db.reader())
                 .await
                 .unwrap();
-        let (bindings,): (i64,) =
-            sqlx::query_as("SELECT COUNT(*) FROM organization_access_tokens WHERE token_id = ?")
-                .bind(token_id)
-                .fetch_one(app.ctx.db.reader())
-                .await
-                .unwrap();
-        (tokens, bindings)
+        tokens
     }
 
     #[tokio::test]
@@ -95,13 +87,13 @@ mod tests {
         app.post_plain_form_with_cookie(&path, &other_cookie, "")
             .await
             .assert_not_found();
-        assert_eq!(token_rows(&app, &token_id).await, (1, 1));
+        assert_eq!(token_rows(&app, &token_id).await, 1);
 
         let cookie = app.acting_as("usr_member", "member").await;
         app.post_plain_form_with_cookie(&path, &cookie, "")
             .await
             .assert_redirect("/account");
-        assert_eq!(token_rows(&app, &token_id).await, (0, 0));
+        assert_eq!(token_rows(&app, &token_id).await, 0);
         app.get_with_bearer("/monitors", &token)
             .await
             .assert_unauthorized();

@@ -41,11 +41,8 @@ slabs verify ui
 1. Compiles Tailwind CSS if `assets/input.css` is newer than `assets/styles/app.css` (or missing).
 2. Boots an isolated ephemeral instance of your app (temporary SQLite database, migrations, optional `seeds.sql`, and free loopback port).
 3. Waits for `GET /health/ready` to return HTTP 200.
-4. Crawls up to 200 public pages from `/` and the sitemap, skipping `rel="nofollow"` links, and fails on conflicting crawler signals: a canonical link on a noindex page, a robots.txt rule that blocks a noindex page, or a sitemap URL that redirects, returns an error, carries noindex, is blocked by robots.txt, or names another canonical URL.
-5. Runs headless Bombadil against `tests/bombadil/*.ts` for `--time-limit` (default `25s`).
-6. Cleans up the ephemeral process and temporary directory on exit.
-
-Fix an SEO conflict in the app: drop the canonical link from noindex pages, remove the `Disallow` rule for pages that rely on noindex, and list only indexable `200` pages in the sitemap. Pass `--skip-seo-check` only when the target is not meant for search engines at all.
+4. Runs headless Bombadil against `tests/bombadil/*.ts` for `--time-limit` (default `25s`).
+5. Cleans up the ephemeral process and temporary directory on exit.
 
 Useful flags:
 
@@ -64,9 +61,6 @@ slabs verify ui --url http://127.0.0.1:3000
 
 # Save the trace file even on success
 slabs verify ui --trace /tmp/ui.trace
-
-# Skip the crawl for canonical, noindex, robots.txt, and sitemap conflicts
-slabs verify ui --skip-seo-check
 ```
 
 ## 3. Exercise the changed interaction deliberately

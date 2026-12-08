@@ -441,6 +441,7 @@ async fn handle(
     let jar = apply_bound_session(&ctx, jar, bound);
     Ok(htmx::flash_redirect(
         &ctx.auth,
+        &headers,
         jar,
         crate::routes::status::show_status(),
         &Flash::success(message),

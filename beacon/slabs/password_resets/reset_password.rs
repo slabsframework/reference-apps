@@ -1,6 +1,6 @@
 use axum::{
     extract::State,
-    http::StatusCode,
+    http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
 };
 use axum_extra::extract::CookieJar;
@@ -39,11 +39,12 @@ struct ResetPasswordInput {
 async fn handle(
     State(ctx): State<AppCtx>,
     ClientIp(ip): ClientIp,
+    headers: HeaderMap,
     jar: CookieJar,
     SlabForm(input): SlabForm<ResetPasswordInput>,
 ) -> SlabResult<Response> {
     let Some(grant) = load_grant(&ctx, &jar).await? else {
-        return Ok(start_over(&ctx, jar));
+        return Ok(start_over(&ctx, &headers, jar));
     };
     ctx.rate_limit
         .check_in("password_reset_set_ip", &ip, 30, 300)?;
@@ -117,6 +118,7 @@ async fn handle(
     message.push_str(" Sign in with your new password.");
     Ok(htmx::flash_redirect(
         &ctx.auth,
+        &headers,
         clear_grant(&ctx, jar),
         crate::routes::auth::show_login(),
         &Flash::success(message),

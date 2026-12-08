@@ -83,14 +83,10 @@ async fn handle(
         .execute(&mut *tx)
         .await?;
     // Revoke the removed person's personal access tokens for this organization.
-    sqlx::query(
-        "DELETE FROM slabs_access_tokens WHERE user_id = ? AND id IN \
-         (SELECT token_id FROM organization_access_tokens WHERE organization_id = ?)",
-    )
-    .bind(&user_id)
-    .bind(&org.id)
-    .execute(&mut *tx)
-    .await?;
+    ctx.auth
+        .scoped(&org.id)
+        .revoke_user_access_tokens_in_tx(&mut tx, &user_id)
+        .await?;
     // Release the creator slot if the removed user created this organization so they are not blocked from starting a new one.
     sqlx::query("UPDATE organizations SET created_by = NULL WHERE id = ? AND created_by = ?")
         .bind(&org.id)
@@ -130,7 +126,7 @@ async fn handle(
         .await?;
     tx.commit().await?;
 
-    Ok(htmx::flash_redirect_for(
+    Ok(htmx::flash_redirect(
         &ctx.auth,
         &headers,
         jar,
@@ -430,12 +426,13 @@ mod tests {
         let other_path = format!("/organization/members/{other}/remove");
         let for_other =
             html::action_token(&app.ctx.auth, &admin.session_id, &Method::POST, &other_path);
-        let plain_csrf = html::csrf_token(&app.ctx.auth, &admin.session_id);
+        let wrong_route =
+            html::action_token(&app.ctx.auth, &admin.session_id, &Method::POST, "/logout");
         for body in [
             String::new(),
             "csrf_token=invalid".to_string(),
             format!("csrf_token={for_other}"),
-            format!("csrf_token={plain_csrf}"),
+            format!("csrf_token={wrong_route}"),
         ] {
             app.post_form_with_cookie(&path, &admin.cookie, &body)
                 .await

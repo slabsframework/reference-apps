@@ -1,10 +1,9 @@
 use axum::extract::{Path, State};
-use axum::http::{HeaderMap, StatusCode, Uri};
+use axum::http::{HeaderMap, Method, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum_extra::extract::CookieJar;
 use slabs::prelude::*;
 
-use crate::discovered_slabs::_action_tokens::verify_delete_token;
 use crate::discovered_slabs::_organizations::{
     load_current_organization, STATUS_SUMMARY_CACHE_KEY,
 };
@@ -23,10 +22,16 @@ async fn handle(
     Path(monitor_id): Path<String>,
 ) -> SlabResult<Response> {
     let session = ctx.auth.require_session(&jar).await?;
-    if let Err(err) = verify_delete_token(&ctx, &session.id, uri.path(), &headers) {
+    if let Err(err) = html::verify_action_token_header(
+        &ctx.auth,
+        &session.id,
+        &Method::DELETE,
+        uri.path(),
+        &headers,
+    ) {
         // Tokens expire after four hours; reload the list so the next click carries a fresh one.
         if htmx::is_htmx(&headers) {
-            return Ok(htmx::flash_redirect_for(
+            return Ok(htmx::flash_redirect(
                 &ctx.auth,
                 &headers,
                 jar,
@@ -96,7 +101,6 @@ async fn handle(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::discovered_slabs::_action_tokens::ACTION_TOKEN_HEADER;
     use axum::{
         body::Body,
         http::{header, Method, Request},

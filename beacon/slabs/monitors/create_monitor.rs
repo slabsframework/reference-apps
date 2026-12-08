@@ -272,7 +272,7 @@ async fn handle(
     }
 
     let jar = set_one_time_heartbeat_secret(&ctx, jar, &monitor_id, &hb_secret);
-    Ok(htmx::flash_redirect_for(
+    Ok(htmx::flash_redirect(
         &ctx.auth,
         &headers,
         jar,

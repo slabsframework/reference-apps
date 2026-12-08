@@ -248,6 +248,7 @@ async fn handle(
 
     Ok(htmx::flash_redirect(
         &ctx.auth,
+        &headers,
         jar,
         &crate::routes::web::show_book_page(&book_id, &book_slug),
         &Flash::success("Page added."),

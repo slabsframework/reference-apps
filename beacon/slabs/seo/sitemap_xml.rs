@@ -1,5 +1,6 @@
 use axum::{extract::State, http::HeaderMap, response::Response};
 use slabs::prelude::*;
+use slabs::{Sitemap, SitemapUrl};
 
 use crate::discovered_slabs::_organizations::DEFAULT_ORGANIZATION_ID;
 

@@ -1,6 +1,7 @@
 use axum::{extract::State, http::HeaderMap, response::Response};
 use slabs::prelude::*;
 use slabs::time::OffsetDateTime;
+use slabs::{Sitemap, SitemapUrl};
 
 pub fn slab() -> SlabDef {
     SlabDef::get("/sitemap.xml", handle)

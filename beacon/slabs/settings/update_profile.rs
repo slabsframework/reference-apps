@@ -68,7 +68,7 @@ async fn handle(
         return Ok((StatusCode::OK, Json(UpdateProfileOutput { name })).into_response());
     }
 
-    Ok(htmx::flash_redirect_for(
+    Ok(htmx::flash_redirect(
         &ctx.auth,
         &headers,
         jar,

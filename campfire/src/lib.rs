@@ -1,6 +1,6 @@
 use axum::http::Method;
 use slabs::prelude::*;
-use slabs::SlabsApp;
+use slabs::{ReadOnlyMode, SlabsApp};
 use sqlx::migrate::Migrator;
 
 // Compile-time auto-discovery: every .rs file in slabs/<feature>/ and jobs/

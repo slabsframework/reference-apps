@@ -1,4 +1,8 @@
-use axum::{extract::State, response::Response};
+use axum::{
+    extract::State,
+    http::{HeaderMap, Method, Uri},
+    response::Response,
+};
 use axum_extra::extract::CookieJar;
 use serde::Deserialize;
 use slabs::prelude::*;
@@ -19,17 +23,26 @@ struct LogoutForm {
 
 async fn handle(
     State(ctx): State<AppCtx>,
+    headers: HeaderMap,
+    uri: Uri,
     jar: CookieJar,
     SlabForm(input): SlabForm<LogoutForm>,
 ) -> SlabResult<Response> {
     let session = ctx.auth.require_session(&jar).await?;
-    html::verify_csrf(&ctx.auth, &session.id, &input.csrf_token)?;
+    html::verify_action_token(
+        &ctx.auth,
+        &session.id,
+        &Method::POST,
+        uri.path(),
+        &input.csrf_token,
+    )?;
 
     let cleared = ctx.auth.destroy_session(&jar).await?;
     let jar = jar.add(cleared).add(clear_org_cookie(&ctx));
 
     Ok(htmx::flash_redirect(
         &ctx.auth,
+        &headers,
         jar,
         crate::routes::status::show_home(),
         &Flash::info("Signed out."),
@@ -61,7 +74,12 @@ mod tests {
             .await
             .assert_forbidden();
 
-        let token = html::csrf_token(&app.ctx.auth, &session.id);
+        let token = html::action_token(
+            &app.ctx.auth,
+            &session.id,
+            &axum::http::Method::POST,
+            "/logout",
+        );
         let ok = app
             .post_form_with_cookie("/logout", &cookie_hdr, &format!("csrf_token={token}"))
             .await;

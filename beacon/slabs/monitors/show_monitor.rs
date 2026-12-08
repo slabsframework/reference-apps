@@ -99,7 +99,7 @@ fn render_history_card(
     let active_to = if bounds.is_live {
         None
     } else {
-        Some(bounds.end.timestamp())
+        Some(bounds.end.unix_timestamp())
     };
     let latest_href = build_monitor_href(monitor_id, bounds.window, None, None, None);
 
@@ -229,7 +229,7 @@ async fn handle(
     let active_to = if bounds.is_live {
         None
     } else {
-        Some(bounds.end.timestamp())
+        Some(bounds.end.unix_timestamp())
     };
 
     let rows: Vec<CheckResultRow> = sqlx::query_as(
@@ -697,14 +697,14 @@ mod tests {
 
     #[tokio::test]
     async fn time_window_filters_and_x_axis_labels_scope_events_and_chart() {
-        use chrono::{Duration, SecondsFormat};
+        use slabs::time::Duration;
 
         let app = crate::test_app().await;
         let cookie = app.acting_as("usr_1", "member").await;
 
         let monitor_id = id::new("mon");
         let now = app.ctx.clock.now();
-        let now_rfc = now.to_rfc3339_opts(SecondsFormat::Micros, true);
+        let now_rfc = format_rfc3339(now);
         sqlx::query(
             "INSERT INTO monitors (id, name, slug, url, method, expected_status, interval_secs, \
              position, status, last_status_code, last_latency_ms, last_checked_at, \
@@ -735,7 +735,7 @@ mod tests {
         ];
 
         for (chk_id, ago, latency_ms, detail) in samples {
-            let checked_at = (now - ago).to_rfc3339_opts(SecondsFormat::Micros, true);
+            let checked_at = format_rfc3339(now - ago);
             sqlx::query(
                 "INSERT INTO check_results (id, monitor_id, status, status_code, latency_ms, error_message, checked_at) \
                  VALUES (?, ?, 'up', 200, ?, ?, ?)",
@@ -817,15 +817,15 @@ mod tests {
 
     #[tokio::test]
     async fn timeline_arrows_navigate_backward_and_forward_across_windows() {
-        use chrono::{Duration, SecondsFormat};
+        use slabs::time::Duration;
 
         let app = crate::test_app().await;
         let cookie = app.acting_as("usr_1", "member").await;
 
         let monitor_id = id::new("mon");
         let now = app.ctx.clock.now();
-        let now_secs = now.timestamp();
-        let now_rfc = now.to_rfc3339_opts(SecondsFormat::Micros, true);
+        let now_secs = now.unix_timestamp();
+        let now_rfc = format_rfc3339(now);
 
         sqlx::query(
             "INSERT INTO monitors (id, name, slug, url, method, expected_status, interval_secs, \
@@ -848,7 +848,7 @@ mod tests {
             ("chk_prev2", Duration::minutes(150), "in-prev2-window"),
         ];
         for (chk_id, ago, detail) in entries {
-            let ts = (now - ago).to_rfc3339_opts(SecondsFormat::Micros, true);
+            let ts = format_rfc3339(now - ago);
             sqlx::query(
                 "INSERT INTO check_results (id, monitor_id, status, status_code, latency_ms, error_message, checked_at) \
                  VALUES (?, ?, 'up', 200, 18, ?, ?)",

@@ -19,10 +19,10 @@ struct SitemapIncidentRow {
 }
 
 /// A database timestamp as a sitemap `<lastmod>`. A value that is not RFC 3339 leaves it out.
-fn lastmod(raw: &str) -> Option<chrono::DateTime<chrono::Utc>> {
-    chrono::DateTime::parse_from_rfc3339(raw)
+fn lastmod(raw: &str) -> Option<slabs::time::OffsetDateTime> {
+    slabs::time::OffsetDateTime::parse(raw, &slabs::time::format_description::well_known::Rfc3339)
         .ok()
-        .map(|parsed| parsed.with_timezone(&chrono::Utc))
+        .map(|parsed| parsed.to_offset(slabs::time::UtcOffset::UTC))
 }
 
 fn entry(path: impl Into<String>, modified_at: Option<&str>) -> SitemapUrl {

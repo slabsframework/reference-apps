@@ -1,5 +1,6 @@
 use serde_json::{json, Value};
 use slabs::prelude::*;
+use slabs::time::{format_description::well_known::Rfc3339, OffsetDateTime, UtcOffset};
 use std::time::{Duration, Instant};
 
 use crate::discovered_slabs::_organizations::{
@@ -43,11 +44,11 @@ struct MonitorTarget {
     created_by: String,
 }
 
-fn is_monitor_due(monitor: &MonitorTarget, now: chrono::DateTime<chrono::Utc>) -> bool {
+fn is_monitor_due(monitor: &MonitorTarget, now: OffsetDateTime) -> bool {
     let Some(raw_last) = monitor.last_checked_at.as_deref() else {
         return true;
     };
-    let Ok(last_dt) = chrono::DateTime::parse_from_rfc3339(raw_last) else {
+    let Ok(last_dt) = OffsetDateTime::parse(raw_last, &Rfc3339) else {
         return true;
     };
     let effective_interval = if monitor.consecutive_failures >= BACKOFF_FAILURE_THRESHOLD {
@@ -55,7 +56,7 @@ fn is_monitor_due(monitor: &MonitorTarget, now: chrono::DateTime<chrono::Utc>) -
     } else {
         monitor.interval_secs.max(MIN_SCHEDULED_INTERVAL_SECS)
     };
-    let elapsed_secs = (now - last_dt.with_timezone(&chrono::Utc)).num_seconds();
+    let elapsed_secs = (now - last_dt.to_offset(UtcOffset::UTC)).whole_seconds();
     elapsed_secs + 5 >= effective_interval
 }
 

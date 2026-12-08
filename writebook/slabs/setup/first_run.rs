@@ -51,7 +51,12 @@ async fn handle(
         .required("admin_name", admin_name)
         .max_len("admin_name", admin_name, 120)
         .email("admin_email", &admin_email)
-        .password_len("password", &input.password, 8, 128);
+        .password_len(
+            "password",
+            &input.password,
+            8,
+            ctx.auth.max_password_chars(),
+        );
     v.finish()?;
 
     // Reject already-initialized installations BEFORE Argon2id hashing to prevent pre-auth CPU DoS.

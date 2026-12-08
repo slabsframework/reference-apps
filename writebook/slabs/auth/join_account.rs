@@ -50,7 +50,12 @@ async fn handle(
     v.required("name", name)
         .max_len("name", name, 120)
         .email("email", &email)
-        .password_len("password", &input.password, 8, 128);
+        .password_len(
+            "password",
+            &input.password,
+            8,
+            ctx.auth.max_password_chars(),
+        );
     v.finish()?;
 
     // Validate join code and email uniqueness BEFORE running Argon2id to prevent pre-auth CPU DoS.

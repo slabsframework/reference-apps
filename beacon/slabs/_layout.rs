@@ -1,5 +1,13 @@
 use axum_extra::extract::CookieJar;
 use slabs::prelude::*;
+use time::{
+    format_description::{well_known::Rfc3339, FormatItem},
+    macros::format_description,
+    Duration as TimeDuration, OffsetDateTime, UtcOffset,
+};
+
+const DISPLAY_TIMESTAMP_FORMAT: &[FormatItem<'static>] =
+    format_description!("[month repr:short] [day padding:none], [year] · [hour]:[minute] UTC");
 
 use crate::discovered_slabs::_organizations::CurrentOrganization;
 use crate::discovered_slabs::_seo::{
@@ -353,13 +361,14 @@ pub fn icon_bug(class: &str) -> Markup {
 }
 
 pub fn format_timestamp(raw: &str) -> Markup {
-    let display = chrono::DateTime::parse_from_rfc3339(raw)
-        .map(|dt| {
-            dt.with_timezone(&chrono::Utc)
-                .format("%b %-d, %Y · %H:%M UTC")
-                .to_string()
+    let display = OffsetDateTime::parse(raw, &Rfc3339)
+        .ok()
+        .and_then(|dt| {
+            dt.to_offset(UtcOffset::UTC)
+                .format(DISPLAY_TIMESTAMP_FORMAT)
+                .ok()
         })
-        .unwrap_or_else(|_| raw.to_string());
+        .unwrap_or_else(|| raw.to_string());
     maud! {
         time datetime=(raw) title=(raw) class="font-mono" { (display) }
     }
@@ -1336,18 +1345,18 @@ pub struct SubscriberInvitationState {
 
 pub fn subscriber_invitation_state(
     sub: &SubscriberRow,
-    now: chrono::DateTime<chrono::Utc>,
+    now: OffsetDateTime,
 ) -> SubscriberInvitationState {
     let sent_at = sub
         .invitation_sent_at
         .as_deref()
         .unwrap_or(&sub.created_at)
         .to_string();
-    let sent_dt = chrono::DateTime::parse_from_rfc3339(&sent_at)
-        .map(|dt| dt.with_timezone(&chrono::Utc))
+    let sent_dt = OffsetDateTime::parse(&sent_at, &Rfc3339)
+        .map(|dt| dt.to_offset(UtcOffset::UTC))
         .unwrap_or(now);
-    let expires_dt = sent_dt + chrono::Duration::hours(SUBSCRIBER_CONFIRMATION_TTL_HOURS);
-    let expires_at = expires_dt.to_rfc3339_opts(chrono::SecondsFormat::Micros, true);
+    let expires_dt = sent_dt + TimeDuration::hours(SUBSCRIBER_CONFIRMATION_TTL_HOURS);
+    let expires_at = format_rfc3339(expires_dt);
     let expired = now >= expires_dt;
     SubscriberInvitationState {
         sent_at,
@@ -1358,7 +1367,7 @@ pub fn subscriber_invitation_state(
 
 pub fn render_subscriber_row(
     sub: &SubscriberRow,
-    now: chrono::DateTime<chrono::Utc>,
+    now: OffsetDateTime,
     can_administer: bool,
 ) -> Markup {
     let row_id = format!("subscriber-row-{}", sub.id);

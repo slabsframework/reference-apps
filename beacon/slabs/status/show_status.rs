@@ -1,7 +1,28 @@
 use axum::{extract::State, http::HeaderMap};
 use axum_extra::extract::CookieJar;
-use chrono::{DateTime, Duration, SecondsFormat, Utc};
 use slabs::prelude::*;
+use time::{
+    format_description::{well_known::Rfc3339, FormatItem},
+    macros::format_description,
+    Duration, OffsetDateTime, UtcOffset,
+};
+
+const FMT_FULL_UTC: &[FormatItem<'static>] =
+    format_description!("[month repr:short] [day padding:none], [year] · [hour]:[minute] UTC");
+const FMT_HM_UTC: &[FormatItem<'static>] = format_description!("[hour]:[minute] UTC");
+const FMT_HM: &[FormatItem<'static>] = format_description!("[hour]:[minute]");
+const FMT_MD_HM_UTC: &[FormatItem<'static>] =
+    format_description!("[month repr:short] [day padding:none] [hour]:[minute] UTC");
+const FMT_MD_HM: &[FormatItem<'static>] =
+    format_description!("[month repr:short] [day padding:none] [hour]:[minute]");
+const FMT_RFC3339_SECS: &[FormatItem<'static>] =
+    format_description!("[year]-[month]-[day]T[hour]:[minute]:[second]Z");
+
+fn fmt_utc(dt: OffsetDateTime, fmt: &[FormatItem<'static>]) -> String {
+    dt.to_offset(UtcOffset::UTC)
+        .format(fmt)
+        .unwrap_or_else(|_| format_rfc3339(dt))
+}
 
 use super::_helpers::{
     empty_snapshot, load_or_build_snapshot, summarize_snapshot, MonitorSummary, StatusSnapshot,
@@ -99,21 +120,21 @@ async fn handle(
     Ok((jar, body))
 }
 
-fn parse_utc(raw: &str) -> Option<DateTime<Utc>> {
-    DateTime::parse_from_rfc3339(raw)
+fn parse_utc(raw: &str) -> Option<OffsetDateTime> {
+    OffsetDateTime::parse(raw, &Rfc3339)
         .ok()
-        .map(|dt| dt.with_timezone(&Utc))
+        .map(|dt| dt.to_offset(UtcOffset::UTC))
 }
 
 fn compute_slot_times(
     recent_checked_at: &[String],
     interval_secs: i64,
     fallback_now: &str,
-) -> Vec<DateTime<Utc>> {
-    let fallback_dt = parse_utc(fallback_now).unwrap_or(DateTime::<Utc>::UNIX_EPOCH);
+) -> Vec<OffsetDateTime> {
+    let fallback_dt = parse_utc(fallback_now).unwrap_or(OffsetDateTime::UNIX_EPOCH);
     let step_secs = interval_secs.max(1);
     let skip = recent_checked_at.len().saturating_sub(RECENT_CHECKS_LIMIT);
-    let visible: Vec<DateTime<Utc>> = recent_checked_at
+    let visible: Vec<OffsetDateTime> = recent_checked_at
         .iter()
         .skip(skip)
         .map(|raw| parse_utc(raw).unwrap_or(fallback_dt))
@@ -136,7 +157,7 @@ fn compute_slot_times(
     slots
 }
 
-fn render_uptime_strip(recent: &[String], slot_times: &[DateTime<Utc>]) -> Markup {
+fn render_uptime_strip(recent: &[String], slot_times: &[OffsetDateTime]) -> Markup {
     let skip = recent.len().saturating_sub(RECENT_CHECKS_LIMIT);
     let visible_len = recent.len().min(RECENT_CHECKS_LIMIT);
     let empty_slots = RECENT_CHECKS_LIMIT.saturating_sub(visible_len);
@@ -152,7 +173,7 @@ fn render_uptime_strip(recent: &[String], slot_times: &[DateTime<Utc>]) -> Marku
                     _ => ("uptime-bar uptime-bar-down", "Outage"),
                 };
                 @let title = match slot_times.get(empty_slots + idx) {
-                    Some(dt) => format!("{label} · {}", dt.format("%b %-d, %Y · %H:%M UTC")),
+                    Some(dt) => format!("{label} · {}", fmt_utc(*dt, FMT_FULL_UTC)),
                     None => label.to_string(),
                 };
                 span class=(cls) title=(title) {}
@@ -161,10 +182,10 @@ fn render_uptime_strip(recent: &[String], slot_times: &[DateTime<Utc>]) -> Marku
     }
 }
 
-fn render_uptime_axis(slot_times: &[DateTime<Utc>]) -> Markup {
+fn render_uptime_axis(slot_times: &[OffsetDateTime]) -> Markup {
     const TICK_POSITIONS: [usize; 5] = [0, 15, 30, 45, RECENT_CHECKS_LIMIT - 1];
     let multi_day = match (slot_times.first(), slot_times.last()) {
-        (Some(first), Some(last)) => (*last - *first).num_hours().abs() >= 24,
+        (Some(first), Some(last)) => (*last - *first).whole_hours().abs() >= 24,
         _ => false,
     };
 
@@ -180,13 +201,13 @@ fn render_uptime_axis(slot_times: &[DateTime<Utc>]) -> Markup {
                         "uptime-axis-tick"
                     };
                     @let label = match (multi_day, is_edge) {
-                        (true, true) => dt.format("%b %-d %H:%M UTC").to_string(),
-                        (true, false) => dt.format("%b %-d %H:%M").to_string(),
-                        (false, true) => dt.format("%H:%M UTC").to_string(),
-                        (false, false) => dt.format("%H:%M").to_string(),
+                        (true, true) => fmt_utc(*dt, FMT_MD_HM_UTC),
+                        (true, false) => fmt_utc(*dt, FMT_MD_HM),
+                        (false, true) => fmt_utc(*dt, FMT_HM_UTC),
+                        (false, false) => fmt_utc(*dt, FMT_HM),
                     };
-                    @let iso = dt.to_rfc3339_opts(SecondsFormat::Secs, true);
-                    @let full = dt.format("%b %-d, %Y · %H:%M UTC").to_string();
+                    @let iso = fmt_utc(*dt, FMT_RFC3339_SECS);
+                    @let full = fmt_utc(*dt, FMT_FULL_UTC);
                     time class=(cls) datetime=(iso) title=(full) { (label) }
                 }
             }
@@ -687,8 +708,7 @@ mod tests {
                 "up"
             };
             let mins_ago = i64::try_from(64 - i).unwrap();
-            let checked_at = (base_time - Duration::minutes(mins_ago))
-                .to_rfc3339_opts(SecondsFormat::Micros, true);
+            let checked_at = format_rfc3339(base_time - Duration::minutes(mins_ago));
             sqlx::query(
                 "INSERT INTO check_results (id, monitor_id, status, status_code, latency_ms, error_message, checked_at)
                  VALUES (?, ?, ?, 200, 12, NULL, ?)",

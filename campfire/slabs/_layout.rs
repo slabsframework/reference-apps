@@ -1,6 +1,10 @@
-use chrono::NaiveDate;
 use serde_json::json;
 use slabs::prelude::*;
+use time::{format_description::FormatItem, macros::format_description, Date};
+
+const DAY_KEY_FORMAT: &[FormatItem<'static>] = format_description!("[year]-[month]-[day]");
+const DAY_LABEL_FORMAT: &[FormatItem<'static>] =
+    format_description!("[month repr:short] [day padding:none], [year]");
 
 use crate::discovered_slabs::_icons;
 
@@ -188,9 +192,10 @@ pub fn day_key(iso: &str) -> Option<&str> {
 /// Format a `YYYY-MM-DD` date key into a readable day divider label (e.g. `Dec 5, 2026`).
 #[must_use]
 pub fn format_day_label(day: &str) -> String {
-    NaiveDate::parse_from_str(day, "%Y-%m-%d")
-        .map(|d| d.format("%b %-d, %Y").to_string())
-        .unwrap_or_else(|_| day.to_string())
+    Date::parse(day, DAY_KEY_FORMAT)
+        .ok()
+        .and_then(|d| d.format(DAY_LABEL_FORMAT).ok())
+        .unwrap_or_else(|| day.to_string())
 }
 
 /// Format an ISO-8601 UTC timestamp (`YYYY-MM-DDTHH:MM:...`) into a compact `HH:MM` label.

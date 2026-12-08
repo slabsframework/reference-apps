@@ -6,6 +6,10 @@ use std::collections::BTreeMap;
 
 use serde_json::json;
 use slabs::prelude::*;
+use time::{format_description::FormatItem, macros::format_description, UtcOffset};
+
+const NOTICE_TIMESTAMP_FORMAT: &[FormatItem<'static>] =
+    format_description!("[month repr:short] [day padding:none], [year] at [hour]:[minute] UTC");
 
 /// Signup accepts passwords of 8 to 128 characters; new passwords follow the same rule.
 pub const MIN_PASSWORD_CHARS: usize = 8;
@@ -250,11 +254,11 @@ pub async fn replace_password_in_tx(
         )
         .await?;
 
-    let at = ctx
-        .clock
-        .now()
-        .format("%b %-d, %Y at %H:%M UTC")
-        .to_string();
+    let now = ctx.clock.now();
+    let at = now
+        .to_offset(UtcOffset::UTC)
+        .format(NOTICE_TIMESTAMP_FORMAT)
+        .unwrap_or_else(|_| format_rfc3339(now));
     ctx.jobs
         .enqueue_in_tx(
             tx,

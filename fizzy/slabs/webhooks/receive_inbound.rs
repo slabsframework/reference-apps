@@ -170,7 +170,7 @@ mod tests {
             "data": { "number": 42 }
         })
         .to_string();
-        let now_ts = app.ctx.clock.now().timestamp();
+        let now_ts = app.ctx.clock.now().unix_timestamp();
         let now_ts_str = now_ts.to_string();
         let sig = Webhooks::sign_payload(&secret, &format!("{now_ts}.{body}"));
 

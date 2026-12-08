@@ -94,7 +94,12 @@ async fn handle(
             "must be alphanumeric or underscore",
         )
         .email("admin_email", &admin_email)
-        .password_len("password", &input.password, 8, 128);
+        .password_len(
+            "password",
+            &input.password,
+            8,
+            ctx.auth.max_password_chars(),
+        );
     if !v.is_empty() {
         return Ok(render_setup_error(&ctx, &headers, v.errors()));
     }

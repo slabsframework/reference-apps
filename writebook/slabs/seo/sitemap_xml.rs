@@ -1,6 +1,6 @@
 use axum::{extract::State, http::HeaderMap, response::Response};
 use slabs::prelude::*;
-use sqlx::types::chrono::{DateTime, Utc};
+use slabs::time::OffsetDateTime;
 
 pub fn slab() -> SlabDef {
     SlabDef::get("/sitemap.xml", handle)
@@ -13,7 +13,7 @@ async fn handle(State(ctx): State<AppCtx>, headers: HeaderMap) -> SlabResult<Res
     // Only published books are public, so drafts and member-only books never appear. One sitemap
     // file holds `Sitemap::MAX_URLS` entries; the queries stop short of that so a very large
     // library degrades to a partial sitemap instead of a 500.
-    let books: Vec<(String, String, DateTime<Utc>)> = sqlx::query_as(
+    let books: Vec<(String, String, OffsetDateTime)> = sqlx::query_as(
         "SELECT id, slug, updated_at
          FROM books
          WHERE published = 1
@@ -25,7 +25,7 @@ async fn handle(State(ctx): State<AppCtx>, headers: HeaderMap) -> SlabResult<Res
     .await?;
 
     let leaf_budget = Sitemap::MAX_URLS.saturating_sub(books.len() + 1);
-    let leaves: Vec<(String, String, String, String, DateTime<Utc>)> = sqlx::query_as(
+    let leaves: Vec<(String, String, String, String, OffsetDateTime)> = sqlx::query_as(
         "SELECT b.id, b.slug, l.id, l.slug, l.updated_at
          FROM books b
          JOIN leaves l ON l.book_id = b.id

@@ -2,8 +2,8 @@ use axum::{
     body::Body,
     http::{header, Method, Request, StatusCode},
 };
-use chrono::Utc;
 use serde_json::{json, Value};
+use slabs::time::OffsetDateTime;
 use slabs::webhooks::Webhooks;
 
 #[tokio::test]
@@ -291,7 +291,7 @@ async fn fizzy_full_workflow_magic_link_bearer_filters_webhooks_and_entropy() {
         "data": { "board_id": board_id }
     })
     .to_string();
-    let now_ts_unix = Utc::now().timestamp();
+    let now_ts_unix = OffsetDateTime::now_utc().unix_timestamp();
     let now_ts = now_ts_unix.to_string();
     let inbound_sig = Webhooks::sign_payload(&inbound_secret, &format!("{now_ts}.{inbound_body}"));
 
@@ -341,7 +341,7 @@ async fn fizzy_full_workflow_magic_link_bearer_filters_webhooks_and_entropy() {
         .await;
     assert_eq!(inbound_bad_sig.status, StatusCode::UNAUTHORIZED);
 
-    let stale_ts = (Utc::now().timestamp() - 900).to_string();
+    let stale_ts = (OffsetDateTime::now_utc().unix_timestamp() - 900).to_string();
     let inbound_stale = app
         .request(
             Request::builder()

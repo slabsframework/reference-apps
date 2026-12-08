@@ -1,6 +1,30 @@
-use chrono::{DateTime, Duration, SecondsFormat, Utc};
 use serde::Serialize;
 use slabs::prelude::*;
+use time::{
+    format_description::{well_known::Rfc3339, FormatItem},
+    macros::format_description,
+    Duration, OffsetDateTime, UtcOffset,
+};
+
+const FMT_FULL_UTC: &[FormatItem<'static>] =
+    format_description!("[month repr:short] [day padding:none], [year] · [hour]:[minute] UTC");
+const FMT_HM_UTC: &[FormatItem<'static>] = format_description!("[hour]:[minute] UTC");
+const FMT_HM: &[FormatItem<'static>] = format_description!("[hour]:[minute]");
+const FMT_MD_HM_UTC: &[FormatItem<'static>] =
+    format_description!("[month repr:short] [day padding:none] [hour]:[minute] UTC");
+const FMT_MD_HM: &[FormatItem<'static>] =
+    format_description!("[month repr:short] [day padding:none] [hour]:[minute]");
+const FMT_MD_UTC: &[FormatItem<'static>] =
+    format_description!("[month repr:short] [day padding:none] UTC");
+const FMT_MD: &[FormatItem<'static>] = format_description!("[month repr:short] [day padding:none]");
+const FMT_RFC3339_SECS: &[FormatItem<'static>] =
+    format_description!("[year]-[month]-[day]T[hour]:[minute]:[second]Z");
+
+fn fmt_utc(dt: OffsetDateTime, fmt: &[FormatItem<'static>]) -> String {
+    dt.to_offset(UtcOffset::UTC)
+        .format(fmt)
+        .unwrap_or_else(|_| format_rfc3339(dt))
+}
 
 use crate::discovered_slabs::_layout::{
     format_timestamp, icon_chevron_left, icon_chevron_right, status_badge,
@@ -136,8 +160,8 @@ impl TimeWindow {
 #[derive(Debug, Clone)]
 pub struct TimeWindowBounds {
     pub window: TimeWindow,
-    pub start: DateTime<Utc>,
-    pub end: DateTime<Utc>,
+    pub start: OffsetDateTime,
+    pub end: OffsetDateTime,
     pub is_live: bool,
     pub start_rfc3339: String,
     pub end_exclusive_rfc3339: Option<String>,
@@ -147,25 +171,26 @@ pub struct TimeWindowBounds {
 
 impl TimeWindowBounds {
     #[must_use]
-    pub fn resolve(now: DateTime<Utc>, window: TimeWindow, to_param: Option<i64>) -> Self {
-        let now_secs = now.timestamp();
+    pub fn resolve(now: OffsetDateTime, window: TimeWindow, to_param: Option<i64>) -> Self {
+        let now_secs = now.unix_timestamp();
         let window_secs = window.secs();
         let resolved_end_secs = to_param.filter(|&ts| ts >= 0 && ts < now_secs);
         let is_live = resolved_end_secs.is_none();
         let end_secs = resolved_end_secs.unwrap_or(now_secs);
         let start_secs = end_secs.saturating_sub(window_secs);
 
-        let start = DateTime::from_timestamp(start_secs, 0).unwrap_or(DateTime::<Utc>::UNIX_EPOCH);
+        let start =
+            OffsetDateTime::from_unix_timestamp(start_secs).unwrap_or(OffsetDateTime::UNIX_EPOCH);
         let end = if is_live {
             now
         } else {
-            DateTime::from_timestamp(end_secs, 0).unwrap_or(now)
+            OffsetDateTime::from_unix_timestamp(end_secs).unwrap_or(now)
         };
-        let start_rfc3339 = start.to_rfc3339_opts(SecondsFormat::Micros, true);
+        let start_rfc3339 = format_rfc3339(start);
         let end_exclusive_rfc3339 = if is_live {
             None
         } else {
-            Some(end.to_rfc3339_opts(SecondsFormat::Micros, true))
+            Some(format_rfc3339(end))
         };
         let prev_to = start_secs;
         let next_to = if is_live {
@@ -196,17 +221,17 @@ impl TimeWindowBounds {
         if self.is_live {
             return format!("Check results from the {}.", self.window.recent_phrase());
         }
-        if self.start.date_naive() == self.end.date_naive() {
+        if self.start.date() == self.end.date() {
             format!(
                 "Showing checks from {} to {}.",
-                self.start.format("%b %-d, %Y · %H:%M UTC"),
-                self.end.format("%H:%M UTC"),
+                fmt_utc(self.start, FMT_FULL_UTC),
+                fmt_utc(self.end, FMT_HM_UTC),
             )
         } else {
             format!(
                 "Showing checks from {} to {}.",
-                self.start.format("%b %-d, %Y · %H:%M UTC"),
-                self.end.format("%b %-d, %Y · %H:%M UTC"),
+                fmt_utc(self.start, FMT_FULL_UTC),
+                fmt_utc(self.end, FMT_FULL_UTC),
             )
         }
     }
@@ -223,8 +248,8 @@ pub struct LatencyPoint {
 
 #[derive(Debug, Clone)]
 pub struct LatencyBucket {
-    pub start: DateTime<Utc>,
-    pub end: DateTime<Utc>,
+    pub start: OffsetDateTime,
+    pub end: OffsetDateTime,
     pub check_count: i64,
     pub latency_sum: i64,
     pub avg_latency_ms: i64,
@@ -270,7 +295,7 @@ impl LatencyChartData {
                 checked_at: b
                     .latest_checked_at
                     .clone()
-                    .unwrap_or_else(|| b.end.to_rfc3339_opts(SecondsFormat::Secs, true)),
+                    .unwrap_or_else(|| fmt_utc(b.end, FMT_RFC3339_SECS)),
                 latency_ms: b.avg_latency_ms,
                 max_latency_ms: b.max_latency_ms,
                 check_count: b.check_count,
@@ -297,9 +322,9 @@ pub async fn load_latency_buckets(
 ) -> SlabResult<LatencyChartData> {
     let bucket_secs = bounds.window.bucket_secs().max(1);
     let anchor_ts = if bounds.is_live {
-        bounds.end.timestamp()
+        bounds.end.unix_timestamp()
     } else {
-        bounds.end.timestamp().saturating_sub(1)
+        bounds.end.unix_timestamp().saturating_sub(1)
     };
 
     let rows: Vec<BucketQueryRow> = sqlx::query_as(
@@ -450,36 +475,33 @@ pub fn render_run_check_button(monitor_id: &str, window: TimeWindow, oob: bool) 
 
 fn format_bucket_tooltip(bucket: &LatencyBucket) -> String {
     if bucket.check_count == 0 {
-        return format!(
-            "{} · No checks",
-            bucket.start.format("%b %-d, %Y · %H:%M UTC")
-        );
+        return format!("{} · No checks", fmt_utc(bucket.start, FMT_FULL_UTC));
     }
     if bucket.check_count == 1 {
         let ts = bucket
             .latest_checked_at
             .as_deref()
-            .and_then(|raw| DateTime::parse_from_rfc3339(raw).ok())
-            .map(|dt| dt.with_timezone(&Utc))
+            .and_then(|raw| OffsetDateTime::parse(raw, &Rfc3339).ok())
+            .map(|dt| dt.to_offset(UtcOffset::UTC))
             .unwrap_or(bucket.start);
         return format!(
             "{} · {} ms ({})",
-            ts.format("%b %-d, %Y · %H:%M UTC"),
+            fmt_utc(ts, FMT_FULL_UTC),
             bucket.avg_latency_ms,
             bucket.status_label()
         );
     }
-    let range = if bucket.start.date_naive() == bucket.end.date_naive() {
+    let range = if bucket.start.date() == bucket.end.date() {
         format!(
             "{} to {}",
-            bucket.start.format("%b %-d, %Y · %H:%M UTC"),
-            bucket.end.format("%H:%M UTC")
+            fmt_utc(bucket.start, FMT_FULL_UTC),
+            fmt_utc(bucket.end, FMT_HM_UTC)
         )
     } else {
         format!(
             "{} to {}",
-            bucket.start.format("%b %-d %H:%M UTC"),
-            bucket.end.format("%b %-d %H:%M UTC")
+            fmt_utc(bucket.start, FMT_MD_HM_UTC),
+            fmt_utc(bucket.end, FMT_MD_HM_UTC)
         )
     };
     format!(
@@ -500,7 +522,7 @@ fn render_latency_axis(bounds: &TimeWindowBounds) -> Markup {
         bounds.start + Duration::seconds((window_secs * 3) / 4),
         bounds.end,
     ];
-    let multi_day = bounds.start.date_naive() != bounds.end.date_naive() || window_secs >= 86_400;
+    let multi_day = bounds.start.date() != bounds.end.date() || window_secs >= 86_400;
 
     maud! {
         div class="sparkline-axis" aria-label="Latency timeline" {
@@ -515,23 +537,23 @@ fn render_latency_axis(bounds: &TimeWindowBounds) -> Markup {
                 };
                 @let label = if bounds.window == TimeWindow::Week1 {
                     if is_last {
-                        dt.format("%b %-d UTC").to_string()
+                        fmt_utc(*dt, FMT_MD_UTC)
                     } else {
-                        dt.format("%b %-d").to_string()
+                        fmt_utc(*dt, FMT_MD)
                     }
                 } else if multi_day {
                     if is_last {
-                        dt.format("%b %-d %H:%M UTC").to_string()
+                        fmt_utc(*dt, FMT_MD_HM_UTC)
                     } else {
-                        dt.format("%b %-d %H:%M").to_string()
+                        fmt_utc(*dt, FMT_MD_HM)
                     }
                 } else if is_first || is_last {
-                    dt.format("%H:%M UTC").to_string()
+                    fmt_utc(*dt, FMT_HM_UTC)
                 } else {
-                    dt.format("%H:%M").to_string()
+                    fmt_utc(*dt, FMT_HM)
                 };
-                @let iso = dt.to_rfc3339_opts(SecondsFormat::Secs, true);
-                @let full = dt.format("%b %-d, %Y · %H:%M UTC").to_string();
+                @let iso = fmt_utc(*dt, FMT_RFC3339_SECS);
+                @let full = fmt_utc(*dt, FMT_FULL_UTC);
                 time class=(cls) datetime=(iso) title=(full) { (label) }
             }
         }

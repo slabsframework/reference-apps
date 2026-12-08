@@ -131,8 +131,8 @@ async fn handle(
             "This organization already has {MAX_OPEN_INCIDENTS_PER_ORG} open incidents. Resolve an incident before declaring another."
         )));
     }
-    let window_start = (ctx.clock.now() - chrono::Duration::days(INCIDENT_LIMIT_WINDOW_DAYS))
-        .to_rfc3339_opts(chrono::SecondsFormat::Micros, true);
+    let window_start =
+        format_rfc3339(ctx.clock.now() - slabs::time::Duration::days(INCIDENT_LIMIT_WINDOW_DAYS));
     let (recent_count,): (i64,) = sqlx::query_as(
         "SELECT COUNT(*) FROM status_incidents WHERE organization_id = ? AND created_at >= ?",
     )
@@ -473,8 +473,9 @@ mod tests {
     #[tokio::test]
     async fn incident_limit_counts_only_the_last_thirty_days() {
         let app = crate::test_app().await;
-        let old = (app.ctx.clock.now() - chrono::Duration::days(INCIDENT_LIMIT_WINDOW_DAYS + 1))
-            .to_rfc3339_opts(chrono::SecondsFormat::Micros, true);
+        let old = format_rfc3339(
+            app.ctx.clock.now() - slabs::time::Duration::days(INCIDENT_LIMIT_WINDOW_DAYS + 1),
+        );
         insert_resolved_incidents(&app, MAX_INCIDENTS_PER_ORG, &old).await;
 
         let cookie = app.acting_as("usr_1", "member").await;

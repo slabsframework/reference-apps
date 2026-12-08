@@ -170,8 +170,8 @@ mod tests {
         body::Body,
         http::{Method, Request},
     };
-    use chrono::Utc;
     use slabs::prelude::id;
+    use slabs::time::OffsetDateTime;
     use slabs::webhooks::Webhooks;
 
     async fn insert_heartbeat_monitor(app: &slabs::test::TestApp, secret: &str) -> String {
@@ -225,7 +225,7 @@ mod tests {
         let app = crate::test_app().await;
         let secret = "hb_secret_test_value_123456";
         let monitor_id = insert_heartbeat_monitor(&app, secret).await;
-        let ts = Utc::now().timestamp();
+        let ts = OffsetDateTime::now_utc().unix_timestamp();
         let payload = r#"{"ok":true}"#;
 
         let first = app
@@ -280,7 +280,7 @@ mod tests {
         let app = crate::test_app().await;
         let secret = "hb_secret_test_value_abcdef";
         let monitor_id = insert_heartbeat_monitor(&app, secret).await;
-        let now_ts = Utc::now().timestamp();
+        let now_ts = OffsetDateTime::now_utc().unix_timestamp();
         let payload = r#"{"ok":true}"#;
 
         // Wrong secret -> 401
@@ -323,7 +323,7 @@ mod tests {
         let app = crate::test_app().await;
         let secret = "hb_secret_rate_limit_test";
         let monitor_id = insert_heartbeat_monitor(&app, secret).await;
-        let ts = Utc::now().timestamp();
+        let ts = OffsetDateTime::now_utc().unix_timestamp();
         let payload = r#"{"ok":true}"#;
 
         for idx in 0..5 {

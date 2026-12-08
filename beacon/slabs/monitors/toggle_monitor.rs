@@ -103,8 +103,16 @@ async fn handle(
     let should_enqueue_check = next_enabled == 1
         && last_checked_at
             .as_deref()
-            .and_then(|ts| chrono::DateTime::parse_from_rfc3339(ts).ok())
-            .is_none_or(|dt| (now_dt - dt.with_timezone(&chrono::Utc)).num_seconds() >= 60);
+            .and_then(|ts| {
+                slabs::time::OffsetDateTime::parse(
+                    ts,
+                    &slabs::time::format_description::well_known::Rfc3339,
+                )
+                .ok()
+            })
+            .is_none_or(|dt| {
+                (now_dt - dt.to_offset(slabs::time::UtcOffset::UTC)).whole_seconds() >= 60
+            });
 
     if should_enqueue_check {
         ctx.jobs

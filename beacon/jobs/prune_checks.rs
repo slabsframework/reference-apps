@@ -1,4 +1,3 @@
-use chrono::SecondsFormat;
 use serde_json::{json, Value};
 use slabs::prelude::*;
 use std::time::Duration;
@@ -24,10 +23,9 @@ const BUG_ATTACHMENT_PURGE_BATCH: i64 = 500;
 /// `slabs_webhook_deliveries` (`SLABS_*_RETENTION_DAYS`), so this job only covers Beacon's tables.
 async fn handle(ctx: AppCtx, _payload: Value) -> SlabResult<()> {
     let now = ctx.clock.now();
-    let check_cutoff = (now - chrono::Duration::days(CHECK_RETENTION_DAYS))
-        .to_rfc3339_opts(SecondsFormat::Micros, true);
-    let subscriber_cutoff = (now - chrono::Duration::days(UNCONFIRMED_SUBSCRIBER_RETENTION_DAYS))
-        .to_rfc3339_opts(SecondsFormat::Micros, true);
+    let check_cutoff = format_rfc3339(now - slabs::time::Duration::days(CHECK_RETENTION_DAYS));
+    let subscriber_cutoff =
+        format_rfc3339(now - slabs::time::Duration::days(UNCONFIRMED_SUBSCRIBER_RETENTION_DAYS));
 
     let mut tx = ctx.db.begin().await?;
     let checks = sqlx::query("DELETE FROM check_results WHERE checked_at < ?")

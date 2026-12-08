@@ -1,6 +1,6 @@
-use chrono::Duration;
 use serde_json::{json, Value};
 use slabs::prelude::*;
+use slabs::time::Duration;
 
 pub fn job() -> JobDef {
     JobDef::new("auto_postpone_stale_cards", run)
@@ -50,11 +50,11 @@ async fn run(ctx: AppCtx, payload: Value) -> SlabResult<()> {
            AND nn.id IS NULL
            AND datetime(c.last_active_at, '+' || COALESCE(b.auto_postpone_days, acc.auto_postpone_days) || ' days') <= datetime(?)",
     )
-    .bind(effective_now.to_rfc3339())
+    .bind(format_rfc3339(effective_now))
     .fetch_all(&mut *tx)
     .await?;
 
-    let now_str = now.to_rfc3339();
+    let now_str = format_rfc3339(now);
     for card in stale {
         let nn_id = id::new("nnw");
         sqlx::query(

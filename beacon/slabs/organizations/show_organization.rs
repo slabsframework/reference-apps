@@ -56,7 +56,7 @@ struct OrganizationView<'a> {
     can_administer: bool,
     remaining_slots: usize,
     delete_token: &'a str,
-    now: chrono::DateTime<chrono::Utc>,
+    now: slabs::time::OffsetDateTime,
 }
 
 async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(CookieJar, Markup)> {
@@ -632,7 +632,7 @@ mod tests {
             can_administer: true,
             remaining_slots: 2,
             delete_token: "test-token",
-            now: chrono::DateTime::<chrono::Utc>::UNIX_EPOCH,
+            now: slabs::time::OffsetDateTime::UNIX_EPOCH,
         })
         .into_string();
         assert!(html.contains(">Organization</h1>"));
@@ -696,7 +696,7 @@ mod tests {
             can_administer: true,
             remaining_slots: 0,
             delete_token: "test-token",
-            now: chrono::DateTime::<chrono::Utc>::UNIX_EPOCH,
+            now: slabs::time::OffsetDateTime::UNIX_EPOCH,
         })
         .into_string();
         assert!(!full_html.contains("data-invite-rows"));
@@ -718,7 +718,7 @@ mod tests {
             can_administer: false,
             remaining_slots: 2,
             delete_token: "test-token",
-            now: chrono::DateTime::<chrono::Utc>::UNIX_EPOCH,
+            now: slabs::time::OffsetDateTime::UNIX_EPOCH,
         })
         .into_string();
         assert!(!member_html.contains("/organization/members/"));
@@ -754,7 +754,7 @@ mod tests {
             can_administer: true,
             remaining_slots: 2,
             delete_token: "test-token",
-            now: chrono::DateTime::<chrono::Utc>::UNIX_EPOCH,
+            now: slabs::time::OffsetDateTime::UNIX_EPOCH,
         })
         .into_string();
         assert!(!default_admin_html.contains("id=\"delete-organization-card\""));

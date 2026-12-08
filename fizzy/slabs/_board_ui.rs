@@ -1,6 +1,14 @@
-use chrono::DateTime;
 use serde_json::json;
 use slabs::prelude::*;
+use time::{
+    format_description::{well_known::Rfc3339, FormatItem},
+    macros::format_description,
+    OffsetDateTime,
+};
+
+const SHORT_DATE_FORMAT: &[FormatItem<'static>] = format_description!("[month repr:short] [day]");
+const STAMP_DATE_FORMAT: &[FormatItem<'static>] =
+    format_description!("[month repr:short] [day], [year]");
 
 use crate::discovered_slabs::_icons as icons;
 
@@ -79,16 +87,22 @@ pub fn user_initials(name: &str) -> String {
 
 #[must_use]
 pub fn short_date(iso: &str) -> String {
-    if let Ok(dt) = DateTime::parse_from_rfc3339(iso) {
-        return dt.format("%b %d").to_string();
+    if let Some(formatted) = OffsetDateTime::parse(iso, &Rfc3339)
+        .ok()
+        .and_then(|dt| dt.format(SHORT_DATE_FORMAT).ok())
+    {
+        return formatted;
     }
     iso.split('T').next().unwrap_or(iso).to_string()
 }
 
 #[must_use]
 pub fn stamp_date(iso: &str) -> String {
-    if let Ok(dt) = DateTime::parse_from_rfc3339(iso) {
-        return dt.format("%b %d, %Y").to_string();
+    if let Some(formatted) = OffsetDateTime::parse(iso, &Rfc3339)
+        .ok()
+        .and_then(|dt| dt.format(STAMP_DATE_FORMAT).ok())
+    {
+        return formatted;
     }
     iso.split('T').next().unwrap_or(iso).to_string()
 }

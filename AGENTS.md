@@ -4,6 +4,8 @@ This repository contains four standalone full-stack reference applications built
 
 ## Framework parity rules
 
+Follow [`.agents/skills/upgrade-reference-apps/SKILL.md`](.agents/skills/upgrade-reference-apps/SKILL.md) when upgrading all four apps to a new Slabs release.
+
 1. **Always track the latest Slabs release.** On every new `slabsframework/slabs` release to crates.io, upgrade `slabs-framework` and `slabs-build` in `beacon/`, `campfire/`, `fizzy/`, and `writebook/`, sync `.agents/skills/` via `slabs skills sync` and `clippy.toml` guardrails, and update version references in each app's `README.md` and root `README.md`.
 2. **Adopt applicable new framework features.** Do not just bump `Cargo.toml` versions: review the release changelog and update each app's slabs, jobs, layouts, and tests to use applicable new framework capabilities and idioms.
 3. **Keep apps self-contained.** Never add a root Cargo workspace or shared crate across apps. Every directory must build, test, and deploy independently.

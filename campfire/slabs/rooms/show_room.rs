@@ -1,5 +1,6 @@
 use axum::{
     extract::{Path, State},
+    http::header,
     response::{IntoResponse, Redirect, Response},
 };
 use axum_extra::extract::CookieJar;
@@ -393,7 +394,7 @@ async fn handle(
                                   name="q"
                                   placeholder="Search messages..."
                                   hx-get=(format!("{}?room_id={room_id}", crate::routes::web::search_messages_fragment()))
-                                  hx-trigger="input changed delay:200ms"
+                                  hx-trigger="input changed delay:200ms, cf:room-restored"
                                   hx-target="#feed"
                                   hx-swap="morph:innerHTML";
                         }
@@ -484,6 +485,7 @@ async fn handle(
     let description = format!("Live room {} in {account_name}.", active_room.name);
     Ok((
         jar,
+        [(header::CACHE_CONTROL, "private, no-store")],
         _layout::page(
             &ctx,
             &format!("{} · {}", active_room.name, account_name),
@@ -540,6 +542,10 @@ mod tests {
             .get_with_cookie(&format!("/rooms/{room_id}"), &admin_cookie)
             .await;
         assert_eq!(admin_page.status, StatusCode::OK);
+        assert_eq!(
+            admin_page.headers[axum::http::header::CACHE_CONTROL],
+            "private, no-store"
+        );
         assert!(admin_page.text().contains(join_code));
 
         // Regular member does NOT see join_code
@@ -579,6 +585,12 @@ mod tests {
         let html = room_after.text();
         assert!(html.contains("data-theme=\"system\""));
         assert!(!html.contains("Toggle theme"));
+        // History restores reconnect the room and refresh only the feed.
+        assert_eq!(html.matches("sse-connect=").count(), 1);
+        assert!(html.contains(&format!(r#"sse-connect="/rooms/{room_id}/events""#)));
+        assert!(html.contains(r#"sse-swap="message-created""#));
+        assert!(html.contains(r#"sse-swap="boost-updated""#));
+        assert!(html.contains(r##"cf:room-restored" hx-target="#feed""##));
         assert!(html.contains("cf-composer"));
         assert!(html.contains("cf-boost-pill"));
         assert!(html.contains("cf-room-current"));

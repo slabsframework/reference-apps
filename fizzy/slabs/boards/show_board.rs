@@ -1,5 +1,6 @@
 use axum::{
     extract::{Path, State},
+    http::header,
     response::{IntoResponse, Redirect, Response},
 };
 use axum_extra::extract::CookieJar;
@@ -258,6 +259,7 @@ async fn handle(
     let description = format!("Kanban board {} on Fizzy.", active.name);
     Ok((
         jar,
+        [(header::CACHE_CONTROL, "private, no-store")],
         crate::discovered_slabs::_layout::page(
             &ctx,
             &format!("{} · Fizzy", active.name),
@@ -317,6 +319,7 @@ mod tests {
             .get_with_cookie(&format!("/boards/{board_id}"), &cookie)
             .await;
         assert_eq!(page.status, StatusCode::OK);
+        assert_eq!(page.headers[header::CACHE_CONTROL], "private, no-store");
         let html = page.text();
         assert!(html.contains("Product · Fizzy"));
         assert!(html.contains(r#"<meta name="robots" content="noindex, nofollow">"#));

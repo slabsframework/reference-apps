@@ -4,14 +4,33 @@ use axum::{
     Json,
 };
 use axum_extra::extract::CookieJar;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use slabs::prelude::*;
+
+use super::_state::{
+    apply, resolve_expected_fingerprint, FtsSync, LeafCommand, LeafKind, LeafSnapshot, LeafStatus,
+    TransitionError,
+};
 
 pub fn slab() -> SlabDef {
     SlabDef::delete("/api/books/{book_id}/leaves/{leaf_id}", handle)
         .name("leaves.trash_leaf")
-        .summary("Soft-trash a leaf, remove it from FTS5 search, and record an edit snapshot")
+        .summary("Soft-trash a leaf with optional optimistic fingerprint check, remove it from FTS5 search, and record an edit snapshot")
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct Params {
+    pub expected_fingerprint: Option<String>,
+}
+
+#[derive(sqlx::FromRow)]
+struct LeafRow {
+    kind: String,
+    status: String,
+    title: String,
+    body: String,
+    fingerprint: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -26,6 +45,7 @@ async fn handle(
     jar: CookieJar,
     headers: HeaderMap,
     Path((book_id, leaf_id)): Path<(String, String)>,
+    SlabQuery(params): SlabQuery<Params>,
 ) -> SlabResult<Json<Output>> {
     let principal = ctx.auth.require_write_auth(&jar, &headers).await?;
 
@@ -64,44 +84,104 @@ async fn handle(
         return Err(SlabError::forbidden("editor permission required"));
     }
 
-    let leaf: Option<(String, String)> = sqlx::query_as(
-        "SELECT title, body FROM leaves
-         WHERE id = ? AND book_id = ? AND status = 'active'",
+    let expected_fingerprint =
+        resolve_expected_fingerprint(params.expected_fingerprint.as_deref(), &headers)?;
+
+    let leaf: Option<LeafRow> = sqlx::query_as(
+        "SELECT kind, status, title, body, fingerprint
+         FROM leaves
+         WHERE id = ? AND book_id = ?",
     )
     .bind(&leaf_id)
     .bind(&book_id)
     .fetch_optional(&mut *tx)
     .await?;
 
-    let Some((title, body)) = leaf else {
+    let snapshot = match &leaf {
+        Some(row) => Some(LeafSnapshot {
+            kind: LeafKind::parse(&row.kind)
+                .map_err(|_| SlabError::internal("invalid leaf kind in database"))?,
+            status: LeafStatus::parse(&row.status)
+                .map_err(|_| SlabError::internal("invalid leaf status in database"))?,
+            fingerprint: row.fingerprint.as_str(),
+        }),
+        None => None,
+    };
+
+    let transition = apply(
+        snapshot,
+        LeafCommand::Trash {
+            expected_fingerprint: expected_fingerprint.as_deref(),
+        },
+    )
+    .map_err(|err| match err {
+        TransitionError::NotFound | TransitionError::AlreadyTrashed => {
+            SlabError::not_found("leaf not found")
+        }
+        TransitionError::FingerprintConflict => {
+            SlabError::conflict("leaf was modified concurrently (fingerprint mismatch)")
+        }
+        TransitionError::AlreadyExists
+        | TransitionError::NotAPage
+        | TransitionError::UnknownKind
+        | TransitionError::UnknownStatus => {
+            SlabError::internal("unexpected trash transition error")
+        }
+    })?;
+
+    let next_status = transition.next.status;
+    let fts_sync = transition.fts_sync;
+    let edit_action = transition.edit_action;
+    let record_audit = transition.record_audit;
+    let activity_action = transition.activity_action;
+
+    let Some(leaf) = leaf else {
         return Err(SlabError::not_found("leaf not found"));
     };
 
     let now = ctx.clock.now_rfc3339();
 
-    sqlx::query("UPDATE leaves SET status = 'trashed', updated_at = ? WHERE id = ?")
-        .bind(&now)
-        .bind(&leaf_id)
-        .execute(&mut *tx)
-        .await?;
-
-    sqlx::query("DELETE FROM leaf_search_index WHERE leaf_id = ?")
-        .bind(&leaf_id)
-        .execute(&mut *tx)
-        .await?;
-
-    sqlx::query(
-        "INSERT INTO edits (id, leaf_id, user_id, action, title_snapshot, body_snapshot, created_at)
-         VALUES (?, ?, ?, 'trash', ?, ?, ?)",
+    let updated = sqlx::query(
+        "UPDATE leaves
+         SET status = ?, updated_at = ?
+         WHERE id = ? AND book_id = ? AND status = ? AND fingerprint = ?",
     )
-    .bind(id::new("edt"))
-    .bind(&leaf_id)
-    .bind(&principal.user_id)
-    .bind(&title)
-    .bind(&body)
+    .bind(next_status.as_str())
     .bind(&now)
+    .bind(&leaf_id)
+    .bind(&book_id)
+    .bind(LeafStatus::Active.as_str())
+    .bind(&leaf.fingerprint)
     .execute(&mut *tx)
     .await?;
+    if updated.rows_affected() == 0 {
+        return Err(SlabError::conflict(
+            "leaf was modified concurrently (fingerprint mismatch)",
+        ));
+    }
+
+    if fts_sync == FtsSync::Delete {
+        sqlx::query("DELETE FROM leaf_search_index WHERE leaf_id = ?")
+            .bind(&leaf_id)
+            .execute(&mut *tx)
+            .await?;
+    }
+
+    if let Some(edit_action) = edit_action {
+        sqlx::query(
+            "INSERT INTO edits (id, leaf_id, user_id, action, title_snapshot, body_snapshot, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?)",
+        )
+        .bind(id::new("edt"))
+        .bind(&leaf_id)
+        .bind(&principal.user_id)
+        .bind(edit_action.as_str())
+        .bind(&leaf.title)
+        .bind(&leaf.body)
+        .bind(&now)
+        .execute(&mut *tx)
+        .await?;
+    }
 
     sqlx::query("UPDATE books SET updated_at = ? WHERE id = ?")
         .bind(&now)
@@ -109,38 +189,42 @@ async fn handle(
         .execute(&mut *tx)
         .await?;
 
-    ctx.audit
-        .record_in_tx(
-            &mut tx,
-            Some(&principal.user_id),
-            "leaf.trashed",
-            "book",
-            &book_id,
-            &json!({
-                "leaf_id": leaf_id,
-                "title": title,
-            }),
-        )
-        .await?;
+    if record_audit {
+        ctx.audit
+            .record_in_tx(
+                &mut tx,
+                Some(&principal.user_id),
+                "leaf.trashed",
+                "book",
+                &book_id,
+                &json!({
+                    "leaf_id": leaf_id,
+                    "title": leaf.title,
+                }),
+            )
+            .await?;
+    }
 
-    ctx.jobs
-        .enqueue_in_tx(
-            &mut tx,
-            "record_book_activity",
-            json!({
-                "book_id": book_id,
-                "leaf_id": leaf_id,
-                "action": "leaf_trashed"
-            }),
-        )
-        .await?;
+    if let Some(activity) = activity_action {
+        ctx.jobs
+            .enqueue_in_tx(
+                &mut tx,
+                "record_book_activity",
+                json!({
+                    "book_id": book_id,
+                    "leaf_id": leaf_id,
+                    "action": activity.as_str()
+                }),
+            )
+            .await?;
+    }
 
     tx.commit().await?;
 
     Ok(Json(Output {
         id: leaf_id,
         book_id,
-        status: "trashed".to_string(),
+        status: next_status.as_str().to_string(),
     }))
 }
 
@@ -203,6 +287,7 @@ mod tests {
             .await
             .json();
         let leaf_id = page["id"].as_str().unwrap();
+        let fp1 = page["fingerprint"].as_str().unwrap().to_string();
         let url = format!("/api/books/{book_id}/leaves/{leaf_id}");
 
         let unauth_req = Request::builder()
@@ -219,9 +304,62 @@ mod tests {
             StatusCode::FORBIDDEN
         );
 
-        let trashed = app.delete_with_cookie(&url, &admin_cookie).await;
+        // Concurrent edit advances fingerprint from fp1 -> fp2
+        let updated: Value = app
+            .patch_json_with_cookie(
+                &format!("/api/books/{book_id}/pages/{leaf_id}"),
+                &admin_cookie,
+                &json!({ "body": "edited concurrently", "expected_fingerprint": fp1 }),
+            )
+            .await
+            .json();
+        let fp2 = updated["fingerprint"].as_str().unwrap().to_string();
+        assert_ne!(fp1, fp2);
+
+        // Stale delete with old query expected_fingerprint -> 409 Conflict, leaf stays active
+        let stale_query = app
+            .delete_with_cookie(&format!("{url}?expected_fingerprint={fp1}"), &admin_cookie)
+            .await;
+        assert_eq!(stale_query.status, StatusCode::CONFLICT);
+        assert_eq!(app.get(&url).await.status, StatusCode::OK);
+
+        // Stale delete with old If-Match header -> 409 Conflict
+        let stale_header_req = Request::builder()
+            .method(Method::DELETE)
+            .uri(&url)
+            .header(axum::http::header::COOKIE, &admin_cookie)
+            .header(axum::http::header::IF_MATCH, format!("\"{fp1}\""))
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(
+            app.request(stale_header_req).await.status,
+            StatusCode::CONFLICT
+        );
+
+        // Matching expected_fingerprint succeeds with 200 OK
+        let trashed = app
+            .delete_with_cookie(&format!("{url}?expected_fingerprint={fp2}"), &admin_cookie)
+            .await;
         assert_eq!(trashed.status, StatusCode::OK);
         assert_eq!(trashed.json::<Value>()["status"], "trashed");
+
+        // Unconditional delete without fingerprint remains backwards-compatible on a second page
+        let page2: Value = app
+            .post_json_with_cookie(
+                &format!("/api/books/{book_id}/pages"),
+                &admin_cookie,
+                &json!({ "title": "Legacy Delete", "body": "no fp" }),
+            )
+            .await
+            .json();
+        let url2 = format!(
+            "/api/books/{book_id}/leaves/{}",
+            page2["id"].as_str().unwrap()
+        );
+        assert_eq!(
+            app.delete_with_cookie(&url2, &admin_cookie).await.status,
+            StatusCode::OK
+        );
 
         assert_eq!(app.get(&url).await.status, StatusCode::NOT_FOUND);
         assert_eq!(

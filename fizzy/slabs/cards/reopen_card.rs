@@ -5,8 +5,11 @@ use axum::{
 };
 use axum_extra::extract::CookieJar;
 use serde::Serialize;
-use serde_json::json;
 use slabs::prelude::*;
+
+use crate::discovered_slabs::_card_state::{
+    apply, load_accessible_card_in_tx, persist_transition_in_tx, CardCommand, PersistContext,
+};
 
 pub fn slab() -> SlabDef {
     SlabDef::delete("/api/cards/{card_id}/closure", handle)
@@ -29,65 +32,27 @@ async fn handle(
     let principal = ctx.auth.require_write_auth(&jar, &headers).await?;
     let mut tx = ctx.db.begin().await?;
 
-    let card: Option<(String, String, i64, String)> = sqlx::query_as(
-        "SELECT c.account_id, c.board_id, c.number, c.title
-         FROM cards c
-         JOIN boards b ON b.id = c.board_id
-         JOIN users u ON u.id = ?
-         LEFT JOIN accesses a ON a.board_id = b.id AND a.user_id = u.id
-         WHERE c.id = ? AND b.account_id = u.account_id AND (b.all_access = 1 OR a.id IS NOT NULL)",
-    )
-    .bind(&principal.user_id)
-    .bind(&card_id)
-    .fetch_optional(&mut *tx)
-    .await?;
-
-    let Some((account_id, board_id, number, title)) = card else {
+    let Some(card) = load_accessible_card_in_tx(&mut tx, &principal.user_id, &card_id).await?
+    else {
         return Err(SlabError::not_found("card not found or no access"));
     };
 
-    let deleted = sqlx::query("DELETE FROM closures WHERE card_id = ? AND account_id = ?")
-        .bind(&card_id)
-        .bind(&account_id)
-        .execute(&mut *tx)
-        .await?
-        .rows_affected();
-
-    let board_scope = ctx.scoped(&board_id);
-    if deleted > 0 {
-        let now_str = ctx.clock.now_rfc3339();
-        sqlx::query(
-            "UPDATE cards SET last_active_at = ?, updated_at = ? WHERE id = ? AND account_id = ?",
-        )
-        .bind(&now_str)
-        .bind(&now_str)
-        .bind(&card_id)
-        .bind(&account_id)
-        .execute(&mut *tx)
-        .await?;
-
-        sqlx::query(
-            "INSERT INTO events (id, account_id, board_id, card_id, creator_id, action, particulars_json, created_at)
-             VALUES (?, ?, ?, ?, ?, 'card_reopened', '{}', ?)",
-        )
-        .bind(id::new("evt"))
-        .bind(&account_id)
-        .bind(&board_id)
-        .bind(&card_id)
-        .bind(&principal.user_id)
-        .bind(&now_str)
-        .execute(&mut *tx)
-        .await?;
-
-        board_scope
-            .webhooks
-            .dispatch_in_tx(
-                &mut tx,
-                "card_reopened",
-                &json!({ "card_id": card_id, "number": number, "title": title }),
-            )
-            .await?;
-    }
+    let transition = apply(card.snapshot(), CardCommand::ReopenClosure)
+        .map_err(|_| SlabError::conflict("cannot reopen card in current state"))?;
+    let now_str = ctx.clock.now_rfc3339();
+    let persisted = persist_transition_in_tx(
+        &ctx,
+        &mut tx,
+        transition,
+        &PersistContext {
+            card: &card,
+            actor_id: Some(&principal.user_id),
+            target_column_id: None,
+            target_column_name: None,
+            now_str: &now_str,
+        },
+    )
+    .await?;
 
     tx.commit().await?;
 
@@ -95,9 +60,11 @@ async fn handle(
         card_id,
         closed: false,
     };
-    board_scope
-        .realtime
-        .publish_json("events", "card.reopened", &output);
+    if persisted {
+        ctx.scoped(&card.board_id)
+            .realtime
+            .publish_json("events", "card.reopened", &output);
+    }
 
     Ok((StatusCode::OK, Json(output)))
 }

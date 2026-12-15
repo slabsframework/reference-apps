@@ -8,6 +8,8 @@ use serde::Serialize;
 use serde_json::json;
 use slabs::prelude::*;
 
+use super::_state::{apply, FtsSync, LeafCommand, LeafKind};
+
 pub fn slab() -> SlabDef {
     SlabDef::post("/api/books/{book_id}/pictures", handle)
         .name("leaves.create_picture")
@@ -232,80 +234,142 @@ async fn handle(
     let slug = slug::slugify(&title);
     let leaf_id = id::new("lef");
     let fp = fingerprint(&[&title, &caption, &meta.id]);
+    let transition = apply(
+        None,
+        LeafCommand::Create {
+            kind: LeafKind::Picture,
+            fingerprint: fp.as_str(),
+        },
+    )
+    .map_err(|_| SlabError::internal("unexpected create picture transition error"))?;
     let now = ctx.clock.now_rfc3339();
 
-    let mut tx = ctx.db.begin().await?;
+    let commit_result: SlabResult<f64> = async {
+        let mut tx = ctx.db.begin().await?;
 
-    let (max_pos,): (Option<f64>,) = sqlx::query_as(
-        "SELECT MAX(position_score) FROM leaves WHERE book_id = ? AND status = 'active'",
-    )
-    .bind(&book_id)
-    .fetch_one(&mut *tx)
-    .await?;
-
-    let position_score = position::between(max_pos, None);
-
-    sqlx::query(
-        "INSERT INTO leaves
-            (id, book_id, kind, title, slug, body, caption, blob_id, position_score, status, fingerprint, created_at, updated_at)
-         VALUES (?, ?, 'picture', ?, ?, '', ?, ?, ?, 'active', ?, ?, ?)",
-    )
-    .bind(&leaf_id)
-    .bind(&book_id)
-    .bind(&title)
-    .bind(&slug)
-    .bind(&caption)
-    .bind(&meta.id)
-    .bind(position_score)
-    .bind(&fp)
-    .bind(&now)
-    .bind(&now)
-    .execute(&mut *tx)
-    .await?;
-
-    sqlx::query(
-        "INSERT INTO edits (id, leaf_id, user_id, action, title_snapshot, body_snapshot, created_at)
-         VALUES (?, ?, ?, 'create', ?, ?, ?)",
-    )
-    .bind(id::new("edt"))
-    .bind(&leaf_id)
-    .bind(&principal.user_id)
-    .bind(&title)
-    .bind(&caption)
-    .bind(&now)
-    .execute(&mut *tx)
-    .await?;
-
-    sqlx::query(
-        "INSERT INTO leaf_search_index (leaf_id, book_id, title, content)
-         VALUES (?, ?, ?, ?)",
-    )
-    .bind(&leaf_id)
-    .bind(&book_id)
-    .bind(&title)
-    .bind(&caption)
-    .execute(&mut *tx)
-    .await?;
-
-    sqlx::query("UPDATE books SET updated_at = ? WHERE id = ?")
-        .bind(&now)
+        // Re-verify book existence and editor permission inside BEGIN IMMEDIATE
+        // so concurrent revocations or deletions cannot race with the multipart upload.
+        let book_in_tx: Option<(bool, bool)> = sqlx::query_as(
+            "SELECT (published != 0) AS published, (everyone_access != 0) AS everyone_access
+             FROM books
+             WHERE id = ?",
+        )
         .bind(&book_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some((pub_tx, everyone_tx)) = book_in_tx else {
+            return Err(SlabError::not_found("book not found"));
+        };
+        let (can_read_tx, can_edit_tx) = if principal.role == "admin" {
+            (true, true)
+        } else {
+            let level: Option<(String,)> =
+                sqlx::query_as("SELECT level FROM accesses WHERE book_id = ? AND user_id = ?")
+                    .bind(&book_id)
+                    .bind(&principal.user_id)
+                    .fetch_optional(&mut *tx)
+                    .await?;
+            let read = pub_tx || everyone_tx || level.is_some();
+            let edit = level.as_ref().is_some_and(|(l,)| l == "editor");
+            (read, edit)
+        };
+        if !can_read_tx {
+            return Err(SlabError::not_found("book not found"));
+        }
+        if !can_edit_tx {
+            return Err(SlabError::forbidden("editor permission required"));
+        }
+
+        let (max_pos,): (Option<f64>,) = sqlx::query_as(
+            "SELECT MAX(position_score) FROM leaves WHERE book_id = ? AND status = 'active'",
+        )
+        .bind(&book_id)
+        .fetch_one(&mut *tx)
+        .await?;
+
+        let position_score = position::between(max_pos, None);
+
+        sqlx::query(
+            "INSERT INTO leaves
+                (id, book_id, kind, title, slug, body, caption, blob_id, position_score, status, fingerprint, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?, ?)",
+        )
+        .bind(&leaf_id)
+        .bind(&book_id)
+        .bind(transition.next.kind.as_str())
+        .bind(&title)
+        .bind(&slug)
+        .bind(&caption)
+        .bind(&meta.id)
+        .bind(position_score)
+        .bind(transition.next.status.as_str())
+        .bind(transition.next.fingerprint)
+        .bind(&now)
+        .bind(&now)
         .execute(&mut *tx)
         .await?;
 
-    ctx.jobs
-        .enqueue_in_tx(
-            &mut tx,
-            "record_book_activity",
-            json!({
-                "book_id": book_id,
-                "leaf_id": leaf_id,
-                "action": "picture_created"
-            }),
-        )
-        .await?;
+        if let Some(edit_action) = transition.edit_action {
+            sqlx::query(
+                "INSERT INTO edits (id, leaf_id, user_id, action, title_snapshot, body_snapshot, created_at)
+                 VALUES (?, ?, ?, ?, ?, ?, ?)",
+            )
+            .bind(id::new("edt"))
+            .bind(&leaf_id)
+            .bind(&principal.user_id)
+            .bind(edit_action.as_str())
+            .bind(&title)
+            .bind(&caption)
+            .bind(&now)
+            .execute(&mut *tx)
+            .await?;
+        }
 
-    tx.commit().await?;
+        if transition.fts_sync == FtsSync::Insert {
+            sqlx::query(
+                "INSERT INTO leaf_search_index (leaf_id, book_id, title, content)
+                 VALUES (?, ?, ?, ?)",
+            )
+            .bind(&leaf_id)
+            .bind(&book_id)
+            .bind(&title)
+            .bind(&caption)
+            .execute(&mut *tx)
+            .await?;
+        }
+
+        sqlx::query("UPDATE books SET updated_at = ? WHERE id = ?")
+            .bind(&now)
+            .bind(&book_id)
+            .execute(&mut *tx)
+            .await?;
+
+        if let Some(activity) = transition.activity_action {
+            ctx.jobs
+                .enqueue_in_tx(
+                    &mut tx,
+                    "record_book_activity",
+                    json!({
+                        "book_id": book_id,
+                        "leaf_id": leaf_id,
+                        "action": activity.as_str()
+                    }),
+                )
+                .await?;
+        }
+
+        tx.commit().await?;
+        Ok(position_score)
+    }
+    .await;
+
+    let position_score = match commit_result {
+        Ok(score) => score,
+        Err(err) => {
+            cleanup_blob(&ctx, &meta.id).await;
+            return Err(err);
+        }
+    };
 
     let image_url = crate::routes::uploads::serve_blob(&meta.id);
 
@@ -314,7 +378,7 @@ async fn handle(
         Json(Output {
             id: leaf_id,
             book_id,
-            kind: "picture".to_string(),
+            kind: transition.next.kind.as_str().to_string(),
             title,
             slug,
             caption,
@@ -323,7 +387,7 @@ async fn handle(
             content_type: meta.content_type,
             byte_size: meta.byte_size,
             position_score,
-            status: "active".to_string(),
+            status: transition.next.status.as_str().to_string(),
             fingerprint: fp,
             created_at: now.clone(),
             updated_at: now,

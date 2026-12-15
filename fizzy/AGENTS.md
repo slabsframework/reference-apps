@@ -6,7 +6,7 @@ Fizzy is a standalone Slabs application (Kanban tracker with passwordless magic 
 
 1. Put every HTTP endpoint in `slabs/<feature>/<action>.rs` exporting `pub fn slab() -> SlabDef` and every background job in `jobs/<name>.rs` exporting `pub fn job() -> JobDef` (and optional `pub fn schedule() -> ScheduleDef`).
 2. Do not create `models/`, `controllers/`, `repositories/`, `services/`, or a central `routes.rs`. Do not edit `src/lib.rs` to wire routes, jobs, or schedules. `build.rs` discovers them at compile time.
-3. Duplicate small read queries and DTOs freely across slabs. Do not duplicate security invariants, rate limits, or multi-step write state machines across sibling API and HTML slabs; handle both formats in one slab or extract shared logic into `slabs/<feature>/_helpers.rs`.
+3. Duplicate small read queries and DTOs freely across slabs. Do not duplicate security invariants, rate limits, or multi-step write state machines across sibling API and HTML slabs; handle both formats in one slab or extract shared logic into `slabs/<feature>/_helpers.rs` (or a top-level `slabs/_*.rs` helper such as `slabs/_card_state.rs` when shared across features and jobs).
 4. Read `schema.sql` before writing SQL. Create new migrations with `slabs new migration <name>` (UTC timestamp prefix) and refresh `schema.sql` with `slabs db migrate` or `slabs db dump-schema`.
 5. Run read queries on `ctx.db.reader()`. Open multi-step mutations or writes that enqueue jobs with `let mut tx = ctx.db.begin().await?;` (`BEGIN IMMEDIATE`) and commit at the end.
 6. Put auth, ownership, and rate-limit guards on line 1 of `handle`, or mark intentionally unauthenticated routes with `.public()` on `SlabDef` (`slabs check` fails on any route missing both). Use Axum 0.8 `{id}` and `{*path}` route syntax.
@@ -19,7 +19,7 @@ Run `slabs docs list` or `slabs docs read <topic>` (or `slabs docs path`) to rea
 
 ## Skills
 
-Seven procedural Slabs skills live in `.agents/skills/` (with `.claude/skills` symlinked to `../.agents/skills`): `add-slab`, `add-migration`, `build-ui`, `review-slab`, `deploy-app`, `fix-incident`, and `verify-ui`. Refresh framework skills after upgrades with `slabs skills sync`.
+Eight procedural Slabs skills live in `.agents/skills/` (with `.claude/skills` symlinked to `../.agents/skills`): `add-slab`, `add-migration`, `build-ui`, `review-slab`, `deploy-app`, `fix-incident`, `verify-ui`, and `verify-workflow`. Refresh framework skills after upgrades with `slabs skills sync`.
 
 ## Verification commands
 

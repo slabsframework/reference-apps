@@ -2,6 +2,10 @@ use axum::extract::{Path, State};
 use axum_extra::extract::CookieJar;
 use slabs::prelude::*;
 
+use crate::discovered_slabs::_card_state::{
+    apply, load_accessible_card_in_tx, persist_transition_in_tx, CardCommand, PersistContext,
+};
+
 pub fn slab() -> SlabDef {
     SlabDef::post("/web/cards/{card_id}/closure", handle)
         .name("web.close_card_form")
@@ -16,44 +20,36 @@ async fn handle(
     let session = ctx.auth.require_session(&jar).await?;
     let mut tx = ctx.db.begin().await?;
 
-    let card: Option<(String, String)> = sqlx::query_as(
-        "SELECT c.account_id, c.board_id FROM cards c
-         JOIN boards b ON b.id = c.board_id
-         JOIN users u ON u.id = ?
-         LEFT JOIN accesses a ON a.board_id = b.id AND a.user_id = u.id
-         WHERE c.id = ? AND b.account_id = u.account_id AND (b.all_access = 1 OR a.id IS NOT NULL)",
-    )
-    .bind(&session.user_id)
-    .bind(&card_id)
-    .fetch_optional(&mut *tx)
-    .await?;
-
-    let Some((account_id, board_id)) = card else {
+    let Some(card) = load_accessible_card_in_tx(&mut tx, &session.user_id, &card_id).await? else {
         return Err(SlabError::not_found("card not found"));
     };
 
+    let transition = apply(card.snapshot(), CardCommand::Close)
+        .map_err(|_| SlabError::conflict("cannot close card in current state"))?;
     let now_str = ctx.clock.now_rfc3339();
-    sqlx::query("DELETE FROM card_not_nows WHERE card_id = ? AND account_id = ?")
-        .bind(&card_id)
-        .bind(&account_id)
-        .execute(&mut *tx)
-        .await?;
-    sqlx::query(
-        "INSERT OR IGNORE INTO closures (id, account_id, card_id, user_id, created_at) VALUES (?, ?, ?, ?, ?)",
+    let persisted = persist_transition_in_tx(
+        &ctx,
+        &mut tx,
+        transition,
+        &PersistContext {
+            card: &card,
+            actor_id: Some(&session.user_id),
+            target_column_id: None,
+            target_column_name: None,
+            now_str: &now_str,
+        },
     )
-    .bind(id::new("cls"))
-    .bind(&account_id)
-    .bind(&card_id)
-    .bind(&session.user_id)
-    .bind(&now_str)
-    .execute(&mut *tx)
     .await?;
     tx.commit().await?;
 
     let oob = htmx::oob_delete(&format!("card-{card_id}"));
-    ctx.realtime
-        .scoped(&board_id)
-        .publish_html("events", "board-oob", oob.clone().into_string());
+    if persisted {
+        ctx.realtime.scoped(&card.board_id).publish_html(
+            "events",
+            "board-oob",
+            oob.clone().into_string(),
+        );
+    }
     Ok(oob)
 }
 

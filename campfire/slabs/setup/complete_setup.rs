@@ -219,4 +219,64 @@ mod tests {
             .await;
         assert_eq!(second.status, StatusCode::CONFLICT);
     }
+
+    #[tokio::test]
+    async fn concurrent_api_and_web_setup_creates_only_one_account() {
+        let app = crate::test_app().await;
+
+        let api_payload = json!({
+            "account_name": "API Corp",
+            "admin_name": "Alice",
+            "admin_handle": "alice",
+            "admin_email": "alice@example.com",
+            "password": "super-secret-password"
+        });
+        let api_fut = app.post_json("/api/setup", &api_payload);
+        let web_fut = app.post_form(
+            "/web/setup",
+            "account_name=Web+Corp&admin_name=Bob&admin_handle=bob&admin_email=bob%40example.com&password=super-secret-password",
+        );
+
+        let (api_res, web_res) = tokio::join!(api_fut, web_fut);
+
+        let web_redirect = web_res
+            .headers
+            .get("hx-redirect")
+            .and_then(|v| v.to_str().ok());
+        match api_res.status {
+            StatusCode::CREATED => {
+                assert_eq!(web_res.status, StatusCode::OK);
+                assert_eq!(web_redirect, Some("/"));
+            }
+            StatusCode::CONFLICT => {
+                assert_eq!(web_res.status, StatusCode::OK);
+                assert!(web_redirect.is_some_and(|r| r.starts_with("/rooms/rm_")));
+            }
+            other => panic!("unexpected /api/setup status during concurrent race: {other}"),
+        }
+
+        let (accounts,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM accounts")
+            .fetch_one(app.ctx.db.reader())
+            .await
+            .unwrap();
+        let (users,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM users")
+            .fetch_one(app.ctx.db.reader())
+            .await
+            .unwrap();
+        let (rooms,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM rooms")
+            .fetch_one(app.ctx.db.reader())
+            .await
+            .unwrap();
+        assert_eq!(accounts, 1);
+        assert_eq!(users, 1);
+        assert_eq!(rooms, 1);
+        assert_eq!(
+            app.audit_entries(10)
+                .await
+                .iter()
+                .filter(|e| e.action == "workspace.setup")
+                .count(),
+            1
+        );
+    }
 }

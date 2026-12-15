@@ -194,4 +194,119 @@ mod tests {
         assert_eq!(removed["active"], false);
         assert_eq!(removed["count"], 0);
     }
+
+    #[tokio::test]
+    async fn concurrent_boost_toggles_keep_exact_unique_count_and_twin_isolation() {
+        let app = crate::test_app().await;
+
+        let setup_res = app
+            .post_json(
+                "/api/setup",
+                &json!({
+                    "account_name": "Boost Race HQ",
+                    "admin_name": "Alice",
+                    "admin_handle": "alice",
+                    "admin_email": "alice@example.com",
+                    "password": "password123"
+                }),
+            )
+            .await;
+        let admin_cookie = setup_res.session_cookie().unwrap();
+        let setup: Value = setup_res.json();
+        let admin_id = setup["admin_user_id"].as_str().unwrap();
+        let general_id = setup["general_room_id"].as_str().unwrap();
+        let join_code = setup["join_code"].as_str().unwrap();
+
+        let bob_res = app
+            .post_json(
+                "/api/auth/sign-up",
+                &json!({
+                    "join_code": join_code,
+                    "name": "Bob",
+                    "handle": "bob",
+                    "email": "bob@example.com",
+                    "password": "password123"
+                }),
+            )
+            .await;
+        let bob_cookie = bob_res.session_cookie().unwrap();
+
+        let msg: Value = app
+            .post_json_with_cookie(
+                &format!("/api/rooms/{general_id}/messages"),
+                &admin_cookie,
+                &json!({ "body": "Concurrent boost target" }),
+            )
+            .await
+            .json();
+        let msg_id = msg["id"].as_str().unwrap();
+
+        // Race API and HTML boost handlers from two different members simultaneously
+        let api_uri = format!("/api/messages/{msg_id}/boosts");
+        let web_uri = format!("/web/messages/{msg_id}/boosts");
+        let boost_payload = json!({ "emoji": "🔥" });
+        let (api_res, web_res) = tokio::join!(
+            app.post_json_with_cookie(&api_uri, &admin_cookie, &boost_payload),
+            app.post_form_with_cookie(&web_uri, &bob_cookie, "emoji=%F0%9F%94%A5"),
+        );
+        assert_eq!(api_res.status, StatusCode::OK);
+        assert_eq!(web_res.status, StatusCode::OK);
+
+        let (count,): (i64,) =
+            sqlx::query_as("SELECT COUNT(*) FROM boosts WHERE message_id = ? AND emoji = ?")
+                .bind(msg_id)
+                .bind("🔥")
+                .fetch_one(app.ctx.db.reader())
+                .await
+                .unwrap();
+        assert_eq!(count, 2);
+
+        // Database UNIQUE(message_id, user_id, emoji) backstop blocks duplicate inserts directly
+        let dup_insert = sqlx::query(
+            "INSERT INTO boosts (id, message_id, user_id, emoji) VALUES ('bst_dup', ?, ?, ?)",
+        )
+        .bind(msg_id)
+        .bind(admin_id)
+        .bind("🔥")
+        .execute(app.ctx.db.writer())
+        .await;
+        assert!(dup_insert.is_err());
+
+        // Non-member of a closed room is rejected identically by both API and HTML twins
+        let closed: Value = app
+            .post_json_with_cookie(
+                "/api/rooms",
+                &admin_cookie,
+                &json!({ "name": "Exec", "kind": "closed" }),
+            )
+            .await
+            .json();
+        let closed_id = closed["id"].as_str().unwrap();
+        let closed_msg: Value = app
+            .post_json_with_cookie(
+                &format!("/api/rooms/{closed_id}/messages"),
+                &admin_cookie,
+                &json!({ "body": "Private note" }),
+            )
+            .await
+            .json();
+        let closed_msg_id = closed_msg["id"].as_str().unwrap();
+
+        let api_denied = app
+            .post_json_with_cookie(
+                &format!("/api/messages/{closed_msg_id}/boosts"),
+                &bob_cookie,
+                &json!({ "emoji": "🔥" }),
+            )
+            .await;
+        let web_denied = app
+            .post_form_with_cookie(
+                &format!("/web/messages/{closed_msg_id}/boosts"),
+                &bob_cookie,
+                "emoji=%F0%9F%94%A5",
+            )
+            .await;
+        assert_eq!(api_denied.status, StatusCode::NOT_FOUND);
+        assert_eq!(web_denied.status, StatusCode::NOT_FOUND);
+    }
 }

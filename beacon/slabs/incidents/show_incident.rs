@@ -95,7 +95,8 @@ async fn handle(
     let responders = ctx.realtime.list_presence(&format!("incident:{}", inc.id));
     let session = viewer.session();
 
-    let ack_url = if session.is_some() && inc.acknowledged_at.is_none() {
+    let ack_url = if session.is_some() && inc.acknowledged_at.is_none() && inc.status != "resolved"
+    {
         Some(ctx.auth.sign_url(
             &crate::routes::incidents::acknowledge_incident(&inc.id),
             Duration::from_secs(86_400),

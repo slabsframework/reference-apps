@@ -2,6 +2,10 @@ use serde_json::{json, Value};
 use slabs::prelude::*;
 use slabs::time::Duration;
 
+use crate::discovered_slabs::_card_state::{
+    apply, persist_transition_in_tx, CardCommand, CardRow, PersistContext,
+};
+
 pub fn job() -> JobDef {
     JobDef::new("auto_postpone_stale_cards", run)
         .queue("entropy")
@@ -17,15 +21,6 @@ pub fn schedule() -> ScheduleDef {
     .skip_if_running()
 }
 
-#[derive(sqlx::FromRow)]
-struct StaleCard {
-    id: String,
-    account_id: String,
-    board_id: String,
-    title: String,
-    number: i64,
-}
-
 async fn run(ctx: AppCtx, payload: Value) -> SlabResult<()> {
     let now = ctx.clock.now();
     // Optional fallback for tests or manual dry-runs that pass `simulate_days_elapsed`
@@ -38,8 +33,10 @@ async fn run(ctx: AppCtx, payload: Value) -> SlabResult<()> {
     let mut tx = ctx.db.begin().await?;
 
     // Find every published, open, non-postponed card whose inactivity exceeds its board/account entropy window
-    let stale: Vec<StaleCard> = sqlx::query_as(
-        "SELECT c.id, c.account_id, c.board_id, c.title, c.number
+    let stale: Vec<CardRow> = sqlx::query_as(
+        "SELECT c.id, c.account_id, c.board_id, c.number, c.title, c.status, c.column_id,
+                (cl.id IS NOT NULL) AS is_closed,
+                (nn.id IS NOT NULL) AS is_not_now
          FROM cards c
          JOIN boards b ON b.id = c.board_id
          JOIN accounts acc ON acc.id = c.account_id
@@ -56,47 +53,25 @@ async fn run(ctx: AppCtx, payload: Value) -> SlabResult<()> {
 
     let now_str = format_rfc3339(now);
     for card in stale {
-        let nn_id = id::new("nnw");
-        sqlx::query(
-            "INSERT OR IGNORE INTO card_not_nows (id, account_id, card_id, user_id, created_at)
-             VALUES (?, ?, ?, NULL, ?)",
+        let Ok(transition) = apply(
+            card.snapshot(),
+            CardCommand::AutoPostpone { is_stale: true },
+        ) else {
+            continue;
+        };
+        let _persisted = persist_transition_in_tx(
+            &ctx,
+            &mut tx,
+            transition,
+            &PersistContext {
+                card: &card,
+                actor_id: None,
+                target_column_id: None,
+                target_column_name: None,
+                now_str: &now_str,
+            },
         )
-        .bind(&nn_id)
-        .bind(&card.account_id)
-        .bind(&card.id)
-        .bind(&now_str)
-        .execute(&mut *tx)
         .await?;
-
-        sqlx::query("UPDATE cards SET column_id = NULL, updated_at = ? WHERE id = ?")
-            .bind(&now_str)
-            .bind(&card.id)
-            .execute(&mut *tx)
-            .await?;
-
-        let event_id = id::new("evt");
-        let particulars = json!({ "reason": "entropy_auto_postpone" }).to_string();
-        sqlx::query(
-            "INSERT INTO events (id, account_id, board_id, card_id, creator_id, action, particulars_json, created_at)
-             VALUES (?, ?, ?, ?, NULL, 'card_auto_postponed', ?, ?)",
-        )
-        .bind(&event_id)
-        .bind(&card.account_id)
-        .bind(&card.board_id)
-        .bind(&card.id)
-        .bind(&particulars)
-        .bind(&now_str)
-        .execute(&mut *tx)
-        .await?;
-
-        ctx.webhooks
-            .scoped(&card.board_id)
-            .dispatch_in_tx(
-                &mut tx,
-                "card_auto_postponed",
-                &json!({ "card_id": card.id, "number": card.number, "title": card.title }),
-            )
-            .await?;
     }
 
     tx.commit().await?;

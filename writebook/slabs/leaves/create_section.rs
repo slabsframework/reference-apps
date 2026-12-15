@@ -8,6 +8,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use slabs::prelude::*;
 
+use super::_state::{apply, FtsSync, LeafCommand, LeafKind};
+
 pub fn slab() -> SlabDef {
     SlabDef::post("/api/books/{book_id}/sections", handle)
         .name("leaves.create_section")
@@ -115,49 +117,64 @@ async fn handle(
     let leaf_id = id::new("lef");
     let slug = slug::slugify(title);
     let fp = fingerprint(&[title, &input.body]);
+    let transition = apply(
+        None,
+        LeafCommand::Create {
+            kind: LeafKind::Section,
+            fingerprint: fp.as_str(),
+        },
+    )
+    .map_err(|_| SlabError::internal("unexpected create section transition error"))?;
     let now = ctx.clock.now_rfc3339();
 
     sqlx::query(
         "INSERT INTO leaves
             (id, book_id, kind, title, slug, body, caption, section_theme, position_score, status, fingerprint, created_at, updated_at)
-         VALUES (?, ?, 'section', ?, ?, ?, '', ?, ?, 'active', ?, ?, ?)",
+         VALUES (?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?)",
     )
     .bind(&leaf_id)
     .bind(&book_id)
+    .bind(transition.next.kind.as_str())
     .bind(title)
     .bind(&slug)
     .bind(&input.body)
     .bind(&section_theme)
     .bind(position_score)
-    .bind(&fp)
+    .bind(transition.next.status.as_str())
+    .bind(transition.next.fingerprint)
     .bind(&now)
     .bind(&now)
     .execute(&mut *tx)
     .await?;
 
-    sqlx::query(
-        "INSERT INTO edits (id, leaf_id, user_id, action, title_snapshot, body_snapshot, created_at)
-         VALUES (?, ?, ?, 'create', ?, ?, ?)",
-    )
-    .bind(id::new("edt"))
-    .bind(&leaf_id)
-    .bind(&principal.user_id)
-    .bind(title)
-    .bind(&input.body)
-    .bind(&now)
-    .execute(&mut *tx)
-    .await?;
+    if let Some(edit_action) = transition.edit_action {
+        sqlx::query(
+            "INSERT INTO edits (id, leaf_id, user_id, action, title_snapshot, body_snapshot, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?)",
+        )
+        .bind(id::new("edt"))
+        .bind(&leaf_id)
+        .bind(&principal.user_id)
+        .bind(edit_action.as_str())
+        .bind(title)
+        .bind(&input.body)
+        .bind(&now)
+        .execute(&mut *tx)
+        .await?;
+    }
 
-    sqlx::query(
-        "INSERT INTO leaf_search_index (leaf_id, book_id, title, content)
-         VALUES (?, ?, ?, ?)",
-    )
-    .bind(&leaf_id)
-    .bind(&book_id)
-    .bind(title)
-    .bind(&input.body)
-    .execute(&mut *tx)
-    .await?;
+    if transition.fts_sync == FtsSync::Insert {
+        sqlx::query(
+            "INSERT INTO leaf_search_index (leaf_id, book_id, title, content)
+             VALUES (?, ?, ?, ?)",
+        )
+        .bind(&leaf_id)
+        .bind(&book_id)
+        .bind(title)
+        .bind(&input.body)
+        .execute(&mut *tx)
+        .await?;
+    }
 
     sqlx::query("UPDATE books SET updated_at = ? WHERE id = ?")
         .bind(&now)
@@ -165,17 +182,19 @@ async fn handle(
         .execute(&mut *tx)
         .await?;
 
-    ctx.jobs
-        .enqueue_in_tx(
-            &mut tx,
-            "record_book_activity",
-            json!({
-                "book_id": book_id,
-                "leaf_id": leaf_id,
-                "action": "section_created"
-            }),
-        )
-        .await?;
+    if let Some(activity) = transition.activity_action {
+        ctx.jobs
+            .enqueue_in_tx(
+                &mut tx,
+                "record_book_activity",
+                json!({
+                    "book_id": book_id,
+                    "leaf_id": leaf_id,
+                    "action": activity.as_str()
+                }),
+            )
+            .await?;
+    }
 
     tx.commit().await?;
 
@@ -184,13 +203,13 @@ async fn handle(
         Json(Output {
             id: leaf_id,
             book_id,
-            kind: "section".to_string(),
+            kind: transition.next.kind.as_str().to_string(),
             title: title.to_string(),
             slug,
             body: input.body,
             section_theme,
             position_score,
-            status: "active".to_string(),
+            status: transition.next.status.as_str().to_string(),
             fingerprint: fp,
             created_at: now.clone(),
             updated_at: now,

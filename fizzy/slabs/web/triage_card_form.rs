@@ -1,11 +1,14 @@
 use axum::extract::{Path, State};
 use axum_extra::extract::CookieJar;
 use serde::Deserialize;
-use serde_json::json;
 use slabs::prelude::*;
 
 use crate::discovered_slabs::_board_ui::{
     column_color_class, fetch_card_summary, render_card_preview, ColInfo,
+};
+use crate::discovered_slabs::_card_state::{
+    apply, column_refs, load_accessible_card_in_tx, persist_transition_in_tx, CardCommand,
+    PersistContext, TransitionError,
 };
 
 pub fn slab() -> SlabDef {
@@ -28,20 +31,7 @@ async fn handle(
     let session = ctx.auth.require_session(&jar).await?;
     let mut tx = ctx.db.begin().await?;
 
-    let card: Option<(String, String)> = sqlx::query_as(
-        "SELECT c.account_id, c.board_id
-         FROM cards c
-         JOIN boards b ON b.id = c.board_id
-         JOIN users u ON u.id = ?
-         LEFT JOIN accesses a ON a.board_id = b.id AND a.user_id = u.id
-         WHERE c.id = ? AND b.account_id = u.account_id AND (b.all_access = 1 OR a.id IS NOT NULL)",
-    )
-    .bind(&session.user_id)
-    .bind(&card_id)
-    .fetch_optional(&mut *tx)
-    .await?;
-
-    let Some((account_id, board_id)) = card else {
+    let Some(card) = load_accessible_card_in_tx(&mut tx, &session.user_id, &card_id).await? else {
         return Err(SlabError::not_found("card not found"));
     };
 
@@ -49,58 +39,54 @@ async fn handle(
         "SELECT name, color FROM columns WHERE id = ? AND board_id = ? AND account_id = ?",
     )
     .bind(&input.column_id)
-    .bind(&board_id)
-    .bind(&account_id)
+    .bind(&card.board_id)
+    .bind(&card.account_id)
     .fetch_optional(&mut *tx)
     .await?;
-    let Some((col_name, col_color)) = col else {
-        return Err(SlabError::validation(
-            "column_id",
-            "invalid column for board",
-        ));
+
+    let (belongs_to_board, col_name, col_color) = match col {
+        Some((name, color)) => (true, Some(name), color),
+        None => (false, None, String::new()),
     };
 
-    let now_str = ctx.clock.now_rfc3339();
-    sqlx::query("DELETE FROM card_not_nows WHERE card_id = ? AND account_id = ?")
-        .bind(&card_id)
-        .bind(&account_id)
-        .execute(&mut *tx)
-        .await?;
-    sqlx::query("DELETE FROM closures WHERE card_id = ? AND account_id = ?")
-        .bind(&card_id)
-        .bind(&account_id)
-        .execute(&mut *tx)
-        .await?;
-    sqlx::query(
-        "UPDATE cards SET column_id = ?, last_active_at = ?, updated_at = ? WHERE id = ? AND account_id = ?",
+    let (current_col_ref, target_col_ref) =
+        column_refs(card.column_id.as_deref(), Some(input.column_id.as_str()));
+    let transition = apply(
+        card.snapshot_with_column(current_col_ref),
+        CardCommand::Triage {
+            target: target_col_ref,
+            belongs_to_board,
+        },
     )
-    .bind(&input.column_id)
-    .bind(&now_str)
-    .bind(&now_str)
-    .bind(&card_id)
-    .bind(&account_id)
-    .execute(&mut *tx)
-    .await?;
+    .map_err(|err| match err {
+        TransitionError::ForeignColumn => {
+            SlabError::validation("column_id", "invalid column for board")
+        }
+        TransitionError::NotEligibleForAutoPostpone => {
+            SlabError::conflict("cannot triage card in current state")
+        }
+    })?;
 
-    sqlx::query(
-        "INSERT INTO events (id, account_id, board_id, card_id, creator_id, action, particulars_json, created_at)
-         VALUES (?, ?, ?, ?, ?, 'card_triaged', ?, ?)",
+    let now_str = ctx.clock.now_rfc3339();
+    let persisted = persist_transition_in_tx(
+        &ctx,
+        &mut tx,
+        transition,
+        &PersistContext {
+            card: &card,
+            actor_id: Some(&session.user_id),
+            target_column_id: Some(input.column_id.as_str()),
+            target_column_name: col_name.as_deref(),
+            now_str: &now_str,
+        },
     )
-    .bind(id::new("evt"))
-    .bind(&account_id)
-    .bind(&board_id)
-    .bind(&card_id)
-    .bind(&session.user_id)
-    .bind(json!({ "column": col_name }).to_string())
-    .bind(&now_str)
-    .execute(&mut *tx)
     .await?;
 
     let columns: Vec<ColInfo> = sqlx::query_as(
         "SELECT id, name, color FROM columns WHERE board_id = ? AND account_id = ? ORDER BY position ASC, created_at ASC",
     )
-    .bind(&board_id)
-    .bind(&account_id)
+    .bind(&card.board_id)
+    .bind(&card.account_id)
     .fetch_all(&mut *tx)
     .await?;
 
@@ -123,9 +109,13 @@ async fn handle(
         (htmx::oob(&format!("col-{}-cards", input.column_id), "afterbegin", card_html))
     };
 
-    ctx.realtime
-        .scoped(&board_id)
-        .publish_html("events", "board-oob", oob.clone().into_string());
+    if persisted {
+        ctx.realtime.scoped(&card.board_id).publish_html(
+            "events",
+            "board-oob",
+            oob.clone().into_string(),
+        );
+    }
 
     Ok(oob)
 }

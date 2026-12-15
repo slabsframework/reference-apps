@@ -6,6 +6,10 @@ use std::time::{Duration, Instant};
 use crate::discovered_slabs::_organizations::{
     webhook_scope_for_org, STATUS_REALTIME_TOPIC, STATUS_SUMMARY_CACHE_KEY,
 };
+use crate::discovered_slabs::incidents::_state::{
+    apply, apply_monitor_probe, IncidentCommand, IncidentSideEffect, IncidentSnapshot,
+    IncidentStatus, MonitorIncidentEffect, MonitorSnapshot, MonitorStatus, ProbeOutcome,
+};
 use crate::discovered_slabs::monitors::_helpers::parse_monitor_auth_header;
 
 const MAX_CONCURRENT_CHECKS: usize = 16;
@@ -14,7 +18,6 @@ const SWEEP_DEADLINE: Duration = Duration::from_secs(45);
 const MIN_SCHEDULED_INTERVAL_SECS: i64 = 60;
 const BACKOFF_FAILURE_THRESHOLD: i64 = 10;
 const BACKOFF_INTERVAL_SECS: i64 = 600;
-const AUTO_PAUSE_FAILURE_THRESHOLD: i64 = 60;
 
 pub fn job() -> JobDef {
     JobDef::new("check_monitors", handle)
@@ -154,6 +157,16 @@ async fn handle(ctx: AppCtx, payload: Value) -> SlabResult<()> {
     Ok(())
 }
 
+#[derive(Debug, sqlx::FromRow)]
+struct OpenIncidentRow {
+    id: String,
+    title: String,
+    status: String,
+    version: i64,
+    acknowledged_at: Option<String>,
+    resolved_at: Option<String>,
+}
+
 async fn check_one_monitor(ctx: &AppCtx, monitor: &MonitorTarget) -> SlabResult<()> {
     let client = ctx.http_client();
     let mut req = match monitor.method.trim().to_ascii_uppercase().as_str() {
@@ -222,25 +235,50 @@ async fn check_one_monitor(ctx: &AppCtx, monitor: &MonitorTarget) -> SlabResult<
 
     let mut tx = ctx.db.begin().await?;
 
-    // Re-read current monitor state inside the BEGIN IMMEDIATE transaction so concurrent
-    // probes (scheduled check + manual "Run check now") cannot lose consecutive_failures
-    // increments or misread a recovery transition.
-    let current_state: Option<(String, i64)> =
-        sqlx::query_as("SELECT status, consecutive_failures FROM monitors WHERE id = ?")
+    // Re-read current monitor state (including `enabled`) inside BEGIN IMMEDIATE so concurrent
+    // probes, manual checks, heartbeats, or pause actions cannot race or overwrite transitions.
+    let current_state: Option<(String, i64, i64)> =
+        sqlx::query_as("SELECT status, consecutive_failures, enabled FROM monitors WHERE id = ?")
             .bind(&monitor.id)
             .fetch_optional(&mut *tx)
             .await?;
 
-    let Some((previous_status, current_failures)) = current_state else {
+    let Some((previous_status, current_failures, current_enabled)) = current_state else {
         return Ok(());
     };
 
-    let next_failures = if new_status == "up" {
-        0
+    let open_incidents: Vec<OpenIncidentRow> = sqlx::query_as(
+        "SELECT id, title, status, version, acknowledged_at, resolved_at
+         FROM status_incidents
+         WHERE monitor_id = ?
+           AND status IN ('investigating', 'identified', 'monitoring')",
+    )
+    .bind(&monitor.id)
+    .fetch_all(&mut *tx)
+    .await?;
+
+    let outcome = if new_status == "up" {
+        ProbeOutcome::ScheduledUp
     } else {
-        current_failures.saturating_add(1)
+        ProbeOutcome::ScheduledDown
     };
-    let should_auto_pause = new_status == "down" && next_failures >= AUTO_PAUSE_FAILURE_THRESHOLD;
+    let probe_transition = apply_monitor_probe(
+        MonitorSnapshot {
+            status: MonitorStatus::parse(&previous_status),
+            consecutive_failures: current_failures,
+            enabled: current_enabled != 0,
+            has_open_incident: !open_incidents.is_empty(),
+        },
+        outcome,
+    );
+
+    if !probe_transition.record_check {
+        return Ok(());
+    }
+
+    let persisted_status = probe_transition.next_status.as_str();
+    let next_failures = probe_transition.next_consecutive_failures;
+    let should_auto_pause = probe_transition.auto_paused;
 
     sqlx::query(
         "INSERT INTO check_results
@@ -249,7 +287,7 @@ async fn check_one_monitor(ctx: &AppCtx, monitor: &MonitorTarget) -> SlabResult<
     )
     .bind(&check_id)
     .bind(&monitor.id)
-    .bind(new_status)
+    .bind(persisted_status)
     .bind(status_code)
     .bind(latency_ms)
     .bind(&error_message)
@@ -268,7 +306,7 @@ async fn check_one_monitor(ctx: &AppCtx, monitor: &MonitorTarget) -> SlabResult<
              updated_at = ?
          WHERE id = ?",
     )
-    .bind(new_status)
+    .bind(persisted_status)
     .bind(status_code)
     .bind(latency_ms)
     .bind(&now)
@@ -287,19 +325,8 @@ async fn check_one_monitor(ctx: &AppCtx, monitor: &MonitorTarget) -> SlabResult<
         );
     }
 
-    if new_status == "down" && next_failures >= 2 {
-        let existing_open: Option<(String,)> = sqlx::query_as(
-            "SELECT id
-             FROM status_incidents
-             WHERE monitor_id = ?
-               AND status IN ('investigating', 'identified', 'monitoring')
-             LIMIT 1",
-        )
-        .bind(&monitor.id)
-        .fetch_optional(&mut *tx)
-        .await?;
-
-        if existing_open.is_none() {
+    match probe_transition.incident_effect {
+        MonitorIncidentEffect::OpenAutoIncident => {
             let incident_id = id::new("inc");
             let title = format!("{} is down", monitor.name);
             let inc_slug = slug::slugify(&format!("{}-{incident_id}", monitor.slug));
@@ -400,47 +427,63 @@ async fn check_one_monitor(ctx: &AppCtx, monitor: &MonitorTarget) -> SlabResult<
                     .await?;
             }
         }
-    } else if new_status == "up" && previous_status == "down" {
-        let open_incidents: Vec<(String, String)> = sqlx::query_as(
-            "SELECT id, title
-             FROM status_incidents
-             WHERE monitor_id = ?
-               AND status IN ('investigating', 'identified', 'monitoring')",
-        )
-        .bind(&monitor.id)
-        .fetch_all(&mut *tx)
-        .await?;
-
-        for (inc_id, inc_title) in open_incidents {
-            sqlx::query(
-                "UPDATE status_incidents
-                 SET status = 'resolved',
-                     resolved_at = ?,
-                     version = version + 1,
-                     updated_at = ?
-                 WHERE id = ?",
-            )
-            .bind(&now)
-            .bind(&now)
-            .bind(&inc_id)
-            .execute(&mut *tx)
-            .await?;
-
-            ctx.webhooks
-                .dispatch_in_tx(
-                    &mut tx,
-                    webhook_scope_for_org(&monitor.organization_id),
-                    "incident.resolved",
-                    &json!({
-                        "incident_id": inc_id,
-                        "monitor_id": monitor.id,
-                        "monitor_name": monitor.name,
-                        "title": inc_title,
-                        "resolved_at": now,
-                    }),
+        MonitorIncidentEffect::AutoResolveOpenIncidents => {
+            for inc in open_incidents {
+                let Some(inc_status) = IncidentStatus::parse(&inc.status) else {
+                    continue;
+                };
+                let transition = apply(
+                    IncidentSnapshot {
+                        status: inc_status,
+                        version: inc.version,
+                        acknowledged: inc.acknowledged_at.is_some(),
+                        resolved_at_set: inc.resolved_at.is_some(),
+                        escalated: false,
+                    },
+                    IncidentCommand::AutoResolve,
                 )
+                .map_err(|_| SlabError::internal("auto-resolve transition failed unexpectedly"))?;
+
+                if !transition.persist_incident {
+                    continue;
+                }
+
+                sqlx::query(
+                    "UPDATE status_incidents
+                     SET status = ?,
+                         resolved_at = ?,
+                         version = ?,
+                         updated_at = ?
+                     WHERE id = ? AND version = ?",
+                )
+                .bind(transition.next.status.as_str())
+                .bind(&now)
+                .bind(transition.next.version)
+                .bind(&now)
+                .bind(&inc.id)
+                .bind(inc.version)
+                .execute(&mut *tx)
                 .await?;
+
+                if transition.side_effect == Some(IncidentSideEffect::DispatchResolvedWebhook) {
+                    ctx.webhooks
+                        .dispatch_in_tx(
+                            &mut tx,
+                            webhook_scope_for_org(&monitor.organization_id),
+                            "incident.resolved",
+                            &json!({
+                                "incident_id": inc.id,
+                                "monitor_id": monitor.id,
+                                "monitor_name": monitor.name,
+                                "title": inc.title,
+                                "resolved_at": now,
+                            }),
+                        )
+                        .await?;
+                }
+            }
         }
+        MonitorIncidentEffect::None => {}
     }
 
     tx.commit().await?;

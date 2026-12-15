@@ -5,6 +5,10 @@ use axum_extra::extract::CookieJar;
 use serde::Deserialize;
 use slabs::prelude::*;
 
+use super::_state::{
+    apply, IncidentCommand, IncidentSideEffect, IncidentSnapshot, IncidentStatus,
+    IncidentTransitionError, ResolvedAtOp,
+};
 use crate::discovered_slabs::_organizations::{
     load_current_organization, webhook_scope_for_org, STATUS_REALTIME_TOPIC,
     STATUS_SUMMARY_CACHE_KEY,
@@ -22,6 +26,15 @@ struct UpdateIncidentInput {
     severity: String,
     body_md: String,
     version: i64,
+}
+
+#[derive(Debug, sqlx::FromRow)]
+struct ExistingIncidentRow {
+    monitor_id: Option<String>,
+    status: String,
+    version: i64,
+    acknowledged_at: Option<String>,
+    resolved_at: Option<String>,
 }
 
 async fn handle(
@@ -53,26 +66,92 @@ async fn handle(
     v.check("version", input.version >= 1, "must be at least 1");
     v.finish()?;
 
+    let next_status = IncidentStatus::parse(&status)
+        .ok_or_else(|| SlabError::bad_request("invalid incident status"))?;
+
     let now = ctx.clock.now_rfc3339();
-    let next_version = input.version.saturating_add(1);
 
     let mut tx = ctx.db.begin().await?;
+    // slabs:allow-unscoped: current organization membership resolved before the query
+    let existing: Option<ExistingIncidentRow> = sqlx::query_as(
+        "SELECT monitor_id, status, version, acknowledged_at, resolved_at \
+         FROM status_incidents \
+         WHERE id = ? AND organization_id = ?",
+    )
+    .bind(&incident_id)
+    .bind(&org.id)
+    .fetch_optional(&mut *tx)
+    .await?;
+
+    let Some(existing) = existing else {
+        return Err(SlabError::not_found("incident not found"));
+    };
+
+    let current_status = IncidentStatus::parse(&existing.status)
+        .ok_or_else(|| SlabError::internal("stored incident has invalid status"))?;
+    let current = IncidentSnapshot {
+        status: current_status,
+        version: existing.version,
+        acknowledged: existing.acknowledged_at.is_some(),
+        resolved_at_set: existing.resolved_at.is_some(),
+        escalated: false,
+    };
+
+    let transition = apply(
+        current,
+        IncidentCommand::ResponderUpdate {
+            next_status,
+            expected_version: input.version,
+        },
+    )
+    .map_err(|IncidentTransitionError::VersionConflict { .. }| {
+        SlabError::conflict("incident was modified by another responder; reload and retry")
+    })?;
+
+    if !current.status.is_open() && next_status.is_open() {
+        if let Some(ref mid) = existing.monitor_id {
+            let other_open: Option<(String,)> = sqlx::query_as(
+                "SELECT id FROM status_incidents \
+                 WHERE monitor_id = ? \
+                   AND status IN ('investigating', 'identified', 'monitoring') \
+                   AND id != ? \
+                 LIMIT 1",
+            )
+            .bind(mid)
+            .bind(&incident_id)
+            .fetch_optional(&mut *tx)
+            .await?;
+            if other_open.is_some() {
+                return Err(SlabError::conflict(
+                    "cannot reopen incident while another incident is already open for this monitor",
+                ));
+            }
+        }
+    }
+
+    let next_version = transition.next.version;
+    let next_resolved_at = match transition.resolved_at_op {
+        ResolvedAtOp::Keep => existing.resolved_at.as_deref(),
+        ResolvedAtOp::SetNow => Some(now.as_str()),
+        ResolvedAtOp::Clear => None,
+    };
+
     // slabs:allow-unscoped: current organization membership resolved before the query
     let res = sqlx::query(
         "UPDATE status_incidents \
          SET status = ?, \
              severity = ?, \
              body_md = ?, \
-             version = version + 1, \
-             resolved_at = CASE WHEN ? = 'resolved' THEN COALESCE(resolved_at, ?) ELSE NULL END, \
+             version = ?, \
+             resolved_at = ?, \
              updated_at = ? \
          WHERE id = ? AND organization_id = ? AND version = ?",
     )
-    .bind(&status)
+    .bind(transition.next.status.as_str())
     .bind(&severity)
     .bind(&body_md)
-    .bind(&status)
-    .bind(&now)
+    .bind(next_version)
+    .bind(next_resolved_at)
     .bind(&now)
     .bind(&incident_id)
     .bind(&org.id)
@@ -81,24 +160,14 @@ async fn handle(
     .await?;
 
     if res.rows_affected() == 0 {
-        let exists: Option<(String,)> =
-            sqlx::query_as("SELECT id FROM status_incidents WHERE id = ? AND organization_id = ?")
-                .bind(&incident_id)
-                .bind(&org.id)
-                .fetch_optional(&mut *tx)
-                .await?;
-        if exists.is_some() {
-            return Err(SlabError::conflict(
-                "incident was modified by another responder; reload and retry",
-            ));
-        }
-        return Err(SlabError::not_found("incident not found"));
+        return Err(SlabError::conflict(
+            "incident was modified by another responder; reload and retry",
+        ));
     }
 
-    let webhook_action = if status == "resolved" {
-        "incident.resolved"
-    } else {
-        "incident.updated"
+    let webhook_action = match transition.side_effect {
+        Some(IncidentSideEffect::DispatchResolvedWebhook) => "incident.resolved",
+        _ => "incident.updated",
     };
 
     let _deliveries = ctx
@@ -251,5 +320,57 @@ mod tests {
         )
         .await
         .assert_not_found();
+    }
+
+    #[tokio::test]
+    async fn editing_already_resolved_incident_does_not_dispatch_duplicate_resolved_webhook() {
+        let app = crate::test_app().await;
+        let cookie = app.acting_as("usr_1", "member").await;
+        let inc_id = seed_incident(&app).await;
+
+        app.ctx
+            .webhooks
+            .register(
+                "global",
+                "Incident Hook",
+                "https://hooks.example.com/incidents",
+                &[
+                    "incident.resolved".to_string(),
+                    "incident.updated".to_string(),
+                ],
+            )
+            .await
+            .unwrap();
+
+        app.post_plain_form_with_cookie(
+            &format!("/incidents/{inc_id}/edit"),
+            &cookie,
+            "status=resolved&severity=major&body_md=Initial+resolution&version=1",
+        )
+        .await
+        .assert_status(StatusCode::SEE_OTHER);
+
+        app.post_plain_form_with_cookie(
+            &format!("/incidents/{inc_id}/edit"),
+            &cookie,
+            "status=resolved&severity=minor&body_md=Postmortem+note+added&version=2",
+        )
+        .await
+        .assert_status(StatusCode::SEE_OTHER);
+
+        let (resolved_deliveries,): (i64,) = sqlx::query_as(
+            "SELECT COUNT(*) FROM slabs_webhook_deliveries WHERE action = 'incident.resolved'",
+        )
+        .fetch_one(app.ctx.db.reader())
+        .await
+        .unwrap();
+        let (updated_deliveries,): (i64,) = sqlx::query_as(
+            "SELECT COUNT(*) FROM slabs_webhook_deliveries WHERE action = 'incident.updated'",
+        )
+        .fetch_one(app.ctx.db.reader())
+        .await
+        .unwrap();
+        assert_eq!(resolved_deliveries, 1);
+        assert_eq!(updated_deliveries, 1);
     }
 }

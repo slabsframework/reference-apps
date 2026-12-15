@@ -28,14 +28,15 @@ async fn handle(
         ));
     }
 
-    let row: Option<(String, Option<String>)> =
-        sqlx::query_as("SELECT title, acknowledged_at FROM status_incidents WHERE id = ?")
+    let row: Option<(String, String, Option<String>)> =
+        sqlx::query_as("SELECT title, status, acknowledged_at FROM status_incidents WHERE id = ?")
             .bind(&incident_id)
             .fetch_optional(ctx.db.reader())
             .await?;
-    let Some((title, acknowledged_at)) = row else {
+    let Some((title, status, acknowledged_at)) = row else {
         return Err(SlabError::not_found("incident not found"));
     };
+    let is_resolved = status == "resolved";
 
     let signed_action = uri
         .path_and_query()
@@ -52,7 +53,9 @@ async fn handle(
             section class="card" {
                 header {
                     h1 class="text-xl font-semibold tracking-[-0.025em]" {
-                        @if acknowledged_at.is_some() {
+                        @if is_resolved {
+                            "Incident already resolved"
+                        } @else if acknowledged_at.is_some() {
                             "Incident already acknowledged"
                         } @else {
                             "Acknowledge incident"
@@ -61,7 +64,14 @@ async fn handle(
                     p { (title) }
                 }
                 section class="space-y-4 text-sm" {
-                    @if acknowledged_at.is_some() {
+                    @if is_resolved {
+                        p class="text-muted-foreground" {
+                            "This incident is already resolved and no longer needs acknowledgement."
+                        }
+                        div {
+                            a href=(incident_href) class="btn-outline btn-sm" { "View incident" }
+                        }
+                    } @else if acknowledged_at.is_some() {
                         p class="text-muted-foreground" {
                             "This incident has already been acknowledged."
                         }

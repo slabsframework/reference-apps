@@ -8,6 +8,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use slabs::prelude::*;
 
+use super::_state::{
+    apply, resolve_expected_fingerprint, FtsSync, LeafCommand, LeafKind, LeafSnapshot, LeafStatus,
+    TransitionError,
+};
+
 pub fn slab() -> SlabDef {
     SlabDef::patch("/api/books/{book_id}/pages/{leaf_id}", handle)
         .name("leaves.update_page")
@@ -24,11 +29,15 @@ pub struct Input {
 #[derive(sqlx::FromRow)]
 struct LeafRow {
     id: String,
+    kind: String,
+    status: String,
     title: String,
+    slug: String,
     body: String,
     position_score: f64,
     fingerprint: String,
     created_at: String,
+    updated_at: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -90,83 +99,154 @@ async fn handle(
         return Err(SlabError::forbidden("editor permission required"));
     }
 
-    let current: LeafRow = sqlx::query_as(
-        "SELECT id, title, body, position_score, fingerprint, created_at
+    let expected_fingerprint =
+        resolve_expected_fingerprint(input.expected_fingerprint.as_deref(), &headers)?;
+
+    let current: Option<LeafRow> = sqlx::query_as(
+        "SELECT id, kind, status, title, slug, body, position_score, fingerprint, created_at, updated_at
          FROM leaves
-         WHERE id = ? AND book_id = ? AND kind = 'page' AND status = 'active'",
+         WHERE id = ? AND book_id = ?",
     )
     .bind(&leaf_id)
     .bind(&book_id)
     .fetch_optional(&mut *tx)
-    .await?
-    .ok_or_else(|| SlabError::not_found("page not found"))?;
+    .await?;
 
-    if let Some(expected) = &input.expected_fingerprint {
-        if expected != &current.fingerprint {
-            return Err(SlabError::conflict(
-                "page was modified concurrently (fingerprint mismatch)",
-            ));
-        }
-    }
-
-    let title = match input.title {
-        Some(t) => t.trim().to_string(),
-        None => current.title,
+    let snapshot = match &current {
+        Some(row) => Some(LeafSnapshot {
+            kind: LeafKind::parse(&row.kind)
+                .map_err(|_| SlabError::internal("invalid leaf kind in database"))?,
+            status: LeafStatus::parse(&row.status)
+                .map_err(|_| SlabError::internal("invalid leaf status in database"))?,
+            fingerprint: row.fingerprint.as_str(),
+        }),
+        None => None,
     };
 
-    let body = input.body.unwrap_or(current.body);
+    let next_title = match (&input.title, &current) {
+        (Some(t), _) => t.trim().to_string(),
+        (None, Some(row)) => row.title.clone(),
+        (None, None) => String::new(),
+    };
+    let next_body = match (&input.body, &current) {
+        (Some(b), _) => b.clone(),
+        (None, Some(row)) => row.body.clone(),
+        (None, None) => String::new(),
+    };
+    let next_fp = fingerprint(&[&next_title, &next_body]);
+
+    let transition = apply(
+        snapshot,
+        LeafCommand::UpdatePage {
+            expected_fingerprint: expected_fingerprint.as_deref(),
+            new_fingerprint: next_fp.as_str(),
+        },
+    )
+    .map_err(|err| match err {
+        TransitionError::NotFound | TransitionError::AlreadyTrashed | TransitionError::NotAPage => {
+            SlabError::not_found("page not found")
+        }
+        TransitionError::FingerprintConflict => {
+            SlabError::conflict("page was modified concurrently (fingerprint mismatch)")
+        }
+        TransitionError::AlreadyExists
+        | TransitionError::UnknownKind
+        | TransitionError::UnknownStatus => SlabError::internal("unexpected page transition error"),
+    })?;
+
+    let next_kind = transition.next.kind;
+    let next_status = transition.next.status;
+    let mutated = transition.mutated;
+    let edit_action = transition.edit_action;
+    let fts_sync = transition.fts_sync;
+    let activity_action = transition.activity_action;
+
+    let Some(current) = current else {
+        return Err(SlabError::not_found("page not found"));
+    };
 
     let mut v = Validate::new();
-    v.required("title", &title)
-        .max_len("title", &title, 200)
-        .max_len("body", &body, 200_000);
+    v.required("title", &next_title)
+        .max_len("title", &next_title, 200)
+        .max_len("body", &next_body, 200_000);
     v.finish()?;
-    let slug = slug::slugify(&title);
-    let fp = fingerprint(&[&title, &body]);
+
+    if !mutated {
+        drop(tx);
+        return Ok(Json(Output {
+            id: current.id,
+            book_id,
+            kind: next_kind.as_str().to_string(),
+            title: current.title,
+            slug: current.slug,
+            body: current.body,
+            position_score: current.position_score,
+            status: next_status.as_str().to_string(),
+            fingerprint: current.fingerprint,
+            created_at: current.created_at,
+            updated_at: current.updated_at,
+        }));
+    }
+
+    let slug = slug::slugify(&next_title);
     let now = ctx.clock.now_rfc3339();
 
-    sqlx::query(
+    let updated = sqlx::query(
         "UPDATE leaves
          SET title = ?, slug = ?, body = ?, fingerprint = ?, updated_at = ?
-         WHERE id = ?",
+         WHERE id = ? AND book_id = ? AND kind = ? AND status = ? AND fingerprint = ?",
     )
-    .bind(&title)
+    .bind(&next_title)
     .bind(&slug)
-    .bind(&body)
-    .bind(&fp)
+    .bind(&next_body)
+    .bind(&next_fp)
     .bind(&now)
-    .bind(&current.id)
-    .execute(&mut *tx)
-    .await?;
-
-    sqlx::query(
-        "INSERT INTO edits (id, leaf_id, user_id, action, title_snapshot, body_snapshot, created_at)
-         VALUES (?, ?, ?, 'update', ?, ?, ?)",
-    )
-    .bind(id::new("edt"))
-    .bind(&current.id)
-    .bind(&principal.user_id)
-    .bind(&title)
-    .bind(&body)
-    .bind(&now)
-    .execute(&mut *tx)
-    .await?;
-
-    sqlx::query("DELETE FROM leaf_search_index WHERE leaf_id = ?")
-        .bind(&current.id)
-        .execute(&mut *tx)
-        .await?;
-
-    sqlx::query(
-        "INSERT INTO leaf_search_index (leaf_id, book_id, title, content)
-         VALUES (?, ?, ?, ?)",
-    )
     .bind(&current.id)
     .bind(&book_id)
-    .bind(&title)
-    .bind(&body)
+    .bind(LeafKind::Page.as_str())
+    .bind(LeafStatus::Active.as_str())
+    .bind(&current.fingerprint)
     .execute(&mut *tx)
     .await?;
+    if updated.rows_affected() == 0 {
+        return Err(SlabError::conflict(
+            "page was modified concurrently (fingerprint mismatch)",
+        ));
+    }
+
+    if let Some(edit_action) = edit_action {
+        sqlx::query(
+            "INSERT INTO edits (id, leaf_id, user_id, action, title_snapshot, body_snapshot, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?)",
+        )
+        .bind(id::new("edt"))
+        .bind(&current.id)
+        .bind(&principal.user_id)
+        .bind(edit_action.as_str())
+        .bind(&next_title)
+        .bind(&next_body)
+        .bind(&now)
+        .execute(&mut *tx)
+        .await?;
+    }
+
+    if fts_sync == FtsSync::Replace {
+        sqlx::query("DELETE FROM leaf_search_index WHERE leaf_id = ?")
+            .bind(&current.id)
+            .execute(&mut *tx)
+            .await?;
+
+        sqlx::query(
+            "INSERT INTO leaf_search_index (leaf_id, book_id, title, content)
+             VALUES (?, ?, ?, ?)",
+        )
+        .bind(&current.id)
+        .bind(&book_id)
+        .bind(&next_title)
+        .bind(&next_body)
+        .execute(&mut *tx)
+        .await?;
+    }
 
     sqlx::query("UPDATE books SET updated_at = ? WHERE id = ?")
         .bind(&now)
@@ -174,30 +254,32 @@ async fn handle(
         .execute(&mut *tx)
         .await?;
 
-    ctx.jobs
-        .enqueue_in_tx(
-            &mut tx,
-            "record_book_activity",
-            json!({
-                "book_id": book_id,
-                "leaf_id": current.id,
-                "action": "page_updated"
-            }),
-        )
-        .await?;
+    if let Some(activity) = activity_action {
+        ctx.jobs
+            .enqueue_in_tx(
+                &mut tx,
+                "record_book_activity",
+                json!({
+                    "book_id": book_id,
+                    "leaf_id": current.id,
+                    "action": activity.as_str()
+                }),
+            )
+            .await?;
+    }
 
     tx.commit().await?;
 
     Ok(Json(Output {
         id: current.id,
         book_id,
-        kind: "page".to_string(),
-        title,
+        kind: next_kind.as_str().to_string(),
+        title: next_title,
         slug,
-        body,
+        body: next_body,
         position_score: current.position_score,
-        status: "active".to_string(),
-        fingerprint: fp,
+        status: next_status.as_str().to_string(),
+        fingerprint: next_fp,
         created_at: current.created_at,
         updated_at: now,
     }))
@@ -285,6 +367,54 @@ mod tests {
         assert_eq!(updated_body["slug"], "revised-draft");
         assert_eq!(updated_body["body"], "v2");
         assert_ne!(updated_body["fingerprint"].as_str().unwrap(), fp1);
+
+        // No-op save with matching fingerprint returns 200 without adding redundant edits
+        let edits_before: Value = app
+            .get_with_cookie(
+                &format!("/api/books/{book_id}/leaves/{leaf_id}/edits"),
+                &admin_cookie,
+            )
+            .await
+            .json();
+        let count_before = edits_before["edits"].as_array().unwrap().len();
+        let fp2 = updated_body["fingerprint"].as_str().unwrap().to_string();
+        let noop = app
+            .patch_json_with_cookie(
+                &url,
+                &admin_cookie,
+                &json!({
+                    "title": "  Revised Draft  ",
+                    "body": "v2",
+                    "expected_fingerprint": fp2
+                }),
+            )
+            .await;
+        assert_eq!(noop.status, StatusCode::OK);
+        let noop_body: Value = noop.json();
+        assert_eq!(noop_body["fingerprint"], fp2);
+        assert_eq!(noop_body["updated_at"], updated_body["updated_at"]);
+        let edits_after: Value = app
+            .get_with_cookie(
+                &format!("/api/books/{book_id}/leaves/{leaf_id}/edits"),
+                &admin_cookie,
+            )
+            .await
+            .json();
+        assert_eq!(edits_after["edits"].as_array().unwrap().len(), count_before);
+
+        // Stale fingerprint fails with 409 Conflict even when submitted content matches current
+        let stale_noop = app
+            .patch_json_with_cookie(
+                &url,
+                &admin_cookie,
+                &json!({
+                    "title": "Revised Draft",
+                    "body": "v2",
+                    "expected_fingerprint": fp1
+                }),
+            )
+            .await;
+        assert_eq!(stale_noop.status, StatusCode::CONFLICT);
 
         // Reusing stale fingerprint fails with 409 Conflict
         let conflict = app

@@ -5,8 +5,12 @@ use axum::{
 };
 use axum_extra::extract::CookieJar;
 use serde::{Deserialize, Serialize};
-use serde_json::json;
 use slabs::prelude::*;
+
+use crate::discovered_slabs::_card_state::{
+    apply, column_refs, load_accessible_card_in_tx, persist_transition_in_tx, CardCommand,
+    PersistContext, TransitionError,
+};
 
 pub fn slab() -> SlabDef {
     SlabDef::post("/api/cards/{card_id}/triage", handle)
@@ -36,112 +40,60 @@ async fn handle(
     let principal = ctx.auth.require_write_auth(&jar, &headers).await?;
     let mut tx = ctx.db.begin().await?;
 
-    let card: Option<(String, String, i64, String)> = sqlx::query_as(
-        "SELECT c.account_id, c.board_id, c.number, c.title
-         FROM cards c
-         JOIN boards b ON b.id = c.board_id
-         JOIN users u ON u.id = ?
-         LEFT JOIN accesses a ON a.board_id = b.id AND a.user_id = u.id
-         WHERE c.id = ? AND b.account_id = u.account_id AND (b.all_access = 1 OR a.id IS NOT NULL)",
-    )
-    .bind(&principal.user_id)
-    .bind(&card_id)
-    .fetch_optional(&mut *tx)
-    .await?;
-
-    let Some((account_id, board_id, number, title)) = card else {
+    let Some(card) = load_accessible_card_in_tx(&mut tx, &principal.user_id, &card_id).await?
+    else {
         return Err(SlabError::not_found("card not found or no access"));
     };
 
-    let (action, col_name) = if let Some(col_id) = &input.column_id {
+    let (belongs_to_board, col_name, action) = if let Some(col_id) = &input.column_id {
         let col: Option<(String,)> = sqlx::query_as(
             "SELECT name FROM columns WHERE id = ? AND board_id = ? AND account_id = ?",
         )
         .bind(col_id)
-        .bind(&board_id)
-        .bind(&account_id)
+        .bind(&card.board_id)
+        .bind(&card.account_id)
         .fetch_optional(&mut *tx)
         .await?;
-        let Some((name,)) = col else {
-            return Err(SlabError::validation(
-                "column_id",
-                "column must belong to the card's board",
-            ));
-        };
-        ("card_triaged", Some(name))
+        match col {
+            Some((name,)) => (true, Some(name), "card_triaged"),
+            None => (false, None, "card_triaged"),
+        }
     } else {
-        ("card_sent_back_to_triage", None)
+        (true, None, "card_sent_back_to_triage")
     };
+
+    let (current_col_ref, target_col_ref) =
+        column_refs(card.column_id.as_deref(), input.column_id.as_deref());
+    let transition = apply(
+        card.snapshot_with_column(current_col_ref),
+        CardCommand::Triage {
+            target: target_col_ref,
+            belongs_to_board,
+        },
+    )
+    .map_err(|err| match err {
+        TransitionError::ForeignColumn => {
+            SlabError::validation("column_id", "column must belong to the card's board")
+        }
+        TransitionError::NotEligibleForAutoPostpone => {
+            SlabError::conflict("cannot triage card in current state")
+        }
+    })?;
 
     let now_str = ctx.clock.now_rfc3339();
-
-    // Resuming from Not Now or Closed mirrors Fizzy's Card::Triageable#triage_into
-    sqlx::query("DELETE FROM card_not_nows WHERE card_id = ? AND account_id = ?")
-        .bind(&card_id)
-        .bind(&account_id)
-        .execute(&mut *tx)
-        .await?;
-    sqlx::query("DELETE FROM closures WHERE card_id = ? AND account_id = ?")
-        .bind(&card_id)
-        .bind(&account_id)
-        .execute(&mut *tx)
-        .await?;
-
-    sqlx::query(
-        "UPDATE cards SET column_id = ?, last_active_at = ?, updated_at = ? WHERE id = ? AND account_id = ?",
+    let persisted = persist_transition_in_tx(
+        &ctx,
+        &mut tx,
+        transition,
+        &PersistContext {
+            card: &card,
+            actor_id: Some(&principal.user_id),
+            target_column_id: input.column_id.as_deref(),
+            target_column_name: col_name.as_deref(),
+            now_str: &now_str,
+        },
     )
-    .bind(&input.column_id)
-    .bind(&now_str)
-    .bind(&now_str)
-    .bind(&card_id)
-    .bind(&account_id)
-    .execute(&mut *tx)
     .await?;
-
-    let event_id = id::new("evt");
-    let particulars = json!({ "column": col_name }).to_string();
-    sqlx::query(
-        "INSERT INTO events (id, account_id, board_id, card_id, creator_id, action, particulars_json, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-    )
-    .bind(&event_id)
-    .bind(&account_id)
-    .bind(&board_id)
-    .bind(&card_id)
-    .bind(&principal.user_id)
-    .bind(action)
-    .bind(&particulars)
-    .bind(&now_str)
-    .execute(&mut *tx)
-    .await?;
-
-    // System comment mirrors Fizzy's SystemCommenter without hidden callbacks
-    let sys_body = match &col_name {
-        Some(name) => format!("Moved to {name}"),
-        None => "Sent back to Triage".to_string(),
-    };
-    sqlx::query(
-        "INSERT INTO comments (id, account_id, card_id, creator_id, body, is_system, created_at)
-         VALUES (?, ?, ?, ?, ?, 1, ?)",
-    )
-    .bind(id::new("cmt"))
-    .bind(&account_id)
-    .bind(&card_id)
-    .bind(&principal.user_id)
-    .bind(&sys_body)
-    .bind(&now_str)
-    .execute(&mut *tx)
-    .await?;
-
-    let board_scope = ctx.scoped(&board_id);
-    board_scope
-        .webhooks
-        .dispatch_in_tx(
-            &mut tx,
-            action,
-            &json!({ "card_id": card_id, "number": number, "title": title, "column": col_name }),
-        )
-        .await?;
 
     tx.commit().await?;
 
@@ -150,9 +102,11 @@ async fn handle(
         column_id: input.column_id,
         action: action.to_string(),
     };
-    board_scope
-        .realtime
-        .publish_json("events", "card.triaged", &output);
+    if persisted {
+        ctx.scoped(&card.board_id)
+            .realtime
+            .publish_json("events", "card.triaged", &output);
+    }
 
     Ok((StatusCode::OK, Json(output)))
 }
@@ -229,6 +183,24 @@ mod tests {
         let moved_body: Value = moved.json();
         assert_eq!(moved_body["action"], "card_triaged");
         assert_eq!(moved_body["column_id"], col_id);
+
+        // Repeat triage into the same column is idempotent and emits no duplicate events/comments
+        let repeat_move = app
+            .post_json_with_cookie(
+                &format!("/api/cards/{card_id}/triage"),
+                &cookie,
+                &json!({ "column_id": col_id }),
+            )
+            .await;
+        assert_eq!(repeat_move.status, StatusCode::OK);
+        let (triaged_events,): (i64,) = sqlx::query_as(
+            "SELECT COUNT(*) FROM events WHERE card_id = ? AND action = 'card_triaged'",
+        )
+        .bind(card_id)
+        .fetch_one(app.ctx.db.reader())
+        .await
+        .unwrap();
+        assert_eq!(triaged_events, 1);
 
         let sent_back = app
             .post_json_with_cookie(

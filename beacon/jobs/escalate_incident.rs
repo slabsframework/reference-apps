@@ -4,6 +4,10 @@ use slabs::prelude::*;
 use std::time::Duration;
 
 use crate::discovered_slabs::_organizations::webhook_scope_for_org;
+use crate::discovered_slabs::incidents::_state::{
+    apply, IncidentCommand, IncidentSideEffect, IncidentSnapshot, IncidentStatus,
+    ESCALATION_IDEMPOTENCY_SCOPE,
+};
 
 pub fn job() -> JobDef {
     JobDef::new("escalate_incident", handle)
@@ -22,7 +26,9 @@ struct IncidentRow {
     organization_id: String,
     title: String,
     status: String,
+    version: i64,
     acknowledged_at: Option<String>,
+    resolved_at: Option<String>,
     created_by: String,
 }
 
@@ -30,12 +36,13 @@ async fn handle(ctx: AppCtx, payload: Value) -> SlabResult<()> {
     let input: EscalateIncidentPayload = serde_json::from_value(payload)
         .map_err(|e| SlabError::bad_request(format!("invalid escalate_incident payload: {e}")))?;
 
-    // Check incident state and enqueue escalation inside a single BEGIN IMMEDIATE transaction
-    // so a concurrent acknowledgement or resolution cannot race between read and dispatch.
+    // Check incident state, claim at-most-once idempotency key, and enqueue escalation inside a
+    // single BEGIN IMMEDIATE transaction so concurrent ack/resolve or job retries cannot race or
+    // dispatch duplicate escalations.
     let mut tx = ctx.db.begin().await?;
 
     let row: Option<IncidentRow> = sqlx::query_as(
-        "SELECT id, organization_id, title, status, acknowledged_at, created_by
+        "SELECT id, organization_id, title, status, version, acknowledged_at, resolved_at, created_by
          FROM status_incidents
          WHERE id = ?",
     )
@@ -47,7 +54,23 @@ async fn handle(ctx: AppCtx, payload: Value) -> SlabResult<()> {
         return Ok(());
     };
 
-    if incident.status == "resolved" || incident.acknowledged_at.is_some() {
+    let current_status = IncidentStatus::parse(&incident.status)
+        .ok_or_else(|| SlabError::internal("stored incident has invalid status"))?;
+    let claimed = ctx
+        .webhooks
+        .claim_idempotency_in_tx(&mut tx, ESCALATION_IDEMPOTENCY_SCOPE, &incident.id)
+        .await?;
+    let snapshot = IncidentSnapshot {
+        status: current_status,
+        version: incident.version,
+        acknowledged: incident.acknowledged_at.is_some(),
+        resolved_at_set: incident.resolved_at.is_some(),
+        escalated: !claimed,
+    };
+    let transition = apply(snapshot, IncidentCommand::Escalate)
+        .map_err(|_| SlabError::internal("escalate transition failed unexpectedly"))?;
+
+    if transition.side_effect != Some(IncidentSideEffect::DispatchEscalation) {
         return Ok(());
     }
 
@@ -277,5 +300,67 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(deliveries, 0);
+    }
+
+    #[tokio::test]
+    async fn duplicate_escalation_job_is_idempotent() {
+        let app = crate::test_app().await;
+        let user_id = id::new("usr");
+        let incident_id = id::new("inc");
+        let now = app.ctx.clock.now_rfc3339();
+
+        sqlx::query(
+            "INSERT INTO users (id, email, name, password_hash, role, email_verified_at, created_at)
+             VALUES (?, 'retry@example.com', 'Retry Admin', 'hash', 'admin', ?, ?)",
+        )
+        .bind(&user_id)
+        .bind(&now)
+        .bind(&now)
+        .execute(app.ctx.db.writer())
+        .await
+        .unwrap();
+
+        app.ctx
+            .webhooks
+            .register(
+                "global",
+                "Escalation Hook",
+                "https://hooks.example.com/escalate",
+                &["incident.escalated".to_string()],
+            )
+            .await
+            .unwrap();
+
+        sqlx::query(
+            "INSERT INTO status_incidents
+                (id, monitor_id, title, slug, severity, status, body_md, fingerprint,
+                 version, acknowledged_by, acknowledged_at, resolved_at, created_by, created_at, updated_at)
+             VALUES (?, NULL, 'Unacked retry test', 'unacked-retry', 'critical', 'investigating',
+                     'Still investigating.', 'fp_esc_retry', 1, NULL, NULL, NULL, ?, ?, ?)",
+        )
+        .bind(&incident_id)
+        .bind(&user_id)
+        .bind(&now)
+        .bind(&now)
+        .execute(app.ctx.db.writer())
+        .await
+        .unwrap();
+
+        // Simulate at-least-once duplicate execution before the incident is acknowledged.
+        app.run_job_now("escalate_incident", json!({ "incident_id": incident_id }))
+            .await;
+        app.run_job_now("escalate_incident", json!({ "incident_id": incident_id }))
+            .await;
+
+        let _drained = app.drain_jobs().await;
+        assert_eq!(app.sent_emails().await.len(), 1);
+
+        let (deliveries,): (i64,) = sqlx::query_as(
+            "SELECT COUNT(*) FROM slabs_webhook_deliveries WHERE action = 'incident.escalated'",
+        )
+        .fetch_one(app.ctx.db.reader())
+        .await
+        .unwrap();
+        assert_eq!(deliveries, 1);
     }
 }

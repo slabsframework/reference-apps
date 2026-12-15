@@ -7,6 +7,11 @@ use axum_extra::extract::CookieJar;
 use serde::{Deserialize, Serialize};
 use slabs::prelude::*;
 
+use super::_state::{
+    apply, plan_move, LeafCommand, LeafKind, LeafSnapshot, LeafStatus, MoveError, MovePlan,
+    TransitionError,
+};
+
 pub fn slab() -> SlabDef {
     SlabDef::post("/api/books/{book_id}/leaves/moves", handle)
         .name("leaves.move_leaf")
@@ -71,15 +76,34 @@ async fn handle(
         return Err(SlabError::forbidden("editor permission required"));
     }
 
-    let target_exists: Option<(String,)> =
-        sqlx::query_as("SELECT id FROM leaves WHERE id = ? AND book_id = ? AND status = 'active'")
+    let target: Option<(String, String, String)> =
+        sqlx::query_as("SELECT kind, status, fingerprint FROM leaves WHERE id = ? AND book_id = ?")
             .bind(&input.leaf_id)
             .bind(&book_id)
             .fetch_optional(&mut *tx)
             .await?;
-    if target_exists.is_none() {
-        return Err(SlabError::not_found("leaf not found"));
-    }
+
+    let snapshot = match &target {
+        Some((kind, status, fp)) => Some(LeafSnapshot {
+            kind: LeafKind::parse(kind)
+                .map_err(|_| SlabError::internal("invalid leaf kind in database"))?,
+            status: LeafStatus::parse(status)
+                .map_err(|_| SlabError::internal("invalid leaf status in database"))?,
+            fingerprint: fp.as_str(),
+        }),
+        None => None,
+    };
+
+    let _transition = apply(snapshot, LeafCommand::Move).map_err(|err| match err {
+        TransitionError::NotFound | TransitionError::AlreadyTrashed => {
+            SlabError::not_found("leaf not found")
+        }
+        TransitionError::AlreadyExists
+        | TransitionError::NotAPage
+        | TransitionError::FingerprintConflict
+        | TransitionError::UnknownKind
+        | TransitionError::UnknownStatus => SlabError::internal("unexpected move transition error"),
+    })?;
 
     let others: Vec<(String, f64)> = sqlx::query_as(
         "SELECT id, position_score
@@ -92,67 +116,70 @@ async fn handle(
     .fetch_all(&mut *tx)
     .await?;
 
-    let (prev_score, next_score) = match (&input.after_leaf_id, &input.before_leaf_id) {
-        (Some(after_id), Some(before_id)) => {
-            let after_idx = others
-                .iter()
-                .position(|(id, _)| id == after_id)
-                .ok_or_else(|| SlabError::not_found("after_leaf_id not found"))?;
-            let before_idx = others
-                .iter()
-                .position(|(id, _)| id == before_id)
-                .ok_or_else(|| SlabError::not_found("before_leaf_id not found"))?;
-            if after_idx >= before_idx {
-                return Err(SlabError::validation(
-                    "after_leaf_id",
-                    "after_leaf_id must precede before_leaf_id",
-                ));
-            }
-            if before_idx != after_idx + 1 {
+    let move_plan = plan_move(
+        &input.leaf_id,
+        &others,
+        input.after_leaf_id.as_ref(),
+        input.before_leaf_id.as_ref(),
+    )
+    .map_err(|err| match err {
+        MoveError::SelfReference => {
+            SlabError::validation("leaf_id", "cannot position a leaf relative to itself")
+        }
+        MoveError::AfterNotFound => SlabError::not_found("after_leaf_id not found"),
+        MoveError::BeforeNotFound => SlabError::not_found("before_leaf_id not found"),
+        MoveError::InvertedNeighbors => {
+            SlabError::validation("after_leaf_id", "after_leaf_id must precede before_leaf_id")
+        }
+        MoveError::StaleNeighbors => {
+            SlabError::conflict("leaf order changed concurrently; reload and retry")
+        }
+    })?;
+
+    let now = ctx.clock.now_rfc3339();
+    let new_score = match move_plan {
+        MovePlan::SingleScore { score } => {
+            let updated = sqlx::query(
+                "UPDATE leaves
+                 SET position_score = ?, updated_at = ?
+                 WHERE id = ? AND book_id = ? AND status = ?",
+            )
+            .bind(score)
+            .bind(&now)
+            .bind(&input.leaf_id)
+            .bind(&book_id)
+            .bind(LeafStatus::Active.as_str())
+            .execute(&mut *tx)
+            .await?;
+            if updated.rows_affected() == 0 {
                 return Err(SlabError::conflict(
-                    "leaf order changed concurrently; reload and retry",
+                    "leaf changed concurrently; reload and retry",
                 ));
             }
-            let prev = others.get(after_idx).map(|(_, s)| *s);
-            let next = others.get(before_idx).map(|(_, s)| *s);
-            (prev, next)
+            score
         }
-        (Some(after_id), None) => {
-            let idx = others
-                .iter()
-                .position(|(id, _)| id == after_id)
-                .ok_or_else(|| SlabError::not_found("after_leaf_id not found"))?;
-            let prev = others.get(idx).map(|(_, s)| *s);
-            let next = others.get(idx + 1).map(|(_, s)| *s);
-            (prev, next)
-        }
-        (None, Some(before_id)) => {
-            let idx = others
-                .iter()
-                .position(|(id, _)| id == before_id)
-                .ok_or_else(|| SlabError::not_found("before_leaf_id not found"))?;
-            let prev = idx
-                .checked_sub(1)
-                .and_then(|i| others.get(i))
-                .map(|(_, s)| *s);
-            let next = others.get(idx).map(|(_, s)| *s);
-            (prev, next)
-        }
-        (None, None) => {
-            let next = others.first().map(|(_, s)| *s);
-            (None, next)
+        MovePlan::Rebalance { insert_idx } => {
+            let mut ordered: Vec<&str> = others.iter().map(|(id, _)| id.as_str()).collect();
+            let clamped = insert_idx.min(ordered.len());
+            ordered.insert(clamped, input.leaf_id.as_str());
+            for (idx, id) in ordered.iter().enumerate() {
+                let rebalanced_score = (idx + 1) as f64;
+                sqlx::query(
+                    "UPDATE leaves
+                     SET position_score = ?, updated_at = ?
+                     WHERE id = ? AND book_id = ? AND status = ?",
+                )
+                .bind(rebalanced_score)
+                .bind(&now)
+                .bind(id)
+                .bind(&book_id)
+                .bind(LeafStatus::Active.as_str())
+                .execute(&mut *tx)
+                .await?;
+            }
+            (clamped + 1) as f64
         }
     };
-
-    let new_score = position::between(prev_score, next_score);
-    let now = ctx.clock.now_rfc3339();
-
-    sqlx::query("UPDATE leaves SET position_score = ?, updated_at = ? WHERE id = ?")
-        .bind(new_score)
-        .bind(&now)
-        .bind(&input.leaf_id)
-        .execute(&mut *tx)
-        .await?;
 
     sqlx::query("UPDATE books SET updated_at = ? WHERE id = ?")
         .bind(&now)
@@ -294,5 +321,49 @@ mod tests {
             )
             .await;
         assert_eq!(inverted.status, StatusCode::UNPROCESSABLE_ENTITY);
+
+        // Self-referencing neighbor -> 422
+        let self_ref = app
+            .post_json_with_cookie(
+                &url,
+                &cookie,
+                &json!({ "leaf_id": id4, "after_leaf_id": id4 }),
+            )
+            .await;
+        assert_eq!(self_ref.status, StatusCode::UNPROCESSABLE_ENTITY);
+
+        // Midpoint precision exhaustion triggers in-transaction rebalance instead of colliding
+        let tiny_next = f64::from_bits(1.0_f64.to_bits() + 1);
+        sqlx::query("UPDATE leaves SET position_score = 1.0 WHERE id = ?")
+            .bind(id1)
+            .execute(app.ctx.db.writer())
+            .await
+            .unwrap();
+        sqlx::query("UPDATE leaves SET position_score = ? WHERE id = ?")
+            .bind(tiny_next)
+            .bind(id3)
+            .execute(app.ctx.db.writer())
+            .await
+            .unwrap();
+        let rebalanced = app
+            .post_json_with_cookie(
+                &url,
+                &cookie,
+                &json!({ "leaf_id": id4, "after_leaf_id": id1, "before_leaf_id": id3 }),
+            )
+            .await;
+        assert_eq!(rebalanced.status, StatusCode::OK);
+        let after_rebalance: Value = app.get(&format!("/api/books/{book_id}")).await.json();
+        let rebalanced_leaves = after_rebalance["leaves"].as_array().unwrap();
+        let rebalanced_ids: Vec<&str> = rebalanced_leaves
+            .iter()
+            .map(|l| l["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(rebalanced_ids, vec![id1, id4, id3, id2]);
+        let scores: Vec<f64> = rebalanced_leaves
+            .iter()
+            .map(|l| l["position_score"].as_f64().unwrap())
+            .collect();
+        assert_eq!(scores, vec![1.0, 2.0, 3.0, 4.0]);
     }
 }

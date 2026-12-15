@@ -1,6 +1,6 @@
 # Fizzy
 
-A full-stack Kanban issue tracker example that rebuilds [`basecamp/fizzy`](https://github.com/basecamp/fizzy) (Ruby on Rails) with [`slabsframework/slabs`](https://github.com/slabsframework/slabs) (`v0.20.0`). Every HTTP route lives in a self-contained slab under [`slabs/`](slabs/) with raw SQL, explicit SQLite transactions, and co-located tests.
+A full-stack Kanban issue tracker example that rebuilds [`basecamp/fizzy`](https://github.com/basecamp/fizzy) (Ruby on Rails) with [`slabsframework/slabs`](https://github.com/slabsframework/slabs) (`v0.21.0`). Every HTTP route lives in a self-contained slab under [`slabs/`](slabs/) with raw SQL, explicit SQLite transactions, and co-located tests.
 
 - **Live read-only demo:** [slabs-fizzy.fly.dev](https://slabs-fizzy.fly.dev/) *(uses a locked example account with `DEMO_MODE=true`; clone this folder to run a writable instance)*
 
@@ -15,8 +15,9 @@ A full-stack Kanban issue tracker example that rebuilds [`basecamp/fizzy`](https
 
 ## Structure
 
-- **45 slabs** across `auth`, `boards`, `cards`, `events`, `pwa`, `support`, `web`, and `webhooks`, plus shared `html::Page` shells in [`slabs/_layout.rs`](slabs/_layout.rs).
+- **45 slabs** across `auth`, `boards`, `cards`, `events`, `pwa`, `support`, `web`, and `webhooks`, plus shared `html::Page` shells in [`slabs/_layout.rs`](slabs/_layout.rs) and the shared card lifecycle transition core in [`slabs/_card_state.rs`](slabs/_card_state.rs).
 - **2 background jobs:** `jobs/auto_postpone_stale_cards.rs` and `jobs/notify_card_watchers.rs`.
+- **Workflow verification:** [`tests/formal_card_lifecycle.rs`](tests/formal_card_lifecycle.rs) runs bounded Stateright model checks against `slabs/_card_state.rs::apply` and replays traces against live SQLite across API slabs, HTMX forms, and the entropy job.
 - **Schema snapshot:** [`schema.sql`](schema.sql) and [`migrations/`](migrations/).
 
 ## Running locally

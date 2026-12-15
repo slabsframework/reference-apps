@@ -28,7 +28,8 @@ Separate pure transition rules from SQLite and HTTP I/O so both production handl
 - Write a pure function `pub fn apply(current: Snapshot, cmd: Command) -> Result<Transition, TransitionError>` with no `AppCtx`, no SQL, no clock calls, and no `.unwrap()`/`.expect()`.
 - **Placement (follow Slabs isolation rules):**
   - Single-slab workflow: keep `apply` in `slabs/<feature>/<action>.rs`.
-  - Multi-slab or slab + job workflow: place `apply` in feature-local `slabs/<feature>/_state.rs` (imported via `super::_state::*` from sibling slabs and `crate::discovered_slabs::<feature>::_state::*` from `jobs/*.rs`). Keep `models/` and `services/` absent.
+  - Same-feature multi-slab or slab + job workflow: place `apply` in `slabs/<feature>/_state.rs` (imported via `super::_state::*` from sibling slabs and `crate::discovered_slabs::<feature>::_state::*` from `jobs/*.rs`).
+  - Cross-folder workflow (such as API slabs in `slabs/cards/*` plus HTML form twins in `slabs/web/*_form.rs`, or workflows spanning `slabs/incidents/*`, `slabs/monitors/*`, and `slabs/webhooks/*`): place `apply` in a top-level helper `slabs/_<name>_state.rs` (imported via `crate::discovered_slabs::_<name>_state::*` from every slab and job without tripping `cross-slab-import`). Keep `models/` and `services/` absent.
 - Keep each HTTP slab and job handler as a thin shell:
   1. Run line-1 auth, ownership, and rate-limit guards.
   2. Open `let mut tx = ctx.db.begin().await?;` (`BEGIN IMMEDIATE`).
@@ -50,23 +51,23 @@ cargo add --dev stateright
 
 Write the Stateright `Model` in co-located `#[cfg(test)] mod tests` (for a single slab or `_state.rs`) or in `tests/<feature>_workflow.rs` (for multi-slab/job workflows):
 
-1. **Call production `apply(...)` inside `Model::next_state`** so transition rules cannot drift from production code.
+1. **Call production `apply(...)` inside `Model::next_state`** so transition rules cannot drift from production code. Reject disconnected "shadow" models that reimplement transition logic in `tests/` without importing the app crate; if an existing shadow model covers a Rung 1 CRUD flow, delete it and replace it with a live SQLite concurrency test.
 2. **Model the real interleavings:**
    - Two concurrent actors holding potentially stale snapshots (`ReadSnapshot { actor }`).
    - Optimistic version checks (`expected_version != db.version` -> conflict).
    - Duplicate webhook or client retries with the same idempotency key.
    - Open uncommitted transactions that may either commit or roll back before another actor runs.
    - Discrete logical clock ticks if timeouts, holds, or lease expiries govern transitions.
-3. **Assert three property classes:**
+3. **Assert properties:**
    - `Property::always(...)` — **safety invariants** (at most one charge/fulfillment job, cancelled entities never fulfill, terminal states stay monotonic, uncommitted writes stay invisible, version advances monotonically).
    - `Property::sometimes(...)` — **reachability witnesses** for every normal, terminal, conflict, retry, and rollback branch (proves safety properties are not vacuously true).
-   - `Property::eventually(...)` — **liveness** under weak fairness in a dedicated small-horizon config when workflows must always settle without deadlocking.
+   - `Property::eventually(...)` — **liveness** under weak fairness **only when** the workflow has leases, retries, timeouts, or multi-step external waits that could deadlock or stall. Skip a separate liveness model for 2-state or single-transaction CRUD transitions where `always` + `sometimes` + SQLite conformance already cover the risk.
 4. **Budget the state space for fast `cargo test` runs (<1–2s):**
    - Bound to 1–2 domain entities, 2 concurrent actors, 1–2 distinct idempotency keys, and small integer types (`u8`).
    - Apply symmetry breaking (for example, emit slot `i` only after slot `i - 1` is active) and avoid storing strings or timestamps in `Model::State`.
    - Assert `checker.unique_state_count() > <non_trivial_floor>` so a misconfigured `actions()` cannot silently explore 1 state.
 
-**Done when:** `checker.assert_properties()` passes for safety, reachability, and liveness in under ~2 seconds.
+**Done when:** `checker.assert_properties()` passes for safety, reachability, and any applicable liveness check in under ~2 seconds, calling production `apply(...)` directly.
 
 ## 4. Pair with a real-SQLite conformance test
 

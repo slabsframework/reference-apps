@@ -149,116 +149,115 @@ async fn handle(
 
 #[cfg(test)]
 mod tests {
-    use super::{resolve_inbound_secret, TEST_INBOUND_WEBHOOK_SECRET};
+    use super::resolve_inbound_secret;
     use axum::{
         body::Body,
         http::{header, Method, Request, StatusCode},
     };
     use serde_json::{json, Value};
-    use slabs::{core::AppEnv, webhooks::Webhooks};
+    use slabs::{core::AppEnv, test::TestApp, webhooks::Webhooks};
+
+    fn delivery(body: &str, timestamp: i64, signature: &str) -> Request<Body> {
+        Request::builder()
+            .method(Method::POST)
+            .uri("/api/webhooks/inbound")
+            .header(header::CONTENT_TYPE, "application/json")
+            .header("x-slabs-timestamp", timestamp.to_string())
+            .header("x-slabs-signature", signature)
+            .body(Body::from(body.to_owned()))
+            .unwrap()
+    }
+
+    async fn claims_and_audit_targets(app: &TestApp) -> (Vec<String>, Vec<String>) {
+        let claims = sqlx::query_scalar(
+            "SELECT key FROM slabs_idempotency_keys WHERE scope = ? ORDER BY key",
+        )
+        .bind("inbound_webhook")
+        .fetch_all(app.ctx.db.reader())
+        .await
+        .unwrap();
+        let audit_targets = sqlx::query_scalar(
+            "SELECT target_id FROM slabs_audit_log WHERE target_type = ? ORDER BY target_id",
+        )
+        .bind("inbound_webhook")
+        .fetch_all(app.ctx.db.reader())
+        .await
+        .unwrap();
+        (claims, audit_targets)
+    }
 
     #[tokio::test]
-    async fn verifies_timestamp_bound_hmac_and_idempotent_replay() {
+    async fn authenticated_deliveries_claim_each_event_and_audit_it_once() {
         let app = crate::test_app().await;
-        let secret = std::env::var("SLABS_INBOUND_WEBHOOK_SECRET")
-            .ok()
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or_else(|| TEST_INBOUND_WEBHOOK_SECRET.to_string());
-        let body = json!({
-            "event_id": "evt_ext_123",
-            "event_type": "github.issue.opened",
-            "data": { "number": 42 }
-        })
-        .to_string();
-        let now_ts = app.ctx.clock.now().unix_timestamp();
-        let now_ts_str = now_ts.to_string();
-        let sig = Webhooks::sign_payload(&secret, &format!("{now_ts}.{body}"));
+        let secret = resolve_inbound_secret(AppEnv::Test).unwrap();
+        let body_for_event = |event_id: &str| {
+            json!({
+                "event_id": event_id,
+                "event_type": "github.issue.opened",
+                "data": { "number": 42 }
+            })
+            .to_string()
+        };
+        let sign = |timestamp: i64, body: &str| {
+            Webhooks::sign_payload(&secret, &format!("{timestamp}.{body}"))
+        };
+        let body = body_for_event("evt_ext_123");
+        let now = app.ctx.clock.now().unix_timestamp();
+        let signature = sign(now, &body);
+        let wrong_key_signature =
+            Webhooks::sign_payload(&app.ctx.config.secret_key, &format!("{now}.{body}"));
+        let stale = now - 600;
 
-        // First delivery -> processed
-        let first = app
-            .request(
-                Request::builder()
-                    .method(Method::POST)
-                    .uri("/api/webhooks/inbound")
-                    .header(header::CONTENT_TYPE, "application/json")
-                    .header("x-slabs-timestamp", &now_ts_str)
-                    .header("x-slabs-signature", &sig)
-                    .body(Body::from(body.clone()))
-                    .unwrap(),
-            )
+        for (timestamp, rejected_signature) in [
+            (now + 5, signature.clone()),
+            (now, wrong_key_signature),
+            (stale, sign(stale, &body)),
+        ] {
+            let response = app
+                .request_raw(delivery(&body, timestamp, &rejected_signature))
+                .await;
+            assert_eq!(response.status, StatusCode::UNAUTHORIZED);
+        }
+        assert_eq!(claims_and_audit_targets(&app).await, (vec![], vec![]));
+
+        // Poll both deliveries before releasing the writer transaction.
+        let writer = app.ctx.db.begin().await.unwrap();
+        let (first, second, release) = tokio::join!(
+            biased;
+            app.request_raw(delivery(&body, now, &signature)),
+            app.request_raw(delivery(&body, now, &signature)),
+            writer.rollback(),
+        );
+        release.unwrap();
+        let mut outcomes = [first, second].map(|response| {
+            assert_eq!(response.status, StatusCode::OK);
+            let payload: Value = response.json();
+            assert_eq!(payload["event_id"], "evt_ext_123");
+            payload["status"].as_str().unwrap().to_owned()
+        });
+        outcomes.sort();
+        assert_eq!(outcomes, ["duplicate", "processed"]);
+
+        let body = body_for_event("evt_ext_456");
+        let response = app
+            .request_raw(delivery(&body, now, &sign(now, &body)))
             .await;
-        assert_eq!(first.status, StatusCode::OK);
-        let first_json: Value = first.json();
-        assert_eq!(first_json["status"], "processed");
+        assert_eq!(response.status, StatusCode::OK);
+        let payload: Value = response.json();
+        assert_eq!(
+            payload,
+            json!({ "status": "processed", "event_id": "evt_ext_456" })
+        );
 
-        // Replay -> duplicate
-        let replay = app
-            .request(
-                Request::builder()
-                    .method(Method::POST)
-                    .uri("/api/webhooks/inbound")
-                    .header(header::CONTENT_TYPE, "application/json")
-                    .header("x-slabs-timestamp", &now_ts_str)
-                    .header("x-slabs-signature", &sig)
-                    .body(Body::from(body.clone()))
-                    .unwrap(),
-            )
-            .await;
-        assert_eq!(replay.status, StatusCode::OK);
-        let replay_json: Value = replay.json();
-        assert_eq!(replay_json["status"], "duplicate");
+        let expected_event_ids = vec!["evt_ext_123".to_owned(), "evt_ext_456".to_owned()];
+        assert_eq!(
+            claims_and_audit_targets(&app).await,
+            (expected_event_ids.clone(), expected_event_ids),
+        );
+    }
 
-        // Tampered timestamp (still inside window) with original signature -> 401
-        let shifted_ts = (now_ts + 5).to_string();
-        let tampered_ts = app
-            .request(
-                Request::builder()
-                    .method(Method::POST)
-                    .uri("/api/webhooks/inbound")
-                    .header(header::CONTENT_TYPE, "application/json")
-                    .header("x-slabs-timestamp", &shifted_ts)
-                    .header("x-slabs-signature", &sig)
-                    .body(Body::from(body.clone()))
-                    .unwrap(),
-            )
-            .await;
-        assert_eq!(tampered_ts.status, StatusCode::UNAUTHORIZED);
-
-        // Signature computed over master secret_key instead of inbound secret -> 401
-        let master_sig =
-            Webhooks::sign_payload(&app.ctx.config.secret_key, &format!("{now_ts}.{body}"));
-        let master_key_attempt = app
-            .request(
-                Request::builder()
-                    .method(Method::POST)
-                    .uri("/api/webhooks/inbound")
-                    .header(header::CONTENT_TYPE, "application/json")
-                    .header("x-slabs-timestamp", &now_ts_str)
-                    .header("x-slabs-signature", &master_sig)
-                    .body(Body::from(body.clone()))
-                    .unwrap(),
-            )
-            .await;
-        assert_eq!(master_key_attempt.status, StatusCode::UNAUTHORIZED);
-
-        // Stale timestamp even with valid signature -> 401
-        let stale_ts = now_ts - 600;
-        let stale_sig = Webhooks::sign_payload(&secret, &format!("{stale_ts}.{body}"));
-        let stale = app
-            .request(
-                Request::builder()
-                    .method(Method::POST)
-                    .uri("/api/webhooks/inbound")
-                    .header(header::CONTENT_TYPE, "application/json")
-                    .header("x-slabs-timestamp", stale_ts.to_string())
-                    .header("x-slabs-signature", &stale_sig)
-                    .body(Body::from(body))
-                    .unwrap(),
-            )
-            .await;
-        assert_eq!(stale.status, StatusCode::UNAUTHORIZED);
-
-        // Fail-closed in Staging/Production when SLABS_INBOUND_WEBHOOK_SECRET is unset
+    #[test]
+    fn requires_an_inbound_secret_outside_tests() {
         if std::env::var("SLABS_INBOUND_WEBHOOK_SECRET").is_err() {
             assert!(resolve_inbound_secret(AppEnv::Staging).is_none());
             assert!(resolve_inbound_secret(AppEnv::Production).is_none());

@@ -1,6 +1,6 @@
 # Beacon Probes
 
-A self-hosted uptime monitor and public status page built on [`slabsframework/slabs`](https://github.com/slabsframework/slabs) (`v0.21.0`). Every HTTP route lives in a self-contained slab under [`slabs/`](slabs/) with raw SQL, explicit SQLite transactions, Light/Dark/System theme switching, and co-located tests.
+Beacon Probes is a self-hosted uptime monitor and public status page built on [Slabs v0.21.1](https://github.com/slabsframework/slabs/releases/tag/v0.21.1). Every HTTP route lives in a self-contained slab under [`slabs/`](slabs/) with raw SQL, explicit SQLite transactions, Light/Dark/System theme switching, and co-located tests.
 
 - **Live deployment:** [beaconprobes.com](https://beaconprobes.com/)
 

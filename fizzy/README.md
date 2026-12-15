@@ -1,6 +1,6 @@
 # Fizzy
 
-A full-stack Kanban issue tracker example that rebuilds [`basecamp/fizzy`](https://github.com/basecamp/fizzy) (Ruby on Rails) with [`slabsframework/slabs`](https://github.com/slabsframework/slabs) (`v0.21.0`). Every HTTP route lives in a self-contained slab under [`slabs/`](slabs/) with raw SQL, explicit SQLite transactions, and co-located tests.
+Fizzy rebuilds the Ruby on Rails Kanban issue tracker [`basecamp/fizzy`](https://github.com/basecamp/fizzy) with [Slabs v0.21.1](https://github.com/slabsframework/slabs/releases/tag/v0.21.1). Every HTTP route lives in a self-contained slab under [`slabs/`](slabs/) with raw SQL, explicit SQLite transactions, and co-located tests.
 
 - **Live read-only demo:** [slabs-fizzy.fly.dev](https://slabs-fizzy.fly.dev/) *(uses a locked example account with `DEMO_MODE=true`; clone this folder to run a writable instance)*
 

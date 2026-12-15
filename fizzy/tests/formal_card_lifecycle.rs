@@ -1,12 +1,7 @@
-//! Stateright formal models + live SQLite conformance tests for Fizzy's core workflows:
-//! 1. Card lifecycle & entropy sweep calling the exact production pure transition core
-//!    `fizzy::discovered_slabs::_card_state::apply(...)` shared across API slabs,
-//!    HTMX form twins, and `jobs/auto_postpone_stale_cards.rs`.
-//! 2. Inbound timestamp-bound HMAC webhook verification & transactional idempotency
-//!    (`webhooks/receive_inbound.rs`).
-//! 3. Live in-memory SQLite conformance tests verifying that real HTTP API slabs,
-//!    HTMX form slabs, the entropy job, transaction rollbacks, and SQLite `UNIQUE`
-//!    constraints match the formal model step-for-step.
+//! Stateright models and live SQLite conformance tests for card lifecycle and entropy.
+//! The models call `_card_state::apply`, the same transition function used by
+//! the HTTP API, HTMX forms, and entropy job. The SQLite tests compare committed
+//! state and side effects with the model and verify transaction rollback.
 
 use axum::http::StatusCode;
 use fizzy::discovered_slabs::_card_state::{
@@ -450,131 +445,6 @@ impl Model for EntropySettlingModel {
 }
 
 // ---------------------------------------------------------------------------
-// Model 2: Inbound Webhook Signature, Replay Window & Transactional Idempotency
-// ---------------------------------------------------------------------------
-
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-enum EventId {
-    Evt1,
-    Evt2,
-}
-
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-enum DeliveryAuth {
-    ValidFresh,
-    ValidExpired,
-    InvalidSignature,
-}
-
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
-struct WebhookState {
-    claimed_evt1: bool,
-    claimed_evt2: bool,
-    processed_evt1: u8,
-    processed_evt2: u8,
-    duplicate_responses: u8,
-    rejected_invalid: u8,
-    audit_records: u8,
-    invalid_claimed: bool,
-    steps: u8,
-}
-
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-struct DeliverWebhook {
-    event_id: EventId,
-    auth: DeliveryAuth,
-}
-
-struct InboundWebhookModel {
-    max_steps: u8,
-}
-
-impl Model for InboundWebhookModel {
-    type State = WebhookState;
-    type Action = DeliverWebhook;
-
-    fn init_states(&self) -> Vec<Self::State> {
-        vec![WebhookState {
-            claimed_evt1: false,
-            claimed_evt2: false,
-            processed_evt1: 0,
-            processed_evt2: 0,
-            duplicate_responses: 0,
-            rejected_invalid: 0,
-            audit_records: 0,
-            invalid_claimed: false,
-            steps: 0,
-        }]
-    }
-
-    fn actions(&self, state: &Self::State, actions: &mut Vec<Self::Action>) {
-        if state.steps >= self.max_steps {
-            return;
-        }
-        for event_id in [EventId::Evt1, EventId::Evt2] {
-            for auth in [
-                DeliveryAuth::ValidFresh,
-                DeliveryAuth::ValidExpired,
-                DeliveryAuth::InvalidSignature,
-            ] {
-                actions.push(DeliverWebhook { event_id, auth });
-            }
-        }
-    }
-
-    fn next_state(&self, state: &Self::State, action: Self::Action) -> Option<Self::State> {
-        let mut next = state.clone();
-        next.steps = next.steps.saturating_add(1);
-
-        // Mirrors receive_inbound.rs: verify HMAC + 300s replay window before tx.
-        if action.auth != DeliveryAuth::ValidFresh {
-            next.rejected_invalid = next.rejected_invalid.saturating_add(1);
-            return Some(next);
-        }
-
-        // Mirrors claim_idempotency_in_tx + audit.record_in_tx inside BEGIN IMMEDIATE tx.
-        let (claimed_slot, processed_slot) = match action.event_id {
-            EventId::Evt1 => (&mut next.claimed_evt1, &mut next.processed_evt1),
-            EventId::Evt2 => (&mut next.claimed_evt2, &mut next.processed_evt2),
-        };
-
-        if *claimed_slot {
-            next.duplicate_responses = next.duplicate_responses.saturating_add(1);
-        } else {
-            *claimed_slot = true;
-            *processed_slot = processed_slot.saturating_add(1);
-            next.audit_records = next.audit_records.saturating_add(1);
-        }
-
-        Some(next)
-    }
-
-    fn properties(&self) -> Vec<Property<Self>> {
-        vec![
-            Property::<Self>::always("each_event_processed_at_most_once", |_, state| {
-                state.processed_evt1 <= 1 && state.processed_evt2 <= 1
-            }),
-            Property::<Self>::always("audit_count_equals_claimed_keys", |_, state| {
-                let claimed = u8::from(state.claimed_evt1) + u8::from(state.claimed_evt2);
-                state.audit_records == claimed
-                    && state.processed_evt1 + state.processed_evt2 == claimed
-            }),
-            Property::<Self>::always("invalid_or_expired_never_claims_key", |_, state| {
-                !state.invalid_claimed
-            }),
-            Property::<Self>::sometimes(
-                "valid_event_processed_and_replay_deduplicated",
-                |_, state| {
-                    state.processed_evt1 == 1
-                        && state.duplicate_responses >= 1
-                        && state.rejected_invalid >= 1
-                },
-            ),
-        ]
-    }
-}
-
-// ---------------------------------------------------------------------------
 // Stateright test suite
 // ---------------------------------------------------------------------------
 
@@ -626,20 +496,6 @@ fn buggy_noop_triage_produces_duplicate_event_counterexample() {
     assert!(
         checker.discovery("no_duplicate_lifecycle_events").is_some(),
         "expected Stateright to catch duplicate event emitted on no-op triage"
-    );
-}
-
-#[test]
-fn fizzy_inbound_webhook_idempotency_holds_exhaustively() {
-    let checker = InboundWebhookModel { max_steps: 5 }
-        .checker()
-        .spawn_bfs()
-        .join();
-    checker.assert_properties();
-    assert!(
-        checker.unique_state_count() >= 40,
-        "expected substantial state-space coverage, got {} states",
-        checker.unique_state_count()
     );
 }
 

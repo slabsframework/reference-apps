@@ -1,6 +1,6 @@
 # Writebook
 
-A full-stack book publishing example that rebuilds [`basecamp/writebook`](https://github.com/basecamp/writebook) with [`slabsframework/slabs`](https://github.com/slabsframework/slabs) `v0.21.0`. Every HTTP route lives in a self-contained slab under [`slabs/`](slabs/) with raw SQL, explicit SQLite transactions, and co-located tests.
+Writebook rebuilds the book publishing app [`basecamp/writebook`](https://github.com/basecamp/writebook) with [Slabs v0.21.1](https://github.com/slabsframework/slabs/releases/tag/v0.21.1). Every HTTP route lives in a self-contained slab under [`slabs/`](slabs/) with raw SQL, explicit SQLite transactions, and co-located tests.
 
 - **Live read-only demo:** [slabs-writebook.fly.dev](https://slabs-writebook.fly.dev/) *(uses a locked example account with `DEMO_MODE=true`; clone this folder to run a writable instance)*
 

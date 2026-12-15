@@ -588,98 +588,6 @@ impl Model for WritebookWorkflowModel {
     }
 }
 
-/// Dedicated small-horizon liveness model verifying that a leaf lifecycle
-/// settles cleanly to terminal `Trashed` with empty FTS5 without deadlocking.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-struct SettlingState {
-    leaf: LeafSnapshot<u8>,
-    fts_indexed: bool,
-    edits_done: u8,
-}
-
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-enum SettlingAction {
-    EditOnce,
-    TrashWithCurrentFp,
-}
-
-struct LeafLivenessModel;
-
-impl Model for LeafLivenessModel {
-    type State = SettlingState;
-    type Action = SettlingAction;
-
-    fn init_states(&self) -> Vec<Self::State> {
-        let tr = apply(
-            None,
-            LeafCommand::Create {
-                kind: LeafKind::Page,
-                fingerprint: 1_u8,
-            },
-        )
-        .expect("create succeeds");
-        vec![SettlingState {
-            leaf: tr.next,
-            fts_indexed: tr.fts_sync == FtsSync::Insert,
-            edits_done: 0,
-        }]
-    }
-
-    fn actions(&self, state: &Self::State, actions: &mut Vec<Self::Action>) {
-        if state.leaf.status.is_terminal() {
-            return;
-        }
-        if state.edits_done < 2 {
-            actions.push(SettlingAction::EditOnce);
-        }
-        actions.push(SettlingAction::TrashWithCurrentFp);
-    }
-
-    fn next_state(&self, state: &Self::State, action: Self::Action) -> Option<Self::State> {
-        let mut next = *state;
-        match action {
-            SettlingAction::EditOnce => {
-                let tr = apply(
-                    Some(state.leaf),
-                    LeafCommand::UpdatePage {
-                        expected_fingerprint: Some(state.leaf.fingerprint),
-                        new_fingerprint: state.leaf.fingerprint.saturating_add(1),
-                    },
-                )
-                .ok()?;
-                next.leaf = tr.next;
-                next.fts_indexed = tr.fts_sync == FtsSync::Replace;
-                next.edits_done = next.edits_done.saturating_add(1);
-            }
-            SettlingAction::TrashWithCurrentFp => {
-                let tr = apply(
-                    Some(state.leaf),
-                    LeafCommand::Trash {
-                        expected_fingerprint: Some(state.leaf.fingerprint),
-                    },
-                )
-                .ok()?;
-                next.leaf = tr.next;
-                if tr.fts_sync == FtsSync::Delete {
-                    next.fts_indexed = false;
-                }
-            }
-        }
-        Some(next)
-    }
-
-    fn properties(&self) -> Vec<Property<Self>> {
-        vec![
-            Property::<Self>::always("fts_iff_active", |_, s| {
-                s.fts_indexed == (s.leaf.status == LeafStatus::Active)
-            }),
-            Property::<Self>::eventually("leaf_settles_to_trashed_without_fts", |_, s| {
-                s.leaf.status.is_terminal() && !s.fts_indexed
-            }),
-        ]
-    }
-}
-
 #[test]
 fn writebook_leaf_workflow_invariants_hold_exhaustively() {
     let start = Instant::now();
@@ -701,10 +609,42 @@ fn writebook_leaf_workflow_invariants_hold_exhaustively() {
 }
 
 #[test]
-fn writebook_leaf_lifecycle_liveness_holds() {
-    let checker = LeafLivenessModel.checker().spawn_bfs().join();
-    checker.assert_properties();
-    assert!(checker.unique_state_count() >= 4);
+fn trash_with_the_current_fingerprint_removes_the_page_from_search() {
+    // Trash is an explicit user command. Check it before and after edits.
+    for edits in 0..=2_u8 {
+        let mut page = apply(
+            None,
+            LeafCommand::Create {
+                kind: LeafKind::Page,
+                fingerprint: 1_u8,
+            },
+        )
+        .expect("create succeeds");
+        assert_eq!(page.fts_sync, FtsSync::Insert);
+
+        for edit in 0..edits {
+            page = apply(
+                Some(page.next),
+                LeafCommand::UpdatePage {
+                    expected_fingerprint: Some(page.next.fingerprint),
+                    new_fingerprint: edit + 2,
+                },
+            )
+            .expect("update with the current fingerprint succeeds");
+            assert_eq!(page.fts_sync, FtsSync::Replace);
+        }
+
+        assert_eq!(page.next.status, LeafStatus::Active);
+        let trashed = apply(
+            Some(page.next),
+            LeafCommand::Trash {
+                expected_fingerprint: Some(page.next.fingerprint),
+            },
+        )
+        .expect("trash with the current fingerprint succeeds");
+        assert!(trashed.next.status.is_terminal());
+        assert_eq!(trashed.fts_sync, FtsSync::Delete);
+    }
 }
 
 #[test]

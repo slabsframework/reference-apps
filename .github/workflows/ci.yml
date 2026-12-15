@@ -50,6 +50,18 @@ jobs:
       - name: Test suite (cargo-nextest)
         run: cargo nextest run
 
+      - name: Require Fizzy webhook model, SQLite conformance and delivery race
+        if: matrix.app == 'fizzy'
+        run: |
+          # Separate filters make a missing or ignored test fail even if the others pass.
+          for test in \
+            inbound_webhook_model \
+            inbound_webhook_sqlite_conformance \
+            authenticated_deliveries_claim_each_event_and_audit_it_once
+          do
+            cargo nextest run --lib --no-tests fail -E "test(=discovered_slabs::webhooks::receive_inbound::tests::$test)"
+          done
+
       - name: Build Tailwind CSS v4
         run: |
           mkdir -p "$HOME/.local/bin"

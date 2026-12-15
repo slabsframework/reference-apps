@@ -3,13 +3,15 @@ use axum_extra::extract::CookieJar;
 use slabs::prelude::*;
 
 use crate::discovered_slabs::_layout::{
-    icon_minus, icon_plus, load_brand_for_org, render_subscriber_row, Brand, SubscriberRow,
+    icon_minus, icon_plus, load_brand_for_org, render_email_verification_card,
+    render_subscriber_row, Brand, SubscriberRow,
 };
 
 use super::_helpers::{
-    load_current_organization, load_subscriber_rows, post_action_token,
-    render_delete_organization_dialog, render_webhooks_table, role_label, webhook_scope_for_org,
-    CurrentOrganization, MAX_MONITORS, MAX_PEOPLE,
+    load_current_organization, load_subscriber_rows, load_user_email_verification,
+    post_action_token, render_delete_organization_dialog, render_invite_form,
+    render_webhooks_table, role_label, webhook_scope_for_org, CurrentOrganization, MAX_MONITORS,
+    MAX_PEOPLE,
 };
 
 pub fn slab() -> SlabDef {
@@ -43,6 +45,8 @@ struct OrganizationView<'a> {
     org: &'a CurrentOrganization,
     brand: &'a Brand,
     current_user_id: &'a str,
+    current_user_email: &'a str,
+    email_verified: bool,
     webhooks: &'a [slabs::webhooks::WebhookRecord],
     /// `hx-headers` for each webhook's Delete button, in the same order as `webhooks`.
     webhook_delete_headers: &'a [String],
@@ -63,6 +67,8 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
     let (jar, flash) = htmx::take_flash(&ctx.auth, jar);
     let org = load_current_organization(&ctx, &jar, &session.user_id, &session.role).await?;
     let can_administer = org.can_administer();
+    let (current_user_email, email_verified) =
+        load_user_email_verification(&ctx, &session.user_id).await?;
 
     let webhooks = ctx
         .webhooks
@@ -156,6 +162,8 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
             org: &org,
             brand: &brand,
             current_user_id: &session.user_id,
+            current_user_email: &current_user_email,
+            email_verified,
             webhooks: &webhooks,
             webhook_delete_headers: &webhook_delete_headers,
             members: &members,
@@ -177,6 +185,8 @@ fn render_body(view: &OrganizationView<'_>) -> Markup {
     let org = view.org;
     let brand = view.brand;
     let current_user_id = view.current_user_id;
+    let current_user_email = view.current_user_email;
+    let email_verified = view.email_verified;
     let webhooks = view.webhooks;
     let webhook_delete_headers = view.webhook_delete_headers;
     let members = view.members;
@@ -202,6 +212,14 @@ fn render_body(view: &OrganizationView<'_>) -> Markup {
                     (MAX_MONITORS)
                     " monitors."
                 }
+            }
+
+            @if can_administer && !email_verified {
+                (render_email_verification_card(
+                    current_user_email,
+                    "Verify your email address to invite people and add outgoing webhooks.",
+                    crate::routes::organizations::show_organization(),
+                ))
             }
 
             @if can_administer {
@@ -310,7 +328,7 @@ fn render_body(view: &OrganizationView<'_>) -> Markup {
                     }
                     (render_webhooks_table(webhooks, webhook_delete_headers, can_administer))
 
-                    @if can_administer {
+                    @if can_administer && email_verified {
                         form
                             method="post"
                             action=(crate::routes::webhooks::register_webhook())
@@ -357,6 +375,12 @@ fn render_body(view: &OrganizationView<'_>) -> Markup {
                             }
                             div id="webhook-form-result" role="status" aria-live="polite" class="empty:hidden" {}
                         }
+                    } @else if can_administer {
+                        p class="text-sm text-muted-foreground pt-4 border-t border-border" {
+                            "Verify your email address above before adding outgoing webhooks. "
+                            a href="#verify-email-card" class="underline underline-offset-4 text-foreground" { "Verify email" }
+                            "."
+                        }
                     }
                 }
             }
@@ -385,59 +409,13 @@ fn render_body(view: &OrganizationView<'_>) -> Markup {
                                 }
                             }
                             section {
-                                form
-                                    method="post"
-                                    action=(crate::routes::organizations::invite_member())
-                                    data-invite-rows=""
-                                    class="space-y-4"
-                                {
-                                    div class="hidden sm:grid sm:grid-cols-[1fr_9rem] gap-2.5 text-xs font-medium text-muted-foreground" {
-                                        span { "Email address" }
-                                        span { "Role" }
-                                    }
-                                    div class="space-y-2.5" data-invite-rows-list="" {
-                                        @for slot in 1..=remaining_slots {
-                                            div
-                                                class="grid grid-cols-1 sm:grid-cols-[1fr_9rem] gap-2.5 items-start"
-                                                data-invite-row=(slot)
-                                                hidden[slot > 1]
-                                            {
-                                                div class="space-y-1" {
-                                                    label for=(format!("invite-email-{slot}")) class="label sm:sr-only" {
-                                                        "Email address " (slot)
-                                                    }
-                                                    input
-                                                        id=(format!("invite-email-{slot}"))
-                                                        name=(format!("email_{slot}"))
-                                                        type="email"
-                                                        autocomplete="off"
-                                                        spellcheck="false"
-                                                        placeholder="teammate@example.com"
-                                                        required[slot == 1]
-                                                        data-invite-email=""
-                                                        class="input w-full";
-                                                }
-                                                div class="space-y-1" {
-                                                    label for=(format!("invite-role-{slot}")) class="label sm:sr-only" {
-                                                        "Role for email " (slot)
-                                                    }
-                                                    select
-                                                        id=(format!("invite-role-{slot}"))
-                                                        name=(format!("role_{slot}"))
-                                                        class="select w-full"
-                                                    {
-                                                        option value="member" selected { "Member" }
-                                                        option value="admin" { "Admin" }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                    p class="text-xs text-muted-foreground" {
-                                        "Pick a role for each person. Another row appears as you fill each email, up to 5 people total. Admins can invite and remove people and change roles."
-                                    }
-                                    div class="flex justify-end" {
-                                        button type="submit" class="btn w-full sm:w-auto" { "Send invitations" }
+                                @if email_verified {
+                                    (render_invite_form(remaining_slots))
+                                } @else {
+                                    p class="text-sm text-muted-foreground" {
+                                        "Verify your email address above before sending invitations. "
+                                        a href="#verify-email-card" class="underline underline-offset-4 text-foreground" { "Verify email" }
+                                        "."
                                     }
                                 }
                             }
@@ -621,6 +599,8 @@ mod tests {
             org: &org,
             brand: &brand,
             current_user_id: "self",
+            current_user_email: "me@example.com",
+            email_verified: true,
             webhooks: &[],
             webhook_delete_headers: &[],
             members: &members,
@@ -685,6 +665,8 @@ mod tests {
             org: &org,
             brand: &brand,
             current_user_id: "self",
+            current_user_email: "me@example.com",
+            email_verified: true,
             webhooks: &[],
             webhook_delete_headers: &[],
             members: &members,
@@ -703,10 +685,41 @@ mod tests {
         assert!(full_html.contains("All 5 places are filled"));
         assert!(full_html.contains("id=\"delete-organization-card\""));
 
+        let unverified_html = render_body(&OrganizationView {
+            org: &org,
+            brand: &brand,
+            current_user_id: "self",
+            current_user_email: "me@example.com",
+            email_verified: false,
+            webhooks: &[],
+            webhook_delete_headers: &[],
+            members: &members,
+            pending: &[],
+            subscribers: &[],
+            confirmed_subscribers: 0,
+            pending_subscribers: 0,
+            monitor_count: 0,
+            can_administer: true,
+            remaining_slots: 2,
+            delete_token: "test-token",
+            now: slabs::time::OffsetDateTime::UNIX_EPOCH,
+        })
+        .into_string();
+        assert!(unverified_html.contains("id=\"verify-email-card\""));
+        assert!(
+            unverified_html.contains("Verify your email address above before sending invitations.")
+        );
+        assert!(unverified_html
+            .contains("Verify your email address above before adding outgoing webhooks."));
+        assert!(!unverified_html.contains("Send invitations"));
+        assert!(!unverified_html.contains("Register webhook"));
+
         let member_html = render_body(&OrganizationView {
             org: &org,
             brand: &brand,
             current_user_id: "member",
+            current_user_email: "member@example.com",
+            email_verified: true,
             webhooks: &[],
             webhook_delete_headers: &[],
             members: &members,
@@ -743,6 +756,8 @@ mod tests {
             org: &default_org,
             brand: &brand,
             current_user_id: "self",
+            current_user_email: "me@example.com",
+            email_verified: true,
             webhooks: &[],
             webhook_delete_headers: &[],
             members: &members,
@@ -837,6 +852,20 @@ mod tests {
         )
         .await
         .assert_redirect("/organization");
+
+        let unverified_admin_page = app.get_with_cookie("/organization", &admin_cookie).await;
+        unverified_admin_page
+            .assert_ok()
+            .assert_contains("id=\"verify-email-card\"")
+            .assert_contains("Send verification code")
+            .assert_contains("Verify your email address above before sending invitations.");
+        assert!(!unverified_admin_page.text().contains("Send invitations"));
+
+        sqlx::query("UPDATE users SET email_verified_at = ? WHERE email = 'alice@example.com'")
+            .bind(app.ctx.clock.now_rfc3339())
+            .execute(app.ctx.db.writer())
+            .await
+            .unwrap();
 
         let admin_page = app.get_with_cookie("/organization", &admin_cookie).await;
         admin_page

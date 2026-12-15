@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 
 use super::_helpers::{
     has_created_organization, list_memberships, load_optional_organization,
-    render_organizations_body, sign_org_cookie,
+    load_user_email_verification, render_organizations_body, sign_org_cookie,
 };
 use crate::discovered_slabs::_layout::{
     load_brand_for_viewer, resolve_theme, shell_themed, ShellNav,
@@ -30,6 +30,12 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<Respons
     }
 
     let can_create = !has_created_organization(ctx.db.reader(), &session.user_id).await?;
+    let unverified_email = if can_create {
+        let (email, verified) = load_user_email_verification(&ctx, &session.user_id).await?;
+        (!verified).then_some(email)
+    } else {
+        None
+    };
     let current_org = load_optional_organization(&ctx, &jar, Some(&session)).await;
     let theme = resolve_theme(&ctx, &jar);
     let brand = load_brand_for_viewer(&ctx, current_org.as_ref()).await;
@@ -50,6 +56,7 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<Respons
             &memberships,
             current_org.as_ref().map(|o| o.id.as_str()),
             can_create,
+            unverified_email.as_deref(),
             "",
             &empty_errors,
         ),

@@ -1459,3 +1459,61 @@ pub fn render_subscriber_row(
         }
     }
 }
+
+/// Render an inline card that lets a signed-in user verify their email address with a 6-character code.
+pub fn render_email_verification_card(email: &str, reason: &str, return_to: &str) -> Markup {
+    maud! {
+        article id="verify-email-card" class="card min-w-0" {
+            header {
+                div class="flex flex-wrap items-start justify-between gap-3" {
+                    div class="space-y-0.5 min-w-0" {
+                        h2 class="text-base font-semibold tracking-[-0.015em]" { "Verify your email address" }
+                        p { (reason) }
+                    }
+                    span class="status-pill pill-pending" { "Unverified" }
+                }
+            }
+            section class="space-y-4" {
+                p class="text-sm text-muted-foreground" {
+                    "Send a 6-character code to "
+                    strong class="font-mono text-foreground break-all" { (email) }
+                    ", then enter it below. Codes expire in 15 minutes."
+                }
+                div class="flex flex-wrap items-end gap-3" {
+                    form
+                        method="post"
+                        action=(crate::routes::settings::send_email_verification())
+                        class="m-0"
+                    {
+                        input type="hidden" name="next" value=(return_to);
+                        button type="submit" class="btn-outline w-full sm:w-auto" {
+                            "Send verification code"
+                        }
+                    }
+                    form
+                        method="post"
+                        action=(crate::routes::settings::verify_email())
+                        class="flex flex-wrap items-end gap-2.5 flex-1 min-w-[14rem]"
+                    {
+                        input type="hidden" name="next" value=(return_to);
+                        div class="grid gap-1.5 flex-1 min-w-[10rem] max-w-xs" {
+                            label for="email-verification-code" class="label" { "Verification code" }
+                            input
+                                id="email-verification-code"
+                                name="code"
+                                type="text"
+                                autocomplete="one-time-code"
+                                required
+                                maxlength="12"
+                                placeholder="ABC234"
+                                class="input w-full uppercase tracking-widest font-mono";
+                        }
+                        button type="submit" class="btn w-full sm:w-auto" {
+                            "Verify email"
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

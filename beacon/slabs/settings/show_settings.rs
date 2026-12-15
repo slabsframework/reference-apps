@@ -3,6 +3,7 @@ use axum::http::Method;
 use axum_extra::extract::CookieJar;
 use slabs::prelude::*;
 
+use crate::discovered_slabs::_layout::render_email_verification_card;
 use crate::discovered_slabs::_organizations::{
     load_optional_organization, MAX_PERSONAL_ACCESS_TOKENS,
 };
@@ -26,6 +27,7 @@ pub fn slab() -> SlabDef {
 struct AccountUser {
     name: String,
     email: String,
+    email_verified_at: Option<String>,
 }
 
 async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(CookieJar, Markup)> {
@@ -40,11 +42,12 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
         None => crate::discovered_slabs::_layout::Brand::default(),
     };
 
-    let user: AccountUser = sqlx::query_as("SELECT name, email FROM users WHERE id = ?")
-        .bind(&session.user_id)
-        .fetch_optional(ctx.db.reader())
-        .await?
-        .ok_or_else(|| SlabError::not_found("Account not found."))?;
+    let user: AccountUser =
+        sqlx::query_as("SELECT name, email, email_verified_at FROM users WHERE id = ?")
+            .bind(&session.user_id)
+            .fetch_optional(ctx.db.reader())
+            .await?
+            .ok_or_else(|| SlabError::not_found("Account not found."))?;
 
     let subscriptions =
         load_account_incident_subscriptions(ctx.db.reader(), &session.user_id, &user.email).await?;
@@ -99,6 +102,14 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
                         }
                     }
                 }
+            }
+
+            @if user.email_verified_at.is_none() {
+                (render_email_verification_card(
+                    &user.email,
+                    "Verify your email address to invite teammates, add outgoing webhooks, and create organizations.",
+                    crate::routes::settings::show_settings(),
+                ))
             }
 
             article id="profile-card" class="card min-w-0" {
@@ -651,5 +662,7 @@ mod tests {
         assert!(!html.contains("secret-sub@example.com"));
         assert!(!html.contains("href=\"/monitors\""));
         assert!(!html.contains("href=\"/docs\""));
+        assert!(html.contains("id=\"verify-email-card\""));
+        assert!(html.contains("Send verification code"));
     }
 }

@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use crate::discovered_slabs::_layout::{
     attach_subscriber_remove_tokens, icon_alert_triangle, icon_arrow_right, icon_close,
-    org_initial, SubscriberRow,
+    org_initial, render_email_verification_card, SubscriberRow,
 };
 use crate::discovered_slabs::_webhooks::{webhook_reactivate_button, webhook_status};
 
@@ -95,6 +95,7 @@ pub fn render_organizations_body(
     memberships: &[Membership],
     active_org_id: Option<&str>,
     can_create: bool,
+    unverified_email: Option<&str>,
     draft_name: &str,
     errors: &BTreeMap<String, Vec<String>>,
 ) -> Markup {
@@ -146,17 +147,25 @@ pub fn render_organizations_body(
             }
 
             @if can_create {
-                section class="card space-y-4" aria-labelledby="create-org-heading" {
-                    header class="space-y-1" {
-                        h2 id="create-org-heading" class="text-base font-semibold tracking-[-0.015em]" {
-                            "Create an organization"
+                @if let Some(email) = unverified_email {
+                    (render_email_verification_card(
+                        email,
+                        "Verify your email address to create an organization.",
+                        crate::routes::organizations::list_organizations(),
+                    ))
+                } @else {
+                    section class="card space-y-4" aria-labelledby="create-org-heading" {
+                        header class="space-y-1" {
+                            h2 id="create-org-heading" class="text-base font-semibold tracking-[-0.015em]" {
+                                "Create an organization"
+                            }
+                            p class="text-sm text-muted-foreground" {
+                                "Start your own organization with its own monitors and members."
+                            }
                         }
-                        p class="text-sm text-muted-foreground" {
-                            "Start your own organization with its own monitors and members."
+                        section {
+                            (create_organization_form(draft_name, errors))
                         }
-                    }
-                    section {
-                        (create_organization_form(draft_name, errors))
                     }
                 }
             }
@@ -317,6 +326,66 @@ pub fn render_webhooks_table(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+pub fn render_invite_form(remaining_slots: usize) -> Markup {
+    maud! {
+        form
+            method="post"
+            action=(crate::routes::organizations::invite_member())
+            data-invite-rows=""
+            class="space-y-4"
+        {
+            div class="hidden sm:grid sm:grid-cols-[1fr_9rem] gap-2.5 text-xs font-medium text-muted-foreground" {
+                span { "Email address" }
+                span { "Role" }
+            }
+            div class="space-y-2.5" data-invite-rows-list="" {
+                @for slot in 1..=remaining_slots {
+                    div
+                        class="grid grid-cols-1 sm:grid-cols-[1fr_9rem] gap-2.5 items-start"
+                        data-invite-row=(slot)
+                        hidden[slot > 1]
+                    {
+                        div class="space-y-1" {
+                            label for=(format!("invite-email-{slot}")) class="label sm:sr-only" {
+                                "Email address " (slot)
+                            }
+                            input
+                                id=(format!("invite-email-{slot}"))
+                                name=(format!("email_{slot}"))
+                                type="email"
+                                autocomplete="off"
+                                spellcheck="false"
+                                placeholder="teammate@example.com"
+                                required[slot == 1]
+                                data-invite-email=""
+                                class="input w-full";
+                        }
+                        div class="space-y-1" {
+                            label for=(format!("invite-role-{slot}")) class="label sm:sr-only" {
+                                "Role for email " (slot)
+                            }
+                            select
+                                id=(format!("invite-role-{slot}"))
+                                name=(format!("role_{slot}"))
+                                class="select w-full"
+                            {
+                                option value="member" selected { "Member" }
+                                option value="admin" { "Admin" }
+                            }
+                        }
+                    }
+                }
+            }
+            p class="text-xs text-muted-foreground" {
+                "Pick a role for each person. Another row appears as you fill each email, up to 5 people total. Admins can invite and remove people and change roles."
+            }
+            div class="flex justify-end" {
+                button type="submit" class="btn w-full sm:w-auto" { "Send invitations" }
             }
         }
     }

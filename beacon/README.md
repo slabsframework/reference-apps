@@ -15,7 +15,7 @@ Beacon Probes is a self-hosted uptime monitor and public status page built on [S
 
 ## Structure
 
-- **76 slabs** across `auth`, `docs`, `incidents`, `monitors`, `organizations`, `password_resets`, `pwa`, `realtime`, `seo`, `settings`, `status`, `subscribers`, `support`, and `webhooks`, plus shared `html::Page` shells in [`slabs/_layout.rs`](slabs/_layout.rs).
+- **78 slabs** across `auth`, `docs`, `incidents`, `monitors`, `organizations`, `password_resets`, `pwa`, `realtime`, `seo`, `settings`, `status`, `subscribers`, `support`, and `webhooks`, plus shared `html::Page` shells in [`slabs/_layout.rs`](slabs/_layout.rs).
 - **4 background jobs:** `jobs/check_monitors.rs` (60s schedule that skips a tick while the previous sweep still runs), `jobs/send_alert_email.rs`, `jobs/escalate_incident.rs`, and `jobs/prune_checks.rs` (daily 30-day retention schedule).
 - **Schema snapshot:** [`schema.sql`](schema.sql) and [`migrations/`](migrations/).
 

@@ -77,14 +77,32 @@ pub fn settings_id_for_org(org_id: &str) -> &str {
     }
 }
 
+pub const EMAIL_VERIFICATION_PURPOSE: &str = "verify_email";
+
 /// The 403 returned when an unverified account tries `action`, which finishes the sentence
 /// "Verify your email address before ...".
 #[must_use]
 pub fn unverified_email_error(action: &str) -> SlabError {
     SlabError::forbidden(format!(
-        "Verify your email address before {action}. To verify it, open the sign-in page while \
-         signed in, request a sign-in code, and enter the code there."
+        "Verify your email address before {action}. Send a verification code on Organization or \
+         Account and enter it there."
     ))
+}
+
+/// Load a user's email address and whether their address has been verified.
+pub async fn load_user_email_verification(
+    ctx: &AppCtx,
+    user_id: &str,
+) -> SlabResult<(String, bool)> {
+    let row: Option<(String, Option<String>)> =
+        sqlx::query_as("SELECT email, email_verified_at FROM users WHERE id = ?")
+            .bind(user_id)
+            .fetch_optional(ctx.db.reader())
+            .await?;
+    Ok(match row {
+        Some((email, verified_at)) => (email, verified_at.is_some()),
+        None => (String::new(), false),
+    })
 }
 
 fn parse_accept_q(params: &str) -> f32 {

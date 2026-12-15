@@ -9,9 +9,7 @@ use serde::Deserialize;
 use serde_json::json;
 use slabs::prelude::*;
 
-use crate::discovered_slabs::_organizations::{
-    error_flash_message, prefers_html_page, EMAIL_VERIFICATION_PURPOSE,
-};
+use crate::discovered_slabs::_organizations::{error_flash_message, EMAIL_VERIFICATION_PURPOSE};
 
 const CODE_TTL_MINUTES: i64 = 15;
 /// Gmail's copy-code extractor skips an all-letter token, so reissue until the
@@ -48,7 +46,7 @@ async fn handle(
                 .check_in("verify_email_user", &session.user_id, 3, 900)
         })
     {
-        if prefers_html_page(&headers) {
+        if htmx::wants_html(&headers) {
             return Ok(htmx::flash_redirect(
                 &ctx.auth,
                 &headers,

@@ -7,8 +7,7 @@ use serde_json::json;
 use slabs::prelude::*;
 
 use super::_helpers::{
-    error_flash_message, invitation_link, load_current_organization, prefers_html_page,
-    sign_invitation, MAX_PEOPLE,
+    error_flash_message, invitation_link, load_current_organization, sign_invitation, MAX_PEOPLE,
 };
 use crate::discovered_slabs::_organizations::unverified_email_error;
 
@@ -160,7 +159,7 @@ async fn handle(
                 format!("{count} invitations sent.")
             }),
         )),
-        Err(err) if prefers_html_page(&headers) && is_flashable_error(&err) => {
+        Err(err) if htmx::wants_html(&headers) && is_flashable_error(&err) => {
             Ok(htmx::flash_redirect(
                 &ctx.auth,
                 &headers,

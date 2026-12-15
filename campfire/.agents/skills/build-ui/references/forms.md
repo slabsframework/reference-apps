@@ -65,6 +65,13 @@ Render non-field errors such as a concurrent-edit conflict in the summary too. E
 listed error must have a visible explanation and, where applicable, a link to its
 field. Keep field IDs unique when forms coexist.
 
+For plain HTML form submissions where the browser sends `Accept: text/html`, returning
+a bare `Err(SlabError::...)` (`403`, `409`, `422`, or `429`) causes the static error-page
+middleware to replace the error message with `public/{status}.html`. When
+`htmx::wants_html(&headers)` is `true`, render an HTML error response or return
+`htmx::flash_redirect(&ctx.auth, &headers, jar, path, &Flash::error(message))` so users
+see why the submission failed, and test that path with an `Accept: text/html` header.
+
 ## External behavior: `assets/behaviors/forms.js`
 
 Focus the returned summary after an unsuccessful submission. Do not move focus on

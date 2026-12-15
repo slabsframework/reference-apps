@@ -1,6 +1,6 @@
 # Campfire
 
-Campfire rebuilds the Ruby on Rails group chat app [`basecamp/once-campfire`](https://github.com/basecamp/once-campfire) with [Slabs v0.21.3](https://github.com/slabsframework/slabs/releases/tag/v0.21.3). Every HTTP route lives in a self-contained slab under [`slabs/`](slabs/) with raw SQL, explicit SQLite transactions, and co-located tests.
+Campfire rebuilds the Ruby on Rails group chat app [`basecamp/once-campfire`](https://github.com/basecamp/once-campfire) with [Slabs v0.21.4](https://github.com/slabsframework/slabs/releases/tag/v0.21.4). Every HTTP route lives in a self-contained slab under [`slabs/`](slabs/) with raw SQL, explicit SQLite transactions, and co-located tests.
 
 ## Key features
 

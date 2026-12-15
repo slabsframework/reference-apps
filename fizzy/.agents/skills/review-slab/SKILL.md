@@ -38,6 +38,7 @@ Inspect every added or modified file in `slabs/` and `jobs/` against this checkl
 - No hardcoded secrets (Stripe live keys, Resend API keys, PEM private keys, or production placeholder secrets) exist anywhere in source or config files.
 - `Cargo.toml` enforces `unsafe_code = "forbid"`, and no `unsafe {`, `unsafe fn`, or `#![allow(unsafe_code)]` appears in the codebase.
 - Shared form edits that risk overwriting concurrent updates use an opt-in Optimistic Offline Lock (`version INTEGER NOT NULL DEFAULT 1`, `WHERE id = ? AND version = ?`, returning `SlabError::conflict(...)` `409 Conflict` when `rows_affected() == 0`) or a `fingerprint` check. Skip optimistic locks on append-only rows, hot counters, and CRDT collaborative documents.
+- Browser-submitted HTML forms do not return bare `Err(SlabError::...)` for user-actionable `403`, `409`, `422`, or `429` failures (such as unverified email, conflicts, validation, or rate limits), because the static error-page middleware replaces those JSON responses with generic `public/{status}.html` pages when `Accept: text/html` is present. Render HTML (`htmx::form_error_response`) or flash-redirect (`htmx::flash_redirect` with `Flash::error`) when `htmx::wants_html(&headers)` is `true`, and cover the browser `Accept: text/html` case in tests.
 
 ## Reliability, formatting, and tests
 

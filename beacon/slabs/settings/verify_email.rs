@@ -10,7 +10,7 @@ use serde_json::json;
 use slabs::prelude::*;
 
 use crate::discovered_slabs::_organizations::{
-    error_flash_message, mark_email_verified_in_tx, prefers_html_page, EMAIL_VERIFICATION_PURPOSE,
+    error_flash_message, mark_email_verified_in_tx, EMAIL_VERIFICATION_PURPOSE,
 };
 
 pub fn slab() -> SlabDef {
@@ -41,7 +41,7 @@ async fn handle(
     let mut v = Validate::new();
     v.required("code", code);
     if let Err(err) = v.finish() {
-        if prefers_html_page(&headers) {
+        if htmx::wants_html(&headers) {
             return Ok(htmx::flash_redirect(
                 &ctx.auth,
                 &headers,
@@ -61,7 +61,7 @@ async fn handle(
                 .check_in("verify_email_check_user", &session.user_id, 10, 300)
         })
     {
-        if prefers_html_page(&headers) {
+        if htmx::wants_html(&headers) {
             return Ok(htmx::flash_redirect(
                 &ctx.auth,
                 &headers,

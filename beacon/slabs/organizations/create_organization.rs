@@ -7,9 +7,9 @@ use serde_json::json;
 use slabs::prelude::*;
 
 use super::_helpers::{
-    apply_bound_session, bind_session_in_tx, create_organization_form, has_created_organization,
-    list_memberships, load_optional_organization, render_organizations_body, settings_id_for_org,
-    unique_org_slug,
+    apply_bound_session, bind_session_in_tx, create_organization_form, error_flash_message,
+    has_created_organization, list_memberships, load_optional_organization, prefers_html_page,
+    render_organizations_body, settings_id_for_org, unique_org_slug,
 };
 use crate::discovered_slabs::_layout::{
     load_brand_for_viewer, resolve_theme, shell_themed, Brand, ShellNav,
@@ -36,9 +36,24 @@ async fn handle(
     SlabForm(input): SlabForm<CreateOrganizationInput>,
 ) -> SlabResult<Response> {
     let session = ctx.auth.require_session(&jar).await?;
-    require_verified_email(&ctx, &session.user_id, "creating an organization").await?;
-    ctx.rate_limit
-        .check_in("org_create", &session.user_id, 3, 86_400)?;
+    if let Err(err) = require_verified_email(&ctx, &session.user_id, "creating an organization")
+        .await
+        .and_then(|()| {
+            ctx.rate_limit
+                .check_in("org_create", &session.user_id, 3, 86_400)
+        })
+    {
+        if prefers_html_page(&headers) {
+            return Ok(htmx::flash_redirect(
+                &ctx.auth,
+                &headers,
+                jar,
+                crate::routes::organizations::list_organizations(),
+                &Flash::error(error_flash_message(&err)),
+            ));
+        }
+        return Err(err);
+    }
 
     let name = input.name.trim().to_string();
     let mut v = Validate::new();
@@ -78,18 +93,35 @@ async fn handle(
 
     let mut tx = ctx.db.begin().await?;
     if has_created_organization(&mut *tx, &session.user_id).await? {
-        return Err(SlabError::conflict(
-            "You already have an active organization that you created.",
-        ));
+        let err = SlabError::conflict("You already have an active organization that you created.");
+        if prefers_html_page(&headers) {
+            drop(tx);
+            return Ok(htmx::flash_redirect(
+                &ctx.auth,
+                &headers,
+                jar,
+                crate::routes::organizations::list_organizations(),
+                &Flash::error(error_flash_message(&err)),
+            ));
+        }
+        return Err(err);
     }
     let (org_count,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM organizations")
         .fetch_one(&mut *tx)
         .await?;
     if org_count >= max_organizations_global() {
-        return Err(SlabError::too_many_requests(
-            300,
-            organization_limit_message(),
-        ));
+        let err = SlabError::too_many_requests(300, organization_limit_message());
+        if prefers_html_page(&headers) {
+            drop(tx);
+            return Ok(htmx::flash_redirect(
+                &ctx.auth,
+                &headers,
+                jar,
+                crate::routes::organizations::list_organizations(),
+                &Flash::error(error_flash_message(&err)),
+            ));
+        }
+        return Err(err);
     }
 
     // Clear stale created_by references on organizations this user no longer belongs to

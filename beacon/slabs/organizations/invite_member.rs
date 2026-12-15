@@ -6,7 +6,10 @@ use serde::Deserialize;
 use serde_json::json;
 use slabs::prelude::*;
 
-use super::_helpers::{invitation_link, load_current_organization, sign_invitation, MAX_PEOPLE};
+use super::_helpers::{
+    error_flash_message, invitation_link, load_current_organization, prefers_html_page,
+    sign_invitation, MAX_PEOPLE,
+};
 use crate::discovered_slabs::_organizations::unverified_email_error;
 
 pub fn slab() -> SlabDef {
@@ -125,6 +128,18 @@ fn collect_invites(input: &InviteInput) -> SlabResult<Vec<InviteEntry>> {
     Ok(invites)
 }
 
+fn is_flashable_error(err: &SlabError) -> bool {
+    matches!(
+        err,
+        SlabError::Validation { .. }
+            | SlabError::ValidationErrors(_)
+            | SlabError::BadRequest(_)
+            | SlabError::Forbidden(_)
+            | SlabError::Conflict(_)
+            | SlabError::TooManyRequests { .. }
+    )
+}
+
 async fn handle(
     State(ctx): State<AppCtx>,
     ClientIp(ip): ClientIp,
@@ -133,14 +148,47 @@ async fn handle(
     SlabForm(input): SlabForm<InviteInput>,
 ) -> SlabResult<Response> {
     let session = ctx.auth.require_session(&jar).await?;
-    let org = load_current_organization(&ctx, &jar, &session.user_id, &session.role).await?;
+    match perform_invite(&ctx, &ip, &headers, &jar, &session, &input).await {
+        Ok(count) => Ok(htmx::flash_redirect(
+            &ctx.auth,
+            &headers,
+            jar,
+            crate::routes::organizations::show_organization(),
+            &Flash::success(if count == 1 {
+                "Invitation sent.".to_string()
+            } else {
+                format!("{count} invitations sent.")
+            }),
+        )),
+        Err(err) if prefers_html_page(&headers) && is_flashable_error(&err) => {
+            Ok(htmx::flash_redirect(
+                &ctx.auth,
+                &headers,
+                jar,
+                crate::routes::organizations::show_organization(),
+                &Flash::error(error_flash_message(&err)),
+            ))
+        }
+        Err(err) => Err(err),
+    }
+}
+
+async fn perform_invite(
+    ctx: &AppCtx,
+    ip: &str,
+    headers: &HeaderMap,
+    jar: &CookieJar,
+    session: &Session,
+    input: &InviteInput,
+) -> SlabResult<usize> {
+    let org = load_current_organization(ctx, jar, &session.user_id, &session.role).await?;
     if !org.can_administer() {
         return Err(SlabError::forbidden(
             "Only an organization admin can invite people.",
         ));
     }
 
-    let invites = collect_invites(&input)?;
+    let invites = collect_invites(input)?;
 
     let inviter_row: Option<(String, Option<String>)> =
         sqlx::query_as("SELECT name, email_verified_at FROM users WHERE id = ?")
@@ -155,7 +203,7 @@ async fn handle(
 
     let invite_cost = u64::try_from(invites.len()).unwrap_or(u64::MAX);
     ctx.rate_limit
-        .check_cost_in("org_invite_ip", &ip, invite_cost, 15, 3_600)?;
+        .check_cost_in("org_invite_ip", ip, invite_cost, 15, 3_600)?;
     ctx.rate_limit
         .check_cost_in("org_invite_user", &session.user_id, invite_cost, 10, 3_600)?;
     for entry in &invites {
@@ -255,8 +303,8 @@ async fn handle(
             id
         };
 
-        let token = sign_invitation(&ctx, &invitation_id)?;
-        let link = invitation_link(&ctx, &headers, &token);
+        let token = sign_invitation(ctx, &invitation_id)?;
+        let link = invitation_link(ctx, headers, &token);
         ctx.audit
             .record_in_tx(
                 &mut tx,
@@ -268,36 +316,26 @@ async fn handle(
             )
             .await?;
         ctx.jobs
-        .enqueue_in_tx(
-            &mut tx,
-            "send_alert_email",
-            json!({
-                "organization_id": org.id,
-                "to": email,
-                "subject": format!("Join {org_name} on Beacon Probes"),
-                "headline": format!("Join {org_name}"),
-                "body": format!(
-                    "{inviter_name} invited you to {org_name} on Beacon Probes. Open the link to join. It works for 7 days."
-                ),
-                "cta_label": "Join organization",
-                "cta_url": link,
-            }),
-        )
-        .await?;
+            .enqueue_in_tx(
+                &mut tx,
+                "send_alert_email",
+                json!({
+                    "organization_id": org.id,
+                    "to": email,
+                    "subject": format!("Join {org_name} on Beacon Probes"),
+                    "headline": format!("Join {org_name}"),
+                    "body": format!(
+                        "{inviter_name} invited you to {org_name} on Beacon Probes. Open the link to join. It works for 7 days."
+                    ),
+                    "cta_label": "Join organization",
+                    "cta_url": link,
+                }),
+            )
+            .await?;
     }
     tx.commit().await?;
 
-    Ok(htmx::flash_redirect(
-        &ctx.auth,
-        &headers,
-        jar,
-        crate::routes::organizations::show_organization(),
-        &Flash::success(if invites.len() == 1 {
-            "Invitation sent.".to_string()
-        } else {
-            format!("{} invitations sent.", invites.len())
-        }),
-    ))
+    Ok(invites.len())
 }
 
 #[cfg(test)]
@@ -671,5 +709,98 @@ mod tests {
             ]
         );
         assert_eq!(count_invitation_jobs(&app).await, 2);
+    }
+
+    #[tokio::test]
+    async fn browser_html_form_errors_flash_redirect_instead_of_generic_error_pages() {
+        use axum::{
+            body::Body,
+            http::{header, Method, Request},
+        };
+
+        let app = crate::test_app().await;
+        let signup = app
+            .post_form(
+                "/signup",
+                "name=Alice&email=alice@example.com&password=strong-password-1",
+            )
+            .await;
+        let cookie = signup.session_cookie().expect("session cookie");
+
+        let browser_post = |cookie: &str, body: &str| {
+            Request::builder()
+                .method(Method::POST)
+                .uri("/organization/invitations")
+                .header(
+                    header::ACCEPT,
+                    "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+                )
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .header(header::COOKIE, cookie)
+                .body(Body::from(body.to_string()))
+                .unwrap()
+        };
+
+        // Unverified admin submitting from a browser gets a flash redirect with the real reason,
+        // never a generic 403 error page.
+        let unverified = app
+            .request(browser_post(
+                &cookie,
+                "email_1=new-admin@example.com&role_1=admin",
+            ))
+            .await;
+        unverified
+            .assert_status(StatusCode::SEE_OTHER)
+            .assert_redirect("/organization");
+        let after_unverified = app
+            .get_with_cookie(
+                "/organization",
+                &format!("{cookie}; {}", unverified.cookies()),
+            )
+            .await;
+        after_unverified
+            .assert_ok()
+            .assert_contains("Verify your email address before inviting teammates.");
+
+        // After verifying, conflict and validation errors also flash back to /organization.
+        verify_user_email(&app, "alice@example.com").await;
+
+        let conflict = app
+            .request(browser_post(
+                &cookie,
+                "email_1=alice@example.com&role_1=admin",
+            ))
+            .await;
+        conflict
+            .assert_status(StatusCode::SEE_OTHER)
+            .assert_redirect("/organization");
+        let after_conflict = app
+            .get_with_cookie(
+                "/organization",
+                &format!("{cookie}; {}", conflict.cookies()),
+            )
+            .await;
+        after_conflict
+            .assert_ok()
+            .assert_contains("alice@example.com already belongs to this organization.");
+
+        let validation = app
+            .request(browser_post(
+                &cookie,
+                "email_1=bob@example.com&role_1=admin&email_2=bob@example.com&role_2=member",
+            ))
+            .await;
+        validation
+            .assert_status(StatusCode::SEE_OTHER)
+            .assert_redirect("/organization");
+        let after_validation = app
+            .get_with_cookie(
+                "/organization",
+                &format!("{cookie}; {}", validation.cookies()),
+            )
+            .await;
+        after_validation
+            .assert_ok()
+            .assert_contains("Choose one role for bob@example.com.");
     }
 }

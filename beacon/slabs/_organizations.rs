@@ -87,6 +87,110 @@ pub fn unverified_email_error(action: &str) -> SlabError {
     ))
 }
 
+fn parse_accept_q(params: &str) -> f32 {
+    for param in params.split(';') {
+        let trimmed = param.trim();
+        if let Some(value) = trimmed
+            .strip_prefix("q=")
+            .or_else(|| trimmed.strip_prefix("Q="))
+        {
+            return value
+                .trim()
+                .parse::<f32>()
+                .ok()
+                .filter(|parsed| parsed.is_finite())
+                .map_or(0.0, |parsed| parsed.clamp(0.0, 1.0));
+        }
+    }
+    1.0
+}
+
+/// Return `true` when the request is a browser HTML navigation whose `SlabError` JSON body would
+/// otherwise be replaced with a generic static error page by `error_page_middleware`.
+#[must_use]
+pub fn prefers_html_page(headers: &HeaderMap) -> bool {
+    let is_htmx = htmx::is_htmx(headers);
+    let is_boosted = headers
+        .get("hx-boosted")
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| value.trim().eq_ignore_ascii_case("true"));
+    if is_htmx && !is_boosted {
+        return false;
+    }
+    let Some(accept) = headers
+        .get(header::ACCEPT)
+        .and_then(|value| value.to_str().ok())
+    else {
+        return false;
+    };
+
+    let mut best_html: Option<(f32, usize)> = None;
+    let mut best_json: Option<(f32, usize)> = None;
+
+    for (idx, raw_range) in accept.split(',').enumerate() {
+        let trimmed = raw_range.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let (media, params) = trimmed.split_once(';').unwrap_or((trimmed, ""));
+        let media = media.trim().to_ascii_lowercase();
+        let quality = parse_accept_q(params);
+        if (media == "text/html" || media == "application/xhtml+xml")
+            && best_html.is_none_or(|(prev, _)| quality > prev)
+        {
+            best_html = Some((quality, idx));
+        } else if (media == "application/json"
+            || (media.starts_with("application/") && media.ends_with("+json")))
+            && best_json.is_none_or(|(prev, _)| quality > prev)
+        {
+            best_json = Some((quality, idx));
+        }
+    }
+
+    let Some((html_q, html_idx)) = best_html else {
+        return false;
+    };
+    if html_q <= 0.0 {
+        return false;
+    }
+    match best_json {
+        None => true,
+        Some((json_q, json_idx)) => {
+            if json_q <= 0.0 {
+                return true;
+            }
+            if (html_q - json_q).abs() < f32::EPSILON {
+                html_idx < json_idx
+            } else {
+                html_q > json_q
+            }
+        }
+    }
+}
+
+/// Extract a user-facing flash message from a client-level [`SlabError`].
+#[must_use]
+pub fn error_flash_message(err: &SlabError) -> String {
+    match err {
+        SlabError::Validation { message, .. }
+        | SlabError::BadRequest(message)
+        | SlabError::Unauthorized(message)
+        | SlabError::Forbidden(message)
+        | SlabError::NotFound(message)
+        | SlabError::Conflict(message)
+        | SlabError::PayloadTooLarge(message)
+        | SlabError::UnsupportedMediaType(message)
+        | SlabError::TooManyRequests { message, .. } => message.clone(),
+        SlabError::ValidationErrors(fields) => fields
+            .values()
+            .flat_map(|messages| messages.iter())
+            .next()
+            .cloned()
+            .unwrap_or_else(|| "Review the form and try again.".to_string()),
+        _ => "That request could not be completed. Try again.".to_string(),
+    }
+}
+
 /// Return 403 unless `user_id` has verified its email address.
 pub async fn require_verified_email(ctx: &AppCtx, user_id: &str, action: &str) -> SlabResult<()> {
     let verified: Option<(Option<String>,)> =

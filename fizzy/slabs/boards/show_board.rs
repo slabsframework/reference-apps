@@ -175,7 +175,7 @@ async fn handle(
                 form id="board-filter-form"
                      class="fz-filter-group"
                      hx-get=(crate::routes::web::filter_board_fragment(&board_id))
-                     hx-trigger="change, input delay:200ms from:input"
+                     hx-trigger="change, input delay:200ms from:input, slabs:sse-restored from:closest .fz-canvas"
                      hx-target="#board-columns"
                      hx-swap="morph:innerHTML" {
                     label class="fz-search-wrap" {
@@ -321,6 +321,7 @@ mod tests {
         assert_eq!(page.status, StatusCode::OK);
         assert_eq!(page.headers[header::CACHE_CONTROL], "private, no-store");
         let html = page.text();
+        assert!(html.contains("slabs:sse-restored from:closest .fz-canvas"));
         assert!(html.contains("Product · Fizzy"));
         assert!(html.contains(r#"<meta name="robots" content="noindex, nofollow">"#));
         assert!(html.contains("Ship board SSR"));

@@ -86,18 +86,25 @@ Choose scenario selectors from the rendered application; these examples are not 
 - **Form errors:** Submit a value that passes native HTML constraints but fails server validation. After the actual 422 fragment swap, assert the value is retained, `invalid` and `associated` are true, and `errorText` contains the expected server message. Generic help text alone must not satisfy this assertion. Correct and resubmit; verify the stale invalid state and error message disappear. Native validation should still reject an empty required field without an unnecessary request.
 - **Responsive navigation and tables:** Check at a narrow viewport and after enlarging text to 200%, including a long navigation label or cell value. Require `layoutState().fitsViewport`; local table scrolling is permitted. Confirm all controls remain operable and visible, with no clipped labels. A root font-size change is a useful automated probe, but does not replace testing actual browser text enlargement when the app uses fixed pixel font sizes.
 - **Reduced motion:** Emulate `prefers-reduced-motion: reduce`, operate the changed component, and assert the preference is active and motion is removed for the exact decorative elements the recipe promises to disable. `motionState` checks computed durations only; inspect view-transition pseudo-elements separately when used. Do not ban every transition globally: some apps intentionally retain non-motion feedback.
+- **Streaming pages and browser history.** Navigate between full pages enough times to expose leaked connections. Exercise Back and Forward with a persisted `pageshow`. Check one active stream per owner, one delivery per subscription, a refresh of missed changes, and intact drafts. After sign-out, check that history cannot restore private access. The Slabs HTMX extension emits `slabs:sse-restored` after a suspended stream reopens.
 - **Live updates:** Observe the stable live-region element before triggering a real SSE or HTMX update. Assert its identity is preserved, its message changes to the expected short summary, and focus stays on the user's control. Exercise the disconnected/retry state. DOM assertions establish announcement markup and mutation timing; manually test a screen reader to verify what is actually spoken.
 
 The framework repository's `evals/ui` harness demonstrates browser-driven checks with real keyboard input and guided/unguided tasks. Run the app's scenario tests in addition to `slabs verify ui`; passing a random exploration run alone does not establish these behaviors.
 
-## 4. Triage a violation
+## 4. Triage an incomplete run or property violation
 
-When Bombadil finds a violation, `slabs verify ui` exits non-zero and preserves the `.trace` file:
+A normal time limit can pass. A deadline reached while waiting for the browser driver produces `INCOMPLETE`, even if Bombadil exited zero. Slabs also rejects missing, unreadable, or empty traces. An isolated warning followed by successful progress can still pass.
+
+Slabs exits nonzero for incomplete runs and property violations. Inspect the preserved trace when available:
 
 ```bash
 bombadil trace <trace_path>
 bombadil browser inspect <trace_path>
 ```
+
+For `INCOMPLETE`, check the last action and timestamp. A slow final action can exhaust the remaining budget. Repeat with a longer limit to distinguish that case from a recurring stall. If room or page switches accumulate live SSE connections, check that the old page releases its stream and that restored pages resume live updates.
+
+For a property violation:
 
 1. Read the sequence of clicks, scrolls, and navigations leading to the violated property.
 2. Add a co-located regression test in the owning `slabs/<feature>/<action>.rs` file.

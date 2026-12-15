@@ -118,6 +118,19 @@ mean its changes have been saved. If the product requires editable live rows, tr
 that editing state explicitly and defer refresh until saving/canceling finishes.
 Do not steal focus or scroll the page on every event.
 
+## Back and Forward navigation
+
+The bundled Slabs HTMX SSE extension closes streams on `pagehide` and rebinds subscriptions
+when a cached page is restored. Keep this lifecycle in the extension. The example above
+already refreshes on every `htmx:sseOpen`, including history restores.
+
+For a snapshot needed only after a history restore, listen for `slabs:sse-restored` on
+the `sse-connect` element. The event bubbles once the stream has reopened. Scope refreshes
+to that owner, for example with `hx-trigger="slabs:sse-restored from:#projects-live"`.
+Use one refresh path per region. Preserve filters and drafts, and authorize the new
+stream and snapshot requests independently. Native `EventSource` instances outside
+the extension still need application cleanup.
+
 ## Flash toast notifications
 
 When enhancing `html::flash_banner(flash)` into a floating auto-dismissing toast:
@@ -139,6 +152,9 @@ When enhancing `html::flash_banner(flash)` into a floating auto-dismissing toast
   the persistent status announces a bounded summary. No raw JSON enters visible content.
 - Navigate away and return through HTMX: only one connection remains per live region,
   removed components do not announce updates, and no stale timers change the new page.
+- Navigate between several full pages, then use Back and Forward. Confirm each live
+  region has one stream, catches up on missed changes, and renders the next update once.
+  Sign out and use Back to check that private data stays inaccessible.
 - Disconnect the network: existing content remains readable and a recovery message is
   visible. Restore the network: an authoritative snapshot is fetched.
 - Test cross-tenant subscriptions and snapshot requests. Unauthorized clients must not

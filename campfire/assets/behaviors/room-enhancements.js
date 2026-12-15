@@ -71,31 +71,6 @@
     });
   }
 
-  // A cached page keeps its DOM, so HTMX never sees the room being removed.
-  // Ask the SSE extension to close even a still-connecting source on navigation.
-  window.addEventListener("pagehide", () => {
-    const room = document.querySelector("#main-content[sse-connect]");
-    if (room) window.htmx?.trigger(room, "htmx:beforeCleanupElement");
-  });
-
-  function refreshRoomFeed() {
-    window.htmx.trigger("#cf-sidebar-search", "cf:room-restored");
-  }
-
-  window.addEventListener("pageshow", (event) => {
-    if (!event.persisted || !window.htmx) return;
-    const room = document.querySelector("#main-content[sse-connect]");
-    if (!room) return;
-
-    // Resume both subscriptions, then refresh the current feed or search to
-    // catch up on missed messages without replacing the composer or its draft.
-    room.addEventListener("htmx:sseOpen", refreshRoomFeed, { once: true });
-    window.htmx.trigger(room, "htmx:afterProcessNode");
-    room.querySelectorAll("[sse-swap]").forEach((listener) => {
-      window.htmx.trigger(listener, "htmx:afterProcessNode");
-    });
-  });
-
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", initRoom);
   } else {

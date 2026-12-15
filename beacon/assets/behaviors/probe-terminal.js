@@ -295,20 +295,30 @@
     }
 
     // Gently tick elapsed time since last probe so the terminal feels alive.
-    const ticker = window.setInterval(() => {
-      if (!waitingElapsed) return;
-      const secs = Math.floor((Date.now() - lastEventAt) / 1000);
-      if (receivedCount === 0) {
-        waitingElapsed.textContent = `${secs}s`;
-      } else if (secs < 2) {
-        waitingElapsed.textContent = "just now";
-      } else if (secs < 60) {
-        waitingElapsed.textContent = `${secs}s ago`;
-      } else {
-        const mins = Math.floor(secs / 60);
-        waitingElapsed.textContent = `${mins}m ago`;
+    let ticker = null;
+    const startTicker = () => {
+      if (ticker !== null) return;
+      ticker = window.setInterval(() => {
+        if (!waitingElapsed) return;
+        const secs = Math.floor((Date.now() - lastEventAt) / 1000);
+        if (receivedCount === 0) {
+          waitingElapsed.textContent = `${secs}s`;
+        } else if (secs < 2) {
+          waitingElapsed.textContent = "just now";
+        } else if (secs < 60) {
+          waitingElapsed.textContent = `${secs}s ago`;
+        } else {
+          const mins = Math.floor(secs / 60);
+          waitingElapsed.textContent = `${mins}m ago`;
+        }
+      }, 1000);
+    };
+    const stopTicker = () => {
+      if (ticker !== null) {
+        window.clearInterval(ticker);
+        ticker = null;
       }
-    }, 1000);
+    };
 
     // Connect SSE stream cleanly.
     if (typeof window.EventSource !== "function") {
@@ -316,51 +326,66 @@
       return;
     }
 
-    const source = new EventSource(sseUrl);
+    let source = null;
+    const connect = () => {
+      if (source && source.readyState !== EventSource.CLOSED) return;
+      const current = new EventSource(sseUrl);
+      source = current;
 
-    source.addEventListener("open", () => {
-      if (!paused) {
-        setConnState("connected", "Connected");
-      }
-    });
-
-    source.addEventListener("status_update", (event) => {
-      if (!event.data) return;
-      let payload;
-      try {
-        payload = JSON.parse(event.data);
-      } catch {
-        return;
-      }
-
-      if (paused) {
-        queued.push(payload);
-        if (queued.length > MAX_LINES) {
-          queued.shift();
+      current.addEventListener("open", () => {
+        if (source !== current) return;
+        if (!paused) {
+          setConnState("connected", "Connected");
         }
-        updatePauseButton();
-        return;
-      }
+      });
 
-      appendPayload(payload);
-    });
+      current.addEventListener("status_update", (event) => {
+        if (source !== current || !event.data) return;
+        let payload;
+        try {
+          payload = JSON.parse(event.data);
+        } catch {
+          return;
+        }
 
-    source.addEventListener("error", () => {
-      if (source.readyState === EventSource.CLOSED) {
-        setConnState("error", "Disconnected");
-      } else if (!paused) {
-        setConnState("reconnecting", "Reconnecting…");
-      }
-    });
+        if (paused) {
+          queued.push(payload);
+          if (queued.length > MAX_LINES) {
+            queued.shift();
+          }
+          updatePauseButton();
+          return;
+        }
 
-    window.addEventListener(
-      "beforeunload",
-      () => {
-        window.clearInterval(ticker);
+        appendPayload(payload);
+      });
+
+      current.addEventListener("error", () => {
+        if (source !== current) return;
+        if (current.readyState === EventSource.CLOSED) {
+          setConnState("error", "Disconnected");
+        } else if (!paused) {
+          setConnState("reconnecting", "Reconnecting…");
+        }
+      });
+    };
+
+    startTicker();
+    connect();
+
+    window.addEventListener("pagehide", () => {
+      stopTicker();
+      if (source) {
         source.close();
-      },
-      { once: true }
-    );
+        source = null;
+      }
+    });
+
+    window.addEventListener("pageshow", (event) => {
+      if (!event.persisted) return;
+      startTicker();
+      connect();
+    });
 
     scrollToBottom();
   }

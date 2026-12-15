@@ -20,6 +20,14 @@ Use the cheapest tool that covers the failure class:
 
 **Done when:** You have confirmed the workflow involves state transitions, concurrent actors, retries, or outbox side effects (Rung 3). If Rung 1 or 2 covers it, stop here and write a normal co-located slab test or `proptest`.
 
+### Replacing an existing model
+
+Classify the failure mode before removing any tests. A webhook replay or two competing writers can require Rung 3 even when each request uses a single transaction.
+
+- Map each old safety property and reachability witness to a named replacement or explain why the requirement changed. Check the bounds and failure paths, including retries and rollback.
+- For Rung 3, replace a disconnected model in the same change with bounded Stateright exploration calling production logic and a live SQLite conformance test. Keep existing race tests. Report any uncovered property even if the remaining tests pass.
+- Only downgrade to ordinary slab tests when the workflow fits Rung 1. Record why a competing write, replay, or retry cannot violate the invariant.
+
 ## 2. Extract a pure transition core
 
 Separate pure transition rules from SQLite and HTTP I/O so both production handlers and the formal model execute the exact same function (zero spec drift):
@@ -51,7 +59,7 @@ cargo add --dev stateright
 
 Write the Stateright `Model` in co-located `#[cfg(test)] mod tests` (for a single slab or `_state.rs`) or in `tests/<feature>_workflow.rs` (for multi-slab/job workflows):
 
-1. **Call production `apply(...)` inside `Model::next_state`** so transition rules cannot drift from production code. Reject disconnected "shadow" models that reimplement transition logic in `tests/` without importing the app crate; if an existing shadow model covers a Rung 1 CRUD flow, delete it and replace it with a live SQLite concurrency test.
+1. **Call production `apply(...)` inside `Model::next_state`** so transition rules cannot drift from production code. An import alone proves nothing. Check that the model executes the production decision and that a deliberately broken decision produces a counterexample.
 2. **Model the real interleavings:**
    - Two concurrent actors holding potentially stale snapshots (`ReadSnapshot { actor }`).
    - Optimistic version checks (`expected_version != db.version` -> conflict).

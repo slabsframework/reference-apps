@@ -394,7 +394,7 @@ async fn handle(
                                   name="q"
                                   placeholder="Search messages..."
                                   hx-get=(format!("{}?room_id={room_id}", crate::routes::web::search_messages_fragment()))
-                                  hx-trigger="input changed delay:200ms, cf:room-restored"
+                                  hx-trigger="input changed delay:200ms, slabs:sse-restored from:#main-content"
                                   hx-target="#feed"
                                   hx-swap="morph:innerHTML";
                         }
@@ -590,7 +590,7 @@ mod tests {
         assert!(html.contains(&format!(r#"sse-connect="/rooms/{room_id}/events""#)));
         assert!(html.contains(r#"sse-swap="message-created""#));
         assert!(html.contains(r#"sse-swap="boost-updated""#));
-        assert!(html.contains(r##"cf:room-restored" hx-target="#feed""##));
+        assert!(html.contains(r##"slabs:sse-restored from:#main-content" hx-target="#feed""##));
         assert!(html.contains("cf-composer"));
         assert!(html.contains("cf-boost-pill"));
         assert!(html.contains("cf-room-current"));

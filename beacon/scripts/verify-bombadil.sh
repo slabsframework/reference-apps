@@ -144,17 +144,47 @@ set +e
 STATUS=$?
 set -e
 
-if [[ -f "$TRACE_PATH" ]]; then
-  STATE_COUNT="$("$BOMBADIL_BIN" trace "$TRACE_PATH" | grep -c '^#' || true)"
-  echo "[bombadil] explored ${STATE_COUNT} browser states (exit=${STATUS})"
+# Bombadil 0.8.1 also exits zero when the deadline interrupts a pending driver
+# action. Check the structured trace just as Slabs does, including in CLI-less CI.
+if [[ "$STATUS" -eq 0 ]]; then
+  if [[ ! -f "$TRACE_PATH" ]]; then
+    echo "[bombadil] INCOMPLETE — no trace was written" >&2
+    exit 1
+  fi
+  if ! "$BOMBADIL_BIN" trace --json "$TRACE_PATH" | python3 -c '
+import json, sys
+
+states = 0
+for line in sys.stdin:
+    try:
+        record = json.loads(line)
+    except ValueError:
+        sys.exit("Invalid Bombadil trace JSON")
+    if isinstance(record, dict) and "error" in record:
+        error = record["error"]
+        kind = error.get("kind") if isinstance(error, dict) else "unknown"
+        reason = "deadline reached while waiting for browser driver" if kind == "time_limit" else kind
+        sys.exit(f"Unfinished step after {states} states ({reason})")
+    if not isinstance(record, dict) or type(record.get("index")) is not int or record["index"] < 0:
+        sys.exit("Unknown Bombadil trace record")
+    states += 1
+if not states:
+    sys.exit("No browser states verified")
+print(f"[bombadil] explored {states} browser states")
+'; then
+    echo "[bombadil] INCOMPLETE — browser trace verification failed" >&2
+    STATUS=1
+  fi
 fi
 
 if [[ "$STATUS" -ne 0 ]]; then
-  KEEP_TRACE=1
-  echo "[bombadil] FAILED (exit=${STATUS}). Trace preserved at: ${TRACE_PATH}" >&2
-  echo "[bombadil] Inspect trace:" >&2
-  echo "  $BOMBADIL_BIN trace ${TRACE_PATH}" >&2
-  echo "  $BOMBADIL_BIN browser inspect ${TRACE_PATH}" >&2
+  echo "[bombadil] FAILED (exit=${STATUS})" >&2
+  if [[ -f "$TRACE_PATH" ]]; then
+    KEEP_TRACE=1
+    echo "[bombadil] Trace preserved at ${TRACE_PATH}" >&2
+    echo "  $BOMBADIL_BIN trace ${TRACE_PATH}" >&2
+    echo "  $BOMBADIL_BIN browser inspect ${TRACE_PATH}" >&2
+  fi
   exit "$STATUS"
 fi
 

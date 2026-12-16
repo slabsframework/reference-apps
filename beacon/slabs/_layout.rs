@@ -675,7 +675,9 @@ pub fn shell_themed_with_seo(
                             span { (brand.site_name) " · " (brand.tagline) }
                         }
                         nav aria-label="Footer" class="bc-footer-nav" {
-                            a href=(crate::routes::status::show_home()) class="hover:text-foreground transition-colors" { "Home" }
+                            @if session.is_none() {
+                                a href=(crate::routes::status::show_home()) class="hover:text-foreground transition-colors" { "Home" }
+                            }
                             a href=(crate::routes::status::show_status()) class="hover:text-foreground transition-colors" { "Dashboard" }
                             a href=(crate::routes::incidents::list_incidents()) class="hover:text-foreground transition-colors" { "Incidents" }
                             a
@@ -684,7 +686,6 @@ pub fn shell_themed_with_seo(
                                 rel="noopener noreferrer"
                                 class="hover:text-foreground transition-colors"
                             { "GitHub" }
-                            span class="font-mono" { "Slabs v0.17.0" }
                         }
                     }
                 }

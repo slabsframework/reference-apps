@@ -291,5 +291,31 @@ mod tests {
             !org_header.contains(r#"href="/""#),
             "signed-in organization header should not send users back to /: {org_header}"
         );
+
+        let anon_footer = anon_html
+            .split(r#"aria-label="Footer""#)
+            .nth(1)
+            .expect("anon footer nav");
+        assert!(
+            anon_footer.contains(">Home</a>"),
+            "signed-out footer should include Home link: {anon_footer}"
+        );
+        assert!(
+            !anon_footer.contains("Slabs v"),
+            "signed-out footer should not show a hardcoded Slabs version: {anon_footer}"
+        );
+
+        let org_footer = org_html
+            .split(r#"aria-label="Footer""#)
+            .nth(1)
+            .expect("signed-in footer nav");
+        assert!(
+            !org_footer.contains(">Home</a>"),
+            "signed-in footer should omit Home link: {org_footer}"
+        );
+        assert!(
+            !org_footer.contains("Slabs v"),
+            "signed-in footer should not show a hardcoded Slabs version: {org_footer}"
+        );
     }
 }

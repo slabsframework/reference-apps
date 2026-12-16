@@ -3,6 +3,7 @@
 Beacon Probes is a single-tenant uptime monitor and public status page built on [Slabs v0.21.5](https://github.com/slabsframework/slabs/releases/tag/v0.21.5). Every HTTP route lives in a self-contained slab under [`slabs/`](slabs/) with raw SQL, explicit SQLite transactions, Light/Dark/System theme switching, and co-located tests.
 
 - **Live deployment.** [beaconprobes.com](https://beaconprobes.com/)
+- **Production deployment guide.** [DEPLOY.md](DEPLOY.md)
 
 ## What Beacon Probes does
 
@@ -32,6 +33,8 @@ Open `http://127.0.0.1:3000/setup` to claim a fresh instance. Local sign-in code
 
 ## Self-hosting
 
+Read the step-by-step production deployment and setup guide in [`DEPLOY.md`](DEPLOY.md) for Fly.io, Docker Compose and Caddy, Railway, Render, email DNS authentication, and Litestream backups.
+
 Beacon Probes runs as a single Rust binary backed by a SQLite database file and a local storage directory under `/data`. It needs no external database server, message queue, or Node.js runtime. Keep a single active writer instance per `/data` volume because SQLite accepts one writer at a time.
 
 ### Linux VPS with Docker Compose and Caddy
@@ -47,7 +50,7 @@ cp .env.example .env
 ```
 
 4. Generate a 32-byte signing key with `openssl rand -hex 32` and set it as `SLABS_SECRET_KEY` in `.env`.
-5. Set `SLABS_PUBLIC_URL` in `.env` to your public HTTPS origin, such as `https://status.example.com`.
+5. Set `SLABS_PUBLIC_URL` in `.env` to your public HTTPS origin, such as `https://status.example.com`, and configure `SLABS_MAIL_FROM` with `SLABS_RESEND_API_KEY` or `SLABS_SMTP_URL`.
 6. Export your domain for Caddy and start both containers:
 
 ```bash
@@ -61,14 +64,14 @@ Caddy terminates TLS on ports 80 and 443 and proxies traffic to Beacon Probes on
 
 You can also deploy `beacon/` to any single-volume Docker host:
 
-- **Fly.io.** Run these commands from inside `beacon/`:
+- **Fly.io.** Update `app`, `mounts.source`, and `SLABS_PUBLIC_URL` in [`fly.toml`](fly.toml), then run these commands from inside `beacon/`:
   ```bash
   fly apps create my-beacon
   fly volumes create my_beacon_data --region iad --size 1 --app my-beacon
   fly secrets set -a my-beacon SLABS_SECRET_KEY="$(openssl rand -hex 32)"
   fly deploy --app my-beacon --ha=false
   ```
-- **Railway.** Create a service with Root Directory set to `beacon`, set the Config File to [`railway.toml`](railway.toml), attach a persistent volume at `/data`, and set `SLABS_SECRET_KEY`.
+- **Railway.** Create a service with Root Directory set to `beacon`, set the Config File to [`railway.toml`](railway.toml), attach a persistent volume at `/data`, and set `SLABS_SECRET_KEY` and `SLABS_PUBLIC_URL`.
 - **Render.** Create a Blueprint from [`render.yaml`](render.yaml) inside `beacon/`.
 
 ### Configuration, email, and backups

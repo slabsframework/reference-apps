@@ -33,7 +33,7 @@ slabs check --no-docs --strict-explain
 slabs dev
 ```
 
-Each directory includes `Dockerfile`, `fly.toml`, `railway.toml`, `render.yaml`, `deploy/docker-compose.yml`, and `deploy/Caddyfile` ready to deploy from inside that folder. Read [`CONTRIBUTING.md`](CONTRIBUTING.md) before proposing a new reference app or opening a pull request.
+Each directory includes `Dockerfile`, `fly.toml`, `railway.toml`, `render.yaml`, `deploy/docker-compose.yml`, and `deploy/Caddyfile` ready to deploy from inside that folder. Read [`beacon/DEPLOY.md`](beacon/DEPLOY.md) for a step-by-step production deployment guide for Fly.io, Docker Compose and Caddy, Railway, Render, email DNS records, and Litestream backups. Read [`CONTRIBUTING.md`](CONTRIBUTING.md) before proposing a new reference app or opening a pull request.
 
 ## License and attribution
 

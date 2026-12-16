@@ -27,8 +27,210 @@ fn fmt_utc(dt: OffsetDateTime, fmt: &[FormatItem<'static>]) -> String {
 }
 
 use crate::discovered_slabs::_layout::{
-    format_timestamp, icon_chevron_left, icon_chevron_right, status_badge,
+    format_short_timestamp, format_timestamp, icon_chevron_left, icon_chevron_right, status_badge,
 };
+
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct CheckLogEntry {
+    pub status: String,
+    pub status_code: Option<i64>,
+    pub latency_ms: i64,
+    pub error_message: Option<String>,
+    pub response_snippet: Option<String>,
+    pub checked_at: String,
+}
+
+impl CheckLogEntry {
+    fn is_plain_healthy(&self) -> bool {
+        self.status == "up"
+            && self
+                .error_message
+                .as_deref()
+                .map(str::trim)
+                .unwrap_or("")
+                .is_empty()
+            && self
+                .response_snippet
+                .as_deref()
+                .map(str::trim)
+                .unwrap_or("")
+                .is_empty()
+    }
+}
+
+#[derive(Debug)]
+pub enum CheckLogItem<'a> {
+    Single {
+        check: &'a CheckLogEntry,
+        recovered: bool,
+    },
+    HealthyRun {
+        checks: &'a [CheckLogEntry],
+        min_latency_ms: i64,
+        max_latency_ms: i64,
+    },
+}
+
+/// Fold consecutive healthy checks (newest-first) into expandable runs while
+/// keeping the latest check, every non-healthy check, and the first healthy
+/// check right after an outage expanded by default.
+#[must_use]
+pub fn fold_check_rows(checks: &[CheckLogEntry]) -> Vec<CheckLogItem<'_>> {
+    let mut out = Vec::new();
+    let mut rest = checks;
+    let mut at_head = true;
+
+    while let Some((first, tail)) = rest.split_first() {
+        if !first.is_plain_healthy() {
+            out.push(CheckLogItem::Single {
+                check: first,
+                recovered: false,
+            });
+            rest = tail;
+            at_head = false;
+            continue;
+        }
+
+        let run_len = rest.iter().take_while(|chk| chk.is_plain_healthy()).count();
+        let (mut run, after) = rest.split_at(run_len);
+        let follows_unhealthy = after.first().is_some_and(|c| !c.is_plain_healthy());
+
+        if at_head {
+            if let Some((latest, remaining)) = run.split_first() {
+                let recovered = follows_unhealthy && remaining.is_empty();
+                out.push(CheckLogItem::Single {
+                    check: latest,
+                    recovered,
+                });
+                run = remaining;
+            }
+        }
+
+        let recovery_check = if follows_unhealthy {
+            if let Some((oldest_in_run, remaining)) = run.split_last() {
+                run = remaining;
+                Some(oldest_in_run)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+
+        if let Some((head, others)) = run.split_first().filter(|(_, o)| !o.is_empty()) {
+            let mut min_latency_ms = head.latency_ms;
+            let mut max_latency_ms = head.latency_ms;
+            for chk in others {
+                min_latency_ms = min_latency_ms.min(chk.latency_ms);
+                max_latency_ms = max_latency_ms.max(chk.latency_ms);
+            }
+            out.push(CheckLogItem::HealthyRun {
+                checks: run,
+                min_latency_ms,
+                max_latency_ms,
+            });
+        } else {
+            for chk in run {
+                out.push(CheckLogItem::Single {
+                    check: chk,
+                    recovered: false,
+                });
+            }
+        }
+
+        if let Some(chk) = recovery_check {
+            out.push(CheckLogItem::Single {
+                check: chk,
+                recovered: true,
+            });
+        }
+
+        rest = after;
+        at_head = false;
+    }
+
+    out
+}
+
+pub fn render_check_log_item(item: &CheckLogItem<'_>) -> Markup {
+    match item {
+        CheckLogItem::Single { check, recovered } => {
+            let detail = match check.error_message.as_deref() {
+                Some(msg) if !msg.trim().is_empty() => msg,
+                _ if *recovered => "Recovered",
+                _ => "OK",
+            };
+            check_result_row(
+                &check.checked_at,
+                &check.status,
+                check.status_code,
+                check.latency_ms,
+                detail,
+                check.response_snippet.as_deref(),
+            )
+        }
+        CheckLogItem::HealthyRun {
+            checks,
+            min_latency_ms,
+            max_latency_ms,
+        } => {
+            let newest = checks
+                .first()
+                .map(|c| c.checked_at.as_str())
+                .unwrap_or_default();
+            let oldest = checks
+                .last()
+                .map(|c| c.checked_at.as_str())
+                .unwrap_or_default();
+            let latency_label = if min_latency_ms == max_latency_ms {
+                format!("{min_latency_ms} ms")
+            } else {
+                format!("{min_latency_ms} to {max_latency_ms} ms")
+            };
+            maud! {
+                tr class="bc-check-run-row" {
+                    td colspan="5" class="bc-check-run-cell" {
+                        details class="bc-check-run" data-check-run="" {
+                            summary class="bc-check-run-summary" {
+                                span class="bc-check-run-lead" {
+                                    span class="bc-check-run-chevron" aria-hidden="true" {
+                                        (icon_chevron_right("h-3.5 w-3.5"))
+                                    }
+                                    span class="beacon-dot beacon-dot-up" aria-hidden="true" {}
+                                    span class="bc-check-run-count" { (checks.len()) " healthy checks" }
+                                }
+                                span class="bc-check-run-range" {
+                                    (format_short_timestamp(oldest))
+                                    " to "
+                                    (format_short_timestamp(newest))
+                                }
+                                span class="bc-check-run-latency font-mono" { (latency_label) }
+                            }
+                            div class="bc-check-run-items" {
+                                @for chk in *checks {
+                                    div class="bc-check-run-item" {
+                                        span class="bc-check-run-item-when text-xs" {
+                                            (format_timestamp(&chk.checked_at))
+                                        }
+                                        span class="bc-check-run-item-meta font-mono text-xs text-muted-foreground" {
+                                            @if let Some(code) = chk.status_code {
+                                                span { (code) }
+                                            } @else {
+                                                span { "N/A" }
+                                            }
+                                            span class="bc-inline-meta-sep" aria-hidden="true" { "·" }
+                                            span { (chk.latency_ms) " ms" }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
 
 /// One check-history row. The same markup is used for the initial page, older
 /// pages, and the row a manual check prepends, so the responsive layout stays
@@ -696,6 +898,11 @@ pub fn toggle_monitor_form(monitor_id: &str, enabled: i64, from: Option<&str>) -
     let paused = enabled == 0;
     let action = toggle_action_url(monitor_id, from);
     let label = if paused { "Resume" } else { "Pause" };
+    let button_cls = if paused {
+        "btn-success btn-sm"
+    } else {
+        "btn-warning btn-sm"
+    };
     let pressed = if paused { "true" } else { "false" };
 
     maud! {
@@ -708,7 +915,7 @@ pub fn toggle_monitor_form(monitor_id: &str, enabled: i64, from: Option<&str>) -
         {
             button
                 type="submit"
-                class="btn-outline btn-sm"
+                class=(button_cls)
                 aria-pressed=(pressed)
             {
                 (label)
@@ -1249,5 +1456,97 @@ mod tests {
         assert!(parse_monitor_auth_header("User-Agent: spoof").is_err());
         assert!(parse_monitor_auth_header("Bearer foo\r\nX-Evil: 1").is_err());
         assert!(parse_monitor_auth_header(&"a".repeat(513)).is_err());
+    }
+
+    fn make_check(status: &str, latency_ms: i64, checked_at: &str) -> CheckLogEntry {
+        CheckLogEntry {
+            status: status.to_string(),
+            status_code: Some(if status == "up" { 200 } else { 502 }),
+            latency_ms,
+            error_message: (status != "up").then(|| "Bad Gateway".to_string()),
+            response_snippet: None,
+            checked_at: checked_at.to_string(),
+        }
+    }
+
+    #[test]
+    fn fold_check_rows_keeps_latest_failures_and_recovery_expanded() {
+        let checks = vec![
+            make_check("up", 12, "2026-12-16T15:05:00Z"),
+            make_check("up", 18, "2026-12-16T15:04:00Z"),
+            make_check("up", 9, "2026-12-16T15:03:00Z"),
+            make_check("up", 24, "2026-12-16T15:02:00Z"),
+            make_check("down", 410, "2026-12-16T15:01:00Z"),
+            make_check("down", 390, "2026-12-16T15:00:00Z"),
+            make_check("up", 15, "2026-12-16T14:59:00Z"),
+            make_check("up", 22, "2026-12-16T14:58:00Z"),
+            make_check("up", 11, "2026-12-16T14:57:00Z"),
+        ];
+
+        let folded = fold_check_rows(&checks);
+        assert_eq!(folded.len(), 6);
+
+        // Latest check stays expanded
+        assert!(matches!(
+            folded[0],
+            CheckLogItem::Single { check, recovered: false } if check.checked_at == "2026-12-16T15:05:00Z"
+        ));
+        // Middle healthy run folds with min..max latency
+        assert!(matches!(
+            folded[1],
+            CheckLogItem::HealthyRun { checks, min_latency_ms: 9, max_latency_ms: 18 } if checks.len() == 2
+        ));
+        // First healthy check after outage stays expanded as recovered
+        assert!(matches!(
+            folded[2],
+            CheckLogItem::Single { check, recovered: true } if check.checked_at == "2026-12-16T15:02:00Z"
+        ));
+        // Both failure checks stay expanded
+        assert!(matches!(
+            folded[3],
+            CheckLogItem::Single { check, recovered: false } if check.status == "down"
+        ));
+        assert!(matches!(
+            folded[4],
+            CheckLogItem::Single { check, recovered: false } if check.status == "down"
+        ));
+        // Older healthy run folds completely
+        assert!(matches!(
+            folded[5],
+            CheckLogItem::HealthyRun { checks, min_latency_ms: 11, max_latency_ms: 22 } if checks.len() == 3
+        ));
+    }
+
+    #[test]
+    fn fold_check_rows_does_not_fold_single_healthy_check() {
+        let checks = vec![
+            make_check("up", 10, "2026-12-16T15:01:00Z"),
+            make_check("up", 12, "2026-12-16T15:00:00Z"),
+        ];
+        let folded = fold_check_rows(&checks);
+        assert_eq!(folded.len(), 2);
+        assert!(matches!(folded[0], CheckLogItem::Single { .. }));
+        assert!(matches!(folded[1], CheckLogItem::Single { .. }));
+    }
+
+    #[test]
+    fn fold_check_rows_marks_single_latest_recovery() {
+        let checks = vec![
+            make_check("up", 14, "2026-12-16T15:01:00Z"),
+            make_check("down", 500, "2026-12-16T15:00:00Z"),
+        ];
+        let folded = fold_check_rows(&checks);
+        assert_eq!(folded.len(), 2);
+        assert!(matches!(
+            folded[0],
+            CheckLogItem::Single {
+                recovered: true,
+                ..
+            }
+        ));
+        assert!(matches!(
+            folded[1],
+            CheckLogItem::Single { check, recovered: false } if check.status == "down"
+        ));
     }
 }

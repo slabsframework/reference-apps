@@ -220,7 +220,7 @@ async fn handle(
 
                     section class=(hero_cls) data-overall-status=(snapshot.overall_status) {
                         div class="bc-hero-top flex flex-wrap items-start justify-between gap-4" {
-                            div class="flex items-center gap-4" {
+                            div class="flex items-center gap-4 min-w-0" {
                                 span class=(emblem_cls) aria-hidden="true" {
                                     @match snapshot.overall_status.as_str() {
                                         "major_outage" => { (icon_close("h-5 w-5")) }
@@ -229,7 +229,7 @@ async fn handle(
                                         _ => { (icon_check("h-5 w-5")) }
                                     }
                                 }
-                                div class="space-y-0.5" {
+                                div class="space-y-0.5 min-w-0" {
                                     h1 class="text-xl sm:text-2xl font-semibold tracking-[-0.025em] text-foreground" {
                                         (snapshot.overall_label)
                                     }
@@ -283,9 +283,9 @@ async fn handle(
 
                             div class="bc-panel bc-service-list" {
                                 @for inc in &snapshot.active_incidents {
-                                    article class="bc-service-row bc-incident-row-ongoing flex flex-wrap items-start justify-between gap-4" data-incident-status=(inc.status) {
+                                    article class="bc-service-row bc-incident-row-ongoing flex flex-col sm:flex-row sm:items-start justify-between gap-3 sm:gap-4" data-incident-status=(inc.status) {
                                         div class="space-y-1.5 min-w-0 flex-1" {
-                                            div class="flex flex-wrap items-center gap-2.5" {
+                                            div class="flex flex-wrap items-center justify-between sm:justify-start gap-x-2.5 gap-y-1.5" {
                                                 a href=(crate::routes::incidents::show_incident(&inc.id)) class="font-semibold text-foreground hover:underline break-words" {
                                                     (inc.title)
                                                 }
@@ -296,13 +296,15 @@ async fn handle(
                                                     "Affected: " (inc.monitor_names.join(", "))
                                                 }
                                             }
-                                            p class="text-sm text-muted-foreground max-w-[65ch]" { (inc.body_md) }
+                                            p class="text-sm text-muted-foreground max-w-[65ch]" { (html::markdown_to_plain_text(&inc.body_md)) }
                                             p class="text-xs text-muted-foreground" {
                                                 "Updated " (format_timestamp(&inc.updated_at))
                                             }
                                         }
-                                        a href=(crate::routes::incidents::show_incident(&inc.id)) class="btn-outline btn-sm shrink-0" {
-                                            "Timeline"
+                                        div class="flex items-center justify-end w-full sm:w-auto shrink-0" {
+                                            a href=(crate::routes::incidents::show_incident(&inc.id)) class="btn-outline btn-sm shrink-0" {
+                                                "Timeline"
+                                            }
                                         }
                                     }
                                 }
@@ -397,18 +399,18 @@ async fn handle(
                                     @let effective_status = if monitor.under_maintenance { "maintenance" } else { monitor.status.as_str() };
                                     @let probe_kind = ProbeType::parse(&monitor.probe_type);
                                     details class="bc-service-row bc-service-disclosure" data-service-card="" {
-                                        summary class="bc-service-summary flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-x-3 text-sm" {
-                                            div class="flex items-center gap-3 min-w-0 flex-1" {
-                                                (status_badge(effective_status))
-                                                div class="min-w-0 flex-1" {
-                                                    div class="flex items-center gap-2 min-w-0" {
-                                                        span class="font-semibold text-foreground truncate" { (monitor.name) }
-                                                        @if probe_kind != ProbeType::Http {
-                                                            span class="badge-outline font-mono shrink-0" { (probe_kind.badge_label()) }
-                                                        }
-                                                    }
-                                                    div class="text-xs font-mono text-muted-foreground truncate" { (monitor.url) }
+                                        summary class="bc-service-summary flex flex-col items-stretch sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-x-3 text-sm w-full" {
+                                            div class="bc-service-identity min-w-0 w-full sm:w-auto flex-1" {
+                                                div class="bc-service-status shrink-0" {
+                                                    (status_badge(effective_status))
                                                 }
+                                                div class="bc-service-title flex items-center gap-2 min-w-0" {
+                                                    span class="font-semibold text-foreground truncate" { (monitor.name) }
+                                                    @if probe_kind != ProbeType::Http {
+                                                        span class="badge-outline font-mono shrink-0" { (probe_kind.badge_label()) }
+                                                    }
+                                                }
+                                                div class="bc-service-url text-xs font-mono text-muted-foreground truncate" { (monitor.url) }
                                             }
                                             div class="flex items-center justify-between sm:justify-end gap-2.5 text-xs text-muted-foreground w-full sm:w-auto shrink-0" {
                                                 div class="flex items-center gap-2.5 min-w-0" {

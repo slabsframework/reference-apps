@@ -6,9 +6,9 @@ use serde::Deserialize;
 use slabs::prelude::*;
 
 use super::_helpers::{
-    build_monitor_href, check_result_row, format_expected_status, load_latency_buckets,
-    paused_badge, render_latency_chart, render_run_check_button, toggle_monitor_form, TimeWindow,
-    TimeWindowBounds,
+    build_monitor_href, fold_check_rows, format_expected_status, load_latency_buckets,
+    paused_badge, render_check_log_item, render_latency_chart, render_run_check_button,
+    toggle_monitor_form, CheckLogEntry, CheckLogItem, TimeWindow, TimeWindowBounds,
 };
 use super::_probes::ProbeType;
 use crate::discovered_slabs::_layout::{
@@ -45,16 +45,6 @@ struct MonitorDetail {
     ping_token_enc: Option<String>,
 }
 
-#[derive(Debug, sqlx::FromRow)]
-struct CheckRow {
-    status: String,
-    status_code: Option<i64>,
-    latency_ms: i64,
-    error_message: Option<String>,
-    response_snippet: Option<String>,
-    checked_at: String,
-}
-
 async fn handle(
     State(ctx): State<AppCtx>,
     jar: CookieJar,
@@ -83,16 +73,20 @@ async fn handle(
     let bounds = TimeWindowBounds::resolve(ctx.clock.now(), window, query.to);
     let chart = load_latency_buckets(ctx.db.reader(), &monitor.id, &bounds).await?;
 
-    let checks: Vec<CheckRow> = sqlx::query_as(
+    let checks: Vec<CheckLogEntry> = sqlx::query_as(
         "SELECT status, status_code, latency_ms, error_message, response_snippet, checked_at \
          FROM check_results \
          WHERE monitor_id = ? \
          ORDER BY id DESC \
-         LIMIT 50",
+         LIMIT 300",
     )
     .bind(&monitor.id)
     .fetch_all(ctx.db.reader())
     .await?;
+    let check_items = fold_check_rows(&checks);
+    let has_folded_runs = check_items
+        .iter()
+        .any(|item| matches!(item, CheckLogItem::HealthyRun { .. }));
 
     let ping_url = monitor
         .ping_token_enc
@@ -212,6 +206,9 @@ async fn handle(
             article class="card min-w-0" {
                 header {
                     h2 class="text-base font-semibold tracking-[-0.015em]" { "Recent checks" }
+                    @if has_folded_runs {
+                        p { "Beacon groups repeated healthy checks. Select a group to view each check." }
+                    }
                 }
                 section {
                     @if checks.is_empty() {
@@ -229,9 +226,8 @@ async fn handle(
                                     }
                                 }
                                 tbody id="monitor-checks-tbody" {
-                                    @for chk in &checks {
-                                        @let detail = chk.error_message.as_deref().unwrap_or("OK");
-                                        (check_result_row(&chk.checked_at, &chk.status, chk.status_code, chk.latency_ms, detail, chk.response_snippet.as_deref()))
+                                    @for item in &check_items {
+                                        (render_check_log_item(item))
                                     }
                                 }
                             }
@@ -291,5 +287,69 @@ mod tests {
             .assert_contains(&format!(
                 "curl -fsS -X POST http://127.0.0.1:3000/ping/{token}"
             ));
+    }
+
+    #[tokio::test]
+    async fn folds_consecutive_healthy_checks_and_keeps_failures_expanded() {
+        let app = crate::test_app().await;
+        let cookie = app.acting_as("usr_1", "member").await;
+        let mon_id = id::new("mon");
+        let now = app.ctx.clock.now_rfc3339();
+
+        sqlx::query(
+            "INSERT INTO monitors (id, name, slug, url, method, expected_status, interval_secs, \
+             position, status, enabled, created_by, created_at, updated_at) \
+             VALUES (?, 'Core API', 'core-api', 'https://api.example.com', 'GET', 0, 60, 10.0, 'up', 1, 'usr_1', ?, ?)",
+        )
+        .bind(&mon_id)
+        .bind(&now)
+        .bind(&now)
+        .execute(app.ctx.db.writer())
+        .await
+        .unwrap();
+
+        let seed = [
+            ("chk_01", "up", Some(200), 11, None, "2026-12-16T14:57:00Z"),
+            ("chk_02", "up", Some(200), 19, None, "2026-12-16T14:58:00Z"),
+            (
+                "chk_03",
+                "down",
+                Some(502),
+                410,
+                Some("Bad Gateway"),
+                "2026-12-16T14:59:00Z",
+            ),
+            ("chk_04", "up", Some(200), 16, None, "2026-12-16T15:00:00Z"),
+            ("chk_05", "up", Some(200), 9, None, "2026-12-16T15:01:00Z"),
+            ("chk_06", "up", Some(200), 27, None, "2026-12-16T15:02:00Z"),
+            ("chk_07", "up", Some(200), 13, None, "2026-12-16T15:03:00Z"),
+        ];
+        for (chk_id, status, code, latency, err, ts) in seed {
+            sqlx::query(
+                "INSERT INTO check_results \
+                 (id, monitor_id, status, status_code, latency_ms, error_message, checked_at) \
+                 VALUES (?, ?, ?, ?, ?, ?, ?)",
+            )
+            .bind(chk_id)
+            .bind(&mon_id)
+            .bind(status)
+            .bind(code)
+            .bind(latency)
+            .bind(err)
+            .bind(ts)
+            .execute(app.ctx.db.writer())
+            .await
+            .unwrap();
+        }
+
+        app.get_with_cookie(&format!("/monitors/{mon_id}"), &cookie)
+            .await
+            .assert_ok()
+            .assert_contains("Beacon groups repeated healthy checks.")
+            .assert_contains("2 healthy checks")
+            .assert_contains("9 to 27 ms")
+            .assert_contains("Recovered")
+            .assert_contains("Bad Gateway")
+            .assert_contains("11 to 19 ms");
     }
 }

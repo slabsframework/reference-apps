@@ -206,7 +206,7 @@ async fn handle(
                                 readonly
                                 value=(join_url)
                                 aria-label="Shareable team invite link"
-                                class="input flex-1 font-mono text-xs";
+                                class="input w-full flex-1 min-w-0 font-mono text-xs";
                             div class="flex items-center gap-2 shrink-0" {
                                 button
                                     type="button"
@@ -244,7 +244,7 @@ async fn handle(
                             @let remove_path = crate::routes::team::remove_member(&member.id);
                             @let remove_token = html::action_token(&ctx.auth, &session.id, &Method::POST, &remove_path);
                             div class="py-3 flex flex-wrap items-center justify-between gap-3 text-sm" {
-                                div class="min-w-0" {
+                                div class="min-w-0 flex-1" {
                                     span class="font-medium text-foreground" { (member.name) }
                                     @if is_self {
                                         span class="text-xs text-muted-foreground ml-1.5" { "· You" }
@@ -261,8 +261,8 @@ async fn handle(
                         }
                         @for inv in &pending_invites {
                             div class="py-3 flex flex-wrap items-center justify-between gap-3 text-sm" {
-                                div class="min-w-0" {
-                                    span class="font-mono text-xs text-foreground" { (inv.email) }
+                                div class="min-w-0 flex-1" {
+                                    p class="font-mono text-xs text-foreground truncate" { (inv.email) }
                                     p class="text-xs text-muted-foreground" { "Invited " (format_timestamp(&inv.created_at)) }
                                 }
                                 span class="status-pill pill-pending" { "Pending" }
@@ -361,8 +361,8 @@ async fn handle(
                                 @let remove_path = crate::routes::subscribers::remove_subscriber(&sub.id);
                                 @let remove_token = html::action_token(&ctx.auth, &session.id, &Method::POST, &remove_path);
                                 div class="py-3 flex flex-wrap items-center justify-between gap-3 text-sm" {
-                                    div class="min-w-0" {
-                                        span class="font-mono text-xs text-foreground" { (sub.email) }
+                                    div class="min-w-0 flex-1" {
+                                        p class="font-mono text-xs text-foreground truncate" { (sub.email) }
                                         p class="text-xs text-muted-foreground" {
                                             @if sub.confirmed != 0 { "Confirmed" } @else { "Waiting for confirmation" }
                                             " · Joined " (format_timestamp(&sub.created_at))

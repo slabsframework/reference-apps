@@ -185,21 +185,23 @@ async fn handle(
                     h2 class="text-base font-semibold tracking-[-0.015em]" { "Active incidents" }
                     div class="bc-panel bc-service-list" {
                         @for inc in &active_incidents {
-                            article class="bc-service-row bc-incident-row-ongoing flex flex-wrap items-start justify-between gap-4" data-incident-status=(inc.status) {
+                            article class="bc-service-row bc-incident-row-ongoing flex flex-col sm:flex-row sm:items-start justify-between gap-3 sm:gap-4" data-incident-status=(inc.status) {
                                 div class="space-y-1.5 min-w-0 flex-1" {
-                                    div class="flex flex-wrap items-center gap-2.5" {
+                                    div class="flex flex-wrap items-center justify-between sm:justify-start gap-x-2.5 gap-y-1.5" {
                                         a href=(crate::routes::incidents::show_incident(&inc.id)) class="font-semibold text-foreground hover:underline break-words" {
                                             (inc.title)
                                         }
                                         (status_badge(&inc.status))
                                     }
-                                    p class="text-sm text-muted-foreground max-w-[65ch]" { (inc.body_md) }
+                                    p class="text-sm text-muted-foreground max-w-[65ch]" { (html::markdown_to_plain_text(&inc.body_md)) }
                                     p class="text-xs text-muted-foreground" {
                                         "Opened " (format_timestamp(&inc.created_at))
                                     }
                                 }
-                                a href=(crate::routes::incidents::show_incident(&inc.id)) class="btn-outline btn-sm shrink-0" {
-                                    "Timeline"
+                                div class="flex items-center justify-end w-full sm:w-auto shrink-0" {
+                                    a href=(crate::routes::incidents::show_incident(&inc.id)) class="btn-outline btn-sm shrink-0" {
+                                        "Timeline"
+                                    }
                                 }
                             }
                         }
@@ -216,15 +218,15 @@ async fn handle(
                 } @else {
                     div class="bc-panel bc-service-list" {
                         @for inc in &past_incidents {
-                            article class="bc-service-row flex flex-wrap items-start justify-between gap-4" {
+                            article class="bc-service-row flex flex-col sm:flex-row sm:items-start justify-between gap-3 sm:gap-4" {
                                 div class="space-y-1.5 min-w-0 flex-1" {
-                                    div class="flex flex-wrap items-center gap-2.5" {
+                                    div class="flex flex-wrap items-center justify-between sm:justify-start gap-x-2.5 gap-y-1.5" {
                                         a href=(crate::routes::incidents::show_incident(&inc.id)) class="font-semibold text-foreground hover:underline break-words" {
                                             (inc.title)
                                         }
                                         (status_badge(&inc.status))
                                     }
-                                    p class="text-sm text-muted-foreground max-w-[65ch] line-clamp-2" { (inc.body_md) }
+                                    p class="text-sm text-muted-foreground max-w-[65ch] line-clamp-2" { (html::markdown_to_plain_text(&inc.body_md)) }
                                     p class="text-xs text-muted-foreground" {
                                         "Opened " (format_timestamp(&inc.created_at))
                                         @if let Some(ref res) = inc.resolved_at {
@@ -232,8 +234,10 @@ async fn handle(
                                         }
                                     }
                                 }
-                                a href=(crate::routes::incidents::show_incident(&inc.id)) class="btn-outline btn-sm shrink-0" {
-                                    "Timeline"
+                                div class="flex items-center justify-end w-full sm:w-auto shrink-0" {
+                                    a href=(crate::routes::incidents::show_incident(&inc.id)) class="btn-outline btn-sm shrink-0" {
+                                        "Timeline"
+                                    }
                                 }
                             }
                         }

@@ -12,6 +12,13 @@
     timeZoneName: "short",
   });
 
+  const shortFormatter = new Intl.DateTimeFormat(undefined, {
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+
   function formatAll(root) {
     const scope = root && root.querySelectorAll ? root : document;
     const nodes = scope.querySelectorAll("time[datetime][data-local-time]");
@@ -20,7 +27,9 @@
       if (!raw) continue;
       const date = new Date(raw);
       if (Number.isNaN(date.getTime())) continue;
-      el.textContent = fullFormatter.format(date);
+      const mode = el.getAttribute("data-local-time");
+      el.textContent =
+        mode === "short" ? shortFormatter.format(date) : fullFormatter.format(date);
     }
   }
 

@@ -11,6 +11,8 @@ use crate::discovered_slabs::_seo::{seo_head_tags, PageSeo, BEACON_REPO_URL};
 
 const DISPLAY_TIMESTAMP_FORMAT: &[FormatItem<'static>] =
     format_description!("[month repr:short] [day padding:none], [year] · [hour]:[minute] UTC");
+const SHORT_TIMESTAMP_FORMAT: &[FormatItem<'static>] =
+    format_description!("[month repr:short] [day padding:none], [hour]:[minute] UTC");
 
 pub const THEME_COOKIE_NAME: &str = "slabs_theme";
 const THEME_COOKIE_TTL: std::time::Duration = std::time::Duration::from_secs(60 * 60 * 24 * 365);
@@ -247,6 +249,20 @@ pub fn format_timestamp(raw: &str) -> Markup {
     }
 }
 
+pub fn format_short_timestamp(raw: &str) -> Markup {
+    let display = OffsetDateTime::parse(raw, &Rfc3339)
+        .ok()
+        .and_then(|dt| {
+            dt.to_offset(UtcOffset::UTC)
+                .format(SHORT_TIMESTAMP_FORMAT)
+                .ok()
+        })
+        .unwrap_or_else(|| raw.to_string());
+    maud! {
+        time datetime=(raw) title=(raw) data-local-time="short" class="font-mono" { (display) }
+    }
+}
+
 #[derive(Clone, Copy)]
 pub struct ShellNav<'a> {
     pub session: Option<&'a Session>,
@@ -419,26 +435,31 @@ pub fn shell_themed_with_seo(
 
                 (flash_toast(flash))
 
-                @if session.is_some() {
-                    (bug_report_widget("slabs/_layout.rs"))
-                }
-
                 footer class="bc-footer" {
-                    div class="mx-auto w-full max-w-4xl px-4 sm:px-6 py-5 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 text-xs text-muted-foreground" {
-                        div class="flex items-center gap-2" {
-                            span class="beacon-dot beacon-dot-up" aria-hidden="true" {}
-                            span { (brand.site_name) " · " (brand.tagline) }
+                    div class="bc-footer-inner mx-auto w-full max-w-4xl px-4 sm:px-6 text-xs text-muted-foreground" {
+                        div class="bc-footer-brand" {
+                            div class="bc-footer-brand-row" {
+                                span class="beacon-dot beacon-dot-up" aria-hidden="true" {}
+                                span class="bc-footer-site" { (brand.site_name) }
+                            }
+                            span class="bc-footer-sep" aria-hidden="true" { "·" }
+                            p class="bc-footer-tagline" { (brand.tagline) }
                         }
-                        nav aria-label="Footer" class="bc-footer-nav" {
-                            a href=(crate::routes::status::show_status()) class="hover:text-foreground transition-colors" { "Status" }
-                            a href=(crate::routes::incidents::list_incidents()) class="hover:text-foreground transition-colors" { "Incidents" }
-                            a href=(crate::routes::status::feed_rss()) class="hover:text-foreground transition-colors" { "RSS" }
-                            a
-                                href=(BEACON_REPO_URL)
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                class="hover:text-foreground transition-colors"
-                            { "GitHub" }
+                        div class="bc-footer-meta" {
+                            nav aria-label="Footer" class="bc-footer-nav" {
+                                a href=(crate::routes::status::show_status()) class="bc-footer-link" { "Status" }
+                                a href=(crate::routes::incidents::list_incidents()) class="bc-footer-link" { "Incidents" }
+                                a href=(crate::routes::status::feed_rss()) class="bc-footer-link" { "RSS" }
+                                a
+                                    href=(BEACON_REPO_URL)
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    class="bc-footer-link"
+                                { "GitHub" }
+                            }
+                            @if session.is_some() {
+                                (bug_report_widget("slabs/_layout.rs"))
+                            }
                         }
                     }
                 }

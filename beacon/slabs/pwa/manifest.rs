@@ -20,11 +20,11 @@ async fn handle(State(ctx): State<AppCtx>) -> impl IntoResponse {
         "id": "/",
         "name": "Beacon Probes",
         "short_name": "Beacon Probes",
-        "description": "Open-source uptime monitor and public status page with 60-second HTTP checks and incident alerts.",
+        "description": "Single-tenant uptime monitor and public status page with 60-second HTTP checks and outage emails.",
         "start_url": "/",
         "scope": "/",
         "display": "standalone",
-        "background_color": "#0b1120",
+        "background_color": "#171614",
         "theme_color": "#10b981",
         "categories": ["developer", "utilities"],
         "icons": [
@@ -67,7 +67,7 @@ mod tests {
         assert!(body.contains("\"name\":\"Beacon Probes\""));
         assert!(body.contains("\"short_name\":\"Beacon Probes\""));
         assert!(body.contains("\"display\":\"standalone\""));
-        assert!(body.contains("\"background_color\":\"#0b1120\""));
+        assert!(body.contains("\"background_color\":\"#171614\""));
         assert!(body.contains("\"theme_color\":\"#10b981\""));
         assert!(body.contains("\"id\":\"/\""));
         assert!(body.contains("\"scope\":\"/\""));

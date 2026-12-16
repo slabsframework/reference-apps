@@ -82,15 +82,15 @@ pub const fn homepage_faq_items() -> &'static [FaqItem] {
         },
         FaqItem {
             question: "How often does Beacon Probes check monitored URLs?",
-            answer: "Beacon Probes runs a scheduled HTTP GET or HEAD check against each monitored URL every 60 seconds. Each check records the HTTP status code, response latency in milliseconds, and timestamp. Results stream live to the public status dashboard over Server-Sent Events and are kept for 30 days.",
+            answer: "Beacon Probes runs a scheduled HTTP GET or HEAD check against each monitored URL every 60 seconds. Each check records the HTTP status code, response latency in milliseconds, and timestamp. Results stream live to the public status dashboard over Server-Sent Events, and Beacon Probes keeps them for 30 days.",
         },
         FaqItem {
             question: "How do alerts and incident escalations work?",
-            answer: "Two consecutive failed checks open an incident automatically. Confirmed email subscribers get an alert when that incident opens, and signed HMAC-SHA256 webhooks fire when incidents open, change, or resolve. Operators can acknowledge an outage in one click, and Beacon Probes escalates unacknowledged incidents after 15 minutes.",
+            answer: "Two consecutive failed checks open an incident. Confirmed email subscribers get an alert when that incident opens, and signed HMAC-SHA256 webhooks fire when incidents open, change, or resolve. Operators can acknowledge an outage in one click, and Beacon Probes escalates unacknowledged incidents after 15 minutes.",
         },
         FaqItem {
             question: "Can I self-host Beacon Probes on my own server?",
-            answer: "Yes. Beacon Probes uses the MIT license and runs as a single server binary with a local data directory. It needs no separate database server or message queue, ships with Docker Compose and Caddy templates, and supports continuous automatic backups to S3-compatible object storage.",
+            answer: "Yes. Beacon Probes uses the MIT license and runs as a single server binary with a local data directory. It needs no separate database server or message queue, ships with Docker Compose and Caddy templates, and backs up data continuously to S3-compatible object storage.",
         },
         FaqItem {
             question: "Does Beacon Probes provide an API and webhook integrations?",
@@ -98,7 +98,7 @@ pub const fn homepage_faq_items() -> &'static [FaqItem] {
         },
         FaqItem {
             question: "How does Beacon Probes protect private networks and secrets?",
-            answer: "Outbound HTTP checks block loopback, link-local, and private network IP addresses to prevent server-side request forgery. Saved monitor Authorization headers and incoming heartbeat secrets are encrypted at rest with purpose-bound AES-256-GCM. Changes to monitors, incidents, organizations, settings, and API tokens are recorded in an audit log.",
+            answer: "Outbound HTTP checks block loopback, link-local, and private network IP addresses to prevent server-side request forgery. Beacon Probes encrypts saved monitor Authorization headers and incoming heartbeat secrets at rest with purpose-bound AES-256-GCM. It records changes to monitors, incidents, organizations, settings, and API tokens in an audit log.",
         },
     ]
 }
@@ -113,7 +113,7 @@ pub const fn homepage_spec_items() -> &'static [SpecItem] {
         },
         SpecItem {
             capability: "Incident trigger",
-            detail: "Opens automatically after 2 consecutive failed checks",
+            detail: "Opens after 2 consecutive failed checks",
         },
         SpecItem {
             capability: "Outage escalation",
@@ -125,7 +125,7 @@ pub const fn homepage_spec_items() -> &'static [SpecItem] {
         },
         SpecItem {
             capability: "Check retention",
-            detail: "30 days with automatic daily cleanup",
+            detail: "30 days, pruned daily",
         },
         SpecItem {
             capability: "Network safety",

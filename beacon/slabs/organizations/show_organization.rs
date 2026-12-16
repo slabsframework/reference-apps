@@ -227,7 +227,7 @@ fn render_body(view: &OrganizationView<'_>) -> Markup {
                     article class="card min-w-0" {
                         header {
                             h2 class="text-base font-semibold tracking-[-0.015em]" { "Site branding" }
-                            p { "Set the title and tagline displayed for this organization." }
+                            p { "Set the title and tagline shown for this organization." }
                         }
                         section {
                             form
@@ -279,7 +279,7 @@ fn render_body(view: &OrganizationView<'_>) -> Markup {
                                         width="48"
                                         height="48"
                                         class="h-12 w-12 rounded-md border border-border object-cover shrink-0";
-                                    span class="text-xs text-muted-foreground font-mono break-all" { "Current logo (" (blob_id) ")" }
+                                    span class="text-xs text-muted-foreground font-mono break-all" { "Current logo: " (blob_id) }
                                 }
                             }
                             form

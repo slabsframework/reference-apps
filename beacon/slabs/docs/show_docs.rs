@@ -99,7 +99,7 @@ curl -X POST https://beaconprobes.com/webhooks/heartbeat/mon_01... \\
                         a href=(crate::routes::settings::show_settings()) class="underline underline-offset-4 hover:text-foreground" { "Account" }
                         ". Each token can only access the organization you were signed in to when you created it. Tokens start with "
                         code class="font-mono text-xs" { "slb_" }
-                        " and are displayed once at creation."
+                        " and appear once when you create them."
                     }
                 }
                 section class="space-y-4 text-sm" {
@@ -140,7 +140,7 @@ curl -X POST https://beaconprobes.com/webhooks/heartbeat/mon_01... \\
                     }
                     @if can_administer {
                         div class="space-y-2" {
-                            p class="text-xs font-medium text-muted-foreground" { "Create a monitor (organization admins, up to " (MAX_MONITORS) " per organization)" }
+                            p class="text-xs font-medium text-muted-foreground" { "Create a monitor, for organization admins, up to " (MAX_MONITORS) " per organization" }
                             pre class="rounded-md bg-background border border-border p-3 text-xs font-mono overflow-x-auto" {
                                 code { (curl_create_monitor) }
                             }
@@ -183,7 +183,7 @@ curl -X POST https://beaconprobes.com/webhooks/heartbeat/mon_01... \\
                                 tr {
                                     td { code class="font-mono text-xs" { "POST" } }
                                     td { code class="font-mono text-xs break-all" { (crate::routes::monitors::create_monitor()) } }
-                                    td class="text-xs text-muted-foreground" { "Bearer write, org admin" }
+                                    td class="text-xs text-muted-foreground" { "Bearer write, organization admin" }
                                     td class="text-xs text-muted-foreground" {
                                         "Form-encoded fields: "
                                         code class="font-mono" { "name" }
@@ -191,17 +191,17 @@ curl -X POST https://beaconprobes.com/webhooks/heartbeat/mon_01... \\
                                         code class="font-mono" { "url" }
                                         ", optional "
                                         code class="font-mono" { "method" }
-                                        " ("
+                                        " using "
                                         code class="font-mono" { "GET" }
                                         " or "
                                         code class="font-mono" { "HEAD" }
-                                        "), "
+                                        ", "
                                         code class="font-mono" { "expected_status" }
                                         ", and "
                                         code class="font-mono" { "auth_header" }
                                         ". Returns the one-time "
                                         code class="font-mono" { "heartbeat_secret" }
-                                        ". Enabled monitors are checked every 60 seconds."
+                                        ". Beacon Probes checks enabled monitors every 60 seconds."
                                     }
                                 }
                                 tr {
@@ -219,13 +219,13 @@ curl -X POST https://beaconprobes.com/webhooks/heartbeat/mon_01... \\
                                         code class="font-mono" { "title" }
                                         ", "
                                         code class="font-mono" { "severity" }
-                                        " ("
+                                        " set to "
                                         code class="font-mono" { "minor" }
                                         ", "
                                         code class="font-mono" { "major" }
                                         ", or "
                                         code class="font-mono" { "critical" }
-                                        "), "
+                                        ", "
                                         code class="font-mono" { "body_md" }
                                         ", and optional "
                                         code class="font-mono" { "monitor_id" }
@@ -270,11 +270,11 @@ curl -X POST https://beaconprobes.com/webhooks/heartbeat/mon_01... \\
                         }
                     }
                     p class="text-xs text-muted-foreground" {
-                        "Session-authenticated JSON endpoints for token creation ("
+                        "Create tokens from Account via "
                         code class="font-mono" { "POST " (crate::routes::auth::create_api_token()) }
-                        ") live in Account, and webhook registration ("
+                        ", and register webhooks from Organization via "
                         code class="font-mono" { "POST " (crate::routes::webhooks::register_webhook()) }
-                        ") lives in Organization."
+                        "."
                     }
                 }
             }
@@ -285,7 +285,7 @@ curl -X POST https://beaconprobes.com/webhooks/heartbeat/mon_01... \\
                     p {
                         "Organization admins can register HTTPS webhook callbacks in "
                         a href=(crate::routes::organizations::show_organization()) class="underline underline-offset-4 hover:text-foreground" { "Organization" }
-                        ". Private network addresses are rejected."
+                        ". Beacon Probes rejects private network addresses."
                     }
                 }
                 section class="space-y-4 text-sm" {
@@ -337,25 +337,25 @@ curl -X POST https://beaconprobes.com/webhooks/heartbeat/mon_01... \\
                                     tr {
                                         td { code class="font-mono text-xs" { "incident.created" } }
                                         td class="text-xs text-muted-foreground" {
-                                            "Fired when an operator declares an incident or when a monitor records two consecutive failed checks."
+                                            "Fires when an operator declares an incident or when a monitor records two consecutive failed checks."
                                         }
                                     }
                                     tr {
                                         td { code class="font-mono text-xs" { "incident.updated" } }
                                         td class="text-xs text-muted-foreground" {
-                                            "Fired when an operator saves a non-resolved incident update."
+                                            "Fires when an operator saves a non-resolved incident update."
                                         }
                                     }
                                     tr {
                                         td { code class="font-mono text-xs" { "incident.resolved" } }
                                         td class="text-xs text-muted-foreground" {
-                                            "Fired when an operator resolves an incident or when a failing monitor recovers."
+                                            "Fires when an operator resolves an incident or when a failing monitor recovers."
                                         }
                                     }
                                     tr {
                                         td { code class="font-mono text-xs" { "incident.escalated" } }
                                         td class="text-xs text-muted-foreground" {
-                                            "Fired 15 minutes after incident creation if the incident has not been acknowledged or resolved."
+                                            "Fires 15 minutes after incident creation if nobody acknowledges or resolves the incident."
                                         }
                                     }
                                 }
@@ -373,11 +373,11 @@ curl -X POST https://beaconprobes.com/webhooks/heartbeat/mon_01... \\
                     div class="space-y-2" {
                         h3 class="text-sm font-semibold text-foreground" { "Failed deliveries" }
                         p class="text-muted-foreground" {
-                            "Your endpoint must answer with a 2xx status. Beacon makes up to 5 attempts per delivery."
+                            "Your endpoint must answer with a 2xx status. Beacon Probes makes up to 5 attempts per delivery."
                         }
                         @if webhook_disable_after_failures > 0 {
                             p class="text-muted-foreground" {
-                                "After " (webhook_disable_after_failures) " failed attempts in a row, Beacon stops sending to that webhook. "
+                                "After " (webhook_disable_after_failures) " failed attempts in a row, Beacon Probes stops sending to that webhook. "
                                 "An organization admin can turn it back on in "
                                 a href=(crate::routes::organizations::show_organization()) class="underline underline-offset-4 hover:text-foreground" { "Organization" }
                                 "."

@@ -9,6 +9,12 @@ pub const AUTO_OPEN_FAILURE_THRESHOLD: i64 = 2;
 /// Consecutive failed scheduled checks after which a monitor pauses automatically.
 pub const AUTO_PAUSE_FAILURE_THRESHOLD: i64 = 60;
 
+/// Seconds a recovering monitor must stay green before auto-resolving an open incident.
+pub const RECOVERY_DEBOUNCE_SECS: i64 = 300;
+
+/// Lead time before a scheduled maintenance window starts suppressing outage alerts.
+pub const MAINTENANCE_SUPPRESSION_LEAD_SECS: i64 = 60;
+
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum IncidentStatus {
     Down,
@@ -193,6 +199,7 @@ pub struct MonitorSnapshot {
     pub enabled: bool,
     pub has_open_incident: bool,
     pub in_maintenance: bool,
+    pub recovery_ready: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -209,6 +216,8 @@ pub enum ProbeOutcome {
 pub enum MonitorIncidentEffect {
     None,
     OpenAutoIncident,
+    MarkRecovering,
+    ClearRecovery,
     AutoResolveOpenIncidents,
 }
 
@@ -222,17 +231,12 @@ pub struct MonitorProbeTransition {
     pub incident_effect: MonitorIncidentEffect,
 }
 
-/// Pure monitor-probe transition deciding check recording, auto-pause, and
-/// whether an automated incident opens or resolves (suppressed during maintenance).
+/// Pure monitor-probe transition deciding check recording, auto-pause, recovery
+/// debounce, and whether an automated incident opens or resolves (suppressed during maintenance).
 pub fn apply_monitor_probe(
     current: MonitorSnapshot,
     outcome: ProbeOutcome,
 ) -> MonitorProbeTransition {
-    let was_unhealthy = matches!(
-        current.status,
-        MonitorStatus::Down | MonitorStatus::Degraded
-    );
-
     match outcome {
         ProbeOutcome::ScheduledUp => {
             if !current.enabled {
@@ -245,17 +249,22 @@ pub fn apply_monitor_probe(
                     incident_effect: MonitorIncidentEffect::None,
                 };
             }
+            let incident_effect = if !current.has_open_incident {
+                MonitorIncidentEffect::None
+            } else if current.in_maintenance {
+                MonitorIncidentEffect::ClearRecovery
+            } else if current.recovery_ready {
+                MonitorIncidentEffect::AutoResolveOpenIncidents
+            } else {
+                MonitorIncidentEffect::MarkRecovering
+            };
             MonitorProbeTransition {
                 record_check: true,
                 next_status: MonitorStatus::Up,
                 next_consecutive_failures: 0,
                 next_enabled: true,
                 auto_paused: false,
-                incident_effect: if was_unhealthy && current.has_open_incident {
-                    MonitorIncidentEffect::AutoResolveOpenIncidents
-                } else {
-                    MonitorIncidentEffect::None
-                },
+                incident_effect,
             }
         }
         ProbeOutcome::ScheduledDown => {
@@ -274,17 +283,20 @@ pub fn apply_monitor_probe(
             let should_open = next_failures >= AUTO_OPEN_FAILURE_THRESHOLD
                 && !current.has_open_incident
                 && !current.in_maintenance;
+            let incident_effect = if should_open {
+                MonitorIncidentEffect::OpenAutoIncident
+            } else if current.has_open_incident {
+                MonitorIncidentEffect::ClearRecovery
+            } else {
+                MonitorIncidentEffect::None
+            };
             MonitorProbeTransition {
                 record_check: true,
                 next_status: MonitorStatus::Down,
                 next_consecutive_failures: next_failures,
                 next_enabled: !auto_paused,
                 auto_paused,
-                incident_effect: if should_open {
-                    MonitorIncidentEffect::OpenAutoIncident
-                } else {
-                    MonitorIncidentEffect::None
-                },
+                incident_effect,
             }
         }
         ProbeOutcome::HeartbeatUp | ProbeOutcome::ManualUp => MonitorProbeTransition {
@@ -293,7 +305,7 @@ pub fn apply_monitor_probe(
             next_consecutive_failures: 0,
             next_enabled: current.enabled,
             auto_paused: false,
-            incident_effect: if was_unhealthy && current.has_open_incident {
+            incident_effect: if current.has_open_incident && !current.in_maintenance {
                 MonitorIncidentEffect::AutoResolveOpenIncidents
             } else {
                 MonitorIncidentEffect::None
@@ -305,7 +317,11 @@ pub fn apply_monitor_probe(
             next_consecutive_failures: current.consecutive_failures.saturating_add(1),
             next_enabled: current.enabled,
             auto_paused: false,
-            incident_effect: MonitorIncidentEffect::None,
+            incident_effect: if current.has_open_incident {
+                MonitorIncidentEffect::ClearRecovery
+            } else {
+                MonitorIncidentEffect::None
+            },
         },
         ProbeOutcome::ManualDown => MonitorProbeTransition {
             record_check: true,
@@ -313,7 +329,11 @@ pub fn apply_monitor_probe(
             next_consecutive_failures: current.consecutive_failures.saturating_add(1),
             next_enabled: current.enabled,
             auto_paused: false,
-            incident_effect: MonitorIncidentEffect::None,
+            incident_effect: if current.has_open_incident {
+                MonitorIncidentEffect::ClearRecovery
+            } else {
+                MonitorIncidentEffect::None
+            },
         },
     }
 }

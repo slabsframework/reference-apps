@@ -4,13 +4,13 @@ use axum::response::{IntoResponse, Response};
 use axum_extra::extract::CookieJar;
 use serde::Deserialize;
 use slabs::prelude::*;
-use std::time::{Duration, Instant};
 
 use super::_helpers::{
-    check_result_row, format_expected_status, load_latency_buckets, parse_monitor_auth_header,
-    render_latency_chart, resolve_open_incidents_in_tx, status_matches, TimeWindow,
-    TimeWindowBounds,
+    check_result_row, clear_open_incidents_recovery_in_tx, is_in_active_maintenance,
+    load_latency_buckets, open_incident_recovery_state_in_tx, record_daily_uptime_in_tx,
+    render_latency_chart, resolve_open_incidents_in_tx, TimeWindow, TimeWindowBounds,
 };
+use super::_probes::{run_probe, ProbeSpec, ProbeType};
 use crate::discovered_slabs::_incident_state::{
     apply_monitor_probe, MonitorIncidentEffect, MonitorSnapshot, MonitorStatus, ProbeOutcome,
 };
@@ -22,7 +22,7 @@ use crate::discovered_slabs::_limits::{
 pub fn slab() -> SlabDef {
     SlabDef::post("/monitors/{monitor_id}/check", handle)
         .name("monitors.run_check_now")
-        .summary("Run an immediate SSRF-safe HTTP check for a monitor")
+        .summary("Run an immediate SSRF-safe check for a monitor")
 }
 
 #[derive(Debug, sqlx::FromRow)]
@@ -30,6 +30,7 @@ struct MonitorTarget {
     id: String,
     name: String,
     url: String,
+    probe_type: String,
     method: String,
     expected_status: i64,
     auth_header_enc: Option<String>,
@@ -52,7 +53,7 @@ async fn handle(
 
     // slabs:allow-unscoped: single-tenant flat team where all teammates manage monitors
     let monitor: MonitorTarget = sqlx::query_as(
-        "SELECT id, name, url, method, expected_status, auth_header_enc FROM monitors WHERE id = ?",
+        "SELECT id, name, url, probe_type, method, expected_status, auth_header_enc FROM monitors WHERE id = ?",
     )
     .bind(&monitor_id)
     .fetch_optional(ctx.db.reader())
@@ -70,48 +71,28 @@ async fn handle(
         None => None,
     };
 
-    let started = Instant::now();
-    let mut req = if monitor.method.eq_ignore_ascii_case("HEAD") {
-        ctx.http_client().head(&monitor.url)
-    } else {
-        ctx.http_client().get(&monitor.url)
-    }
-    .header("user-agent", "BeaconProbes/1.0")
-    .timeout(Duration::from_secs(5));
+    let probe = run_probe(
+        &ctx,
+        ProbeSpec {
+            probe_type: ProbeType::parse(&monitor.probe_type),
+            target: &monitor.url,
+            method: &monitor.method,
+            expected_status: monitor.expected_status,
+            auth_header_raw: decrypted_auth.as_deref(),
+            failure_status_on_mismatch: "degraded",
+        },
+    )
+    .await;
+    let status = probe.status;
+    let status_code = probe.status_code;
+    let error_message = probe.error_message;
+    let response_snippet = probe.response_snippet;
+    let latency_ms = probe.latency_ms;
 
-    if let Some(ref auth_val) = decrypted_auth {
-        if let Ok((h_name, h_val)) = parse_monitor_auth_header(auth_val) {
-            req = req.header(h_name, h_val);
-        }
-    }
-
-    let (status, status_code, error_message) = match req.send().await {
-        Ok(resp) => {
-            let code = i64::from(resp.status().as_u16());
-            if status_matches(code, monitor.expected_status) {
-                ("up".to_string(), Some(code), None)
-            } else {
-                (
-                    "degraded".to_string(),
-                    Some(code),
-                    Some(format!(
-                        "expected HTTP {}, got HTTP {code}",
-                        format_expected_status(monitor.expected_status)
-                    )),
-                )
-            }
-        }
-        Err(err) => {
-            let sanitized = redact::redact_text(&err.to_string());
-            let msg: String = sanitized.chars().take(256).collect();
-            ("down".to_string(), None, Some(msg))
-        }
-    };
-
-    let latency_ms = i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX);
     let check_id = id::new("chk");
-    let now = ctx.clock.now_rfc3339();
-    let probe_outcome = match status.as_str() {
+    let now_dt = ctx.clock.now();
+    let now = format_rfc3339(now_dt);
+    let probe_outcome = match status {
         "up" => ProbeOutcome::ManualUp,
         "degraded" => ProbeOutcome::ManualDegraded,
         _ => ProbeOutcome::ManualDown,
@@ -127,28 +108,27 @@ async fn handle(
         return Err(SlabError::not_found("Monitor not found."));
     };
 
-    let (open_count,): (i64,) = sqlx::query_as(
-        "SELECT COUNT(*) FROM status_incidents WHERE monitor_id = ? AND status != 'resolved'",
-    )
-    .bind(&monitor.id)
-    .fetch_one(&mut *tx)
-    .await?;
+    let (has_open_incident, _) =
+        open_incident_recovery_state_in_tx(&mut tx, &monitor.id, now_dt).await?;
+    let in_maintenance = is_in_active_maintenance(&mut tx, &monitor.id, now_dt).await?;
 
     let probe_transition = apply_monitor_probe(
         MonitorSnapshot {
             status: MonitorStatus::parse(&previous_status),
             consecutive_failures: current_failures,
             enabled: current_enabled != 0,
-            has_open_incident: open_count > 0,
-            in_maintenance: false,
+            has_open_incident,
+            in_maintenance,
+            recovery_ready: true,
         },
         probe_outcome,
     );
     let persisted_status = probe_transition.next_status.as_str();
 
     sqlx::query(
-        "INSERT INTO check_results (id, monitor_id, status, status_code, latency_ms, error_message, checked_at) \
-         VALUES (?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO check_results \
+         (id, monitor_id, status, status_code, latency_ms, error_message, response_snippet, checked_at) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&check_id)
     .bind(&monitor.id)
@@ -156,9 +136,12 @@ async fn handle(
     .bind(status_code)
     .bind(latency_ms)
     .bind(&error_message)
+    .bind(&response_snippet)
     .bind(&now)
     .execute(&mut *tx)
     .await?;
+
+    record_daily_uptime_in_tx(&mut tx, &monitor.id, persisted_status == "up", &now).await?;
 
     sqlx::query(
         "UPDATE monitors \
@@ -176,19 +159,25 @@ async fn handle(
     .execute(&mut *tx)
     .await?;
 
-    if probe_transition.incident_effect == MonitorIncidentEffect::AutoResolveOpenIncidents {
-        let code_note = status_code
-            .map(|c| format!("HTTP {c}"))
-            .unwrap_or_else(|| "OK".to_string());
-        resolve_open_incidents_in_tx(
-            &ctx,
-            &mut tx,
-            &monitor.id,
-            &monitor.name,
-            &format!("Manual check returned {code_note} in {latency_ms} ms."),
-            &now,
-        )
-        .await?;
+    match probe_transition.incident_effect {
+        MonitorIncidentEffect::AutoResolveOpenIncidents => {
+            let code_note = status_code
+                .map(|c| format!("HTTP {c}"))
+                .unwrap_or_else(|| "OK".to_string());
+            resolve_open_incidents_in_tx(
+                &ctx,
+                &mut tx,
+                &monitor.id,
+                &monitor.name,
+                &format!("Manual check returned {code_note} in {latency_ms} ms."),
+                &now,
+            )
+            .await?;
+        }
+        MonitorIncidentEffect::ClearRecovery => {
+            clear_open_incidents_recovery_in_tx(&mut tx, &monitor.id).await?;
+        }
+        _ => {}
     }
 
     tx.commit().await?;
@@ -227,7 +216,7 @@ async fn handle(
             (render_latency_chart(&monitor.id, &bounds, &chart, true))
             table hidden {
                 tbody id="monitor-checks-tbody" hx-swap-oob="afterbegin" {
-                    (check_result_row(&now, persisted_status, status_code, latency_ms, detail))
+                    (check_result_row(&now, persisted_status, status_code, latency_ms, detail, response_snippet.as_deref()))
                 }
             }
         };

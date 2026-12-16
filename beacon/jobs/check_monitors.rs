@@ -1,19 +1,22 @@
 use serde_json::{json, Value};
 use slabs::prelude::*;
 use slabs::time::{format_description::well_known::Rfc3339, OffsetDateTime, UtcOffset};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use crate::discovered_slabs::_incident_state::{
     apply_monitor_probe, MonitorIncidentEffect, MonitorSnapshot, MonitorStatus, ProbeOutcome,
 };
 use crate::discovered_slabs::_limits::{STATUS_REALTIME_TOPIC, STATUS_SUMMARY_CACHE_KEY};
 use crate::discovered_slabs::monitors::_helpers::{
-    format_expected_status, is_in_active_maintenance, parse_monitor_auth_header,
-    resolve_open_incidents_in_tx, signed_incident_respond_url, status_matches,
+    advance_maintenance_windows, clear_open_incidents_recovery_in_tx, is_in_active_maintenance,
+    mark_open_incidents_recovering_in_tx, open_incident_recovery_state_in_tx,
+    record_daily_uptime_in_tx, resolve_open_incidents_in_tx, signed_incident_respond_url,
+};
+use crate::discovered_slabs::monitors::_probes::{
+    run_probe, ProbeOutcomeData, ProbeSpec, ProbeType,
 };
 
 const MAX_CONCURRENT_CHECKS: usize = 16;
-const CHECK_TIMEOUT: Duration = Duration::from_secs(5);
 const CONFIRM_RETRY_DELAY: Duration = Duration::from_secs(3);
 const SWEEP_DEADLINE: Duration = Duration::from_secs(45);
 const MIN_SCHEDULED_INTERVAL_SECS: i64 = 60;
@@ -23,7 +26,9 @@ const BACKOFF_INTERVAL_SECS: i64 = 600;
 pub fn job() -> JobDef {
     JobDef::new("check_monitors", handle)
         .queue("checks")
-        .summary("Poll enabled HTTP monitors with confirmation retry and calm incident alerts")
+        .summary(
+        "Advance maintenance windows and poll enabled monitors with retry and recovery debounce",
+    )
 }
 
 pub fn schedule() -> ScheduleDef {
@@ -36,6 +41,7 @@ struct MonitorTarget {
     name: String,
     slug: String,
     url: String,
+    probe_type: String,
     method: String,
     expected_status: i64,
     interval_secs: i64,
@@ -62,6 +68,8 @@ fn is_monitor_due(monitor: &MonitorTarget, now: OffsetDateTime) -> bool {
 }
 
 async fn handle(ctx: AppCtx, payload: Value) -> SlabResult<()> {
+    let _ = advance_maintenance_windows(&ctx).await?;
+
     let target_monitor_id = payload
         .get("monitor_id")
         .and_then(Value::as_str)
@@ -70,7 +78,7 @@ async fn handle(ctx: AppCtx, payload: Value) -> SlabResult<()> {
 
     if let Some(monitor_id) = target_monitor_id {
         let monitor: Option<MonitorTarget> = sqlx::query_as(
-            "SELECT id, name, slug, url, method, expected_status, \
+            "SELECT id, name, slug, url, probe_type, method, expected_status, \
                     interval_secs, last_checked_at, consecutive_failures, \
                     auth_header_enc, created_by \
              FROM monitors \
@@ -87,7 +95,7 @@ async fn handle(ctx: AppCtx, payload: Value) -> SlabResult<()> {
     }
 
     let monitors: Vec<MonitorTarget> = sqlx::query_as(
-        "SELECT id, name, slug, url, method, expected_status, \
+        "SELECT id, name, slug, url, probe_type, method, expected_status, \
                 interval_secs, last_checked_at, consecutive_failures, \
                 auth_header_enc, created_by \
          FROM monitors \
@@ -148,61 +156,31 @@ async fn handle(ctx: AppCtx, payload: Value) -> SlabResult<()> {
     Ok(())
 }
 
-async fn run_single_probe(
-    ctx: &AppCtx,
-    monitor: &MonitorTarget,
-) -> (&'static str, Option<i64>, Option<String>, i64) {
-    let client = ctx.http_client();
-    let mut req = match monitor.method.trim().to_ascii_uppercase().as_str() {
-        "HEAD" => client.head(&monitor.url),
-        _ => client.get(&monitor.url),
-    }
-    .header("user-agent", "BeaconProbes/1.0")
-    .timeout(CHECK_TIMEOUT);
+async fn run_single_probe(ctx: &AppCtx, monitor: &MonitorTarget) -> ProbeOutcomeData {
+    let auth_raw = monitor
+        .auth_header_enc
+        .as_deref()
+        .and_then(|enc| ctx.auth.decrypt_str("monitor_auth", enc).ok());
 
-    if let Some(ref enc) = monitor.auth_header_enc {
-        if let Ok(raw_header) = ctx.auth.decrypt_str("monitor_auth", enc) {
-            if let Ok((h_name, h_val)) = parse_monitor_auth_header(&raw_header) {
-                req = req.header(h_name, h_val);
-            }
-        }
-    }
-
-    let started = Instant::now();
-    let response = req.send().await;
-    let latency_ms = i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX);
-
-    match response {
-        Ok(resp) => {
-            let code = i64::from(resp.status().as_u16());
-            if status_matches(code, monitor.expected_status) {
-                ("up", Some(code), None, latency_ms)
-            } else {
-                (
-                    "down",
-                    Some(code),
-                    Some(format!(
-                        "unexpected HTTP status {code} (expected {})",
-                        format_expected_status(monitor.expected_status)
-                    )),
-                    latency_ms,
-                )
-            }
-        }
-        Err(err) => (
-            "down",
-            None,
-            Some(slabs::redact::redact_text(&err.to_string())),
-            latency_ms,
-        ),
-    }
+    run_probe(
+        ctx,
+        ProbeSpec {
+            probe_type: ProbeType::parse(&monitor.probe_type),
+            target: &monitor.url,
+            method: &monitor.method,
+            expected_status: monitor.expected_status,
+            auth_header_raw: auth_raw.as_deref(),
+            failure_status_on_mismatch: "down",
+        },
+    )
+    .await
 }
 
 async fn check_one_monitor(ctx: &AppCtx, monitor: &MonitorTarget) -> SlabResult<()> {
     let first = run_single_probe(ctx, monitor).await;
     // Confirmation retry: when a probe fails, wait briefly and re-verify once
     // so transient network blips never mark a healthy site down.
-    let (new_status, status_code, error_message, latency_ms) = if first.0 == "down" {
+    let probe = if first.status == "down" {
         if cfg!(not(test)) {
             tokio::time::sleep(CONFIRM_RETRY_DELAY).await;
         }
@@ -210,9 +188,17 @@ async fn check_one_monitor(ctx: &AppCtx, monitor: &MonitorTarget) -> SlabResult<
     } else {
         first
     };
+    let ProbeOutcomeData {
+        status: new_status,
+        status_code,
+        error_message,
+        response_snippet,
+        latency_ms,
+    } = probe;
 
     let check_id = id::new("chk");
-    let now = ctx.clock.now_rfc3339();
+    let now_dt = ctx.clock.now();
+    let now = format_rfc3339(now_dt);
 
     let mut tx = ctx.db.begin().await?;
     let current_state: Option<(String, i64, i64)> =
@@ -225,14 +211,9 @@ async fn check_one_monitor(ctx: &AppCtx, monitor: &MonitorTarget) -> SlabResult<
         return Ok(());
     };
 
-    let (open_count,): (i64,) = sqlx::query_as(
-        "SELECT COUNT(*) FROM status_incidents WHERE monitor_id = ? AND status != 'resolved'",
-    )
-    .bind(&monitor.id)
-    .fetch_one(&mut *tx)
-    .await?;
-
-    let in_maintenance = is_in_active_maintenance(&mut tx, &now).await?;
+    let (has_open_incident, recovery_ready) =
+        open_incident_recovery_state_in_tx(&mut tx, &monitor.id, now_dt).await?;
+    let in_maintenance = is_in_active_maintenance(&mut tx, &monitor.id, now_dt).await?;
 
     let outcome = if new_status == "up" {
         ProbeOutcome::ScheduledUp
@@ -244,8 +225,9 @@ async fn check_one_monitor(ctx: &AppCtx, monitor: &MonitorTarget) -> SlabResult<
             status: MonitorStatus::parse(&previous_status),
             consecutive_failures: current_failures,
             enabled: current_enabled != 0,
-            has_open_incident: open_count > 0,
+            has_open_incident,
             in_maintenance,
+            recovery_ready,
         },
         outcome,
     );
@@ -257,8 +239,9 @@ async fn check_one_monitor(ctx: &AppCtx, monitor: &MonitorTarget) -> SlabResult<
     let persisted_status = transition.next_status.as_str();
 
     sqlx::query(
-        "INSERT INTO check_results (id, monitor_id, status, status_code, latency_ms, error_message, checked_at) \
-         VALUES (?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO check_results \
+         (id, monitor_id, status, status_code, latency_ms, error_message, response_snippet, checked_at) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&check_id)
     .bind(&monitor.id)
@@ -266,9 +249,12 @@ async fn check_one_monitor(ctx: &AppCtx, monitor: &MonitorTarget) -> SlabResult<
     .bind(status_code)
     .bind(latency_ms)
     .bind(&error_message)
+    .bind(&response_snippet)
     .bind(&now)
     .execute(&mut *tx)
     .await?;
+
+    record_daily_uptime_in_tx(&mut tx, &monitor.id, persisted_status == "up", &now).await?;
 
     sqlx::query(
         "UPDATE monitors \
@@ -316,6 +302,14 @@ async fn check_one_monitor(ctx: &AppCtx, monitor: &MonitorTarget) -> SlabResult<
             .bind(&monitor.created_by)
             .bind(&now)
             .bind(&now)
+            .execute(&mut *tx)
+            .await?;
+
+            sqlx::query(
+                "INSERT OR IGNORE INTO incident_monitors (incident_id, monitor_id) VALUES (?, ?)",
+            )
+            .bind(&inc_id)
+            .bind(&monitor.id)
             .execute(&mut *tx)
             .await?;
 
@@ -410,6 +404,12 @@ async fn check_one_monitor(ctx: &AppCtx, monitor: &MonitorTarget) -> SlabResult<
                     .await?;
             }
         }
+        MonitorIncidentEffect::MarkRecovering => {
+            mark_open_incidents_recovering_in_tx(&mut tx, &monitor.id, &now).await?;
+        }
+        MonitorIncidentEffect::ClearRecovery => {
+            clear_open_incidents_recovery_in_tx(&mut tx, &monitor.id).await?;
+        }
         MonitorIncidentEffect::AutoResolveOpenIncidents => {
             let code_note = status_code
                 .map(|c| format!("HTTP {c}"))
@@ -452,6 +452,7 @@ async fn check_one_monitor(ctx: &AppCtx, monitor: &MonitorTarget) -> SlabResult<
 
 #[cfg(test)]
 mod tests {
+    use super::*;
     use serde_json::json;
     use slabs::prelude::id;
 
@@ -460,7 +461,9 @@ mod tests {
         let app = crate::test_app().await;
         let mon_id = id::new("mon");
         let maint_id = id::new("mnt");
-        let now = app.ctx.clock.now_rfc3339();
+        let now_dt = app.ctx.clock.now();
+        let now = format_rfc3339(now_dt);
+        let ends = format_rfc3339(now_dt + slabs::time::Duration::minutes(30));
 
         // Private loopback URL fails SSRF check cleanly without network access.
         sqlx::query(
@@ -481,7 +484,7 @@ mod tests {
         )
         .bind(&maint_id)
         .bind(&now)
-        .bind(&now)
+        .bind(&ends)
         .bind(&now)
         .bind(&now)
         .execute(app.ctx.db.writer())
@@ -498,5 +501,145 @@ mod tests {
                 .await
                 .unwrap();
         assert_eq!(incidents, 0);
+    }
+
+    #[tokio::test]
+    async fn auto_advances_scheduled_maintenance_and_scopes_suppression() {
+        let app = crate::test_app().await;
+        let now_dt = app.ctx.clock.now();
+        let now = format_rfc3339(now_dt);
+        let starts = format_rfc3339(now_dt + slabs::time::Duration::seconds(45));
+        let ends = format_rfc3339(now_dt + slabs::time::Duration::minutes(15));
+
+        for (mid, slug) in [("mon_scoped", "scoped"), ("mon_other", "other")] {
+            sqlx::query(
+                "INSERT INTO monitors (id, name, slug, url, position, status, enabled, created_by, created_at, updated_at) \
+                 VALUES (?, ?, ?, 'https://example.com', 10.0, 'up', 1, 'usr_1', ?, ?)",
+            )
+            .bind(mid)
+            .bind(slug)
+            .bind(slug)
+            .bind(&now)
+            .bind(&now)
+            .execute(app.ctx.db.writer())
+            .await
+            .unwrap();
+        }
+
+        sqlx::query(
+            "INSERT INTO maintenances (id, title, body_md, starts_at, ends_at, status, created_by, created_at, updated_at) \
+             VALUES ('mnt_auto', 'Scoped upgrade', '', ?, ?, 'scheduled', 'usr_1', ?, ?)",
+        )
+        .bind(&starts)
+        .bind(&ends)
+        .bind(&now)
+        .bind(&now)
+        .execute(app.ctx.db.writer())
+        .await
+        .unwrap();
+
+        sqlx::query(
+            "INSERT INTO maintenance_monitors (maintenance_id, monitor_id) VALUES ('mnt_auto', 'mon_scoped')",
+        )
+        .execute(app.ctx.db.writer())
+        .await
+        .unwrap();
+
+        // Within 1-minute lead: scoped monitor is suppressed, unrelated monitor is not.
+        let mut tx = app.ctx.db.begin().await.unwrap();
+        assert!(is_in_active_maintenance(&mut tx, "mon_scoped", now_dt)
+            .await
+            .unwrap());
+        assert!(!is_in_active_maintenance(&mut tx, "mon_other", now_dt)
+            .await
+            .unwrap());
+        tx.commit().await.unwrap();
+
+        // Advance past starts_at -> auto-transitions to in_progress.
+        app.advance_time(Duration::from_secs(60));
+        assert_eq!(advance_maintenance_windows(&app.ctx).await.unwrap(), 1);
+        let (st,): (String,) =
+            sqlx::query_as("SELECT status FROM maintenances WHERE id = 'mnt_auto'")
+                .fetch_one(app.ctx.db.reader())
+                .await
+                .unwrap();
+        assert_eq!(st, "in_progress");
+
+        // Advance past ends_at -> auto-transitions to completed.
+        app.advance_time(Duration::from_secs(20 * 60));
+        assert_eq!(advance_maintenance_windows(&app.ctx).await.unwrap(), 1);
+        let (st2,): (String,) =
+            sqlx::query_as("SELECT status FROM maintenances WHERE id = 'mnt_auto'")
+                .fetch_one(app.ctx.db.reader())
+                .await
+                .unwrap();
+        assert_eq!(st2, "completed");
+    }
+
+    #[tokio::test]
+    async fn recovery_debounce_requires_five_minutes_before_ready() {
+        let app = crate::test_app().await;
+        let t0 = app.ctx.clock.now();
+        let t0_str = format_rfc3339(t0);
+
+        sqlx::query(
+            "INSERT INTO monitors (id, name, slug, url, position, status, enabled, created_by, created_at, updated_at) \
+             VALUES ('mon_deb', 'API', 'api', 'https://example.com', 10.0, 'down', 1, 'usr_1', ?, ?)",
+        )
+        .bind(&t0_str)
+        .bind(&t0_str)
+        .execute(app.ctx.db.writer())
+        .await
+        .unwrap();
+
+        sqlx::query(
+            "INSERT INTO status_incidents \
+             (id, monitor_id, title, slug, severity, status, body_md, fingerprint, version, created_by, created_at, updated_at) \
+             VALUES ('inc_deb', 'mon_deb', 'API is down', 'api-down', 'major', 'down', 'Down.', 'fp_deb', 1, 'usr_1', ?, ?)",
+        )
+        .bind(&t0_str)
+        .bind(&t0_str)
+        .execute(app.ctx.db.writer())
+        .await
+        .unwrap();
+
+        let mut tx = app.ctx.db.begin().await.unwrap();
+        mark_open_incidents_recovering_in_tx(&mut tx, "mon_deb", &t0_str)
+            .await
+            .unwrap();
+        assert_eq!(
+            open_incident_recovery_state_in_tx(
+                &mut tx,
+                "mon_deb",
+                t0 + slabs::time::Duration::minutes(4)
+            )
+            .await
+            .unwrap(),
+            (true, false)
+        );
+        assert_eq!(
+            open_incident_recovery_state_in_tx(
+                &mut tx,
+                "mon_deb",
+                t0 + slabs::time::Duration::minutes(5)
+            )
+            .await
+            .unwrap(),
+            (true, true)
+        );
+        clear_open_incidents_recovery_in_tx(&mut tx, "mon_deb")
+            .await
+            .unwrap();
+        assert_eq!(
+            open_incident_recovery_state_in_tx(
+                &mut tx,
+                "mon_deb",
+                t0 + slabs::time::Duration::minutes(10)
+            )
+            .await
+            .unwrap(),
+            (true, false)
+        );
+        tx.commit().await.unwrap();
     }
 }

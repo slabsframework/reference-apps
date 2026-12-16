@@ -7,7 +7,10 @@ use serde::Serialize;
 use serde_json::json;
 use slabs::prelude::*;
 
-use super::_helpers::resolve_open_incidents_in_tx;
+use super::_helpers::{
+    is_in_active_maintenance, open_incident_recovery_state_in_tx, record_daily_uptime_in_tx,
+    resolve_open_incidents_in_tx,
+};
 use crate::discovered_slabs::_incident_state::{
     apply_monitor_probe, MonitorIncidentEffect, MonitorSnapshot, MonitorStatus, ProbeOutcome,
 };
@@ -40,7 +43,8 @@ async fn handle(
         return Err(SlabError::not_found("Monitor ping URL not found."));
     }
     let token_hash = ctx.auth.hash_token(trimmed);
-    let now = ctx.clock.now_rfc3339();
+    let now_dt = ctx.clock.now();
+    let now = format_rfc3339(now_dt);
     let check_id = id::new("chk");
 
     let mut tx = ctx.db.begin().await?;
@@ -57,20 +61,18 @@ async fn handle(
         return Err(SlabError::not_found("Monitor ping URL not found."));
     };
 
-    let (open_count,): (i64,) = sqlx::query_as(
-        "SELECT COUNT(*) FROM status_incidents WHERE monitor_id = ? AND status != 'resolved'",
-    )
-    .bind(&monitor_id)
-    .fetch_one(&mut *tx)
-    .await?;
+    let (has_open_incident, _) =
+        open_incident_recovery_state_in_tx(&mut tx, &monitor_id, now_dt).await?;
+    let in_maintenance = is_in_active_maintenance(&mut tx, &monitor_id, now_dt).await?;
 
     let transition = apply_monitor_probe(
         MonitorSnapshot {
             status: MonitorStatus::parse(&prev_status),
             consecutive_failures: current_failures,
             enabled: enabled != 0,
-            has_open_incident: open_count > 0,
-            in_maintenance: false,
+            has_open_incident,
+            in_maintenance,
+            recovery_ready: true,
         },
         ProbeOutcome::HeartbeatUp,
     );
@@ -84,6 +86,8 @@ async fn handle(
     .bind(&now)
     .execute(&mut *tx)
     .await?;
+
+    record_daily_uptime_in_tx(&mut tx, &monitor_id, true, &now).await?;
 
     sqlx::query(
         "UPDATE monitors \

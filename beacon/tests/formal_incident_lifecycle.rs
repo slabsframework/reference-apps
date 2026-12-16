@@ -32,8 +32,10 @@ struct BeaconState {
     consecutive_failures: u8,
     monitor_enabled: bool,
     in_maintenance: bool,
+    recovering: bool,
     incidents: [Option<IncidentSlot>; 2],
     saw_heartbeat_recovery: bool,
+    saw_recovery_debounce: bool,
     saw_maintenance_suppressed_outage: bool,
     saw_update_while_resolved: bool,
     saw_paused_probe_ignored: bool,
@@ -100,6 +102,7 @@ impl Model for BeaconIncidentModel {
                 consecutive_failures: 2,
                 monitor_enabled: true,
                 in_maintenance: false,
+                recovering: false,
                 incidents: [
                     Some(IncidentSlot {
                         snapshot: IncidentSnapshot {
@@ -113,6 +116,7 @@ impl Model for BeaconIncidentModel {
                     None,
                 ],
                 saw_heartbeat_recovery: false,
+                saw_recovery_debounce: false,
                 saw_maintenance_suppressed_outage: false,
                 saw_update_while_resolved: false,
                 saw_paused_probe_ignored: false,
@@ -124,8 +128,10 @@ impl Model for BeaconIncidentModel {
                 consecutive_failures: 0,
                 monitor_enabled: true,
                 in_maintenance: false,
+                recovering: false,
                 incidents: [None, None],
                 saw_heartbeat_recovery: false,
+                saw_recovery_debounce: false,
                 saw_maintenance_suppressed_outage: false,
                 saw_update_while_resolved: false,
                 saw_paused_probe_ignored: false,
@@ -185,6 +191,7 @@ impl Model for BeaconIncidentModel {
                         enabled: next.monitor_enabled,
                         has_open_incident: had_open,
                         in_maintenance: next.in_maintenance,
+                        recovery_ready: next.recovering,
                     },
                     ProbeOutcome::ScheduledDown,
                 );
@@ -204,25 +211,32 @@ impl Model for BeaconIncidentModel {
                     u8::try_from(probe.next_consecutive_failures.min(2)).unwrap_or(2);
                 next.monitor_enabled = probe.next_enabled;
 
-                if probe.incident_effect == MonitorIncidentEffect::OpenAutoIncident {
-                    let target_slot = if next.incidents[0].is_none() {
-                        Some(0usize)
-                    } else if next.incidents[1].is_none() {
-                        Some(1usize)
-                    } else {
-                        None
-                    };
-                    if let Some(idx) = target_slot {
-                        next.incidents[idx] = Some(IncidentSlot {
-                            snapshot: IncidentSnapshot {
-                                status: IncidentStatus::Down,
-                                acknowledged: false,
-                                resolved_at_set: false,
-                            },
-                            resolved_webhooks: 0,
-                            duplicate_resolved_webhook: false,
-                        });
+                match probe.incident_effect {
+                    MonitorIncidentEffect::OpenAutoIncident => {
+                        next.recovering = false;
+                        let target_slot = if next.incidents[0].is_none() {
+                            Some(0usize)
+                        } else if next.incidents[1].is_none() {
+                            Some(1usize)
+                        } else {
+                            None
+                        };
+                        if let Some(idx) = target_slot {
+                            next.incidents[idx] = Some(IncidentSlot {
+                                snapshot: IncidentSnapshot {
+                                    status: IncidentStatus::Down,
+                                    acknowledged: false,
+                                    resolved_at_set: false,
+                                },
+                                resolved_webhooks: 0,
+                                duplicate_resolved_webhook: false,
+                            });
+                        }
                     }
+                    MonitorIncidentEffect::ClearRecovery => {
+                        next.recovering = false;
+                    }
+                    _ => {}
                 }
             }
             BeaconAction::ScheduledUp => {
@@ -233,6 +247,7 @@ impl Model for BeaconIncidentModel {
                         enabled: next.monitor_enabled,
                         has_open_incident: Self::has_open_incident(&next),
                         in_maintenance: next.in_maintenance,
+                        recovery_ready: next.recovering,
                     },
                     ProbeOutcome::ScheduledUp,
                 );
@@ -242,8 +257,19 @@ impl Model for BeaconIncidentModel {
                 }
                 next.monitor_status = probe.next_status;
                 next.consecutive_failures = 0;
-                if probe.incident_effect == MonitorIncidentEffect::AutoResolveOpenIncidents {
-                    auto_resolve_open_slots(&mut next);
+                match probe.incident_effect {
+                    MonitorIncidentEffect::MarkRecovering => {
+                        next.recovering = true;
+                        next.saw_recovery_debounce = true;
+                    }
+                    MonitorIncidentEffect::ClearRecovery => {
+                        next.recovering = false;
+                    }
+                    MonitorIncidentEffect::AutoResolveOpenIncidents => {
+                        next.recovering = false;
+                        auto_resolve_open_slots(&mut next);
+                    }
+                    _ => {}
                 }
             }
             BeaconAction::HeartbeatUp => {
@@ -254,12 +280,14 @@ impl Model for BeaconIncidentModel {
                         enabled: next.monitor_enabled,
                         has_open_incident: Self::has_open_incident(&next),
                         in_maintenance: next.in_maintenance,
+                        recovery_ready: next.recovering,
                     },
                     ProbeOutcome::HeartbeatUp,
                 );
                 next.monitor_status = probe.next_status;
                 next.consecutive_failures = 0;
                 if probe.incident_effect == MonitorIncidentEffect::AutoResolveOpenIncidents {
+                    next.recovering = false;
                     auto_resolve_open_slots(&mut next);
                     next.saw_heartbeat_recovery = true;
                 }
@@ -347,6 +375,9 @@ impl Model for BeaconIncidentModel {
             props.extend([
                 Property::<Self>::sometimes("reaches_auto_opened_incident", |_, state| {
                     state.incidents[0].is_some()
+                }),
+                Property::<Self>::sometimes("reaches_recovery_debounce", |_, state| {
+                    state.saw_recovery_debounce
                 }),
                 Property::<Self>::sometimes("reaches_auto_resolve_via_probe", |_, state| {
                     state.monitor_status == MonitorStatus::Up

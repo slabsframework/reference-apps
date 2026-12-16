@@ -39,6 +39,7 @@ pub fn check_result_row(
     status_code: Option<i64>,
     latency_ms: i64,
     detail: &str,
+    response_snippet: Option<&str>,
 ) -> Markup {
     maud! {
         tr {
@@ -59,7 +60,27 @@ pub fn check_result_row(
                 (latency_ms) " ms"
             }
             td class="bc-check-detail text-xs text-muted-foreground" title=(detail) {
-                (detail)
+                span { (detail) }
+                @if let Some(snippet) = response_snippet.filter(|s| !s.trim().is_empty()) {
+                    details class="mt-1.5" {
+                        summary class="cursor-pointer text-xs font-medium text-foreground hover:underline select-none" {
+                            "View response"
+                        }
+                        div class="mt-1.5 space-y-1.5" {
+                            div class="flex justify-end" {
+                                button
+                                    type="button"
+                                    class="btn-outline btn-sm text-xs"
+                                    data-copy-text=(snippet)
+                                    data-copied-label="Copied"
+                                { "Copy" }
+                            }
+                            pre class="rounded-md bg-background border border-border p-2.5 text-xs font-mono text-foreground whitespace-pre-wrap break-all max-h-60 overflow-auto" {
+                                code { (snippet) }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -824,23 +845,173 @@ pub fn normalize_monitor_url(raw: &str) -> String {
     }
 }
 
-/// Return true when a scheduled maintenance window is currently in progress.
+/// Upsert a monitor's daily uptime counter for the UTC calendar day of `now_rfc3339`.
+pub async fn record_daily_uptime_in_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    monitor_id: &str,
+    is_up: bool,
+    now_rfc3339: &str,
+) -> SlabResult<()> {
+    let day = now_rfc3339.get(..10).unwrap_or(now_rfc3339);
+    let up_inc: i64 = i64::from(is_up);
+    sqlx::query(
+        "INSERT INTO daily_uptimes (monitor_id, day, up_checks, total_checks, updated_at) \
+         VALUES (?, ?, ?, 1, ?) \
+         ON CONFLICT(monitor_id, day) DO UPDATE SET \
+             up_checks = daily_uptimes.up_checks + excluded.up_checks, \
+             total_checks = daily_uptimes.total_checks + 1, \
+             updated_at = excluded.updated_at",
+    )
+    .bind(monitor_id)
+    .bind(day)
+    .bind(up_inc)
+    .bind(now_rfc3339)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+/// Automatically start scheduled maintenance windows whose `starts_at` has passed
+/// and complete active windows whose `ends_at` has passed.
+pub async fn advance_maintenance_windows(ctx: &AppCtx) -> SlabResult<u64> {
+    let now = ctx.clock.now_rfc3339();
+    let mut tx = ctx.db.begin().await?;
+    let started = sqlx::query(
+        "UPDATE maintenances \
+         SET status = 'in_progress', updated_at = ? \
+         WHERE status = 'scheduled' AND starts_at <= ? AND ends_at > ?",
+    )
+    .bind(&now)
+    .bind(&now)
+    .bind(&now)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+
+    let completed = sqlx::query(
+        "UPDATE maintenances \
+         SET status = 'completed', updated_at = ? \
+         WHERE status IN ('scheduled', 'in_progress') AND ends_at <= ?",
+    )
+    .bind(&now)
+    .bind(&now)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+
+    tx.commit().await?;
+
+    let changed = started.saturating_add(completed);
+    if changed > 0 {
+        ctx.cache
+            .delete(crate::discovered_slabs::_limits::STATUS_SUMMARY_CACHE_KEY)
+            .await?;
+    }
+    Ok(changed)
+}
+
+/// Return true when an active or imminent (within 1 minute) maintenance window
+/// applies to `monitor_id` (either global or scoped to that monitor).
 pub async fn is_in_active_maintenance(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
-    now: &str,
+    monitor_id: &str,
+    now_dt: OffsetDateTime,
 ) -> SlabResult<bool> {
+    use crate::discovered_slabs::_incident_state::MAINTENANCE_SUPPRESSION_LEAD_SECS;
+
+    let now = format_rfc3339(now_dt);
+    let lead = format_rfc3339(now_dt + Duration::seconds(MAINTENANCE_SUPPRESSION_LEAD_SECS));
     let (active,): (i64,) = sqlx::query_as(
         "SELECT EXISTS( \
-             SELECT 1 FROM maintenances \
-             WHERE status = 'in_progress' \
-                OR (status = 'scheduled' AND starts_at <= ? AND ends_at >= ?) \
+             SELECT 1 FROM maintenances m \
+             WHERE (m.status = 'in_progress' \
+                    OR (m.status = 'scheduled' AND m.starts_at <= ? AND m.ends_at > ?)) \
+               AND (NOT EXISTS (SELECT 1 FROM maintenance_monitors mm WHERE mm.maintenance_id = m.id) \
+                    OR EXISTS (SELECT 1 FROM maintenance_monitors mm WHERE mm.maintenance_id = m.id AND mm.monitor_id = ?)) \
          )",
     )
-    .bind(now)
-    .bind(now)
+    .bind(&lead)
+    .bind(&now)
+    .bind(monitor_id)
     .fetch_one(&mut **tx)
     .await?;
     Ok(active != 0)
+}
+
+/// Check whether `monitor_id` has an open incident and whether its recovery
+/// debounce timer has elapsed (`>= RECOVERY_DEBOUNCE_SECS`).
+pub async fn open_incident_recovery_state_in_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    monitor_id: &str,
+    now_dt: OffsetDateTime,
+) -> SlabResult<(bool, bool)> {
+    use crate::discovered_slabs::_incident_state::RECOVERY_DEBOUNCE_SECS;
+
+    let rows: Vec<(Option<String>,)> = sqlx::query_as(
+        "SELECT recovery_started_at FROM status_incidents \
+         WHERE status != 'resolved' \
+           AND (monitor_id = ? \
+                OR EXISTS (SELECT 1 FROM incident_monitors im WHERE im.incident_id = status_incidents.id AND im.monitor_id = ?))",
+    )
+    .bind(monitor_id)
+    .bind(monitor_id)
+    .fetch_all(&mut **tx)
+    .await?;
+
+    if rows.is_empty() {
+        return Ok((false, false));
+    }
+
+    let recovery_ready = rows.iter().any(|(raw,)| {
+        raw.as_deref()
+            .and_then(|ts| OffsetDateTime::parse(ts, &Rfc3339).ok())
+            .is_some_and(|started| {
+                (now_dt.to_offset(UtcOffset::UTC) - started.to_offset(UtcOffset::UTC))
+                    .whole_seconds()
+                    >= RECOVERY_DEBOUNCE_SECS
+            })
+    });
+    Ok((true, recovery_ready))
+}
+
+/// Start the recovery debounce clock on open incidents for `monitor_id` if unset.
+pub async fn mark_open_incidents_recovering_in_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    monitor_id: &str,
+    now: &str,
+) -> SlabResult<()> {
+    sqlx::query(
+        "UPDATE status_incidents \
+         SET recovery_started_at = COALESCE(recovery_started_at, ?) \
+         WHERE status != 'resolved' \
+           AND (monitor_id = ? \
+                OR EXISTS (SELECT 1 FROM incident_monitors im WHERE im.incident_id = status_incidents.id AND im.monitor_id = ?))",
+    )
+    .bind(now)
+    .bind(monitor_id)
+    .bind(monitor_id)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+/// Clear any pending recovery debounce clock when a check fails or maintenance starts.
+pub async fn clear_open_incidents_recovery_in_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    monitor_id: &str,
+) -> SlabResult<()> {
+    sqlx::query(
+        "UPDATE status_incidents \
+         SET recovery_started_at = NULL \
+         WHERE status != 'resolved' AND recovery_started_at IS NOT NULL \
+           AND (monitor_id = ? \
+                OR EXISTS (SELECT 1 FROM incident_monitors im WHERE im.incident_id = status_incidents.id AND im.monitor_id = ?))",
+    )
+    .bind(monitor_id)
+    .bind(monitor_id)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
 }
 
 /// Build a signed one-click email response URL for an incident (valid 24 hours).
@@ -881,8 +1052,11 @@ pub async fn resolve_open_incidents_in_tx(
     let open_incidents: Vec<OpenIncidentRow> = sqlx::query_as(
         "SELECT id, title, status, acknowledged_at, resolved_at, created_at \
              FROM status_incidents \
-             WHERE monitor_id = ? AND status != 'resolved'",
+             WHERE status != 'resolved' \
+               AND (monitor_id = ? \
+                    OR EXISTS (SELECT 1 FROM incident_monitors im WHERE im.incident_id = status_incidents.id AND im.monitor_id = ?))",
     )
+    .bind(monitor_id)
     .bind(monitor_id)
     .fetch_all(&mut **tx)
     .await?;
@@ -928,7 +1102,7 @@ pub async fn resolve_open_incidents_in_tx(
 
         sqlx::query(
             "UPDATE status_incidents \
-             SET status = 'resolved', resolved_at = ?, updated_at = ? \
+             SET status = 'resolved', resolved_at = ?, recovery_started_at = NULL, updated_at = ? \
              WHERE id = ?",
         )
         .bind(now)

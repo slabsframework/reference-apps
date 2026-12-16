@@ -4,6 +4,7 @@ use axum_extra::extract::CookieJar;
 use slabs::prelude::*;
 
 use super::_helpers::{format_expected_status, paused_badge, toggle_monitor_form};
+use super::_probes::ProbeType;
 use crate::discovered_slabs::_layout::{
     load_brand, resolve_theme, shell_themed, status_badge, ShellNav,
 };
@@ -19,6 +20,7 @@ struct MonitorRow {
     id: String,
     name: String,
     url: String,
+    probe_type: String,
     method: String,
     expected_status: i64,
     status: String,
@@ -34,7 +36,7 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
     let brand = load_brand(&ctx).await;
 
     let monitors: Vec<MonitorRow> = sqlx::query_as(
-        "SELECT id, name, url, method, expected_status, status, \
+        "SELECT id, name, url, probe_type, method, expected_status, status, \
                 last_status_code, last_latency_ms, enabled \
          FROM monitors \
          ORDER BY position ASC, id ASC",
@@ -75,9 +77,17 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
 
                         details class="text-sm" {
                             summary class="cursor-pointer text-xs font-medium text-muted-foreground hover:text-foreground select-none" {
-                                "More options: name, HTTP method, status code, and header"
+                                "More options: probe type, name, HTTP method, status code, and header"
                             }
                             div class="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-4" {
+                                div class="space-y-1.5" {
+                                    label for="monitor-probe-type" class="label" { "Probe type" }
+                                    select id="monitor-probe-type" name="probe_type" class="select w-full" {
+                                        option value="http" selected { "HTTP website or API" }
+                                        option value="smtp" { "SMTP mail server" }
+                                        option value="mcp" { "MCP server discovery" }
+                                    }
+                                }
                                 div class="space-y-1.5" {
                                     label for="monitor-name" class="label" { "Name" }
                                     input id="monitor-name" name="name" type="text" autocomplete="off" placeholder="Inferred from URL" class="input w-full";
@@ -120,12 +130,22 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
                                     a href=(crate::routes::monitors::show_monitor(&m.id)) class="font-semibold text-foreground hover:underline truncate" {
                                         (m.name)
                                     }
+                                    @let probe_kind = ProbeType::parse(&m.probe_type);
+                                    @if probe_kind != ProbeType::Http {
+                                        span class="badge-outline font-mono" { (probe_kind.badge_label()) }
+                                    }
                                     (paused_badge(&m.id, m.enabled, false))
                                 }
                                 div class="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground font-mono" {
                                     span class="truncate max-w-full sm:max-w-md" { (m.url) }
                                     span class="bc-inline-meta-sep" aria-hidden="true" { "·" }
-                                    span { (m.method) " " (format_expected_status(m.expected_status)) }
+                                    @if ProbeType::parse(&m.probe_type) == ProbeType::Smtp {
+                                        span { "SMTP EHLO" }
+                                    } @else if ProbeType::parse(&m.probe_type) == ProbeType::Mcp {
+                                        span { "MCP OAuth" }
+                                    } @else {
+                                        span { (m.method) " " (format_expected_status(m.expected_status)) }
+                                    }
                                     @if let Some(code) = m.last_status_code {
                                         span class="bc-inline-meta-sep" aria-hidden="true" { "·" }
                                         span { "HTTP " (code) }

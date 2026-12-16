@@ -9,14 +9,16 @@ use serde_json::json;
 use slabs::prelude::*;
 
 use super::_helpers::{
-    infer_name_from_url, normalize_monitor_url, parse_monitor_auth_header, status_matches,
+    infer_name_from_url, normalize_monitor_url, parse_monitor_auth_header,
+    record_daily_uptime_in_tx,
 };
+use super::_probes::{parse_smtp_target, run_probe, ProbeSpec, ProbeType};
 use crate::discovered_slabs::_limits::{STATUS_REALTIME_TOPIC, STATUS_SUMMARY_CACHE_KEY};
 
 pub fn slab() -> SlabDef {
     SlabDef::post("/monitors", handle)
         .name("monitors.create")
-        .summary("Add a website or endpoint to monitor from a URL")
+        .summary("Add a website, mail server, or MCP endpoint to monitor")
 }
 
 #[derive(Debug, Deserialize)]
@@ -25,6 +27,8 @@ pub struct CreateMonitorInput {
     pub url: String,
     #[serde(default)]
     pub name: String,
+    #[serde(default)]
+    pub probe_type: String,
     #[serde(default)]
     pub method: String,
     #[serde(default)]
@@ -69,7 +73,40 @@ async fn handle(
     ctx.rate_limit
         .check_in("monitor_create", &session.user_id, 20, 300)?;
 
-    let url = normalize_monitor_url(&input.url);
+    let raw_target = input.url.trim();
+    let probe_type = if input.probe_type.trim().is_empty()
+        && raw_target.to_ascii_lowercase().starts_with("smtp://")
+    {
+        ProbeType::Smtp
+    } else {
+        ProbeType::parse(&input.probe_type)
+    };
+
+    let mut v = Validate::new();
+    let url = match probe_type {
+        ProbeType::Smtp => match parse_smtp_target(raw_target) {
+            Ok((host, port)) => {
+                if port == 25 {
+                    host
+                } else {
+                    format!("{host}:{port}")
+                }
+            }
+            Err(msg) => {
+                v.push("url", msg);
+                raw_target.to_string()
+            }
+        },
+        ProbeType::Http | ProbeType::Mcp => {
+            let normalized = normalize_monitor_url(raw_target);
+            validate_http_url(&mut v, &normalized);
+            if probe_type == ProbeType::Mcp && !normalized.starts_with("https://") {
+                v.push("url", "MCP servers must use https://");
+            }
+            normalized
+        }
+    };
+
     let name = {
         let trimmed = input.name.trim();
         if trimmed.is_empty() {
@@ -107,8 +144,6 @@ async fn handle(
         }
     };
 
-    let mut v = Validate::new();
-    validate_http_url(&mut v, &url);
     v.min_len("name", &name, 1).max_len("name", &name, 80);
 
     let auth_header_clean = input.auth_header.trim();
@@ -160,14 +195,15 @@ async fn handle(
 
     sqlx::query(
         "INSERT INTO monitors \
-         (id, name, slug, url, method, expected_status, interval_secs, auth_header_enc, \
+         (id, name, slug, url, probe_type, method, expected_status, interval_secs, auth_header_enc, \
           ping_token_hash, ping_token_enc, position, status, enabled, created_by, created_at, updated_at) \
-         VALUES (?, ?, ?, ?, ?, ?, 60, ?, ?, ?, ?, 'pending', 1, ?, ?, ?)",
+         VALUES (?, ?, ?, ?, ?, ?, ?, 60, ?, ?, ?, ?, 'pending', 1, ?, ?, ?)",
     )
     .bind(&monitor_id)
     .bind(&name)
     .bind(&slug)
     .bind(&url)
+    .bind(probe_type.as_str())
     .bind(&method)
     .bind(expected_status)
     .bind(&auth_header_enc)
@@ -210,17 +246,20 @@ async fn handle(
     let flash_message = if cfg!(not(test)) {
         match run_initial_check(
             &ctx,
-            &monitor_id,
-            &name,
-            &url,
-            &method,
-            expected_status,
-            auth_header_enc.as_deref(),
+            InitialCheckParams {
+                monitor_id: &monitor_id,
+                monitor_name: &name,
+                probe_type,
+                url: &url,
+                method: &method,
+                expected_status,
+                auth_header_enc: auth_header_enc.as_deref(),
+            },
         )
         .await
         {
             Ok(Some((code, latency_ms))) => {
-                format!("Monitoring {name}. First check returned HTTP {code} in {latency_ms} ms.")
+                format!("Monitoring {name}. First check returned {code} in {latency_ms} ms.")
             }
             Ok(None) => {
                 format!("Monitoring {name}. First check failed. Retrying in 60 seconds.")
@@ -251,76 +290,72 @@ async fn handle(
     ))
 }
 
+struct InitialCheckParams<'a> {
+    monitor_id: &'a str,
+    monitor_name: &'a str,
+    probe_type: ProbeType,
+    url: &'a str,
+    method: &'a str,
+    expected_status: i64,
+    auth_header_enc: Option<&'a str>,
+}
+
 async fn run_initial_check(
     ctx: &AppCtx,
-    monitor_id: &str,
-    monitor_name: &str,
-    url: &str,
-    method: &str,
-    expected_status: i64,
-    auth_header_enc: Option<&str>,
+    params: InitialCheckParams<'_>,
 ) -> SlabResult<Option<(i64, i64)>> {
-    let mut req = if method == "HEAD" {
-        ctx.http_client().head(url)
-    } else {
-        ctx.http_client().get(url)
-    }
-    .header("user-agent", "BeaconProbes/1.0")
-    .timeout(std::time::Duration::from_secs(3));
-
-    if let Some(enc) = auth_header_enc {
-        if let Ok(raw) = ctx.auth.decrypt_str("monitor_auth", enc) {
-            if let Ok((h_name, h_val)) = parse_monitor_auth_header(&raw) {
-                req = req.header(h_name, h_val);
-            }
-        }
-    }
-
-    let started = std::time::Instant::now();
-    let resp = req.send().await;
-    let latency_ms = i64::try_from(started.elapsed().as_millis()).unwrap_or(0);
+    let InitialCheckParams {
+        monitor_id,
+        monitor_name,
+        probe_type,
+        url,
+        method,
+        expected_status,
+        auth_header_enc,
+    } = params;
+    let auth_raw = auth_header_enc.and_then(|enc| ctx.auth.decrypt_str("monitor_auth", enc).ok());
+    let probe = run_probe(
+        ctx,
+        ProbeSpec {
+            probe_type,
+            target: url,
+            method,
+            expected_status,
+            auth_header_raw: auth_raw.as_deref(),
+            failure_status_on_mismatch: "down",
+        },
+    )
+    .await;
     let now = ctx.clock.now_rfc3339();
     let check_id = id::new("chk");
 
-    let (status, status_code, error_message) = match resp {
-        Ok(r) => {
-            let code = i64::from(r.status().as_u16());
-            if status_matches(code, expected_status) {
-                ("up", Some(code), None)
-            } else {
-                ("down", Some(code), Some(format!("HTTP {code}")))
-            }
-        }
-        Err(err) => (
-            "down",
-            None,
-            Some(slabs::redact::redact_text(&err.to_string())),
-        ),
-    };
-
     let mut tx = ctx.db.begin().await?;
     sqlx::query(
-        "INSERT INTO check_results (id, monitor_id, status, status_code, latency_ms, error_message, checked_at) \
-         VALUES (?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO check_results \
+         (id, monitor_id, status, status_code, latency_ms, error_message, response_snippet, checked_at) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&check_id)
     .bind(monitor_id)
-    .bind(status)
-    .bind(status_code)
-    .bind(latency_ms)
-    .bind(&error_message)
+    .bind(probe.status)
+    .bind(probe.status_code)
+    .bind(probe.latency_ms)
+    .bind(&probe.error_message)
+    .bind(&probe.response_snippet)
     .bind(&now)
     .execute(&mut *tx)
     .await?;
+
+    record_daily_uptime_in_tx(&mut tx, monitor_id, probe.status == "up", &now).await?;
 
     sqlx::query(
         "UPDATE monitors \
          SET status = ?, last_status_code = ?, last_latency_ms = ?, last_checked_at = ?, updated_at = ? \
          WHERE id = ?",
     )
-    .bind(status)
-    .bind(status_code)
-    .bind(latency_ms)
+    .bind(probe.status)
+    .bind(probe.status_code)
+    .bind(probe.latency_ms)
     .bind(&now)
     .bind(&now)
     .bind(monitor_id)
@@ -335,15 +370,15 @@ async fn run_initial_check(
             "kind": "probe",
             "monitor_id": monitor_id,
             "monitor_name": monitor_name,
-            "status": status,
-            "status_code": status_code,
-            "latency_ms": latency_ms,
+            "status": probe.status,
+            "status_code": probe.status_code,
+            "latency_ms": probe.latency_ms,
             "checked_at": now,
         }),
     );
 
-    Ok(if status == "up" {
-        status_code.map(|c| (c, latency_ms))
+    Ok(if probe.status == "up" {
+        probe.status_code.map(|c| (c, probe.latency_ms))
     } else {
         None
     })
@@ -371,5 +406,21 @@ mod tests {
         assert_eq!(url, "https://proofwrite.com");
         assert_eq!(expected_status, 0);
         assert!(ping_hash.is_some());
+
+        app.post_plain_form_with_cookie(
+            "/monitors",
+            &cookie,
+            "url=mail.example.com:587&probe_type=smtp&name=Primary+Mail",
+        )
+        .await
+        .assert_redirect("/monitors");
+
+        let (probe_type, target): (String, String) =
+            sqlx::query_as("SELECT probe_type, url FROM monitors WHERE name = 'Primary Mail'")
+                .fetch_one(app.ctx.db.reader())
+                .await
+                .unwrap();
+        assert_eq!(probe_type, "smtp");
+        assert_eq!(target, "mail.example.com:587");
     }
 }

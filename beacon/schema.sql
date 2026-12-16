@@ -8,6 +8,21 @@ CREATE TABLE check_results (
     latency_ms INTEGER NOT NULL,
     error_message TEXT,
     checked_at TEXT NOT NULL
+, response_snippet TEXT);
+
+CREATE TABLE daily_uptimes (
+    monitor_id TEXT NOT NULL REFERENCES monitors(id) ON DELETE CASCADE,
+    day TEXT NOT NULL,
+    up_checks INTEGER NOT NULL DEFAULT 0,
+    total_checks INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (monitor_id, day)
+);
+
+CREATE TABLE incident_monitors (
+    incident_id TEXT NOT NULL REFERENCES status_incidents(id) ON DELETE CASCADE,
+    monitor_id TEXT NOT NULL REFERENCES monitors(id) ON DELETE CASCADE,
+    PRIMARY KEY (incident_id, monitor_id)
 );
 
 CREATE TABLE incident_updates (
@@ -18,6 +33,12 @@ CREATE TABLE incident_updates (
     author_name TEXT NOT NULL DEFAULT 'Beacon Probes',
     created_by TEXT,
     created_at TEXT NOT NULL
+);
+
+CREATE TABLE maintenance_monitors (
+    maintenance_id TEXT NOT NULL REFERENCES maintenances(id) ON DELETE CASCADE,
+    monitor_id TEXT NOT NULL REFERENCES monitors(id) ON DELETE CASCADE,
+    PRIMARY KEY (maintenance_id, monitor_id)
 );
 
 CREATE TABLE maintenances (
@@ -52,7 +73,7 @@ CREATE TABLE monitors (
     created_by TEXT NOT NULL,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
-, ping_token_hash TEXT, ping_token_enc TEXT);
+, ping_token_hash TEXT, ping_token_enc TEXT, probe_type TEXT NOT NULL DEFAULT 'http');
 
 CREATE TABLE settings (
     id TEXT PRIMARY KEY NOT NULL,
@@ -78,7 +99,7 @@ CREATE TABLE status_incidents (
     created_by TEXT NOT NULL,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
-);
+, recovery_started_at TEXT);
 
 CREATE TABLE "subscribers" (
     id TEXT PRIMARY KEY NOT NULL,
@@ -110,8 +131,24 @@ CREATE INDEX idx_check_results_monitor_checked ON check_results (monitor_id, che
 
 CREATE INDEX idx_check_results_monitor_id ON check_results (monitor_id, id DESC);
 
+CREATE INDEX idx_check_results_status_checked
+    ON check_results (status, checked_at DESC);
+
+CREATE INDEX idx_daily_uptimes_monitor_day
+    ON daily_uptimes (monitor_id, day DESC);
+
+CREATE INDEX idx_incident_monitors_monitor
+    ON incident_monitors (monitor_id, incident_id);
+
+CREATE INDEX idx_incident_updates_human_status_created
+    ON incident_updates (status, created_at DESC)
+    WHERE created_by IS NOT NULL;
+
 CREATE INDEX idx_incident_updates_incident_created
     ON incident_updates (incident_id, created_at ASC, id ASC);
+
+CREATE INDEX idx_maintenance_monitors_monitor
+    ON maintenance_monitors (monitor_id, maintenance_id);
 
 CREATE INDEX idx_maintenances_status_starts
     ON maintenances (status, starts_at ASC, id ASC);

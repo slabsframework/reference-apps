@@ -160,6 +160,89 @@ pub fn try_begin_manual_check(ctx: &AppCtx, monitor_id: &str) -> SlabResult<Moni
     })
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProbeType {
+    Http,
+    Smtp,
+    Mcp,
+}
+
+impl ProbeType {
+    #[must_use]
+    pub fn parse(raw: &str) -> Self {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "smtp" => Self::Smtp,
+            "mcp" => Self::Mcp,
+            _ => Self::Http,
+        }
+    }
+
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Http => "http",
+            Self::Smtp => "smtp",
+            Self::Mcp => "mcp",
+        }
+    }
+
+    #[must_use]
+    pub const fn badge_label(self) -> &'static str {
+        match self {
+            Self::Http => "HTTP",
+            Self::Smtp => "SMTP",
+            Self::Mcp => "MCP",
+        }
+    }
+}
+
+fn percent_decode(raw: &str) -> String {
+    let bytes = raw.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut idx = 0usize;
+    while idx < bytes.len() {
+        let Some(&b) = bytes.get(idx) else {
+            break;
+        };
+        if b == b'+' {
+            out.push(b' ');
+            idx += 1;
+        } else if b == b'%' {
+            if let (Some(&hi), Some(&lo)) = (bytes.get(idx + 1), bytes.get(idx + 2)) {
+                let hex = [hi, lo];
+                if let Ok(hex_str) = std::str::from_utf8(&hex) {
+                    if let Ok(val) = u8::from_str_radix(hex_str, 16) {
+                        out.push(val);
+                        idx += 3;
+                        continue;
+                    }
+                }
+            }
+            out.push(b);
+            idx += 1;
+        } else {
+            out.push(b);
+            idx += 1;
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Parse an `application/x-www-form-urlencoded` body preserving repeated keys
+/// such as multi-select `monitor_ids` checkboxes.
+#[must_use]
+pub fn parse_urlencoded_pairs(raw: &str) -> Vec<(String, String)> {
+    let mut pairs = Vec::new();
+    for part in raw.split('&') {
+        if part.is_empty() {
+            continue;
+        }
+        let (k, v) = part.split_once('=').unwrap_or((part, ""));
+        pairs.push((percent_decode(k), percent_decode(v)));
+    }
+    pairs
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

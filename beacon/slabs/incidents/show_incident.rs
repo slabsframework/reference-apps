@@ -4,6 +4,7 @@ use axum_extra::extract::CookieJar;
 use serde::Serialize;
 use slabs::prelude::*;
 
+use super::_suggestions::load_followup_suggestions;
 use crate::discovered_slabs::_layout::{
     format_timestamp, icon_minus, icon_plus, load_brand, resolve_theme, shell_themed_with_seo,
     status_badge, ShellNav,
@@ -77,13 +78,45 @@ async fn handle(
     .fetch_all(ctx.db.reader())
     .await?;
 
-    let monitor_name: Option<String> = match incident.monitor_id.as_deref() {
-        Some(mid) => sqlx::query_as::<_, (String,)>("SELECT name FROM monitors WHERE id = ?")
+    let mut affected_services: Vec<(String, String)> = sqlx::query_as(
+        "SELECT m.name, m.slug \
+         FROM incident_monitors im \
+         JOIN monitors m ON m.id = im.monitor_id \
+         WHERE im.incident_id = ? \
+         ORDER BY m.position ASC, m.id ASC",
+    )
+    .bind(&incident.id)
+    .fetch_all(ctx.db.reader())
+    .await?;
+
+    if affected_services.is_empty() {
+        if let Some(mid) = incident.monitor_id.as_deref() {
+            if let Some(pair) = sqlx::query_as::<_, (String, String)>(
+                "SELECT name, slug FROM monitors WHERE id = ?",
+            )
             .bind(mid)
             .fetch_optional(ctx.db.reader())
             .await?
-            .map(|(n,)| n),
-        None => None,
+            {
+                affected_services.push(pair);
+            }
+        }
+    }
+
+    let affected_names: Vec<String> = affected_services
+        .iter()
+        .map(|(name, _)| name.clone())
+        .collect();
+    let followup_suggestions = if session.is_some() {
+        load_followup_suggestions(
+            ctx.db.reader(),
+            &incident.id,
+            &affected_names,
+            &incident.status,
+        )
+        .await?
+    } else {
+        Vec::new()
     };
 
     let brand = load_brand(&ctx).await;
@@ -129,8 +162,10 @@ async fn handle(
                     header class="space-y-2" {
                         div class="flex flex-wrap items-center gap-2.5" {
                             (status_badge(&incident.status))
-                            @if let Some(ref mname) = monitor_name {
-                                span class="text-xs font-mono text-muted-foreground" { (mname) }
+                            @for (svc_name, svc_slug) in &affected_services {
+                                a href=(crate::routes::status::show_service(svc_slug)) class="badge-outline font-mono" {
+                                    (svc_name)
+                                }
                             }
                             @if let Some(ref dur) = downtime {
                                 span class="text-xs text-muted-foreground" { "· Duration: " (dur) }
@@ -189,6 +224,18 @@ async fn handle(
                                         placeholder="Share what changed, what you found, or confirm everything is back up."
                                         class="textarea w-full"
                                     {}
+                                    @if !followup_suggestions.is_empty() {
+                                        div class="bc-suggestion-row" aria-label="Suggested updates" {
+                                            @for suggestion in &followup_suggestions {
+                                                button
+                                                    type="button"
+                                                    class="bc-suggestion-chip"
+                                                    data-fill-target="update-body"
+                                                    data-fill-value=(suggestion)
+                                                { (suggestion) }
+                                            }
+                                        }
+                                    }
                                 }
                                 button type="submit" class="btn-primary w-full sm:w-auto" { "Post update" }
                             }

@@ -1,40 +1,65 @@
-use axum::{extract::State, http::HeaderMap, response::Response};
+use axum::{
+    extract::{RawForm, State},
+    http::HeaderMap,
+    response::Response,
+};
 use axum_extra::extract::CookieJar;
-use serde::Deserialize;
 use serde_json::json;
 use slabs::prelude::*;
+use std::collections::HashSet;
 use std::time::Duration;
 
 use crate::discovered_slabs::_incident_state::IncidentStatus;
-use crate::discovered_slabs::_limits::{signed_incident_respond_url, STATUS_SUMMARY_CACHE_KEY};
+use crate::discovered_slabs::_limits::{
+    parse_urlencoded_pairs, signed_incident_respond_url, STATUS_SUMMARY_CACHE_KEY,
+};
 
 pub fn slab() -> SlabDef {
     SlabDef::post("/incidents", handle)
         .name("incidents.create")
-        .summary("Post a new incident with its opening timeline update")
+        .summary("Post a new incident with its opening timeline update and affected services")
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default)]
 struct CreateIncidentInput {
-    #[serde(default)]
     title: String,
-    #[serde(default)]
     status: String,
-    #[serde(default)]
-    monitor_id: String,
-    #[serde(default)]
+    monitor_ids: Vec<String>,
     body_md: String,
+}
+
+fn parse_input(raw: &str) -> CreateIncidentInput {
+    let mut input = CreateIncidentInput::default();
+    let mut seen = HashSet::new();
+    for (k, v) in parse_urlencoded_pairs(raw) {
+        match k.as_str() {
+            "title" => input.title = v,
+            "status" => input.status = v,
+            "body_md" => input.body_md = v,
+            "monitor_id" | "monitor_ids" => {
+                let trimmed = v.trim();
+                if !trimmed.is_empty() && seen.insert(trimmed.to_string()) {
+                    input.monitor_ids.push(trimmed.to_string());
+                }
+            }
+            _ => {}
+        }
+    }
+    input
 }
 
 async fn handle(
     State(ctx): State<AppCtx>,
     headers: HeaderMap,
     jar: CookieJar,
-    SlabForm(input): SlabForm<CreateIncidentInput>,
+    RawForm(raw_form): RawForm,
 ) -> SlabResult<Response> {
     let session = ctx.auth.require_session(&jar).await?;
     ctx.rate_limit
         .check_in("incident_create", &session.user_id, 15, 300)?;
+
+    let body_str = String::from_utf8_lossy(&raw_form);
+    let input = parse_input(&body_str);
 
     let title = input.title.trim();
     let body_md = input.body_md.trim();
@@ -61,18 +86,17 @@ async fn handle(
         return Err(err);
     }
 
-    let monitor_id = {
-        let trimmed = input.monitor_id.trim();
-        if trimmed.is_empty() {
-            None
-        } else {
-            let found: Option<(String,)> = sqlx::query_as("SELECT id FROM monitors WHERE id = ?")
-                .bind(trimmed)
-                .fetch_optional(ctx.db.reader())
-                .await?;
-            found.map(|(id,)| id)
+    let mut valid_monitor_ids = Vec::with_capacity(input.monitor_ids.len());
+    for candidate in &input.monitor_ids {
+        let found: Option<(String,)> = sqlx::query_as("SELECT id FROM monitors WHERE id = ?")
+            .bind(candidate)
+            .fetch_optional(ctx.db.reader())
+            .await?;
+        if let Some((id,)) = found {
+            valid_monitor_ids.push(id);
         }
-    };
+    }
+    let monitor_id = valid_monitor_ids.first().cloned();
 
     let author_name: String = sqlx::query_as::<_, (String,)>("SELECT name FROM users WHERE id = ?")
         .bind(&session.user_id)
@@ -114,6 +138,16 @@ async fn handle(
     .bind(&now)
     .execute(&mut *tx)
     .await?;
+
+    for mid in &valid_monitor_ids {
+        sqlx::query(
+            "INSERT OR IGNORE INTO incident_monitors (incident_id, monitor_id) VALUES (?, ?)",
+        )
+        .bind(&inc_id)
+        .bind(mid)
+        .execute(&mut *tx)
+        .await?;
+    }
 
     sqlx::query(
         "INSERT INTO incident_updates \
@@ -257,5 +291,34 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(update_count, 1);
+
+        let now = app.ctx.clock.now_rfc3339();
+        for (mid, name, slug) in [("mon_a", "API", "api"), ("mon_b", "Web", "web")] {
+            sqlx::query(
+                "INSERT INTO monitors (id, name, slug, url, position, status, enabled, created_by, created_at, updated_at) \
+                 VALUES (?, ?, ?, 'https://example.com', 10.0, 'up', 1, 'usr_1', ?, ?)",
+            )
+            .bind(mid)
+            .bind(name)
+            .bind(slug)
+            .bind(&now)
+            .bind(&now)
+            .execute(app.ctx.db.writer())
+            .await
+            .unwrap();
+        }
+
+        app.post_plain_form_with_cookie(
+            "/incidents",
+            &cookie,
+            "title=Edge+outage&status=down&monitor_ids=mon_a&monitor_ids=mon_b&body_md=Both+services+affected.",
+        )
+        .await;
+
+        let (linked_count,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM incident_monitors")
+            .fetch_one(app.ctx.db.reader())
+            .await
+            .unwrap();
+        assert_eq!(linked_count, 2);
     }
 }

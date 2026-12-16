@@ -3,7 +3,9 @@ use axum::http::{HeaderMap, Method};
 use axum_extra::extract::CookieJar;
 use serde::{Deserialize, Serialize};
 use slabs::prelude::*;
+use std::collections::HashMap;
 
+use super::_suggestions::{load_opening_update_suggestions, load_title_suggestions};
 use crate::discovered_slabs::_layout::{
     format_timestamp, icon_minus, icon_plus, load_brand, resolve_theme, shell_themed_with_seo,
     status_badge, ShellNav,
@@ -99,12 +101,69 @@ async fn handle(
     .fetch_all(ctx.db.reader())
     .await?;
 
-    let monitors: Vec<(String, String)> = if session.is_some() {
-        sqlx::query_as("SELECT id, name FROM monitors ORDER BY position ASC, id ASC")
+    let all_monitors: Vec<(String, String, String)> =
+        sqlx::query_as("SELECT id, name, slug FROM monitors ORDER BY position ASC, id ASC")
             .fetch_all(ctx.db.reader())
-            .await?
+            .await?;
+    let monitor_by_id: HashMap<String, (String, String)> = all_monitors
+        .iter()
+        .map(|(id, name, slug)| (id.clone(), (name.clone(), slug.clone())))
+        .collect();
+    let monitors: Vec<(String, String)> = if session.is_some() {
+        all_monitors
+            .iter()
+            .map(|(id, name, _)| (id.clone(), name.clone()))
+            .collect()
     } else {
         Vec::new()
+    };
+
+    let mut incident_services: HashMap<String, Vec<(String, String)>> = HashMap::new();
+    for inc in &incidents {
+        let linked: Vec<(String,)> =
+            sqlx::query_as("SELECT monitor_id FROM incident_monitors WHERE incident_id = ?")
+                .bind(&inc.id)
+                .fetch_all(ctx.db.reader())
+                .await?;
+        let mut list: Vec<(String, String)> = linked
+            .into_iter()
+            .filter_map(|(mid,)| monitor_by_id.get(&mid).cloned())
+            .collect();
+        if list.is_empty() {
+            if let Some(ref mid) = inc.monitor_id {
+                if let Some(pair) = monitor_by_id.get(mid) {
+                    list.push(pair.clone());
+                }
+            }
+        }
+        if !list.is_empty() {
+            incident_services.insert(inc.id.clone(), list);
+        }
+    }
+
+    let mut maint_services: HashMap<String, Vec<String>> = HashMap::new();
+    for m in &maintenances {
+        let linked: Vec<(String,)> =
+            sqlx::query_as("SELECT monitor_id FROM maintenance_monitors WHERE maintenance_id = ?")
+                .bind(&m.id)
+                .fetch_all(ctx.db.reader())
+                .await?;
+        let names: Vec<String> = linked
+            .into_iter()
+            .filter_map(|(mid,)| monitor_by_id.get(&mid).map(|(n, _)| n.clone()))
+            .collect();
+        if !names.is_empty() {
+            maint_services.insert(m.id.clone(), names);
+        }
+    }
+
+    let (title_suggestions, opening_suggestions) = if session.is_some() {
+        (
+            load_title_suggestions(ctx.db.reader()).await?,
+            load_opening_update_suggestions(ctx.db.reader()).await?,
+        )
+    } else {
+        (Vec::new(), Vec::new())
     };
 
     let brand = load_brand(&ctx).await;
@@ -169,22 +228,34 @@ async fn handle(
                                         div class="space-y-1.5" {
                                             label for="inc-title" class="label" { "Title" }
                                             input id="inc-title" name="title" type="text" required placeholder="Slow responses on checkout" class="input w-full";
-                                        }
-                                        div class="grid gap-4 sm:grid-cols-2" {
-                                            div class="space-y-1.5" {
-                                                label for="inc-status" class="label" { "Status" }
-                                                select id="inc-status" name="status" class="select w-full" {
-                                                    option value="down" selected { "Down" }
-                                                    option value="degraded" { "Degraded" }
+                                            @if !title_suggestions.is_empty() {
+                                                div class="bc-suggestion-row" aria-label="Suggested titles" {
+                                                    @for suggestion in &title_suggestions {
+                                                        button
+                                                            type="button"
+                                                            class="bc-suggestion-chip"
+                                                            data-fill-target="inc-title"
+                                                            data-fill-value=(suggestion)
+                                                        { (suggestion) }
+                                                    }
                                                 }
                                             }
-                                            @if !monitors.is_empty() {
-                                                div class="space-y-1.5" {
-                                                    label for="inc-monitor" class="label" { "Affected service" }
-                                                    select id="inc-monitor" name="monitor_id" class="select w-full" {
-                                                        option value="" { "None specified" }
-                                                        @for (mid, mname) in &monitors {
-                                                            option value=(mid) { (mname) }
+                                        }
+                                        div class="space-y-1.5" {
+                                            label for="inc-status" class="label" { "Status" }
+                                            select id="inc-status" name="status" class="select w-full" {
+                                                option value="down" selected { "Down" }
+                                                option value="degraded" { "Degraded" }
+                                            }
+                                        }
+                                        @if !monitors.is_empty() {
+                                            fieldset class="space-y-2" {
+                                                legend class="label" { "Affected services" }
+                                                div class="flex flex-wrap gap-3 text-xs" {
+                                                    @for (mid, mname) in &monitors {
+                                                        label class="inline-flex items-center gap-1.5 cursor-pointer text-foreground" {
+                                                            input type="checkbox" name="monitor_ids" value=(mid);
+                                                            span { (mname) }
                                                         }
                                                     }
                                                 }
@@ -193,6 +264,18 @@ async fn handle(
                                         div class="space-y-1.5" {
                                             label for="inc-body" class="label" { "Update" }
                                             textarea id="inc-body" name="body_md" rows="3" required placeholder="Investigating slow responses on checkout. Next update in 15 minutes." class="textarea w-full" {}
+                                            @if !opening_suggestions.is_empty() {
+                                                div class="bc-suggestion-row" aria-label="Suggested opening updates" {
+                                                    @for suggestion in &opening_suggestions {
+                                                        button
+                                                            type="button"
+                                                            class="bc-suggestion-chip"
+                                                            data-fill-target="inc-body"
+                                                            data-fill-value=(suggestion)
+                                                        { (suggestion) }
+                                                    }
+                                                }
+                                            }
                                         }
                                         button type="submit" class="btn-primary w-full sm:w-auto" { "Post incident" }
                                     }
@@ -244,6 +327,20 @@ async fn handle(
                                                 }
                                             }
                                         }
+                                        @if !monitors.is_empty() {
+                                            fieldset class="space-y-1.5" {
+                                                legend class="label" { "Affected services" }
+                                                p class="text-xs text-muted-foreground" { "Leave unchecked to apply to all services." }
+                                                div class="flex flex-wrap gap-3 text-xs pt-1" {
+                                                    @for (mid, mname) in &monitors {
+                                                        label class="inline-flex items-center gap-1.5 cursor-pointer text-foreground" {
+                                                            input type="checkbox" name="monitor_ids" value=(mid);
+                                                            span { (mname) }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
                                         button type="submit" class="btn-outline w-full sm:w-auto" { "Save maintenance" }
                                     }
                                 }
@@ -263,6 +360,11 @@ async fn handle(
                                                     span class="font-semibold text-foreground" { (m.title) }
                                                     span class="status-pill pill-info" {
                                                         @if m.status == "in_progress" { "In progress" } @else { "Scheduled" }
+                                                    }
+                                                }
+                                                @if let Some(names) = maint_services.get(&m.id) {
+                                                    p class="text-xs font-mono text-muted-foreground" {
+                                                        "Scope: " (names.join(", "))
                                                     }
                                                 }
                                                 @if !m.body_md.trim().is_empty() {
@@ -316,6 +418,15 @@ async fn handle(
                                                     (inc.title)
                                                 }
                                                 (status_badge(&inc.status))
+                                            }
+                                            @if let Some(svcs) = incident_services.get(&inc.id) {
+                                                div class="flex flex-wrap items-center gap-1.5" {
+                                                    @for (svc_name, svc_slug) in svcs {
+                                                        a href=(crate::routes::status::show_service(svc_slug)) class="badge-outline font-mono" {
+                                                            (svc_name)
+                                                        }
+                                                    }
+                                                }
                                             }
                                             p class="text-sm text-muted-foreground line-clamp-2 max-w-[65ch]" {
                                                 (inc.body_md)

@@ -1,38 +1,63 @@
-use axum::{extract::State, http::HeaderMap, response::Response};
+use axum::{
+    extract::{RawForm, State},
+    http::HeaderMap,
+    response::Response,
+};
 use axum_extra::extract::CookieJar;
-use serde::Deserialize;
 use slabs::prelude::*;
 use slabs::time::Duration;
+use std::collections::HashSet;
 
-use crate::discovered_slabs::_limits::STATUS_SUMMARY_CACHE_KEY;
+use crate::discovered_slabs::_limits::{parse_urlencoded_pairs, STATUS_SUMMARY_CACHE_KEY};
 
 pub fn slab() -> SlabDef {
     SlabDef::post("/maintenance", handle)
         .name("maintenance.create")
-        .summary("Schedule or start a planned maintenance window")
+        .summary("Schedule or start a global or service-scoped maintenance window")
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default)]
 struct CreateMaintenanceInput {
-    #[serde(default)]
     title: String,
-    #[serde(default)]
     body_md: String,
-    #[serde(default)]
     start_mode: String,
-    #[serde(default)]
     duration_minutes: Option<i64>,
+    monitor_ids: Vec<String>,
+}
+
+fn parse_input(raw: &str) -> CreateMaintenanceInput {
+    let mut input = CreateMaintenanceInput::default();
+    let mut seen = HashSet::new();
+    for (k, v) in parse_urlencoded_pairs(raw) {
+        match k.as_str() {
+            "title" => input.title = v,
+            "body_md" => input.body_md = v,
+            "start_mode" => input.start_mode = v,
+            "duration_minutes" => input.duration_minutes = v.trim().parse::<i64>().ok(),
+            "monitor_id" | "monitor_ids" => {
+                let trimmed = v.trim();
+                if !trimmed.is_empty() && seen.insert(trimmed.to_string()) {
+                    input.monitor_ids.push(trimmed.to_string());
+                }
+            }
+            _ => {}
+        }
+    }
+    input
 }
 
 async fn handle(
     State(ctx): State<AppCtx>,
     headers: HeaderMap,
     jar: CookieJar,
-    SlabForm(input): SlabForm<CreateMaintenanceInput>,
+    RawForm(raw_form): RawForm,
 ) -> SlabResult<Response> {
     let session = ctx.auth.require_session(&jar).await?;
     ctx.rate_limit
         .check_in("maintenance_create", &session.user_id, 15, 300)?;
+
+    let body_str = String::from_utf8_lossy(&raw_form);
+    let input = parse_input(&body_str);
 
     let title = input.title.trim();
     let body_md = input.body_md.trim();
@@ -67,6 +92,17 @@ async fn handle(
     let ends_at = format_rfc3339(ends_dt);
     let maint_id = id::new("mnt");
 
+    let mut valid_monitor_ids = Vec::with_capacity(input.monitor_ids.len());
+    for candidate in &input.monitor_ids {
+        let found: Option<(String,)> = sqlx::query_as("SELECT id FROM monitors WHERE id = ?")
+            .bind(candidate)
+            .fetch_optional(ctx.db.reader())
+            .await?;
+        if let Some((id,)) = found {
+            valid_monitor_ids.push(id);
+        }
+    }
+
     let mut tx = ctx.db.begin().await?;
     sqlx::query(
         "INSERT INTO maintenances (id, title, body_md, starts_at, ends_at, status, created_by, created_at, updated_at) \
@@ -83,6 +119,16 @@ async fn handle(
     .bind(&now)
     .execute(&mut *tx)
     .await?;
+
+    for mid in &valid_monitor_ids {
+        sqlx::query(
+            "INSERT OR IGNORE INTO maintenance_monitors (maintenance_id, monitor_id) VALUES (?, ?)",
+        )
+        .bind(&maint_id)
+        .bind(mid)
+        .execute(&mut *tx)
+        .await?;
+    }
     tx.commit().await?;
     ctx.cache.delete(STATUS_SUMMARY_CACHE_KEY).await?;
 
@@ -121,5 +167,32 @@ mod tests {
                 .await
                 .unwrap();
         assert_eq!(status, "in_progress");
+
+        let now = app.ctx.clock.now_rfc3339();
+        sqlx::query(
+            "INSERT INTO monitors (id, name, slug, url, position, status, enabled, created_by, created_at, updated_at) \
+             VALUES ('mon_scoped', 'Staging API', 'staging-api', 'https://staging.example.com', 10.0, 'up', 1, 'usr_1', ?, ?)",
+        )
+        .bind(&now)
+        .bind(&now)
+        .execute(app.ctx.db.writer())
+        .await
+        .unwrap();
+
+        app.post_plain_form_with_cookie(
+            "/maintenance",
+            &cookie,
+            "title=Staging+migration&start_mode=in_15m&duration_minutes=30&monitor_ids=mon_scoped",
+        )
+        .await
+        .assert_redirect("/incidents");
+
+        let (scoped_count,): (i64,) = sqlx::query_as(
+            "SELECT COUNT(*) FROM maintenance_monitors WHERE monitor_id = 'mon_scoped'",
+        )
+        .fetch_one(app.ctx.db.reader())
+        .await
+        .unwrap();
+        assert_eq!(scoped_count, 1);
     }
 }

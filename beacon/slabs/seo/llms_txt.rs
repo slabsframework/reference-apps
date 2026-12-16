@@ -7,16 +7,15 @@ use axum::{
 };
 use slabs::prelude::*;
 
-use crate::discovered_slabs::_organizations::DEFAULT_ORGANIZATION_ID;
+use crate::discovered_slabs::_layout::load_brand;
 use crate::discovered_slabs::_seo::{
-    absolute_url, homepage_faq_items, homepage_spec_items, BEACON_REPO_URL, SLABS_DOCS_URL,
-    SLABS_HOMEPAGE_URL,
+    absolute_url, faq_items, spec_items, BEACON_REPO_URL, SLABS_DOCS_URL, SLABS_HOMEPAGE_URL,
 };
 
 pub fn slab() -> SlabDef {
     SlabDef::get("/llms.txt", handle)
         .name("seo.llms_txt")
-        .summary("Serve the llmstxt.org Markdown overview of Beacon Probes for AI agents and answer engines")
+        .summary("Serve the llmstxt.org Markdown overview of this Beacon Probes status page")
         .public()
 }
 
@@ -36,23 +35,22 @@ struct MonitorHealthRow {
 }
 
 async fn handle(State(ctx): State<AppCtx>, headers: HeaderMap) -> SlabResult<impl IntoResponse> {
+    let brand = load_brand(&ctx).await;
+
     let monitors: Vec<MonitorHealthRow> = sqlx::query_as(
-        "SELECT status, last_latency_ms \
-         FROM monitors \
-         WHERE organization_id = ? AND enabled = 1",
+        "SELECT status, last_latency_ms
+         FROM monitors
+         WHERE enabled = 1",
     )
-    .bind(DEFAULT_ORGANIZATION_ID)
     .fetch_all(ctx.db.reader())
     .await?;
 
     let recent_incidents: Vec<RecentIncidentRow> = sqlx::query_as(
-        "SELECT id, title, severity, status, updated_at \
-         FROM status_incidents \
-         WHERE organization_id = ? \
-         ORDER BY updated_at DESC, id DESC \
+        "SELECT id, title, severity, status, updated_at
+         FROM status_incidents
+         ORDER BY updated_at DESC, id DESC
          LIMIT 10",
     )
-    .bind(DEFAULT_ORGANIZATION_ID)
     .fetch_all(ctx.db.reader())
     .await?;
 
@@ -68,9 +66,7 @@ async fn handle(State(ctx): State<AppCtx>, headers: HeaderMap) -> SlabResult<imp
         .filter(|&n| n > 0)
         .map(|n| latencies.iter().copied().sum::<i64>() / n);
     let has_outage = monitors.iter().any(|m| m.status == "down")
-        || active_incidents
-            .iter()
-            .any(|inc| inc.severity == "critical" || inc.severity == "major");
+        || active_incidents.iter().any(|inc| inc.status == "down");
     let has_degraded =
         monitors.iter().any(|m| m.status == "degraded") || !active_incidents.is_empty();
     let overall_label = if has_outage {
@@ -82,8 +78,7 @@ async fn handle(State(ctx): State<AppCtx>, headers: HeaderMap) -> SlabResult<imp
     };
     let generated_at = ctx.clock.now_rfc3339();
 
-    let home_url = absolute_url(&ctx, Some(&headers), crate::routes::status::show_home());
-    let dashboard_url = absolute_url(&ctx, Some(&headers), crate::routes::status::show_status());
+    let status_url = absolute_url(&ctx, Some(&headers), crate::routes::status::show_status());
     let incidents_url = absolute_url(
         &ctx,
         Some(&headers),
@@ -94,9 +89,9 @@ async fn handle(State(ctx): State<AppCtx>, headers: HeaderMap) -> SlabResult<imp
     let manifest_url = absolute_url(&ctx, Some(&headers), crate::routes::pwa::manifest());
 
     let mut md = String::with_capacity(4096);
-    md.push_str("# Beacon Probes\n\n");
-    md.push_str("> Beacon Probes is an open-source uptime monitor and public status page that checks HTTP endpoints every 60 seconds, opens incidents after two consecutive failures, and sends email or signed webhook alerts.\n\n");
-    md.push_str("Teams can use the hosted instance or self-host a single server binary under the MIT license without running a separate database server or message queue.\n\n");
+    md.push_str(&format!("# {}\n\n", brand.site_name));
+    md.push_str(&format!("> {}\n\n", brand.tagline));
+    md.push_str("Beacon Probes is a single-tenant uptime monitor and public status page. It checks HTTP endpoints every 60 seconds, retries once to filter transient blips, and sends calm outage and recovery emails.\n\n");
 
     md.push_str("## Live status summary\n\n");
     md.push_str(&format!("- Overall status: {overall_label}\n"));
@@ -111,45 +106,42 @@ async fn handle(State(ctx): State<AppCtx>, headers: HeaderMap) -> SlabResult<imp
 
     md.push_str("## Public pages\n\n");
     md.push_str(&format!(
-        "- [Home]({home_url}): Product overview, live health summary, technical specifications, and frequently asked questions.\n"
+        "- [Live status page]({status_url}): Monitored services, 60-check uptime bars, scheduled maintenance, live check log, and email alert subscription.\n"
     ));
     md.push_str(&format!(
-        "- [Live status dashboard]({dashboard_url}): Monitored HTTP services, 60-check uptime bars, live probe stream, and incident email subscription.\n"
+        "- [Incidents]({incidents_url}): Open and resolved incident reports with append-only update timelines.\n"
     ));
     md.push_str(&format!(
-        "- [Incident history]({incidents_url}): Searchable open and resolved incident timeline with severity and status filters.\n"
-    ));
-    md.push_str(&format!(
-        "- [XML sitemap]({sitemap_url}): Canonical indexable public URLs and incident timestamps.\n\n"
+        "- [XML sitemap]({sitemap_url}): Canonical public URLs and incident timestamps.\n\n"
     ));
 
     md.push_str("## Machine-readable endpoints\n\n");
     md.push_str(&format!(
-        "- [Status snapshot JSON]({dashboard_url}): Send `Accept: application/json` to read monitored services, 60-check histories, and active incidents.\n"
+        "- [Status snapshot JSON]({status_url}): Send `Accept: application/json` to read monitored services, 60-check histories, maintenance windows, and active incidents.\n"
     ));
     md.push_str(&format!(
-        "- [Incidents JSON]({incidents_url}): Send `Accept: application/json` for cursor-paginated incident reports.\n"
+        "- [Incidents JSON]({incidents_url}): Send `Accept: application/json` for recent incident reports.\n"
     ));
     md.push_str(&format!(
-        "- [Live probe SSE stream]({sse_url}): Server-Sent Events stream emitting live HTTP check results.\n"
+        "- [Live check SSE stream]({sse_url}): Server-Sent Events stream emitting live HTTP check results.\n"
     ));
     md.push_str(&format!(
         "- [Web app manifest]({manifest_url}): Progressive Web App metadata and icons.\n\n"
     ));
 
     md.push_str("## Technical specifications\n\n");
-    for spec in homepage_spec_items() {
+    for spec in spec_items() {
         md.push_str(&format!("- {}: {}.\n", spec.capability, spec.detail));
     }
     md.push('\n');
 
     md.push_str("## Frequently asked questions\n\n");
-    for faq in homepage_faq_items() {
+    for faq in faq_items() {
         md.push_str(&format!("### {}\n\n{}\n\n", faq.question, faq.answer));
     }
 
     if !recent_incidents.is_empty() {
-        md.push_str("## Recent public incidents\n\n");
+        md.push_str("## Recent incidents\n\n");
         for inc in &recent_incidents {
             let url = absolute_url(
                 &ctx,
@@ -205,8 +197,8 @@ mod tests {
         let inc_id = id::new("inc");
 
         sqlx::query(
-            "INSERT INTO monitors (id, organization_id, name, slug, url, position, status, last_status_code, last_latency_ms, last_checked_at, enabled, created_by, created_at, updated_at) \
-             VALUES (?, 'org_beacon', 'Core API', 'core-api', 'https://api.example.com/health', 100.0, 'up', 200, 38, ?, 1, 'usr_admin', ?, ?)",
+            "INSERT INTO monitors (id, name, slug, url, position, status, last_status_code, last_latency_ms, last_checked_at, enabled, created_by, created_at, updated_at)
+             VALUES (?, 'Core API', 'core-api', 'https://api.example.com/health', 100.0, 'up', 200, 38, ?, 1, 'usr_admin', ?, ?)",
         )
         .bind(&mon_id)
         .bind(&now)
@@ -217,8 +209,8 @@ mod tests {
         .unwrap();
 
         sqlx::query(
-            "INSERT INTO status_incidents (id, organization_id, title, slug, severity, status, body_md, fingerprint, version, created_by, created_at, updated_at) \
-             VALUES (?, 'org_beacon', 'Edge TLS hiccup', 'edge-tls-hiccup', 'minor', 'resolved', 'Resolved.', 'fp_llms', 1, 'usr_admin', ?, ?)",
+            "INSERT INTO status_incidents (id, title, slug, severity, status, body_md, fingerprint, version, created_by, created_at, updated_at)
+             VALUES (?, 'Edge TLS hiccup', 'edge-tls-hiccup', 'minor', 'resolved', 'Resolved.', 'fp_llms', 1, 'usr_admin', ?, ?)",
         )
         .bind(&inc_id)
         .bind(&now)
@@ -235,9 +227,8 @@ mod tests {
         assert!(body.starts_with("# Beacon Probes\n\n> "));
         assert!(body.contains("Healthy services: 1 of 1"));
         assert!(body.contains("Average latency: 38 ms"));
-        assert!(body.contains("[Home](https://beaconprobes.com/)"));
-        assert!(body.contains("[Live status dashboard](https://beaconprobes.com/dashboard)"));
-        assert!(body.contains("[Incident history](https://beaconprobes.com/incidents)"));
+        assert!(body.contains("[Live status page](https://beaconprobes.com/)"));
+        assert!(body.contains("[Incidents](https://beaconprobes.com/incidents)"));
         assert!(body.contains(&format!(
             "[Edge TLS hiccup](https://beaconprobes.com/incidents/{inc_id})"
         )));

@@ -11,7 +11,7 @@ pub const SLABS_DOCS_URL: &str = "https://slabsframework.github.io/slabs/docs/";
 pub const OG_IMAGE_WIDTH: u32 = 1200;
 pub const OG_IMAGE_HEIGHT: u32 = 630;
 pub const OG_IMAGE_ALT: &str =
-    "Beacon Probes uptime monitoring and live status page with 60-second HTTP checks";
+    "Beacon Probes uptime monitor and public status page with 60-second HTTP checks";
 
 #[derive(Debug, Clone)]
 pub struct AlternateLink {
@@ -71,57 +71,29 @@ pub struct SpecItem {
     pub detail: &'static str,
 }
 
-/// Single source of truth for homepage FAQ cards and `FAQPage` JSON-LD so visible HTML
-/// and structured data always match 1:1.
+/// Technical specifications referenced in `/llms.txt`.
 #[must_use]
-pub const fn homepage_faq_items() -> &'static [FaqItem] {
-    &[
-        FaqItem {
-            question: "What is Beacon Probes?",
-            answer: "Beacon Probes is an open-source uptime monitor and public status page. It checks HTTP endpoints every 60 seconds, tracks the last 60 check results per service, and publishes live status updates and incident reports. Teams can use a hosted instance or self-host a single server.",
-        },
-        FaqItem {
-            question: "How often does Beacon Probes check monitored URLs?",
-            answer: "Beacon Probes runs a scheduled HTTP GET or HEAD check against each monitored URL every 60 seconds. Each check records the HTTP status code, response latency in milliseconds, and timestamp. Results stream live to the public status dashboard over Server-Sent Events, and Beacon Probes keeps them for 30 days.",
-        },
-        FaqItem {
-            question: "How do alerts and incident escalations work?",
-            answer: "Two consecutive failed checks open an incident. Confirmed email subscribers get an alert when that incident opens, and signed HMAC-SHA256 webhooks fire when incidents open, change, or resolve. Operators can acknowledge an outage in one click, and Beacon Probes escalates unacknowledged incidents after 15 minutes.",
-        },
-        FaqItem {
-            question: "Can I self-host Beacon Probes on my own server?",
-            answer: "Yes. Beacon Probes uses the MIT license and runs as a single server binary with a local data directory. It needs no separate database server or message queue, ships with Docker Compose and Caddy templates, and backs up data continuously to S3-compatible object storage.",
-        },
-        FaqItem {
-            question: "Does Beacon Probes provide an API and webhook integrations?",
-            answer: "Yes. Monitor, incident, and status endpoints return JSON alongside HTML via content negotiation. Personal Access Tokens automate monitors and incidents, and each token has read or write access to one organization. Teams can also register outgoing signed webhooks for status events and send timestamped HMAC heartbeat check-ins from background jobs.",
-        },
-        FaqItem {
-            question: "How does Beacon Probes protect private networks and secrets?",
-            answer: "Outbound HTTP checks block loopback, link-local, and private network IP addresses to prevent server-side request forgery. Beacon Probes encrypts saved monitor Authorization headers and incoming heartbeat secrets at rest with purpose-bound AES-256-GCM. It records changes to monitors, incidents, organizations, settings, and API tokens in an audit log.",
-        },
-    ]
-}
-
-/// Single source of truth for homepage technical specification rows and `llms.txt`.
-#[must_use]
-pub const fn homepage_spec_items() -> &'static [SpecItem] {
+pub const fn spec_items() -> &'static [SpecItem] {
     &[
         SpecItem {
             capability: "Check interval",
-            detail: "Every 60 seconds via HTTP GET or HEAD",
+            detail: "Every 60 seconds via HTTP GET or HEAD, matching any 2xx response by default",
         },
         SpecItem {
             capability: "Incident trigger",
-            detail: "Opens after 2 consecutive failed checks",
+            detail: "Retries once after a short delay to filter transient blips, then opens an incident after two consecutive failures",
         },
         SpecItem {
-            capability: "Outage escalation",
-            detail: "Escalates unacknowledged incidents after 15 minutes",
+            capability: "Scheduled maintenance",
+            detail: "Planned windows display on the public status page and suppress automatic outage emails",
+        },
+        SpecItem {
+            capability: "Cron and job heartbeats",
+            detail: "Each monitor provides a private /ping/{token} URL for curl check-ins",
         },
         SpecItem {
             capability: "Public status history",
-            detail: "Last 60 checks per service with a live Server-Sent Events stream",
+            detail: "Last 60 checks per service with a live Server-Sent Events check log",
         },
         SpecItem {
             capability: "Check retention",
@@ -133,15 +105,42 @@ pub const fn homepage_spec_items() -> &'static [SpecItem] {
         },
         SpecItem {
             capability: "Secret encryption",
-            detail: "Encrypts custom monitor headers and heartbeat secrets with AES-256-GCM",
+            detail: "Encrypts custom monitor headers and ping tokens with AES-256-GCM",
         },
         SpecItem {
-            capability: "API and webhooks",
-            detail: "JSON API with organization-scoped read or write tokens, signed HMAC-SHA256 webhooks, and heartbeat check-ins",
+            capability: "Authentication",
+            detail: "Passwordless 6-digit email codes with a shareable team invite link",
         },
         SpecItem {
             capability: "Deployment and license",
-            detail: "Hosted instance or a self-hosted single server under the MIT license",
+            detail: "Single self-hosted server binary with SQLite under the MIT license",
+        },
+    ]
+}
+
+/// FAQ entries referenced in `/llms.txt`.
+#[must_use]
+pub const fn faq_items() -> &'static [FaqItem] {
+    &[
+        FaqItem {
+            question: "What is Beacon Probes?",
+            answer: "Beacon Probes is a single-tenant uptime monitor and public status page. It checks HTTP endpoints every 60 seconds, tracks the last 60 results per service, and publishes live status and incident timelines.",
+        },
+        FaqItem {
+            question: "How do outage alerts work?",
+            answer: "When a check fails, Beacon Probes retries once after a short delay. Two consecutive failures open an incident and email subscribers and teammates. When the service recovers, Beacon Probes resolves the incident and sends a recovery email showing total downtime.",
+        },
+        FaqItem {
+            question: "How do teammates sign in?",
+            answer: "The first person sets up the instance at /setup and gets a shareable /join link for teammates. Everyone signs in with a 6-digit email code and no passwords.",
+        },
+        FaqItem {
+            question: "Can I monitor cron jobs or scheduled workers?",
+            answer: "Yes. Every monitor includes a private /ping/{token} URL. Append a curl call to your cron job and Beacon Probes records each check-in.",
+        },
+        FaqItem {
+            question: "Can I self-host Beacon Probes?",
+            answer: "Yes. Beacon Probes uses the MIT license and runs as one binary with SQLite and a local data directory. It ships with Docker Compose, Caddy, and Litestream backup templates.",
         },
     ]
 }
@@ -338,95 +337,7 @@ pub fn breadcrumb_entity(id: &str, items: &[(&str, String)]) -> Value {
     })
 }
 
-/// Build the complete homepage JSON-LD `@graph` (`Organization`, `WebSite`,
-/// `SoftwareApplication`, `WebPage`, and `FAQPage`).
-#[must_use]
-pub fn homepage_json_ld(ctx: &AppCtx, headers: Option<&HeaderMap>, description: &str) -> Value {
-    let home = absolute_url(ctx, headers, "/");
-    let og_img = og_image_url(ctx, headers);
-    let faq_entities: Vec<Value> = homepage_faq_items()
-        .iter()
-        .map(|item| {
-            json!({
-                "@type": "Question",
-                "name": item.question,
-                "acceptedAnswer": {
-                    "@type": "Answer",
-                    "text": item.answer
-                }
-            })
-        })
-        .collect();
-
-    json!({
-        "@context": "https://schema.org",
-        "@graph": [
-            organization_entity(ctx, headers, "Beacon Probes"),
-            website_entity(ctx, headers, "Beacon Probes", description),
-            {
-                "@type": "SoftwareApplication",
-                "@id": format!("{home}#software"),
-                "name": "Beacon Probes",
-                "description": description,
-                "url": home,
-                "image": og_img,
-                "applicationCategory": "DeveloperApplication",
-                "applicationSubCategory": "Uptime Monitoring and Status Page",
-                "operatingSystem": "Web browser; self-hosted on Linux or Docker",
-                "softwareVersion": env!("CARGO_PKG_VERSION"),
-                "license": "https://opensource.org/licenses/MIT",
-                "isAccessibleForFree": true,
-                "codeRepository": BEACON_REPO_URL,
-                "offers": {
-                    "@type": "Offer",
-                    "price": "0",
-                    "priceCurrency": "USD"
-                },
-                "featureList": [
-                    "Scheduled 60-second HTTP GET and HEAD endpoint checks",
-                    "Public status page with 60-check uptime history and live Server-Sent Events stream",
-                    "Automatic incident creation after two consecutive failed checks",
-                    "Double opt-in subscriber email alerts when incidents open and signed HMAC-SHA256 webhooks",
-                    "Unacknowledged outage escalation after 15 minutes",
-                    "SSRF protection blocking private network ranges and AES-256-GCM secret encryption",
-                    "JSON API with organization-scoped read or write Personal Access Tokens and incoming heartbeat check-ins",
-                    "Self-hostable single server binary under the MIT license"
-                ],
-                "publisher": {
-                    "@id": format!("{home}#organization")
-                }
-            },
-            {
-                "@type": "WebPage",
-                "@id": format!("{home}#webpage"),
-                "url": home,
-                "name": "Beacon Probes · Uptime monitor and live status page",
-                "description": description,
-                "inLanguage": "en-US",
-                "isPartOf": {
-                    "@id": format!("{home}#website")
-                },
-                "about": {
-                    "@id": format!("{home}#software")
-                },
-                "primaryImageOfPage": {
-                    "@type": "ImageObject",
-                    "url": og_img,
-                    "width": OG_IMAGE_WIDTH,
-                    "height": OG_IMAGE_HEIGHT
-                }
-            },
-            {
-                "@type": "FAQPage",
-                "@id": format!("{home}#faq"),
-                "url": home,
-                "mainEntity": faq_entities
-            }
-        ]
-    })
-}
-
-/// Build SEO metadata for the public status dashboard (`/dashboard`).
+/// Build SEO metadata for the public status page (`/`).
 pub struct DashboardSeoInput<'a> {
     pub site_name: &'a str,
     pub tagline: &'a str,
@@ -444,15 +355,15 @@ pub fn build_dashboard_seo(
     headers: &HeaderMap,
     input: &DashboardSeoInput<'_>,
 ) -> PageSeo {
-    let page_title = format!("Live status dashboard · {}", input.site_name);
+    let page_title = format!("Status · {}", input.site_name);
     let description = if input.total_count > 0 {
         format!(
-            "{}. {} of {} monitored services are healthy on {}, with 60-check uptime history, live response times, and incident updates.",
+            "{}. {} of {} monitored services are operational on {}. View 60-check uptime history, live response times, and incident updates.",
             input.overall_label, input.up_count, input.total_count, input.site_name
         )
     } else {
         format!(
-            "Live service health dashboard for {}. View 60-check uptime history, live HTTP probe results, and active incidents.",
+            "Live service status for {}. View 60-check uptime history, live HTTP checks, and incident updates.",
             input.site_name
         )
     };
@@ -461,9 +372,7 @@ pub fn build_dashboard_seo(
         return PageSeo::private_default(page_title, description, input.site_name.to_string());
     }
 
-    let home_url = absolute_url(ctx, Some(headers), crate::routes::status::show_home());
     let canonical = absolute_url(ctx, Some(headers), crate::routes::status::show_status());
-    let breadcrumb_id = format!("{canonical}#breadcrumb");
     let service_items: Vec<Value> = input
         .services
         .iter()
@@ -490,13 +399,8 @@ pub fn build_dashboard_seo(
                 "description": description,
                 "inLanguage": "en-US",
                 "dateModified": input.generated_at,
-                "isPartOf": { "@id": format!("{home_url}#website") },
-                "breadcrumb": { "@id": breadcrumb_id }
+                "isPartOf": { "@id": format!("{canonical}#website") }
             },
-            breadcrumb_entity(
-                &breadcrumb_id,
-                &[("Home", home_url), ("Status dashboard", canonical.clone())],
-            ),
             {
                 "@type": "ItemList",
                 "@id": format!("{canonical}#services"),
@@ -523,78 +427,37 @@ pub fn build_dashboard_seo(
     }
 }
 
-/// Build SEO metadata for the public incident history list (`/incidents`).
-pub struct IncidentsListSeoInput<'a> {
-    pub site_name: &'a str,
-    pub tagline: &'a str,
-    pub ongoing_only: bool,
-    pub has_search: bool,
-    pub has_cursor: bool,
-    pub ongoing_count: i64,
-    pub items: &'a [(&'a str, &'a str)],
-    pub is_authenticated: bool,
-}
-
+/// Build SEO metadata for the incident history list (`/incidents`).
 #[must_use]
-pub fn build_incidents_list_seo(
+pub fn build_incidents_seo(
     ctx: &AppCtx,
     headers: &HeaderMap,
-    input: &IncidentsListSeoInput<'_>,
+    site_name: &str,
+    ongoing_only: bool,
 ) -> PageSeo {
-    let is_filtered_view = input.ongoing_only || input.has_search || input.has_cursor;
-    let page_title = if input.has_search {
-        format!("Incident search · {}", input.site_name)
-    } else if input.ongoing_only {
-        format!("Ongoing incidents · {}", input.site_name)
+    let page_title = if ongoing_only {
+        format!("Ongoing incidents · {site_name}")
     } else {
-        format!("Incident history · {}", input.site_name)
+        format!("Incidents · {site_name}")
     };
     let description = format!(
-        "Open and resolved incident reports for {}, each with a severity level and status timeline. {}",
-        input.site_name,
-        if input.ongoing_count == 1 {
-            "1 incident is ongoing.".to_string()
-        } else {
-            format!("{} incidents are ongoing.", input.ongoing_count)
-        }
+        "Open and resolved incident reports for {site_name}, with timestamped updates and recovery notes."
     );
-
-    if input.is_authenticated {
-        return PageSeo::private_default(page_title, description, input.site_name.to_string());
-    }
-
-    let home_url = absolute_url(ctx, Some(headers), crate::routes::status::show_home());
+    let home_url = absolute_url(ctx, Some(headers), crate::routes::status::show_status());
     let canonical = absolute_url(
         ctx,
         Some(headers),
         crate::routes::incidents::list_incidents(),
     );
     let breadcrumb_id = format!("{canonical}#breadcrumb");
-    let incident_items: Vec<Value> = input
-        .items
-        .iter()
-        .enumerate()
-        .map(|(idx, (id, title))| {
-            json!({
-                "@type": "ListItem",
-                "position": idx + 1,
-                "name": title,
-                "url": absolute_url(
-                    ctx,
-                    Some(headers),
-                    &crate::routes::incidents::show_incident(id),
-                )
-            })
-        })
-        .collect();
-    let json_ld = if is_filtered_view {
+    let json_ld = if ongoing_only {
         Vec::new()
     } else {
         vec![json!({
             "@context": "https://schema.org",
             "@graph": [
-                organization_entity(ctx, Some(headers), input.site_name),
-                website_entity(ctx, Some(headers), input.site_name, input.tagline),
+                organization_entity(ctx, Some(headers), site_name),
+                website_entity(ctx, Some(headers), site_name, &description),
                 {
                     "@type": "CollectionPage",
                     "@id": format!("{canonical}#webpage"),
@@ -607,15 +470,8 @@ pub fn build_incidents_list_seo(
                 },
                 breadcrumb_entity(
                     &breadcrumb_id,
-                    &[("Home", home_url), ("Incidents", canonical.clone())],
-                ),
-                {
-                    "@type": "ItemList",
-                    "@id": format!("{canonical}#incidents"),
-                    "name": "Incident history",
-                    "numberOfItems": incident_items.len(),
-                    "itemListElement": incident_items
-                }
+                    &[("Status", home_url), ("Incidents", canonical.clone())],
+                )
             ]
         })]
     };
@@ -623,14 +479,14 @@ pub fn build_incidents_list_seo(
     PageSeo {
         full_title: page_title,
         description,
-        canonical_url: (!is_filtered_view).then(|| canonical.clone()),
-        robots: if is_filtered_view {
+        canonical_url: (!ongoing_only).then(|| canonical.clone()),
+        robots: if ongoing_only {
             Robots::NoIndex
         } else {
             Robots::Index
         },
         og_type: "website",
-        og_site_name: input.site_name.to_string(),
+        og_site_name: site_name.to_string(),
         og_image_url: Some(og_image_url(ctx, Some(headers))),
         og_image_alt: OG_IMAGE_ALT.to_string(),
         article_published_time: None,
@@ -640,12 +496,98 @@ pub fn build_incidents_list_seo(
     }
 }
 
-/// Build SEO metadata for the login and signup page (`/login`).
+/// Input metadata for an incident detail page (`/incidents/{id}`).
+pub struct IncidentDetailSeoInput<'a> {
+    pub site_name: &'a str,
+    pub incident_id: &'a str,
+    pub title: &'a str,
+    pub body_md: &'a str,
+    pub created_at: &'a str,
+    pub updated_at: &'a str,
+}
+
+/// Build SEO metadata for a public incident detail page (`/incidents/{id}`).
+#[must_use]
+pub fn build_incident_detail_seo(
+    ctx: &AppCtx,
+    headers: &HeaderMap,
+    input: &IncidentDetailSeoInput<'_>,
+) -> PageSeo {
+    let site_name = input.site_name;
+    let incident_id = input.incident_id;
+    let title = input.title;
+    let body_md = input.body_md;
+    let created_at = input.created_at;
+    let updated_at = input.updated_at;
+    let page_title = format!("{title} · {site_name}");
+    let excerpt = strip_markdown_excerpt(body_md, 160);
+    let description = if excerpt.is_empty() {
+        format!("Incident report and status timeline on {site_name}.")
+    } else {
+        excerpt
+    };
+
+    let home_url = absolute_url(ctx, Some(headers), crate::routes::status::show_status());
+    let incidents_url = absolute_url(
+        ctx,
+        Some(headers),
+        crate::routes::incidents::list_incidents(),
+    );
+    let canonical = absolute_url(
+        ctx,
+        Some(headers),
+        &crate::routes::incidents::show_incident(incident_id),
+    );
+    let breadcrumb_id = format!("{canonical}#breadcrumb");
+    let json_ld = json!({
+        "@context": "https://schema.org",
+        "@graph": [
+            organization_entity(ctx, Some(headers), site_name),
+            {
+                "@type": "Article",
+                "@id": format!("{canonical}#article"),
+                "url": canonical,
+                "headline": title,
+                "description": description,
+                "datePublished": created_at,
+                "dateModified": updated_at,
+                "publisher": { "@id": format!("{home_url}#organization") }
+            },
+            breadcrumb_entity(
+                &breadcrumb_id,
+                &[
+                    ("Status", home_url),
+                    ("Incidents", incidents_url),
+                    (title, canonical.clone()),
+                ],
+            )
+        ]
+    });
+
+    PageSeo {
+        full_title: page_title,
+        description,
+        canonical_url: Some(canonical.clone()),
+        robots: Robots::Index,
+        og_type: "article",
+        og_site_name: site_name.to_string(),
+        og_image_url: Some(og_image_url(ctx, Some(headers))),
+        og_image_alt: OG_IMAGE_ALT.to_string(),
+        article_published_time: Some(created_at.to_string()),
+        article_modified_time: Some(updated_at.to_string()),
+        alternates: public_alternates(ctx, Some(headers), Some(&canonical)),
+        json_ld: vec![json_ld],
+    }
+}
+
+/// Build SEO metadata for the sign-in page (`/login`).
 #[must_use]
 pub fn build_login_seo(ctx: &AppCtx, headers: &HeaderMap, site_name: &str) -> PageSeo {
     PageSeo {
         full_title: format!("Sign in · {site_name}"),
-        description: "Sign in or create a Beacon Probes account to monitor HTTP endpoints, publish a live status page, and send incident alerts.".to_string(),
+        description: format!(
+            "Sign in to {site_name} with a 6-digit email code to manage monitors, incidents, and maintenance."
+        ),
         canonical_url: None,
         robots: Robots::NoIndex,
         og_type: "website",
@@ -660,10 +602,6 @@ pub fn build_login_seo(ctx: &AppCtx, headers: &HeaderMap, site_name: &str) -> Pa
 }
 
 /// Render the Open Graph, Twitter Card, discovery, and JSON-LD tags for `Page::head`.
-///
-/// `Page` renders the canonical link, the robots tag, and the icon links itself; this covers
-/// the tags it does not model. A schema that cannot serialize is logged and skipped so one bad
-/// record never blanks the page.
 #[must_use]
 pub fn seo_head_tags(seo: &PageSeo) -> Markup {
     maud! {

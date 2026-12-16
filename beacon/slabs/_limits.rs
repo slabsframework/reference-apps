@@ -1,41 +1,17 @@
-//! Beacon's abuse and cost ceilings.
-//!
-//! The framework enforces most of them: `ctx.rate_limit` for request budgets,
-//! `ctx.realtime` connection slots for SSE and WebSocket streams, `Mailer` quotas
-//! (`SLABS_MAIL_MAX_*`) for outbound email, and `RegisterWebhookOptions` for webhooks.
-//! This module holds the numbers Beacon passes to those primitives, the global
-//! resource caps operators can tune through environment variables, and the
-//! in-process guard that keeps manual checks of one monitor from overlapping.
-//! Scheduled sweeps rely on `ScheduleDef::skip_if_running` instead.
+//! Abuse guards, shared cache/realtime constants, and in-process manual-check lock.
 
 use slabs::prelude::*;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, OnceLock};
 
-pub const MAX_WEBHOOKS_PER_ORG: i64 = 5;
-pub const MAX_SUBSCRIBERS_PER_ORG: i64 = 500;
-pub const MAX_OPEN_INCIDENTS_PER_ORG: i64 = 25;
-/// Incidents an organization can open within `INCIDENT_LIMIT_WINDOW_DAYS`. Incidents cannot be
-/// deleted, so a lifetime cap would lock an organization out of declaring incidents for good.
-pub const MAX_INCIDENTS_PER_ORG: i64 = 500;
-pub const INCIDENT_LIMIT_WINDOW_DAYS: i64 = 30;
-pub const ALLOWED_WEBHOOK_ACTIONS: &[&str] = &[
-    "incident.created",
-    "incident.updated",
-    "incident.resolved",
-    "incident.escalated",
-];
+pub const STATUS_SUMMARY_CACHE_KEY: &str = "status_summary";
+pub const STATUS_REALTIME_TOPIC: &str = "status_updates";
+pub const ALLOWED_WEBHOOK_ACTIONS: &[&str] =
+    &["incident.created", "incident.updated", "incident.resolved"];
 
 pub const MAX_SSE_PER_IP: usize = 5;
 pub const MAX_SSE_GLOBAL: usize = 200;
-pub const MAX_WS_PER_USER: usize = 5;
-pub const MAX_WS_GLOBAL: usize = 100;
-/// Inbound war-room messages allowed per connection in each window.
-pub const MAX_WS_MESSAGES_PER_WINDOW: u64 = 30;
-pub const WS_MESSAGE_WINDOW_SECS: u64 = 10;
 
-const DEFAULT_MAX_ORGANIZATIONS_GLOBAL: i64 = 500;
-const DEFAULT_MAX_MONITORS_GLOBAL: i64 = 500;
 const DEFAULT_MAX_BUG_STORAGE_BYTES: i64 = 250 * 1024 * 1024;
 const MAX_TRACKED_INSTANCES: usize = 512;
 
@@ -45,41 +21,6 @@ fn env_i64(name: &str, default: i64, min: i64) -> i64 {
         .and_then(|v| v.trim().parse::<i64>().ok())
         .filter(|&v| v >= min)
         .unwrap_or(default)
-}
-
-/// Maximum number of organizations across the whole instance (`BEACON_MAX_ORGANIZATIONS`).
-#[must_use]
-pub fn max_organizations_global() -> i64 {
-    env_i64(
-        "BEACON_MAX_ORGANIZATIONS",
-        DEFAULT_MAX_ORGANIZATIONS_GLOBAL,
-        1,
-    )
-}
-
-/// Maximum number of monitors across the whole instance (`BEACON_MAX_MONITORS_GLOBAL`).
-#[must_use]
-pub fn max_monitors_global() -> i64 {
-    env_i64("BEACON_MAX_MONITORS_GLOBAL", DEFAULT_MAX_MONITORS_GLOBAL, 1)
-}
-
-/// Error shown when the instance-wide organization limit stops a new organization.
-#[must_use]
-pub fn organization_limit_message() -> String {
-    format!(
-        "New organizations are paused because Beacon Probes reached its limit of {} \
-         organizations. Try again later.",
-        max_organizations_global()
-    )
-}
-
-/// Error shown when the instance-wide limit stops another monitor from running.
-#[must_use]
-pub fn monitor_limit_message() -> String {
-    format!(
-        "Beacon Probes reached its limit of {} active monitors. Try again later.",
-        max_monitors_global()
-    )
 }
 
 /// Storage budget for bug report attachments in bytes (`BEACON_MAX_BUG_STORAGE_BYTES`).
@@ -92,6 +33,70 @@ pub fn max_bug_storage_bytes() -> i64 {
     )
 }
 
+/// Build a 24-hour signed URL allowing a teammate to post an incident update from email.
+pub fn signed_incident_respond_url(ctx: &AppCtx, incident_id: &str) -> SlabResult<String> {
+    let base_url = ctx.public_base_url(None);
+    ctx.auth.sign_absolute_url(
+        &base_url,
+        &crate::routes::incidents::signed_update_page(incident_id),
+        std::time::Duration::from_secs(24 * 3600),
+    )
+}
+
+/// Convert an arbitrary name or title into a lowercase URL-safe slug.
+#[must_use]
+pub fn slugify(input: &str) -> String {
+    let mut out = String::with_capacity(input.len().min(64));
+    let mut prev_dash = true;
+    for ch in input.chars() {
+        if ch.is_ascii_alphanumeric() {
+            out.push(ch.to_ascii_lowercase());
+            prev_dash = false;
+        } else if !prev_dash {
+            out.push('-');
+            prev_dash = true;
+        }
+        if out.len() >= 48 {
+            break;
+        }
+    }
+    let trimmed = out.trim_end_matches('-');
+    if trimmed.is_empty() {
+        "item".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+/// Format a human-readable downtime duration between two RFC 3339 timestamps.
+#[must_use]
+pub fn format_downtime_duration(started_at: &str, resolved_at: &str) -> Option<String> {
+    use slabs::time::{format_description::well_known::Rfc3339, OffsetDateTime};
+
+    let start = OffsetDateTime::parse(started_at, &Rfc3339).ok()?;
+    let end = OffsetDateTime::parse(resolved_at, &Rfc3339).ok()?;
+    let total_secs = (end - start).whole_seconds().max(0);
+    if total_secs < 60 {
+        return Some("less than a minute".to_string());
+    }
+    let total_mins = total_secs / 60;
+    if total_mins == 1 {
+        return Some("1 minute".to_string());
+    }
+    if total_mins < 60 {
+        return Some(format!("{total_mins} minutes"));
+    }
+    let hours = total_mins / 60;
+    let mins = total_mins % 60;
+    let h_label = if hours == 1 { "hour" } else { "hours" };
+    if mins == 0 {
+        Some(format!("{hours} {h_label}"))
+    } else {
+        let m_label = if mins == 1 { "minute" } else { "minutes" };
+        Some(format!("{hours} {h_label} and {mins} {m_label}"))
+    }
+}
+
 #[derive(Debug, Default)]
 struct CheckState {
     in_flight: Mutex<HashSet<String>>,
@@ -99,8 +104,6 @@ struct CheckState {
 
 static CHECK_STATES: OnceLock<Mutex<HashMap<String, Arc<CheckState>>>> = OnceLock::new();
 
-/// Per-instance state keyed by database and storage location, so parallel test apps in one
-/// process never share a guard.
 fn check_state(ctx: &AppCtx) -> Arc<CheckState> {
     let key = format!(
         "{}|{}",
@@ -122,7 +125,6 @@ fn check_state(ctx: &AppCtx) -> Arc<CheckState> {
     state
 }
 
-/// Releases a monitor's manual-check slot on drop.
 #[derive(Debug)]
 pub struct MonitorCheckGuard {
     state: Arc<CheckState>,
@@ -170,5 +172,21 @@ mod tests {
         let _other = try_begin_manual_check(&app.ctx, "mon_2").unwrap();
         drop(guard);
         let _again = try_begin_manual_check(&app.ctx, "mon_1").unwrap();
+    }
+
+    #[test]
+    fn formats_human_downtime_durations() {
+        assert_eq!(
+            format_downtime_duration("2026-12-16T10:00:00Z", "2026-12-16T10:00:40Z").as_deref(),
+            Some("less than a minute")
+        );
+        assert_eq!(
+            format_downtime_duration("2026-12-16T10:00:00Z", "2026-12-16T10:04:00Z").as_deref(),
+            Some("4 minutes")
+        );
+        assert_eq!(
+            format_downtime_duration("2026-12-16T10:00:00Z", "2026-12-16T11:15:00Z").as_deref(),
+            Some("1 hour and 15 minutes")
+        );
     }
 }

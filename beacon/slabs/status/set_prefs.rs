@@ -60,7 +60,7 @@ async fn handle(
             .get(header::REFERER)
             .and_then(|v| v.to_str().ok())
             .unwrap_or(""),
-        crate::routes::status::show_home(),
+        crate::routes::status::show_status(),
     );
 
     Ok(htmx::flash_redirect(

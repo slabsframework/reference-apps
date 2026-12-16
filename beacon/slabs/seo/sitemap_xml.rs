@@ -2,8 +2,6 @@ use axum::{extract::State, http::HeaderMap, response::Response};
 use slabs::prelude::*;
 use slabs::{Sitemap, SitemapUrl};
 
-use crate::discovered_slabs::_organizations::DEFAULT_ORGANIZATION_ID;
-
 const MAX_SITEMAP_INCIDENTS: i64 = 5000;
 
 pub fn slab() -> SlabDef {
@@ -19,7 +17,6 @@ struct SitemapIncidentRow {
     updated_at: String,
 }
 
-/// A database timestamp as a sitemap `<lastmod>`. A value that is not RFC 3339 leaves it out.
 fn lastmod(raw: &str) -> Option<slabs::time::OffsetDateTime> {
     slabs::time::OffsetDateTime::parse(raw, &slabs::time::format_description::well_known::Rfc3339)
         .ok()
@@ -36,29 +33,26 @@ fn entry(path: impl Into<String>, modified_at: Option<&str>) -> SitemapUrl {
 
 async fn handle(State(ctx): State<AppCtx>, headers: HeaderMap) -> SlabResult<Response> {
     let incidents: Vec<SitemapIncidentRow> = sqlx::query_as(
-        "SELECT id, updated_at \
-         FROM status_incidents \
-         WHERE organization_id = ? \
-         ORDER BY updated_at DESC, id DESC \
+        "SELECT id, updated_at
+         FROM status_incidents
+         ORDER BY updated_at DESC, id DESC
          LIMIT ?",
     )
-    .bind(DEFAULT_ORGANIZATION_ID)
     .bind(MAX_SITEMAP_INCIDENTS)
     .fetch_all(ctx.db.reader())
     .await?;
 
     let latest_check: Option<(Option<String>,)> = sqlx::query_as(
-        "SELECT MAX(last_checked_at) \
-         FROM monitors \
-         WHERE organization_id = ? AND enabled = 1",
+        "SELECT MAX(last_checked_at)
+         FROM monitors
+         WHERE enabled = 1",
     )
-    .bind(DEFAULT_ORGANIZATION_ID)
     .fetch_optional(ctx.db.reader())
     .await?;
     let latest_check_at = latest_check.and_then(|(ts,)| ts);
     let latest_incident_at = incidents.first().map(|row| row.updated_at.as_str());
 
-    let dashboard_lastmod = match (latest_check_at.as_deref(), latest_incident_at) {
+    let status_lastmod = match (latest_check_at.as_deref(), latest_incident_at) {
         (Some(a), Some(b)) => Some(if a >= b { a } else { b }),
         (Some(a), None) => Some(a),
         (None, Some(b)) => Some(b),
@@ -66,11 +60,7 @@ async fn handle(State(ctx): State<AppCtx>, headers: HeaderMap) -> SlabResult<Res
     };
 
     let mut sitemap = Sitemap::new()
-        .url(entry(crate::routes::status::show_home(), dashboard_lastmod))
-        .url(entry(
-            crate::routes::status::show_status(),
-            dashboard_lastmod,
-        ))
+        .url(entry(crate::routes::status::show_status(), status_lastmod))
         .url(entry(
             crate::routes::incidents::list_incidents(),
             latest_incident_at,
@@ -91,37 +81,17 @@ mod tests {
     use slabs::prelude::*;
 
     #[tokio::test]
-    async fn serves_valid_xml_sitemap_scoped_to_public_default_org() {
+    async fn serves_valid_xml_sitemap_with_status_and_incidents() {
         let app =
             crate::test_app_with_config(|c| c.with_public_url("https://beaconprobes.com")).await;
         let now = app.ctx.clock.now_rfc3339();
         let public_inc = id::new("inc");
-        let private_inc = id::new("inc");
 
         sqlx::query(
-            "INSERT INTO organizations (id, name, slug, created_at) VALUES ('org_private', 'Private Org', 'private-org', ?)",
-        )
-        .bind(&now)
-        .execute(app.ctx.db.writer())
-        .await
-        .unwrap();
-
-        sqlx::query(
-            "INSERT INTO status_incidents (id, organization_id, title, slug, severity, status, body_md, fingerprint, version, created_by, created_at, updated_at) \
-             VALUES (?, 'org_beacon', 'Public API outage', 'public-api-outage', 'major', 'resolved', 'Resolved.', 'fp_pub', 1, 'usr_admin', ?, ?)",
+            "INSERT INTO status_incidents (id, title, slug, severity, status, body_md, fingerprint, version, created_by, created_at, updated_at)
+             VALUES (?, 'Public API outage', 'public-api-outage', 'major', 'resolved', 'Resolved.', 'fp_pub', 1, 'usr_admin', ?, ?)",
         )
         .bind(&public_inc)
-        .bind(&now)
-        .bind(&now)
-        .execute(app.ctx.db.writer())
-        .await
-        .unwrap();
-
-        sqlx::query(
-            "INSERT INTO status_incidents (id, organization_id, title, slug, severity, status, body_md, fingerprint, version, created_by, created_at, updated_at) \
-             VALUES (?, 'org_private', 'Private incident', 'private-incident', 'major', 'investigating', 'Hidden.', 'fp_priv', 1, 'usr_admin', ?, ?)",
-        )
-        .bind(&private_inc)
         .bind(&now)
         .bind(&now)
         .execute(app.ctx.db.writer())
@@ -135,14 +105,12 @@ mod tests {
         let xml = res.text();
         assert!(xml.starts_with("<?xml version=\"1.0\" encoding=\"UTF-8\"?>"));
         assert!(xml.contains("<loc>https://beaconprobes.com/</loc>"));
-        assert!(xml.contains("<loc>https://beaconprobes.com/dashboard</loc>"));
         assert!(xml.contains("<loc>https://beaconprobes.com/incidents</loc>"));
         assert!(xml.contains(&format!(
             "<loc>https://beaconprobes.com/incidents/{public_inc}</loc>"
         )));
         assert!(xml.contains("<lastmod>20"));
-        assert!(!xml.contains(&private_inc));
         assert!(!xml.contains("/login"));
-        assert!(!xml.contains("/invitations"));
+        assert!(!xml.contains("/setup"));
     }
 }

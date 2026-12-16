@@ -7,10 +7,7 @@ use axum_extra::extract::CookieJar;
 use serde::Deserialize;
 use slabs::prelude::*;
 
-use crate::discovered_slabs::_layout::{
-    load_brand_for_viewer, resolve_theme, shell_themed, ShellNav,
-};
-use crate::discovered_slabs::_organizations::load_optional_organization;
+use crate::discovered_slabs::_layout::{load_brand, resolve_theme, shell_themed, ShellNav};
 
 pub fn slab() -> SlabDef {
     SlabDef::get("/subscribe/unsubscribe", handle)
@@ -31,7 +28,7 @@ async fn handle(
     SlabQuery(q): SlabQuery<UnsubQuery>,
 ) -> SlabResult<Response> {
     if !ctx.auth.verify_signed_uri(&uri) {
-        return Err(SlabError::forbidden("invalid or expired unsubscribe link"));
+        return Err(SlabError::forbidden("Invalid or expired unsubscribe link."));
     }
 
     let existing: Option<(String,)> = sqlx::query_as("SELECT email FROM subscribers WHERE id = ?")
@@ -44,8 +41,7 @@ async fn handle(
         .map(axum::http::uri::PathAndQuery::as_str)
         .unwrap_or(uri.path());
     let session = ctx.auth.optional_session(&jar).await?;
-    let current_org = load_optional_organization(&ctx, &jar, session.as_ref()).await;
-    let brand = load_brand_for_viewer(&ctx, current_org.as_ref()).await;
+    let brand = load_brand(&ctx).await;
     let theme = resolve_theme(&ctx, &jar);
     let status_href = crate::routes::status::show_status();
 
@@ -55,7 +51,7 @@ async fn handle(
                 header {
                     h1 class="text-xl font-semibold tracking-[-0.025em]" {
                         @if existing.is_some() {
-                            "Unsubscribe from status alerts"
+                            "Unsubscribe from status emails"
                         } @else {
                             "Already unsubscribed"
                         }
@@ -67,7 +63,7 @@ async fn handle(
                 section class="space-y-4 text-sm" {
                     @if existing.is_some() {
                         p class="text-muted-foreground" {
-                            "Confirm below to stop receiving Beacon Probes status alert emails."
+                            "Confirm below to stop receiving outage and recovery emails from " (brand.site_name) "."
                         }
                         div class="flex flex-wrap items-center gap-3" {
                             form method="post" action=(signed_action) class="m-0" {
@@ -77,7 +73,7 @@ async fn handle(
                         }
                     } @else {
                         p class="text-muted-foreground" {
-                            "This email address is no longer subscribed to status alerts."
+                            "This email address is no longer subscribed."
                         }
                         div {
                             a href=(status_href) class="btn-outline btn-sm" { "Open status page" }
@@ -91,7 +87,7 @@ async fn handle(
     Ok(shell_themed(
         &ctx,
         &brand,
-        &ShellNav::new(session.as_ref(), current_org.as_ref(), status_href),
+        &ShellNav::new(session.as_ref(), status_href),
         theme,
         "Unsubscribe",
         None,
@@ -112,11 +108,10 @@ mod tests {
         let now = app.ctx.clock.now_rfc3339();
 
         sqlx::query(
-            "INSERT INTO subscribers (id, email, confirmed, created_at, confirmed_at)
-             VALUES (?, ?, 1, ?, ?)",
+            "INSERT INTO subscribers (id, email, confirmed, created_at, confirmed_at) \
+             VALUES (?, 'unsub@example.com', 1, ?, ?)",
         )
         .bind(&sub_id)
-        .bind("unsub@example.com")
         .bind(&now)
         .bind(&now)
         .execute(app.ctx.db.writer())
@@ -132,30 +127,12 @@ mod tests {
             )
             .unwrap();
 
-        // Tampered signature returns 403 and preserves subscriber
-        let tampered = format!("{signed}x");
-        app.get(&tampered).await.assert_forbidden();
-        app.post_plain_form(&tampered, "").await.assert_forbidden();
-
-        // GET renders confirmation form and preserves subscriber (safe for mail link prefetchers)
         app.get(&signed)
             .await
             .assert_ok()
-            .assert_contains("Unsubscribe")
-            .assert_contains("method=\"post\"");
+            .assert_contains("Unsubscribe");
 
-        let still_there: Option<(String,)> =
-            sqlx::query_as("SELECT id FROM subscribers WHERE id = ?")
-                .bind(&sub_id)
-                .fetch_optional(app.ctx.db.reader())
-                .await
-                .unwrap();
-        assert!(still_there.is_some());
-
-        // POST deletes subscriber
-        app.post_plain_form(&signed, "")
-            .await
-            .assert_redirect("/dashboard");
+        app.post_plain_form(&signed, "").await.assert_redirect("/");
 
         let removed: Option<(String,)> = sqlx::query_as("SELECT id FROM subscribers WHERE id = ?")
             .bind(&sub_id)

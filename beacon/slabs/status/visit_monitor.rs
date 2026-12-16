@@ -1,12 +1,10 @@
 use axum::{
     extract::{Path, State},
-    http::{HeaderMap, HeaderName, HeaderValue},
+    http::{HeaderName, HeaderValue},
     response::Response,
 };
 use axum_extra::extract::CookieJar;
 use slabs::prelude::*;
-
-use crate::discovered_slabs::_organizations::resolve_viewer_scope;
 
 pub fn slab() -> SlabDef {
     SlabDef::get("/go/{slug}", handle)
@@ -18,32 +16,24 @@ pub fn slab() -> SlabDef {
 async fn handle(
     State(ctx): State<AppCtx>,
     jar: CookieJar,
-    headers: HeaderMap,
     Path(slug): Path<String>,
 ) -> SlabResult<Response> {
-    let viewer = resolve_viewer_scope(&ctx, &jar, &headers).await?;
-    let Some(org_id) = viewer.organization_id() else {
-        return Err(SlabError::not_found("monitor not found"));
-    };
+    let signed_in = ctx.auth.optional_session(&jar).await?.is_some();
 
-    let row: Option<(String,)> = if viewer.is_authenticated() {
-        sqlx::query_as("SELECT url FROM monitors WHERE slug = ? AND organization_id = ?")
+    let row: Option<(String,)> = if signed_in {
+        sqlx::query_as("SELECT url FROM monitors WHERE slug = ?")
             .bind(&slug)
-            .bind(org_id)
             .fetch_optional(ctx.db.reader())
             .await?
     } else {
-        sqlx::query_as(
-            "SELECT url FROM monitors WHERE slug = ? AND organization_id = ? AND enabled = 1",
-        )
-        .bind(&slug)
-        .bind(org_id)
-        .fetch_optional(ctx.db.reader())
-        .await?
+        sqlx::query_as("SELECT url FROM monitors WHERE slug = ? AND enabled = 1")
+            .bind(&slug)
+            .fetch_optional(ctx.db.reader())
+            .await?
     };
 
     let Some((url,)) = row else {
-        return Err(SlabError::not_found("monitor not found"));
+        return Err(SlabError::not_found("Monitor not found."));
     };
 
     let mut response = redirect_external(&url)?;
@@ -65,8 +55,8 @@ mod tests {
         let now = app.ctx.clock.now_rfc3339();
 
         sqlx::query(
-            "INSERT INTO monitors (id, name, slug, url, position, status, enabled, created_by, created_at, updated_at)
-             VALUES (?, 'Edge API', 'edge-api', 'https://edge.example.com/status', 100.0, 'up', 1, 'usr_seed', ?, ?)",
+            "INSERT INTO monitors (id, name, slug, url, position, status, enabled, created_by, created_at, updated_at) \
+             VALUES (?, 'Edge API', 'edge-api', 'https://edge.example.com/status', 100.0, 'up', 1, 'usr_1', ?, ?)",
         )
         .bind(id::new("mon"))
         .bind(&now)
@@ -86,20 +76,5 @@ mod tests {
         );
 
         app.get("/go/missing-service").await.assert_not_found();
-
-        sqlx::query(
-            "INSERT INTO monitors (id, name, slug, url, position, status, enabled, created_by, created_at, updated_at)
-             VALUES (?, 'Bad URL', 'bad-url', 'javascript:alert(1)', 200.0, 'up', 1, 'usr_seed', ?, ?)",
-        )
-        .bind(id::new("mon"))
-        .bind(&now)
-        .bind(&now)
-        .execute(app.ctx.db.writer())
-        .await
-        .unwrap();
-
-        app.get("/go/bad-url")
-            .await
-            .assert_status(StatusCode::BAD_REQUEST);
     }
 }

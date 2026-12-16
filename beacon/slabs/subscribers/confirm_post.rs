@@ -37,44 +37,20 @@ async fn handle(
         return Err(SlabError::forbidden("invalid or expired confirmation link"));
     }
 
-    let session = ctx.auth.optional_session(&jar).await?;
     let now = ctx.clock.now_rfc3339();
-    let mut tx = ctx.db.begin().await?;
-    let confirmed: Option<(String,)> = sqlx::query_as(
+    let updated = sqlx::query(
         "UPDATE subscribers
          SET confirmed = 1, confirmed_at = COALESCE(confirmed_at, ?)
-         WHERE id = ?
-         RETURNING email",
+         WHERE id = ?",
     )
     .bind(&now)
     .bind(&q.id)
-    .fetch_optional(&mut *tx)
+    .execute(ctx.db.writer())
     .await?;
-    let Some((email,)) = confirmed else {
+
+    if updated.rows_affected() == 0 {
         return Err(SlabError::not_found("subscription not found"));
-    };
-
-    // The link also verifies the account with this email, but only in a browser already signed in
-    // to that account. Otherwise someone could sign up with another person's address and get the
-    // account verified when the address owner confirms the subscription email.
-    let account_verified = match session.as_ref() {
-        Some(session) => {
-            sqlx::query(
-                "UPDATE users SET email_verified_at = ?
-                 WHERE id = ? AND email = ? AND email_verified_at IS NULL",
-            )
-            .bind(&now)
-            .bind(&session.user_id)
-            .bind(&email)
-            .execute(&mut *tx)
-            .await?
-            .rows_affected()
-                > 0
-        }
-        None => false,
-    };
-
-    tx.commit().await?;
+    }
 
     if wants_json(&headers) {
         return Ok((
@@ -87,17 +63,12 @@ async fn handle(
             .into_response());
     }
 
-    let message = if account_verified {
-        "Email verified and subscription confirmed. You will receive Beacon Probes status alerts."
-    } else {
-        "Subscription confirmed. You will receive Beacon Probes status alerts."
-    };
     Ok(htmx::flash_redirect(
         &ctx.auth,
         &headers,
         jar,
         crate::routes::status::show_status(),
-        &Flash::success(message),
+        &Flash::success("Subscription confirmed. You will receive outage and recovery emails."),
     ))
 }
 
@@ -140,65 +111,38 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn verifies_the_account_only_when_signed_in_as_the_subscriber() {
+    async fn browser_post_confirms_and_redirects_to_status_page() {
         let app = crate::test_app().await;
+        let sub_id = id::new("sub");
         let now = app.ctx.clock.now_rfc3339();
-        for (user_id, email) in [
-            ("usr_owner", "owner@example.com"),
-            ("usr_other", "other@example.com"),
-        ] {
-            sqlx::query(
-                "INSERT INTO users (id, email, name, password_hash, role, created_at)
-                 VALUES (?, ?, 'Person', 'hash', 'admin', ?)",
-            )
-            .bind(user_id)
-            .bind(email)
-            .bind(&now)
-            .execute(app.ctx.db.writer())
-            .await
-            .unwrap();
-        }
-        let confirm_url = |sub_id: &str| {
-            app.ctx
-                .auth
-                .sign_url(
-                    &format!("/subscribe/confirm?id={sub_id}"),
-                    Duration::from_secs(3600),
-                )
-                .unwrap()
-        };
         sqlx::query(
             "INSERT INTO subscribers (id, email, confirmed, created_at)
-             VALUES ('sub_owner', 'owner@example.com', 0, ?)",
+             VALUES (?, 'browserconfirm@example.com', 0, ?)",
         )
+        .bind(&sub_id)
         .bind(&now)
         .execute(app.ctx.db.writer())
         .await
         .unwrap();
 
-        // Signed in as someone else: the subscription is confirmed, no account is verified.
-        let other_cookie = app.acting_as("usr_other", "admin").await;
-        app.post_plain_form_with_cookie(&confirm_url("sub_owner"), &other_cookie, "")
+        let signed = app
+            .ctx
+            .auth
+            .sign_url(
+                &format!("/subscribe/confirm?id={sub_id}"),
+                Duration::from_secs(3600),
+            )
+            .unwrap();
+        let cookie = app.acting_as("usr_member", "member").await;
+        app.post_plain_form_with_cookie(&signed, &cookie, "")
             .await
-            .assert_redirect("/dashboard");
-        assert!(!is_verified(&app, "usr_owner").await);
-        assert!(!is_verified(&app, "usr_other").await);
+            .assert_redirect("/");
 
-        // The same link opened while signed in as the subscriber's account verifies it.
-        let owner_cookie = app.acting_as("usr_owner", "admin").await;
-        app.post_plain_form_with_cookie(&confirm_url("sub_owner"), &owner_cookie, "")
+        let (confirmed,): (i64,) = sqlx::query_as("SELECT confirmed FROM subscribers WHERE id = ?")
+            .bind(&sub_id)
+            .fetch_one(app.ctx.db.reader())
             .await
-            .assert_redirect("/dashboard");
-        assert!(is_verified(&app, "usr_owner").await);
-    }
-
-    async fn is_verified(app: &slabs::test::TestApp, user_id: &str) -> bool {
-        let (at,): (Option<String>,) =
-            sqlx::query_as("SELECT email_verified_at FROM users WHERE id = ?")
-                .bind(user_id)
-                .fetch_one(app.ctx.db.reader())
-                .await
-                .unwrap();
-        at.is_some()
+            .unwrap();
+        assert_eq!(confirmed, 1);
     }
 }

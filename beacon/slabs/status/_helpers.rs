@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use slabs::prelude::*;
 
-use crate::discovered_slabs::_organizations::STATUS_SUMMARY_CACHE_KEY;
+use crate::discovered_slabs::_limits::STATUS_SUMMARY_CACHE_KEY;
 
 const STATUS_CACHE_TTL_SECS: i64 = 15;
 pub const RECENT_CHECKS_LIMIT: usize = 60;
@@ -46,11 +46,20 @@ pub struct ActiveIncident {
     pub id: String,
     pub title: String,
     pub slug: String,
-    pub severity: String,
     pub status: String,
-    #[serde(default)]
-    pub acknowledged_at: Option<String>,
+    pub body_md: String,
     pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
+pub struct ActiveMaintenance {
+    pub id: String,
+    pub title: String,
+    pub body_md: String,
+    pub starts_at: String,
+    pub ends_at: String,
+    pub status: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -60,6 +69,8 @@ pub struct StatusSnapshot {
     pub generated_at: String,
     pub monitors: Vec<MonitorSummary>,
     pub active_incidents: Vec<ActiveIncident>,
+    #[serde(default)]
+    pub active_maintenances: Vec<ActiveMaintenance>,
 }
 
 pub struct SnapshotStats {
@@ -93,22 +104,9 @@ pub fn summarize_snapshot(snapshot: &StatusSnapshot) -> SnapshotStats {
     }
 }
 
-pub fn empty_snapshot(ctx: &AppCtx) -> StatusSnapshot {
-    StatusSnapshot {
-        overall_status: "operational".to_string(),
-        overall_label: "All systems operational".to_string(),
-        generated_at: ctx.clock.now_rfc3339(),
-        monitors: Vec::new(),
-        active_incidents: Vec::new(),
-    }
-}
-
-pub async fn load_or_build_snapshot(
-    ctx: &AppCtx,
-    organization_id: &str,
-) -> SlabResult<StatusSnapshot> {
-    let scoped_cache = ctx.scoped(organization_id).cache;
-    if let Some(cached) = scoped_cache
+pub async fn load_or_build_snapshot(ctx: &AppCtx) -> SlabResult<StatusSnapshot> {
+    if let Some(cached) = ctx
+        .cache
         .get_json::<StatusSnapshot>(STATUS_SUMMARY_CACHE_KEY)
         .await?
     {
@@ -116,22 +114,21 @@ pub async fn load_or_build_snapshot(
     }
 
     let monitor_rows: Vec<MonitorRow> = sqlx::query_as(
-        "SELECT id, name, slug, url, interval_secs, status, last_status_code, last_latency_ms, last_checked_at
-         FROM monitors
-         WHERE organization_id = ? AND enabled = 1
+        "SELECT id, name, slug, url, interval_secs, status, last_status_code, last_latency_ms, last_checked_at \
+         FROM monitors \
+         WHERE enabled = 1 \
          ORDER BY position ASC, id ASC",
     )
-    .bind(organization_id)
     .fetch_all(ctx.db.reader())
     .await?;
 
     let mut monitors = Vec::with_capacity(monitor_rows.len());
     for row in monitor_rows {
         let mut history: Vec<(String, String)> = sqlx::query_as(
-            "SELECT status, checked_at
-             FROM check_results
-             WHERE monitor_id = ?
-             ORDER BY id DESC
+            "SELECT status, checked_at \
+             FROM check_results \
+             WHERE monitor_id = ? \
+             ORDER BY id DESC \
              LIMIT 60",
         )
         .bind(&row.id)
@@ -160,25 +157,40 @@ pub async fn load_or_build_snapshot(
     }
 
     let active_incidents: Vec<ActiveIncident> = sqlx::query_as(
-        "SELECT id, title, slug, severity, status, acknowledged_at, created_at
-         FROM status_incidents
-         WHERE organization_id = ? AND status != 'resolved'
-         ORDER BY updated_at DESC, id DESC
+        "SELECT id, title, slug, status, body_md, created_at, updated_at \
+         FROM status_incidents \
+         WHERE status != 'resolved' \
+         ORDER BY updated_at DESC, id DESC \
          LIMIT 10",
     )
-    .bind(organization_id)
     .fetch_all(ctx.db.reader())
     .await?;
 
+    let active_maintenances: Vec<ActiveMaintenance> = sqlx::query_as(
+        "SELECT id, title, body_md, starts_at, ends_at, status \
+         FROM maintenances \
+         WHERE status IN ('scheduled', 'in_progress') \
+         ORDER BY starts_at ASC, id ASC \
+         LIMIT 10",
+    )
+    .fetch_all(ctx.db.reader())
+    .await?;
+
+    let in_maintenance = active_maintenances
+        .iter()
+        .any(|m| m.status == "in_progress");
     let has_outage = monitors.iter().any(|m| m.status == "down")
-        || active_incidents
-            .iter()
-            .any(|inc| inc.severity == "critical" || inc.severity == "major");
-    let has_degraded =
-        monitors.iter().any(|m| m.status == "degraded") || !active_incidents.is_empty();
+        || active_incidents.iter().any(|inc| inc.status == "down");
+    let has_degraded = monitors.iter().any(|m| m.status == "degraded")
+        || active_incidents.iter().any(|inc| inc.status == "degraded");
 
     let (overall_status, overall_label) = if has_outage {
-        ("major_outage".to_string(), "Major outage".to_string())
+        ("major_outage".to_string(), "Service outage".to_string())
+    } else if in_maintenance {
+        (
+            "maintenance".to_string(),
+            "Maintenance in progress".to_string(),
+        )
     } else if has_degraded {
         ("degraded".to_string(), "Degraded performance".to_string())
     } else {
@@ -194,9 +206,10 @@ pub async fn load_or_build_snapshot(
         generated_at: ctx.clock.now_rfc3339(),
         monitors,
         active_incidents,
+        active_maintenances,
     };
 
-    scoped_cache
+    ctx.cache
         .set_json(STATUS_SUMMARY_CACHE_KEY, &snapshot, STATUS_CACHE_TTL_SECS)
         .await?;
 

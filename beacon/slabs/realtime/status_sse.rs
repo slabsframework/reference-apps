@@ -1,33 +1,24 @@
-use axum::{extract::State, http::HeaderMap, response::IntoResponse};
-use axum_extra::extract::CookieJar;
+use axum::{extract::State, response::IntoResponse};
 use slabs::prelude::*;
 
-use crate::discovered_slabs::_limits::{MAX_SSE_GLOBAL, MAX_SSE_PER_IP};
-use crate::discovered_slabs::_organizations::{resolve_viewer_scope, STATUS_REALTIME_TOPIC};
+use crate::discovered_slabs::_limits::{MAX_SSE_GLOBAL, MAX_SSE_PER_IP, STATUS_REALTIME_TOPIC};
 
 pub fn slab() -> SlabDef {
     SlabDef::get("/stream/status", handle)
         .name("realtime.status_sse")
-        .summary("Stream live organization status updates over Server-Sent Events")
+        .summary("Stream live status check updates over Server-Sent Events")
         .public()
 }
 
 async fn handle(
     State(ctx): State<AppCtx>,
     ClientIp(ip): ClientIp,
-    jar: CookieJar,
-    headers: HeaderMap,
 ) -> SlabResult<impl IntoResponse> {
     let guard = ctx
         .realtime
         .acquire_sse_slot(&ip, MAX_SSE_PER_IP, MAX_SSE_GLOBAL)?;
 
-    let scope = match resolve_viewer_scope(&ctx, &jar, &headers).await {
-        Ok(viewer) => viewer.organization_id().unwrap_or("__none__").to_string(),
-        Err(_) => "__none__".to_string(),
-    };
     Ok(ctx
-        .scoped(scope)
         .realtime
         .sse_stream_guarded(STATUS_REALTIME_TOPIC, guard))
 }
@@ -41,7 +32,6 @@ mod tests {
     #[tokio::test]
     async fn streams_text_event_stream_content_type() {
         let app = crate::test_app().await;
-        // Signal shutdown before subscribing; verified fixed in slabs-realtime v0.14.1.
         app.ctx.realtime.shutdown();
 
         let res = app.get("/stream/status").await;
@@ -51,10 +41,7 @@ mod tests {
             .get(header::CONTENT_TYPE)
             .and_then(|v| v.to_str().ok())
             .unwrap_or("");
-        assert!(
-            ct.starts_with("text/event-stream"),
-            "expected text/event-stream content-type, got {ct:?}"
-        );
+        assert!(ct.starts_with("text/event-stream"));
     }
 
     #[tokio::test]
@@ -72,10 +59,10 @@ mod tests {
             );
         }
 
-        let blocked = app.get("/stream/status").await;
-        blocked.assert_status(StatusCode::TOO_MANY_REQUESTS);
+        app.get("/stream/status")
+            .await
+            .assert_status(StatusCode::TOO_MANY_REQUESTS);
 
-        // Dropping one active connection frees a slot immediately.
         guards.pop();
         app.get("/stream/status").await.assert_ok();
     }

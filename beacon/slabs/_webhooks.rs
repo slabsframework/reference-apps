@@ -4,6 +4,9 @@
 use slabs::prelude::*;
 use slabs::webhooks::WebhookRecord;
 
+/// Single-tenant webhook scope shared by all outgoing webhooks on this instance.
+pub const WEBHOOK_SCOPE: &str = "default";
+
 /// DOM id of a webhook's status cell content.
 #[must_use]
 pub fn webhook_status_id(webhook_id: &str) -> String {
@@ -27,7 +30,7 @@ pub fn webhook_status(hook: &WebhookRecord) -> Markup {
             } @else if hook.disabled_at.is_some() {
                 span class="status-pill pill-down" { "Stopped" }
                 span class="text-xs text-muted-foreground" {
-                    "Beacon stopped sending after " (hook.consecutive_failures) " failed attempts in a row."
+                    "Stopped after " (hook.consecutive_failures) " failed attempts in a row."
                 }
             } @else {
                 span class="status-pill pill-pending" { "Paused" }
@@ -89,7 +92,7 @@ mod tests {
         let button =
             webhook_reactivate_button(&hook(false, 50, Some("2026-01-02T00:00:00Z"))).into_string();
         assert!(button.contains("id=\"webhook-reactivate-whk_1\""));
-        assert!(button.contains("hx-post=\"/api/webhooks/whk_1/reactivate\""));
+        assert!(button.contains("hx-post=\"/settings/webhooks/whk_1/reactivate\""));
         assert!(button.contains("hx-swap=\"none\""));
     }
 }

@@ -18,20 +18,19 @@ pub fn slab() -> SlabDef {
 // robots.txt never fetches a blocked page, so it never reads the tag and can still list the
 // bare URL in results.
 const DISALLOWED_PATHS: &[&str] = &[
+    "/setup",
+    "/join/",
     "/monitors",
-    "/organization",
-    "/organizations",
-    "/account",
+    "/maintenance",
+    "/ping/",
+    "/team/",
     "/settings",
-    "/docs",
     "/api/",
     "/auth/",
-    "/invitations/",
     "/subscribe",
     "/unsubscribe",
     "/go/",
     "/stream/",
-    "/ws/",
     "/support/",
     "/webhooks/",
     "/prefs",
@@ -112,7 +111,7 @@ mod tests {
         assert!(body.contains("User-agent: PerplexityBot\nAllow: /"));
         assert!(!body.contains("Disallow: /login"));
         assert!(body.contains("Disallow: /monitors"));
-        assert!(body.contains("Disallow: /invitations/"));
+        assert!(body.contains("Disallow: /join/"));
         assert!(body.contains("Disallow: /go/"));
         assert!(body.contains("Sitemap: https://beaconprobes.com/sitemap.xml"));
         assert!(body.contains("# AI overview: https://beaconprobes.com/llms.txt"));

@@ -10,11 +10,8 @@ use serde::Serialize;
 use serde_json::json;
 use slabs::prelude::*;
 
-use crate::discovered_slabs::_layout::{
-    load_brand_for_viewer, resolve_theme, shell_themed, ShellNav,
-};
+use crate::discovered_slabs::_layout::{load_brand, resolve_theme, shell_themed, ShellNav};
 use crate::discovered_slabs::_limits::max_bug_storage_bytes;
-use crate::discovered_slabs::_organizations::{load_optional_organization, CurrentOrganization};
 
 use super::_helpers::{
     format_byte_size, resolve_attachment_content_type, sanitize_line, sanitize_multiline,
@@ -63,9 +60,7 @@ struct PendingAttachment {
 /// `slabs incidents show`. Reporter context comes first for fast triage.
 fn bug_report_detail(
     user_id: &str,
-    account_role: &str,
     reporter: Option<&(String, String)>,
-    org: Option<&CurrentOrganization>,
     page: Option<&str>,
     attachments: &[StoredAttachment],
     description: &str,
@@ -78,15 +73,6 @@ fn bug_report_detail(
             sanitize_line(email)
         )),
         None => lines.push(format!("Reporter user ID: {user_id}")),
-    }
-    lines.push(format!("Account role: {}", sanitize_line(account_role)));
-    if let Some(org) = org {
-        lines.push(format!(
-            "Organization: {} ({}, role: {})",
-            sanitize_line(&org.name),
-            org.id,
-            sanitize_line(&org.role)
-        ));
     }
     if let Some(path) = page {
         lines.push(format!("Page: {}", sanitize_line(path)));
@@ -301,12 +287,9 @@ async fn handle(
             .bind(&session.user_id)
             .fetch_optional(ctx.db.reader())
             .await?;
-    let current_org = load_optional_organization(&ctx, &jar, Some(&session)).await;
     let detail = bug_report_detail(
         &session.user_id,
-        &session.role,
         reporter.as_ref(),
-        current_org.as_ref(),
         referer_path.as_deref(),
         &stored_attachments,
         &description,
@@ -325,8 +308,6 @@ async fn handle(
             context_json: json!({
                 "title": title,
                 "reporter_user_id": session.user_id,
-                "reporter_role": session.role,
-                "organization_id": current_org.as_ref().map(|org| org.id.as_str()),
                 "referer_path": referer_path,
                 "user_agent": user_agent,
                 "git_sha": ctx.config.git_sha,
@@ -427,13 +408,13 @@ async fn handle(
     }
 
     let theme = resolve_theme(&ctx, &jar);
-    let brand = load_brand_for_viewer(&ctx, current_org.as_ref()).await;
+    let brand = load_brand(&ctx).await;
     Ok((
         StatusCode::CREATED,
         shell_themed(
             &ctx,
             &brand,
-            &ShellNav::new(Some(&session), current_org.as_ref(), return_href),
+            &ShellNav::new(Some(&session), return_href),
             theme,
             "Bug report submitted",
             None,
@@ -520,7 +501,7 @@ mod tests {
         assert_eq!(inc.source_file, "slabs/pages/show_home.rs");
         assert_eq!(inc.route_pattern.as_deref(), Some("/settings/profile"));
         let detail = inc.detail.as_deref().unwrap();
-        assert!(detail.starts_with("Reporter user ID: usr_reporter\nAccount role: member\n"));
+        assert!(detail.starts_with("Reporter user ID: usr_reporter\n"));
         assert!(detail.contains("Page: /settings/profile"));
         assert!(detail.contains("Attachments (1):\n- shot.png (image/png, 22 B, blob blb_"));
         assert!(detail.ends_with("\n\nClicking save does nothing on mobile."));
@@ -598,14 +579,14 @@ mod tests {
     async fn floating_bug_widget_renders_only_for_signed_in_users() {
         let app = crate::test_app().await;
 
-        let anon = app.get("/dashboard").await;
+        let anon = app.get("/").await;
         anon.assert_ok();
         let anon_html = anon.text();
         assert!(!anon_html.contains("data-bug-widget"));
         assert!(!anon_html.contains("/support/report_bug"));
 
         let member_cookie = app.acting_as("usr_member", "member").await;
-        let authed = app.get_with_cookie("/dashboard", &member_cookie).await;
+        let authed = app.get_with_cookie("/", &member_cookie).await;
         authed
             .assert_ok()
             .assert_contains("data-bug-widget")
@@ -640,6 +621,12 @@ mod tests {
     #[tokio::test]
     async fn emails_operator_recipients_with_reporter_details() {
         let app = crate::test_app().await;
+        let now = app.ctx.clock.now_rfc3339();
+        sqlx::query("INSERT INTO users (id, email, name, created_at) VALUES ('usr_member', 'usr_member@example.test', 'usr_member', ?)")
+            .bind(&now)
+            .execute(app.ctx.db.writer())
+            .await
+            .unwrap();
         let (_session, cookie) = app
             .ctx
             .auth
@@ -679,8 +666,6 @@ mod tests {
         assert!(text.contains(&format!("Incident ID: {incident_id}")));
         assert!(text.contains("Source file: slabs/_layout.rs"));
         assert!(text.contains("Reporter: usr_member (usr_member@example.test, usr_member)"));
-        assert!(text.contains("Account role: member"));
-        assert!(text.contains("Organization: Beacon Probes (org_beacon, role: member)"));
         assert!(text.contains("Page: /dashboard"));
         assert!(text.contains("Attachments (1):"));
         assert!(text.contains("- chart.png (image/png, 22 B, blob blb_"));

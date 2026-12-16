@@ -170,9 +170,9 @@ mod tests {
             .unwrap();
 
         sqlx::query(
-            "INSERT INTO subscribers (id, organization_id, email, confirmed, created_at)
-             VALUES ('sub_old_unconf', 'org_beacon', 'ghost@example.com', 0, ?),
-                    ('sub_old_conf', 'org_beacon', 'kept@example.com', 1, ?)",
+            "INSERT INTO subscribers (id, email, confirmed, created_at)
+             VALUES ('sub_old_unconf', 'ghost@example.com', 0, ?),
+                    ('sub_old_conf', 'kept@example.com', 1, ?)",
         )
         .bind(&t0)
         .bind(&t0)

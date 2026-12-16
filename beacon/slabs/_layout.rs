@@ -3,18 +3,14 @@ use slabs::prelude::*;
 use time::{
     format_description::{well_known::Rfc3339, FormatItem},
     macros::format_description,
-    Duration as TimeDuration, OffsetDateTime, UtcOffset,
+    OffsetDateTime, UtcOffset,
 };
+
+use crate::discovered_slabs::_seo::{seo_head_tags, PageSeo, BEACON_REPO_URL};
 
 const DISPLAY_TIMESTAMP_FORMAT: &[FormatItem<'static>] =
     format_description!("[month repr:short] [day padding:none], [year] · [hour]:[minute] UTC");
 
-use crate::discovered_slabs::_organizations::CurrentOrganization;
-use crate::discovered_slabs::_seo::{
-    homepage_faq_items, homepage_spec_items, seo_head_tags, PageSeo, BEACON_REPO_URL,
-};
-
-const HEARTBEAT_SECRET_COOKIE_NAME: &str = "beacon_hb_secret";
 pub const THEME_COOKIE_NAME: &str = "slabs_theme";
 const THEME_COOKIE_TTL: std::time::Duration = std::time::Duration::from_secs(60 * 60 * 24 * 365);
 
@@ -32,59 +28,6 @@ pub fn set_theme_cookie(ctx: &AppCtx, jar: CookieJar, theme: Theme) -> SlabResul
     Ok(jar.add(cookie))
 }
 
-/// Store a one-time encrypted heartbeat secret in a signed HttpOnly cookie scoped to `monitor_id`
-/// so the detail page can show a persistent copyable callout instead of a 4.5s toast.
-pub fn set_one_time_heartbeat_secret(
-    ctx: &AppCtx,
-    jar: CookieJar,
-    monitor_id: &str,
-    secret: &str,
-) -> CookieJar {
-    let payload = format!("{monitor_id}|{secret}");
-    let Ok(encrypted) = ctx.auth.encrypt_str("hb_flash_v1", &payload) else {
-        return jar;
-    };
-    let Ok(cookie) = ctx.auth.sign_cookie(
-        HEARTBEAT_SECRET_COOKIE_NAME,
-        &encrypted,
-        std::time::Duration::from_secs(180),
-    ) else {
-        return jar;
-    };
-    jar.add(cookie)
-}
-
-/// Read and clear the one-time encrypted heartbeat secret cookie if it matches `monitor_id`.
-pub fn take_one_time_heartbeat_secret(
-    ctx: &AppCtx,
-    jar: CookieJar,
-    monitor_id: &str,
-) -> (CookieJar, Option<String>) {
-    let Some(raw) = ctx.auth.verify_cookie(&jar, HEARTBEAT_SECRET_COOKIE_NAME) else {
-        return (jar, None);
-    };
-
-    let Ok(decrypted) = ctx.auth.decrypt_str("hb_flash_v1", &raw) else {
-        return (
-            jar.add(ctx.auth.clear_cookie(HEARTBEAT_SECRET_COOKIE_NAME)),
-            None,
-        );
-    };
-
-    let Some((stored_monitor_id, secret)) = decrypted.split_once('|') else {
-        return (jar, None);
-    };
-
-    if stored_monitor_id != monitor_id {
-        return (jar, None);
-    }
-
-    (
-        jar.add(ctx.auth.clear_cookie(HEARTBEAT_SECRET_COOKIE_NAME)),
-        Some(secret.to_string()),
-    )
-}
-
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct Brand {
     pub site_name: String,
@@ -93,12 +36,11 @@ pub struct Brand {
 }
 
 impl Brand {
-    /// Hardcoded brand used on the homepage and app-level pages without an organization.
     #[must_use]
     pub fn app_default() -> Self {
         Self {
             site_name: "Beacon Probes".to_string(),
-            tagline: "Live endpoint checks and incident updates.".to_string(),
+            tagline: "Live website checks and incident updates.".to_string(),
             logo_blob_id: None,
         }
     }
@@ -122,36 +64,6 @@ pub async fn load_brand(ctx: &AppCtx) -> Brand {
     }
 }
 
-pub async fn load_brand_for_org(
-    ctx: &AppCtx,
-    org: &crate::discovered_slabs::_organizations::CurrentOrganization,
-) -> Brand {
-    let settings_id = crate::discovered_slabs::_organizations::settings_id_for_org(&org.id);
-    match sqlx::query_as::<_, Brand>(
-        "SELECT site_name, tagline, logo_blob_id FROM settings WHERE id = ?",
-    )
-    .bind(settings_id)
-    .fetch_optional(ctx.db.reader())
-    .await
-    {
-        Ok(Some(brand)) => brand,
-        _ => Brand {
-            site_name: org.name.clone(),
-            ..Brand::app_default()
-        },
-    }
-}
-
-pub async fn load_brand_for_viewer(
-    ctx: &AppCtx,
-    org: Option<&crate::discovered_slabs::_organizations::CurrentOrganization>,
-) -> Brand {
-    match org {
-        Some(current_org) => load_brand_for_org(ctx, current_org).await,
-        None => Brand::app_default(),
-    }
-}
-
 pub fn status_badge(status: &str) -> Markup {
     let (label, pill_cls, dot_cls) = match status {
         "up" => (
@@ -164,33 +76,18 @@ pub fn status_badge(status: &str) -> Markup {
             "status-pill pill-resolved",
             "beacon-dot beacon-dot-resolved",
         ),
-        "degraded" => (
+        "degraded" | "monitoring" | "identified" => (
             "Degraded",
             "status-pill pill-degraded",
             "beacon-dot beacon-dot-degraded",
         ),
-        "monitoring" => (
-            "Monitoring",
-            "status-pill pill-monitoring",
+        "maintenance" => (
+            "Maintenance",
+            "status-pill pill-info",
             "beacon-dot beacon-dot-monitoring",
         ),
-        "identified" => (
-            "Identified",
-            "status-pill pill-identified",
-            "beacon-dot beacon-dot-identified",
-        ),
-        "down" => (
-            "Outage",
-            "status-pill pill-down",
-            "beacon-dot beacon-dot-down",
-        ),
-        "investigating" => (
-            "Investigating",
-            "status-pill pill-down",
-            "beacon-dot beacon-dot-down",
-        ),
-        "critical" | "major" => (
-            "Outage",
+        "down" | "investigating" | "critical" | "major" => (
+            "Down",
             "status-pill pill-down",
             "beacon-dot beacon-dot-down",
         ),
@@ -208,19 +105,6 @@ pub fn status_badge(status: &str) -> Markup {
     }
 }
 
-pub fn severity_badge(severity: &str) -> Markup {
-    let (label, badge_cls) = match severity {
-        "critical" => ("Critical", "severity-badge severity-critical"),
-        "major" => ("Major", "severity-badge severity-major"),
-        "minor" => ("Minor", "severity-badge severity-minor"),
-        _ => (severity, "severity-badge severity-default"),
-    };
-    maud! {
-        span class=(badge_cls) { (label) }
-    }
-}
-
-/// Unified 24x24 Lucide-style stroke icons (`stroke-width="1.9"`).
 #[must_use]
 pub fn icon_check_circle(class: &str) -> Markup {
     maud! {
@@ -279,30 +163,6 @@ pub fn icon_check(class: &str) -> Markup {
     maud! {
         svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" class=(class) aria-hidden="true" {
             path d="M20 6 9 17l-5-5" {}
-        }
-    }
-}
-
-#[must_use]
-pub fn icon_arrow_right(class: &str) -> Markup {
-    maud! {
-        svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" class=(class) aria-hidden="true" {
-            path d="M5 12h14" {}
-            path d="m13 6 6 6-6 6" {}
-        }
-    }
-}
-
-#[must_use]
-pub fn icon_grip_vertical(class: &str) -> Markup {
-    maud! {
-        svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" class=(class) aria-hidden="true" {
-            circle cx="9" cy="5" r="1" fill="currentColor" {}
-            circle cx="9" cy="12" r="1" fill="currentColor" {}
-            circle cx="9" cy="19" r="1" fill="currentColor" {}
-            circle cx="15" cy="5" r="1" fill="currentColor" {}
-            circle cx="15" cy="12" r="1" fill="currentColor" {}
-            circle cx="15" cy="19" r="1" fill="currentColor" {}
         }
     }
 }
@@ -389,41 +249,25 @@ pub fn format_timestamp(raw: &str) -> Markup {
 #[derive(Clone, Copy)]
 pub struct ShellNav<'a> {
     pub session: Option<&'a Session>,
-    pub org: Option<&'a CurrentOrganization>,
     pub current_path: &'a str,
-    /// Header nav section to highlight (`"Dashboard"`, `"Incidents"`, ...); empty for none.
     pub active_section: &'a str,
 }
 
 impl<'a> ShellNav<'a> {
     #[must_use]
-    pub fn new(
-        session: Option<&'a Session>,
-        org: Option<&'a CurrentOrganization>,
-        current_path: &'a str,
-    ) -> Self {
+    pub fn new(session: Option<&'a Session>, current_path: &'a str) -> Self {
         Self {
             session,
-            org,
             current_path,
             active_section: "",
         }
     }
 
-    /// Highlight `section` in the header navigation.
     #[must_use]
     pub const fn section(mut self, section: &'a str) -> Self {
         self.active_section = section;
         self
     }
-}
-
-pub fn org_initial(name: &str) -> String {
-    name.trim()
-        .chars()
-        .next()
-        .map(|ch| ch.to_uppercase().to_string())
-        .unwrap_or_else(|| "B".to_string())
 }
 
 pub fn shell_themed(
@@ -454,8 +298,6 @@ pub fn shell_themed_with_seo(
     body: Markup,
 ) -> Markup {
     let session = nav.session;
-    let org = nav.org;
-    let current_path = nav.current_path;
     let title = nav.active_section;
     let page_title = seo.full_title.clone();
 
@@ -473,12 +315,6 @@ pub fn shell_themed_with_seo(
         Theme::System => ("system", "light", "Switch theme to light"),
     };
 
-    let brand_href = if session.is_some() && org.is_some() {
-        crate::routes::status::show_status()
-    } else {
-        crate::routes::status::show_home()
-    };
-
     let page = html::Page::new(
         page_title,
         maud! {
@@ -486,7 +322,7 @@ pub fn shell_themed_with_seo(
             div class="min-h-screen flex flex-col beacon-canvas" {
                 header class="bc-header" {
                     div class="mx-auto w-full max-w-4xl px-4 sm:px-6 min-h-14 py-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-2" {
-                        a href=(brand_href) class="flex items-center gap-2.5 font-semibold tracking-tight text-foreground shrink-0" {
+                        a href=(crate::routes::status::show_status()) class="flex items-center gap-2.5 font-semibold tracking-tight text-foreground shrink-0" {
                             @if let Some(ref blob_id) = brand.logo_blob_id {
                                 img src=(crate::routes::status::serve_logo(blob_id)) alt=(brand.site_name) width="32" height="32" class="h-8 w-8 rounded-lg object-cover border border-border";
                             } @else {
@@ -506,38 +342,25 @@ pub fn shell_themed_with_seo(
                         nav aria-label="Primary" class="flex flex-wrap items-center gap-1 text-sm" {
                             a
                                 href=(crate::routes::status::show_status())
-                                class=(nav_pill(title == "Dashboard"))
-                                aria-current=[if title == "Dashboard" { Some("page") } else { None }]
-                            { "Dashboard" }
+                                class=(nav_pill(title == "Status"))
+                                aria-current=[if title == "Status" { Some("page") } else { None }]
+                            { "Status" }
                             a
                                 href=(crate::routes::incidents::list_incidents())
                                 class=(nav_pill(title == "Incidents"))
                                 aria-current=[if title == "Incidents" { Some("page") } else { None }]
                             { "Incidents" }
                             @if session.is_some() {
-                                @if org.is_some() {
-                                    a
-                                        href=(crate::routes::monitors::list_monitors())
-                                        class=(nav_pill(title == "Monitors"))
-                                        aria-current=[if title == "Monitors" { Some("page") } else { None }]
-                                    { "Monitors" }
-                                    a
-                                        href=(crate::routes::organizations::show_organization())
-                                        class=(nav_pill(title == "Organization" || title == "Organization members" || title == "Delete organization"))
-                                        aria-current=[if title == "Organization" || title == "Organization members" || title == "Delete organization" { Some("page") } else { None }]
-                                    { "Organization" }
-                                    a
-                                        href=(crate::routes::docs::show_docs())
-                                        class=(nav_pill(title == "Docs"))
-                                        aria-current=[if title == "Docs" { Some("page") } else { None }]
-                                    { "Docs" }
-                                } @else {
-                                    a
-                                        href=(crate::routes::organizations::list_organizations())
-                                        class=(nav_pill(title == "Organizations"))
-                                        aria-current=[if title == "Organizations" { Some("page") } else { None }]
-                                    { "Organizations" }
-                                }
+                                a
+                                    href=(crate::routes::monitors::list_monitors())
+                                    class=(nav_pill(title == "Monitors"))
+                                    aria-current=[if title == "Monitors" { Some("page") } else { None }]
+                                { "Monitors" }
+                                a
+                                    href=(crate::routes::settings::show_settings())
+                                    class=(nav_pill(title == "Settings"))
+                                    aria-current=[if title == "Settings" { Some("page") } else { None }]
+                                { "Settings" }
                             }
 
                             span class="bc-nav-sep hidden sm:inline-block" aria-hidden="true" {}
@@ -576,80 +399,9 @@ pub fn shell_themed_with_seo(
                             }
 
                             @if let Some(ses) = session {
-                                details class="bc-account-menu ml-1" data-account-menu="" {
-                                    summary
-                                        class="btn-outline btn-sm bc-account-trigger"
-                                        aria-label="Account and organization menu"
-                                        data-account-menu-trigger=""
-                                    {
-                                        span class="bc-account-trigger-label" { "Account" }
-                                        (icon_chevron_down("h-3.5 w-3.5 bc-account-chevron"))
-                                    }
-                                    div class="bc-account-popover" data-account-menu-panel="" {
-                                        @if let Some(current_org) = org {
-                                            @if current_org.memberships.len() > 1 {
-                                                div class="bc-account-section" {
-                                                    a
-                                                        href=(crate::routes::organizations::list_organizations())
-                                                        class="bc-account-menu-heading-link"
-                                                    {
-                                                        span { "Switch organization" }
-                                                        (icon_chevron_right("h-3.5 w-3.5 shrink-0"))
-                                                    }
-                                                    div class="bc-account-org-list" {
-                                                        @for membership in &current_org.memberships {
-                                                            @let is_current = membership.organization_id == current_org.id;
-                                                            form
-                                                                method="post"
-                                                                action=(crate::routes::organizations::switch_organization())
-                                                                class="bc-account-form"
-                                                            {
-                                                                input type="hidden" name="organization_id" value=(membership.organization_id);
-                                                                input type="hidden" name="next" value=(current_path);
-                                                                button
-                                                                    type="submit"
-                                                                    class=(if is_current { "bc-account-menu-item bc-account-menu-item-active" } else { "bc-account-menu-item" })
-                                                                    aria-current=[is_current.then_some("true")]
-                                                                {
-                                                                    span class="bc-account-org-badge" aria-hidden="true" {
-                                                                        (org_initial(&membership.name))
-                                                                    }
-                                                                    span class="bc-account-org-name" { (membership.name) }
-                                                                    @if is_current {
-                                                                        (icon_check("h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400"))
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                                div class="bc-account-menu-sep" role="separator" {}
-                                            }
-                                        } @else {
-                                            div class="bc-account-section" {
-                                                a
-                                                    href=(crate::routes::organizations::list_organizations())
-                                                    class="bc-account-menu-item"
-                                                {
-                                                    span class="bc-account-org-name" { "Organizations" }
-                                                    (icon_chevron_right("h-3.5 w-3.5 shrink-0 text-muted-foreground"))
-                                                }
-                                            }
-                                            div class="bc-account-menu-sep" role="separator" {}
-                                        }
-                                        @let on_account_page = matches!(title, "Account" | "Settings" | "Change password" | "Delete account");
-                                        a
-                                            href=(crate::routes::settings::show_settings())
-                                            class=(if on_account_page { "bc-account-menu-item bc-account-menu-item-active" } else { "bc-account-menu-item" })
-                                            aria-current=[on_account_page.then_some("page")]
-                                        { "Account" }
-                                        form method="post" action=(crate::routes::auth::logout()) class="bc-account-form" {
-                                            input type="hidden" name="csrf_token" value=(html::action_token(&ctx.auth, &ses.id, &axum::http::Method::POST, crate::routes::auth::logout()));
-                                            button type="submit" class="bc-account-menu-item bc-account-menu-logout" {
-                                                "Log out"
-                                            }
-                                        }
-                                    }
+                                form method="post" action=(crate::routes::auth::logout()) class="inline-flex ml-1" {
+                                    input type="hidden" name="csrf_token" value=(html::action_token(&ctx.auth, &ses.id, &axum::http::Method::POST, crate::routes::auth::logout()));
+                                    button type="submit" class="btn-outline btn-sm" { "Sign out" }
                                 }
                             } @else {
                                 a href=(crate::routes::auth::show_login()) class="btn-outline btn-sm ml-1" { "Sign in" }
@@ -675,10 +427,7 @@ pub fn shell_themed_with_seo(
                             span { (brand.site_name) " · " (brand.tagline) }
                         }
                         nav aria-label="Footer" class="bc-footer-nav" {
-                            @if session.is_none() {
-                                a href=(crate::routes::status::show_home()) class="hover:text-foreground transition-colors" { "Home" }
-                            }
-                            a href=(crate::routes::status::show_status()) class="hover:text-foreground transition-colors" { "Dashboard" }
+                            a href=(crate::routes::status::show_status()) class="hover:text-foreground transition-colors" { "Status" }
                             a href=(crate::routes::incidents::list_incidents()) class="hover:text-foreground transition-colors" { "Incidents" }
                             a
                                 href=(BEACON_REPO_URL)
@@ -694,10 +443,6 @@ pub fn shell_themed_with_seo(
     )
     .theme(theme)
     .description(seo.description.clone())
-    // Beacon Probes does not use `morph` swaps; idiomorph-ext's `isInlineSwap` treats
-    // non-morph OOB swap styles (`beforeend`, `afterbegin`) as inline swaps,
-    // which causes HTMX to insert wrapper `<tbody>` elements instead of their
-    // `<tr>` children.
     .with_idiomorph(false)
     .stylesheets(ctx.assets.stylesheet_urls_slice())
     .scripts(ctx.assets.behavior_urls_slice())
@@ -706,7 +451,6 @@ pub fn shell_themed_with_seo(
     .icon(ctx.assets.url("icon.svg"))
     .apple_touch_icon(ctx.assets.url("apple-touch-icon.png"))
     .head(seo_head_tags(seo));
-    // Only indexable pages carry a canonical link; see `PageSeo::canonical_url`.
     let page = match &seo.canonical_url {
         Some(canonical) => page.canonical(canonical.clone()),
         None => page,
@@ -714,7 +458,6 @@ pub fn shell_themed_with_seo(
     page.render()
 }
 
-/// Render a floating, dismissible, auto-hiding toast for one-shot [`Flash`] messages.
 pub fn flash_toast(flash: Option<&Flash>) -> Markup {
     let Some(flash) = flash else {
         return maud! {};
@@ -785,7 +528,6 @@ pub fn flash_toast(flash: Option<&Flash>) -> Markup {
     }
 }
 
-/// Minimal probe seed row rendered in the Live Probe Stream terminal on first paint.
 pub struct SeedProbe<'a> {
     pub name: &'a str,
     pub status: &'a str,
@@ -804,7 +546,7 @@ fn format_clock_time(iso: &str) -> String {
     "--:--:--".to_string()
 }
 
-/// Render the Live Probe Stream terminal shown to logged-out visitors, seeded with the latest checks and an animated waiting row.
+/// Render the calm Live Check Log streamed over Server-Sent Events (no fake OS chrome).
 #[must_use]
 pub fn render_probe_terminal(seeded: &[SeedProbe<'_>]) -> Markup {
     maud! {
@@ -813,21 +555,12 @@ pub fn render_probe_terminal(seeded: &[SeedProbe<'_>]) -> Markup {
             class="probe-terminal"
             data-probe-terminal=""
             data-sse-url=(crate::routes::realtime::status_sse())
-            aria-label="Live probe stream"
+            aria-label="Live check log"
         {
             div class="probe-terminal-header" {
                 div class="probe-terminal-title" {
-                    span class="probe-window-dots" aria-hidden="true" {
-                        span class="probe-window-dot probe-window-dot-red" {}
-                        span class="probe-window-dot probe-window-dot-amber" {}
-                        span class="probe-window-dot probe-window-dot-green" {}
-                    }
                     span class="probe-terminal-cmd" {
-                        strong { "Live probe stream" }
-                        span class="probe-terminal-subcmd" {
-                            "  ·  tail -f "
-                            (crate::routes::realtime::status_sse())
-                        }
+                        strong { "Live check log" }
                     }
                 }
                 div class="probe-terminal-controls" {
@@ -859,7 +592,7 @@ pub fn render_probe_terminal(seeded: &[SeedProbe<'_>]) -> Markup {
                 role="log"
                 aria-live="polite"
                 aria-relevant="additions"
-                aria-label="Live probe results"
+                aria-label="Live check results"
             {
                 @for probe in seeded {
                     @let tone = match probe.status {
@@ -889,20 +622,20 @@ pub fn render_probe_terminal(seeded: &[SeedProbe<'_>]) -> Markup {
                         time class="probe-ts" datetime=(probe.checked_at) title=(probe.checked_at) {
                             (format_clock_time(probe.checked_at))
                         }
-                        span class="probe-tag probe-tag-probe" { "PROBE" }
+                        span class="probe-tag probe-tag-probe" { "CHECK" }
                         span class="probe-name" { (probe.name) }
                         span class=(code_cls) {
                             @if let Some(code) = probe.status_code {
                                 "HTTP " (code)
                             } @else {
-                                "PENDING"
+                                "N/A"
                             }
                         }
                         span class=(lat_cls) {
                             @if let Some(ms) = probe.latency_ms {
                                 (ms) " ms"
                             } @else {
-                                "N/A"
+                                "--"
                             }
                         }
                         span class=(format!("probe-status probe-status-{tone}")) { (label) }
@@ -917,8 +650,7 @@ pub fn render_probe_terminal(seeded: &[SeedProbe<'_>]) -> Markup {
                         span class="probe-radar-pulse" {}
                     }
                     span {
-                        span data-waiting-text="" { "Listening for next probe" }
-                        span class="probe-cursor" aria-hidden="true" {}
+                        span data-waiting-text="" { "Waiting for next check" }
                     }
                 }
                 span class="probe-waiting-meta" data-waiting-elapsed="" { "0s" }
@@ -927,253 +659,17 @@ pub fn render_probe_terminal(seeded: &[SeedProbe<'_>]) -> Markup {
     }
 }
 
-/// Render the landing-page hero anchored with real live telemetry.
-#[must_use]
-pub fn render_marketing_hero(
-    overall_status: &str,
-    overall_label: &str,
-    up_count: usize,
-    total_count: usize,
-    avg_latency: Option<i64>,
-    is_authenticated: bool,
-) -> Markup {
-    let pill_cls = match overall_status {
-        "major_outage" => "status-pill pill-down",
-        "degraded" => "status-pill pill-degraded",
-        _ => "status-pill pill-up",
-    };
-    let dot_cls = match overall_status {
-        "major_outage" => "beacon-dot beacon-dot-down",
-        "degraded" => "beacon-dot beacon-dot-degraded",
-        _ => "beacon-dot beacon-dot-up",
-    };
-
-    maud! {
-        section class="bc-mkt-hero" data-overall-status=(overall_status) {
-            div class="bc-mkt-hero-inner" {
-                a href=(crate::routes::status::show_status()) class=(pill_cls) {
-                    span class=(dot_cls) aria-hidden="true" {}
-                    span { (overall_label) }
-                    @if total_count > 0 {
-                        span class="opacity-60" aria-hidden="true" { "·" }
-                        span class="font-mono" { (up_count) "/" (total_count) " healthy" }
-                    }
-                    @if let Some(ms) = avg_latency {
-                        span class="opacity-60" aria-hidden="true" { "·" }
-                        span class="font-mono" { (ms) " ms" }
-                    }
-                }
-
-                h1 class="bc-mkt-headline" {
-                    "Uptime monitoring"
-                    br;
-                    span class="bc-mkt-headline-muted" { "on a live status page" }
-                }
-
-                p class="bc-mkt-subhead" {
-                    "Beacon Probes is an open-source uptime monitor and public status page. It checks your HTTP endpoints every 60 seconds, opens incidents after two consecutive failures, and sends email or signed webhook alerts. Use this hosted instance now, or "
-                    a
-                        href=(BEACON_REPO_URL)
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        class="font-medium text-foreground underline underline-offset-4 hover:opacity-80 transition-opacity"
-                    {
-                        "self-host your own copy"
-                    }
-                    "."
-                }
-
-                div class="bc-mkt-actions" {
-                    @if !is_authenticated {
-                        a href=(format!("{}#create-account", crate::routes::auth::show_login())) class="btn btn-lg" {
-                            "Create an account"
-                            (icon_arrow_right("h-4 w-4"))
-                        }
-                        a href=(crate::routes::status::show_status()) class="btn-outline btn-lg" {
-                            "View the dashboard"
-                        }
-                    } @else {
-                        a href=(crate::routes::status::show_status()) class="btn btn-lg" {
-                            "Open dashboard"
-                            (icon_arrow_right("h-4 w-4"))
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-/// Render the product feature, specification, and FAQ sections shown on the landing page.
-#[must_use]
-pub fn render_marketing_bento() -> Markup {
-    maud! {
-        section id="monitoring" class="space-y-3" aria-labelledby="heading-monitoring" {
-            div class="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1" {
-                h2 id="heading-monitoring" class="text-base font-semibold tracking-[-0.015em]" { "How Beacon Probes monitors endpoints" }
-                span class="text-xs text-muted-foreground" {
-                    "Hosted here, or "
-                    a
-                        href=(BEACON_REPO_URL)
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        class="underline underline-offset-4 hover:text-foreground transition-colors"
-                    {
-                        "self-hosted"
-                    }
-                }
-            }
-            div class="bc-bento-grid" {
-                article class="bc-bento-card" {
-                    span class="bc-bento-icon" aria-hidden="true" {
-                        svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" class="h-4 w-4" {
-                            path d="M22 12h-4l-3 9L9 3l-3 9H2" {}
-                        }
-                    }
-                    h3 class="text-sm font-semibold text-foreground" { "Scheduled HTTP checks" }
-                    p class="text-xs leading-relaxed text-muted-foreground" {
-                        "Beacon Probes checks each URL every 60 seconds over GET or HEAD and blocks private network addresses. It encrypts saved access headers with AES-256-GCM and accepts check-ins from background jobs."
-                    }
-                }
-                article class="bc-bento-card" {
-                    span class="bc-bento-icon" aria-hidden="true" {
-                        svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" class="h-4 w-4" {
-                            path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" {}
-                            path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" {}
-                        }
-                    }
-                    h3 class="text-sm font-semibold text-foreground" { "Email and webhook alerts" }
-                    p class="text-xs leading-relaxed text-muted-foreground" {
-                        "Two consecutive failed checks open an incident and send signed HMAC-SHA256 webhooks. Email subscribers confirm before receiving alerts. Responders see who is viewing the same incident live."
-                    }
-                }
-                article class="bc-bento-card" {
-                    span class="bc-bento-icon" aria-hidden="true" {
-                        svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" class="h-4 w-4" {
-                            rect width="18" height="18" x="3" y="3" rx="2" {}
-                            path d="m10 9-3 3 3 3" {}
-                            path d="m14 15 3-3-3-3" {}
-                        }
-                    }
-                    h3 class="text-sm font-semibold text-foreground" { "Hosted or self-hosted" }
-                    p class="text-xs leading-relaxed text-muted-foreground" {
-                        "Run your monitors on this hosted instance, or "
-                        a
-                            href=(BEACON_REPO_URL)
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            class="font-medium text-foreground underline underline-offset-4 hover:opacity-80 transition-opacity"
-                        {
-                            "self-host your own copy"
-                        }
-                        " under the MIT license. Beacon Probes runs as a single server with automatic backups and no separate database or queue to manage."
-                    }
-                }
-            }
-        }
-
-        section id="status-pages" class="space-y-3" aria-labelledby="heading-status-pages" {
-            div class="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1" {
-                h2 id="heading-status-pages" class="text-base font-semibold tracking-[-0.015em]" { "Public status pages and incident response" }
-                span class="text-xs text-muted-foreground" { "Live uptime history and team coordination" }
-            }
-            div class="bc-editorial-list" {
-                article class="bc-editorial-row" {
-                    div class="bc-editorial-lead" {
-                        span class="bc-editorial-index" aria-hidden="true" { "01" }
-                        h3 class="text-sm font-semibold text-foreground" { "Live status page and history" }
-                    }
-                    p class="bc-editorial-copy" {
-                        "Publish a "
-                        a href=(crate::routes::status::show_status()) class="font-medium text-foreground underline underline-offset-4 hover:opacity-80 transition-opacity" {
-                            "public status page"
-                        }
-                        " with the last 60 checks, millisecond response times, and a live Server-Sent Events stream. New results appear as each check finishes."
-                    }
-                }
-                article class="bc-editorial-row" {
-                    div class="bc-editorial-lead" {
-                        span class="bc-editorial-index" aria-hidden="true" { "02" }
-                        h3 class="text-sm font-semibold text-foreground" { "Coordinated incident workflow" }
-                    }
-                    p class="bc-editorial-copy" {
-                        "Publish "
-                        a href=(crate::routes::incidents::list_incidents()) class="font-medium text-foreground underline underline-offset-4 hover:opacity-80 transition-opacity" {
-                            "incident reports"
-                        }
-                        " and acknowledge alerts in one click. Beacon Probes blocks conflicting edits from teammates and escalates unacknowledged outages after 15 minutes."
-                    }
-                }
-                article class="bc-editorial-row" {
-                    div class="bc-editorial-lead" {
-                        span class="bc-editorial-index" aria-hidden="true" { "03" }
-                        h3 class="text-sm font-semibold text-foreground" { "Branded and scriptable" }
-                    }
-                    p class="bc-editorial-copy" {
-                        "Upload your logo and tagline, with light and dark themes built in. Manage monitors and incidents through the JSON API with scoped tokens, or connect signed webhooks. Every change goes into an audit log."
-                    }
-                }
-            }
-        }
-
-        section id="specifications" class="space-y-3" aria-labelledby="heading-specifications" {
-            div class="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1" {
-                h2 id="heading-specifications" class="text-base font-semibold tracking-[-0.015em]" { "Technical specifications" }
-                span class="text-xs text-muted-foreground" { "Defaults and operational limits" }
-            }
-            div class="bc-panel overflow-hidden" {
-                table class="bc-spec-table" {
-                    caption class="sr-only" { "Beacon Probes technical specifications" }
-                    thead {
-                        tr {
-                            th scope="col" { "Capability" }
-                            th scope="col" { "Details" }
-                        }
-                    }
-                    tbody {
-                        @for spec in homepage_spec_items() {
-                            tr {
-                                th scope="row" { (spec.capability) }
-                                td { (spec.detail) }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        section id="faq" class="space-y-3" aria-labelledby="heading-faq" {
-            div class="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1" {
-                h2 id="heading-faq" class="text-base font-semibold tracking-[-0.015em]" { "Frequently asked questions" }
-                span class="text-xs text-muted-foreground" { "Monitoring, alerts, and self-hosting" }
-            }
-            div class="bc-faq-grid" {
-                @for item in homepage_faq_items() {
-                    article class="bc-faq-item" {
-                        h3 class="text-sm font-semibold text-foreground" { (item.question) }
-                        p class="text-xs leading-relaxed text-muted-foreground" { (item.answer) }
-                    }
-                }
-            }
-        }
-    }
-}
-
-/// Render the closing subscribe and sign-up band shown only to logged-out visitors.
+/// Render the closing subscribe band shown to public visitors.
 #[must_use]
 pub fn render_subscribe_cta() -> Markup {
     maud! {
         section id="subscribe" class="bc-cta-band" {
             div class="space-y-1.5 max-w-md" {
                 h2 class="text-base font-semibold tracking-[-0.015em] text-foreground" {
-                    "Subscribe to incident emails"
+                    "Get outage emails"
                 }
                 p class="text-xs leading-relaxed text-muted-foreground" {
-                    "Enter your email to get notified when an incident opens or resolves, or "
-                    a href=(format!("{}#create-account", crate::routes::auth::show_login())) class="font-medium text-foreground underline underline-offset-4 hover:opacity-80" {
-                        "create an account"
-                    }
-                    " to manage monitors."
+                    "Receive an email when a service goes down and one recovery email when it comes back up."
                 }
             }
             div id="subscribe-slot" class="w-full sm:w-auto sm:min-w-[340px]" {
@@ -1202,7 +698,7 @@ pub fn render_subscribe_cta() -> Markup {
     }
 }
 
-/// Render the bottom-right floating bug-report widget and anchored dialog for signed-in users.
+/// Render the built-in Slabs bug-report widget for signed-in teammates.
 #[must_use]
 pub fn bug_report_widget(source_file: &str) -> Markup {
     maud! {
@@ -1223,7 +719,7 @@ pub fn bug_report_widget(source_file: &str) -> Markup {
                             "Report a bug"
                         }
                         p id="bug-report-dialog-desc" class="text-xs leading-relaxed text-muted-foreground" {
-                            "Send diagnostics and optional screenshots to the runtime incident inbox."
+                            "Send a short note and optional screenshots to the issue log."
                         }
                     }
                     button
@@ -1255,263 +751,62 @@ pub fn bug_report_widget(source_file: &str) -> Markup {
     }
 }
 
-/// Render a responsive Basecoat bug-report form posting multipart data to `/support/report_bug`.
+#[must_use]
 pub fn bug_report_form(source_file: &str) -> Markup {
     maud! {
         form
             method="post"
             action=(crate::routes::support::report_bug())
             enctype="multipart/form-data"
+            class="space-y-3.5"
             data-bug-report-form=""
-            class="form grid gap-4 w-full"
         {
             input type="hidden" name="source_file" value=(source_file);
-            div class="grid gap-1.5" {
-                label for="bug-report-title" class="label" { "Summary, optional" }
+
+            div class="space-y-1.5" {
+                label for="bug-report-title" class="label" { "Summary" }
                 input
                     id="bug-report-title"
                     name="title"
                     type="text"
                     maxlength="200"
-                    placeholder="Short summary of what went wrong"
+                    placeholder="Short summary (optional)"
                     class="input w-full";
             }
-            div class="grid gap-1.5" {
+
+            div class="space-y-1.5" {
                 label for="bug-report-description" class="label" { "What happened?" }
                 textarea
                     id="bug-report-description"
                     name="description"
+                    rows="4"
                     required
                     minlength="3"
                     maxlength="4000"
-                    rows="4"
-                    placeholder="Describe what you expected and what happened instead."
-                    class="textarea w-full" {}
+                    placeholder="Describe what you saw and what you expected."
+                    class="textarea w-full"
+                {}
             }
-            div class="grid gap-1.5" {
-                label for="bug-report-attachments" class="label" {
-                    "Attachments, up to 3 files"
-                }
+
+            div class="space-y-1.5" {
+                label for="bug-report-attachments" class="label" { "Screenshots or logs" }
                 input
                     id="bug-report-attachments"
                     name="attachments"
                     type="file"
                     multiple
-                    accept="image/png,image/jpeg,image/webp,image/gif,text/plain,.txt,.log"
-                    aria-describedby="bug-report-attachments-hint"
+                    accept="image/png,image/jpeg,image/webp,image/gif,text/plain,application/json,application/pdf"
                     class="input w-full";
-                p id="bug-report-attachments-hint" class="text-xs text-muted-foreground" {
-                    "PNG, JPEG, WebP, GIF, TXT, and LOG. Up to 5 MiB per file, 10 MiB total."
+                p class="text-xs text-muted-foreground" {
+                    "Up to 3 files, 5 MB each."
                 }
             }
-            div id="bug-report-form-error" role="alert" aria-live="assertive" class="empty:hidden" data-bug-error="" {}
-            button type="submit" class="btn w-full sm:w-auto justify-self-start" { "Submit bug report" }
-        }
-    }
-}
 
-pub const SUBSCRIBER_CONFIRMATION_TTL_HOURS: i64 = 48;
+            div class="bc-bug-error" role="alert" data-bug-error="" hidden {}
 
-#[derive(Debug, Clone, sqlx::FromRow)]
-pub struct SubscriberRow {
-    pub id: String,
-    pub email: String,
-    pub confirmed: i64,
-    pub created_at: String,
-    pub confirmed_at: Option<String>,
-    pub invitation_sent_at: Option<String>,
-    /// The email belongs to a member of the subscriber's organization. Members
-    /// manage their own alerts from Account settings, so admins cannot remove them.
-    pub is_member: bool,
-    /// Action token for the admin unsubscribe form, set after the query only for
-    /// rows the viewer may remove.
-    #[sqlx(skip)]
-    pub remove_token: Option<String>,
-}
-
-/// Mints the unsubscribe action token for every row an admin may remove. Call it
-/// only after confirming the viewer administers the organization.
-pub fn attach_subscriber_remove_tokens(
-    ctx: &AppCtx,
-    session_id: &str,
-    subscribers: &mut [SubscriberRow],
-) {
-    for sub in subscribers.iter_mut().filter(|sub| !sub.is_member) {
-        sub.remove_token = Some(html::action_token(
-            &ctx.auth,
-            session_id,
-            &axum::http::Method::POST,
-            &crate::routes::subscribers::remove_subscriber(&sub.id),
-        ));
-    }
-}
-
-#[derive(Debug, Clone)]
-pub struct SubscriberInvitationState {
-    pub sent_at: String,
-    pub expires_at: String,
-    pub expired: bool,
-}
-
-pub fn subscriber_invitation_state(
-    sub: &SubscriberRow,
-    now: OffsetDateTime,
-) -> SubscriberInvitationState {
-    let sent_at = sub
-        .invitation_sent_at
-        .as_deref()
-        .unwrap_or(&sub.created_at)
-        .to_string();
-    let sent_dt = OffsetDateTime::parse(&sent_at, &Rfc3339)
-        .map(|dt| dt.to_offset(UtcOffset::UTC))
-        .unwrap_or(now);
-    let expires_dt = sent_dt + TimeDuration::hours(SUBSCRIBER_CONFIRMATION_TTL_HOURS);
-    let expires_at = format_rfc3339(expires_dt);
-    let expired = now >= expires_dt;
-    SubscriberInvitationState {
-        sent_at,
-        expires_at,
-        expired,
-    }
-}
-
-pub fn render_subscriber_row(
-    sub: &SubscriberRow,
-    now: OffsetDateTime,
-    can_administer: bool,
-) -> Markup {
-    let row_id = format!("subscriber-row-{}", sub.id);
-    let confirmed = sub.confirmed != 0;
-    let invite = if confirmed {
-        None
-    } else {
-        Some(subscriber_invitation_state(sub, now))
-    };
-
-    maud! {
-        tr id=(row_id) data-subscriber-id=(sub.id) {
-            td class="font-medium break-all" { (sub.email) }
-            td {
-                @if confirmed {
-                    span class="status-pill pill-up" { "Confirmed" }
-                } @else if invite.as_ref().is_some_and(|i| i.expired) {
-                    div class="flex flex-wrap items-center gap-1.5" {
-                        span class="status-pill pill-pending" { "Pending" }
-                        span class="status-pill pill-down" { "Invitation expired" }
-                    }
-                } @else {
-                    span class="status-pill pill-pending" { "Pending" }
-                }
-            }
-            td class="text-xs text-muted-foreground" {
-                @if confirmed {
-                    @let confirmed_at = sub.confirmed_at.as_deref().unwrap_or(&sub.created_at);
-                    span { "Confirmed " (format_timestamp(confirmed_at)) }
-                } @else if let Some(ref inv) = invite {
-                    @if inv.expired {
-                        span { "Expired " (format_timestamp(&inv.expires_at)) }
-                    } @else {
-                        span { "Expires " (format_timestamp(&inv.expires_at)) }
-                    }
-                }
-            }
-            @if can_administer {
-                td class="text-right" {
-                    div class="inline-flex flex-wrap items-center justify-end gap-2" {
-                        @if !confirmed {
-                            form
-                                method="post"
-                                action=(crate::routes::subscribers::resend_invitation(&sub.id))
-                                hx-post=(crate::routes::subscribers::resend_invitation(&sub.id))
-                                hx-target=(format!("#subscriber-row-{}", sub.id))
-                                hx-swap="outerHTML"
-                                hx-disabled-elt="find button"
-                                class="inline-flex"
-                            {
-                                button type="submit" class="btn-outline btn-sm" {
-                                    "Resend invitation"
-                                }
-                            }
-                        }
-                        @if let Some(token) = sub.remove_token.as_deref() {
-                            form
-                                method="post"
-                                action=(crate::routes::subscribers::remove_subscriber(&sub.id))
-                                class="inline-flex"
-                            {
-                                input type="hidden" name="csrf_token" value=(token);
-                                button
-                                    type="submit"
-                                    class="btn-outline btn-sm"
-                                    aria-label=(format!("Unsubscribe {}", sub.email))
-                                {
-                                    "Unsubscribe"
-                                }
-                            }
-                        } @else if sub.is_member {
-                            span class="text-xs text-muted-foreground" { "Member" }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-/// Render an inline card that lets a signed-in user verify their email address with a 6-digit code.
-pub fn render_email_verification_card(email: &str, reason: &str, return_to: &str) -> Markup {
-    maud! {
-        article id="verify-email-card" class="card min-w-0" {
-            header {
-                div class="flex flex-wrap items-start justify-between gap-3" {
-                    div class="space-y-0.5 min-w-0" {
-                        h2 class="text-base font-semibold tracking-[-0.015em]" { "Verify your email address" }
-                        p { (reason) }
-                    }
-                    span class="status-pill pill-pending" { "Unverified" }
-                }
-            }
-            section class="space-y-4" {
-                p class="text-sm text-muted-foreground" {
-                    "Send a 6-digit code to "
-                    strong class="font-mono text-foreground break-all" { (email) }
-                    ", then enter it below. Codes expire in 15 minutes."
-                }
-                div class="flex flex-wrap items-end gap-3" {
-                    form
-                        method="post"
-                        action=(crate::routes::settings::send_email_verification())
-                        class="m-0"
-                    {
-                        input type="hidden" name="next" value=(return_to);
-                        button type="submit" class="btn-outline w-full sm:w-auto" {
-                            "Send verification code"
-                        }
-                    }
-                    form
-                        method="post"
-                        action=(crate::routes::settings::verify_email())
-                        class="flex flex-wrap items-end gap-2.5 flex-1 min-w-[14rem]"
-                    {
-                        input type="hidden" name="next" value=(return_to);
-                        div class="grid gap-1.5 flex-1 min-w-[10rem] max-w-xs" {
-                            label for="email-verification-code" class="label" { "Verification code" }
-                            input
-                                id="email-verification-code"
-                                name="code"
-                                type="text"
-                                inputmode="numeric"
-                                autocomplete="one-time-code"
-                                required
-                                maxlength="12"
-                                placeholder="123456"
-                                class="input w-full uppercase tracking-widest font-mono";
-                        }
-                        button type="submit" class="btn w-full sm:w-auto" {
-                            "Verify email"
-                        }
-                    }
-                }
+            div class="flex items-center justify-end gap-2 pt-1" {
+                button type="button" class="btn-outline btn-sm" data-bug-close="" { "Cancel" }
+                button type="submit" class="btn btn-sm" data-bug-submit="" { "Send report" }
             }
         }
     }

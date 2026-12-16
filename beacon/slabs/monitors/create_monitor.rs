@@ -1,49 +1,62 @@
-use axum::extract::State;
-use axum::http::{HeaderMap, StatusCode};
-use axum::response::{IntoResponse, Response};
-use axum::Json;
+use axum::{
+    extract::State,
+    http::{HeaderMap, StatusCode},
+    response::{IntoResponse, Response},
+};
 use axum_extra::extract::CookieJar;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
+use serde_json::json;
 use slabs::prelude::*;
-use std::collections::BTreeMap;
 
-use super::_helpers::parse_monitor_auth_header;
-use crate::discovered_slabs::_layout::{
-    load_brand_for_org, resolve_theme, set_one_time_heartbeat_secret, shell_themed, Brand, ShellNav,
+use super::_helpers::{
+    infer_name_from_url, normalize_monitor_url, parse_monitor_auth_header, status_matches,
 };
-use crate::discovered_slabs::_limits::{max_monitors_global, monitor_limit_message};
-use crate::discovered_slabs::_organizations::{
-    load_principal_organization, CurrentOrganization, MAX_MONITORS, STATUS_SUMMARY_CACHE_KEY,
-};
+use crate::discovered_slabs::_limits::{STATUS_REALTIME_TOPIC, STATUS_SUMMARY_CACHE_KEY};
 
 pub fn slab() -> SlabDef {
     SlabDef::post("/monitors", handle)
         .name("monitors.create")
-        .summary("Create a new HTTP monitor with SSRF validation and encrypted secrets")
+        .summary("Add a website or endpoint to monitor from a URL")
 }
 
 #[derive(Debug, Deserialize)]
-struct CreateMonitorInput {
-    name: String,
-    url: String,
-    method: Option<String>,
-    expected_status: Option<i64>,
-    interval_secs: Option<i64>,
-    auth_header: Option<String>,
+pub struct CreateMonitorInput {
+    #[serde(default)]
+    pub url: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub method: String,
+    #[serde(default)]
+    pub expected_status: String,
+    #[serde(default)]
+    pub auth_header: String,
+    #[serde(default)]
+    pub return_to: String,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
-struct CreatedMonitor {
-    id: String,
-    name: String,
-    slug: String,
-    url: String,
-    method: String,
-    expected_status: i64,
-    interval_secs: i64,
-    position: f64,
-    status: String,
-    heartbeat_secret: String,
+fn validate_http_url(v: &mut Validate, url: &str) {
+    let trimmed = url.trim();
+    if !(trimmed.starts_with("https://") || trimmed.starts_with("http://")) {
+        v.push("url", "must start with https:// or http://");
+        return;
+    }
+    if trimmed.len() > 2048 {
+        v.push("url", "must be 2048 characters or fewer");
+        return;
+    }
+    if trimmed.chars().any(char::is_whitespace) {
+        v.push("url", "must not contain spaces");
+        return;
+    }
+    let after_scheme = trimmed
+        .strip_prefix("https://")
+        .or_else(|| trimmed.strip_prefix("http://"))
+        .unwrap_or("");
+    let host_port = after_scheme.split('/').next().unwrap_or("");
+    if host_port.is_empty() || host_port.contains('@') {
+        v.push("url", "must include a valid hostname");
+    }
 }
 
 async fn handle(
@@ -52,176 +65,116 @@ async fn handle(
     headers: HeaderMap,
     SlabForm(input): SlabForm<CreateMonitorInput>,
 ) -> SlabResult<Response> {
-    let principal = ctx.auth.require_write_auth(&jar, &headers).await?;
-    let org = load_principal_organization(&ctx, &jar, &headers, &principal).await?;
-    if org.role != "admin" {
-        return Err(SlabError::forbidden(
-            "Only an organization admin can add a monitor.",
-        ));
-    }
+    let session = ctx.auth.require_session(&jar).await?;
     ctx.rate_limit
-        .check_in("monitor_create", &org.id, 15, 600)?;
+        .check_in("monitor_create", &session.user_id, 20, 300)?;
 
-    let name = input.name.trim().to_string();
-    let url_raw = input.url.trim().to_string();
-    let method = input
-        .method
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map_or_else(|| "GET".to_string(), str::to_ascii_uppercase);
-    let expected_status = input.expected_status.unwrap_or(200);
-    let interval_secs = input.interval_secs.unwrap_or(60);
-    let auth_header = input
-        .auth_header
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
-
-    let mut v = Validate::new();
-    v.required("name", &name)
-        .min_len("name", &name, 2)
-        .max_len("name", &name, 100);
-    v.required("url", &url_raw).max_len("url", &url_raw, 2048);
-    v.one_of("method", &method, &["GET", "HEAD"]);
-    v.check(
-        "expected_status",
-        (100..=599).contains(&expected_status),
-        "must be between 100 and 599",
-    );
-    v.check(
-        "interval_secs",
-        (60..=86_400).contains(&interval_secs),
-        "must be between 60 and 86400 seconds",
-    );
-    if let Some(raw_auth) = auth_header {
-        if let Err(err) = parse_monitor_auth_header(raw_auth) {
-            v.push("auth_header", err.to_string());
-        }
-    }
-
-    let safe_url = match ctx.webhooks.validate_url(&url_raw) {
-        Ok(canonical) => canonical,
-        Err(err) => {
-            v.push("url", err.to_string());
-            String::new()
+    let url = normalize_monitor_url(&input.url);
+    let name = {
+        let trimmed = input.name.trim();
+        if trimmed.is_empty() {
+            infer_name_from_url(&url)
+        } else {
+            trimmed.to_string()
         }
     };
-
-    if v.is_empty() {
-        let (monitor_count,): (i64,) =
-            sqlx::query_as("SELECT COUNT(*) FROM monitors WHERE organization_id = ?")
-                .bind(&org.id)
-                .fetch_one(ctx.db.reader())
-                .await?;
-        if monitor_count >= MAX_MONITORS {
-            v.push("name", "This organization already has 10 monitors.");
-        } else {
-            let (global_enabled,): (i64,) =
-                sqlx::query_as("SELECT COUNT(*) FROM monitors WHERE enabled = 1")
-                    .fetch_one(ctx.db.reader())
-                    .await?;
-            if global_enabled >= max_monitors_global() {
-                v.push("name", monitor_limit_message());
+    let method = match input.method.trim().to_ascii_uppercase().as_str() {
+        "HEAD" => "HEAD".to_string(),
+        _ => "GET".to_string(),
+    };
+    let expected_status: i64 = if input.expected_status.trim().is_empty() {
+        0
+    } else {
+        match input.expected_status.trim().parse::<i64>() {
+            Ok(code) if (100..=599).contains(&code) => code,
+            _ => {
+                if htmx::wants_html(&headers) {
+                    return Ok(htmx::flash_redirect(
+                        &ctx.auth,
+                        &headers,
+                        jar,
+                        crate::routes::monitors::list_monitors(),
+                        &Flash::error(
+                            "Expected HTTP status must be a number between 100 and 599, or left blank for any 2xx.",
+                        ),
+                    ));
+                }
+                return Err(SlabError::validation(
+                    "expected_status",
+                    "must be between 100 and 599",
+                ));
             }
         }
-    }
-
-    if !v.is_empty() {
-        if principal.auth_kind == "bearer" || wants_json(&headers) {
-            return Err(SlabError::ValidationErrors(v.errors().clone()));
-        }
-        let session = ctx.auth.optional_session(&jar).await?;
-        let theme = resolve_theme(&ctx, &jar);
-        let brand = load_brand_for_org(&ctx, &org).await;
-        let partial = render_error_partial(v.errors());
-        let full_page = render_error_page(
-            &ctx,
-            &brand,
-            session.as_ref(),
-            Some(&org),
-            theme,
-            v.errors(),
-            &SubmittedFields {
-                name: &name,
-                url: &url_raw,
-                method: &method,
-                expected_status,
-                interval_secs,
-            },
-        );
-        return Ok(htmx::form_error_retarget(
-            &headers,
-            "#monitor-form-errors",
-            partial,
-            full_page,
-        ));
-    }
-
-    let auth_header_enc = match auth_header {
-        Some(val) => Some(ctx.auth.encrypt_str("monitor_auth", val)?),
-        None => None,
     };
-    let hb_secret = format!("hbsec_{}", id::new("hb"));
-    let heartbeat_secret_enc = ctx.auth.encrypt_str("heartbeat_secret", &hb_secret)?;
 
-    let (max_pos,): (Option<f64>,) =
-        sqlx::query_as("SELECT MAX(position) FROM monitors WHERE organization_id = ?")
-            .bind(&org.id)
-            .fetch_one(ctx.db.reader())
-            .await?;
-    let pos = position::between(max_pos, None);
+    let mut v = Validate::new();
+    validate_http_url(&mut v, &url);
+    v.min_len("name", &name, 1).max_len("name", &name, 80);
+
+    let auth_header_clean = input.auth_header.trim();
+    let auth_header_enc = if auth_header_clean.is_empty() {
+        None
+    } else {
+        match parse_monitor_auth_header(auth_header_clean) {
+            Ok(_) => Some(ctx.auth.encrypt_str("monitor_auth", auth_header_clean)?),
+            Err(_) => {
+                v.push(
+                    "auth_header",
+                    "must be a valid Authorization or X-Api-Key header",
+                );
+                None
+            }
+        }
+    };
+
+    if let Err(err) = v.finish() {
+        let fallback = safe_return_path(&input.return_to, crate::routes::monitors::list_monitors());
+        if htmx::wants_html(&headers) {
+            return Ok(htmx::flash_redirect(
+                &ctx.auth,
+                &headers,
+                jar,
+                fallback,
+                &Flash::error("Enter a valid website URL (for example, https://example.com)."),
+            ));
+        }
+        return Err(err);
+    }
 
     let monitor_id = id::new("mon");
-    let base_slug = slug::slugify(&name);
-    let slug_taken: Option<(i64,)> = sqlx::query_as("SELECT 1 FROM monitors WHERE slug = ?")
-        .bind(&base_slug)
-        .fetch_optional(ctx.db.reader())
-        .await?;
-    let final_slug = if slug_taken.is_some() || base_slug == "-" {
-        let suffix: String = monitor_id.chars().rev().take(6).collect();
-        format!("{base_slug}-{suffix}")
-    } else {
-        base_slug
-    };
-
+    let slug = format!(
+        "{}-{}",
+        crate::discovered_slabs::_limits::slugify(&name),
+        &monitor_id[4..10]
+    );
+    let raw_ping_token = ctx.auth.generate_short_code(24);
+    let ping_token_hash = ctx.auth.hash_token(&raw_ping_token);
+    let ping_token_enc = ctx.auth.encrypt_str("monitor_ping", &raw_ping_token)?;
     let now = ctx.clock.now_rfc3339();
+
     let mut tx = ctx.db.begin().await?;
-    let (monitor_count,): (i64,) =
-        sqlx::query_as("SELECT COUNT(*) FROM monitors WHERE organization_id = ?")
-            .bind(&org.id)
-            .fetch_one(&mut *tx)
-            .await?;
-    if monitor_count >= MAX_MONITORS {
-        return Err(SlabError::conflict(
-            "This organization already has 10 monitors.",
-        ));
-    }
-    let (global_enabled,): (i64,) =
-        sqlx::query_as("SELECT COUNT(*) FROM monitors WHERE enabled = 1")
-            .fetch_one(&mut *tx)
-            .await?;
-    if global_enabled >= max_monitors_global() {
-        return Err(SlabError::too_many_requests(300, monitor_limit_message()));
-    }
+    let (max_pos,): (Option<f64>,) = sqlx::query_as("SELECT MAX(position) FROM monitors")
+        .fetch_one(&mut *tx)
+        .await?;
+    let next_position = max_pos.unwrap_or(0.0) + 100.0;
+
     sqlx::query(
-        "INSERT INTO monitors (id, name, slug, url, method, expected_status, interval_secs, \
-         auth_header_enc, heartbeat_secret_enc, position, status, consecutive_failures, enabled, \
-         organization_id, created_by, created_at, updated_at) \
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 0, 1, ?, ?, ?, ?)",
+        "INSERT INTO monitors \
+         (id, name, slug, url, method, expected_status, interval_secs, auth_header_enc, \
+          ping_token_hash, ping_token_enc, position, status, enabled, created_by, created_at, updated_at) \
+         VALUES (?, ?, ?, ?, ?, ?, 60, ?, ?, ?, ?, 'pending', 1, ?, ?, ?)",
     )
     .bind(&monitor_id)
     .bind(&name)
-    .bind(&final_slug)
-    .bind(&safe_url)
+    .bind(&slug)
+    .bind(&url)
     .bind(&method)
     .bind(expected_status)
-    .bind(interval_secs)
     .bind(&auth_header_enc)
-    .bind(&heartbeat_secret_enc)
-    .bind(pos)
-    .bind(&org.id)
-    .bind(&principal.user_id)
+    .bind(&ping_token_hash)
+    .bind(&ping_token_enc)
+    .bind(next_position)
+    .bind(&session.user_id)
     .bind(&now)
     .bind(&now)
     .execute(&mut *tx)
@@ -230,362 +183,193 @@ async fn handle(
     ctx.audit
         .record_in_tx(
             &mut tx,
-            Some(&principal.user_id),
+            Some(&session.user_id),
             "monitor.created",
             "monitor",
             &monitor_id,
-            &serde_json::json!({ "name": name, "url": safe_url }),
+            &json!({ "name": name, "url": url, "method": method }),
         )
         .await?;
 
-    ctx.jobs
-        .enqueue_with_options_in_tx(
-            &mut tx,
-            "check_monitors",
-            "checks",
-            serde_json::json!({ "monitor_id": monitor_id }),
-            3,
-            0,
-        )
-        .await?;
-
-    tx.commit().await?;
-    ctx.scoped(&org.id)
-        .cache
-        .delete(STATUS_SUMMARY_CACHE_KEY)
-        .await?;
-
-    if principal.auth_kind == "bearer" || wants_json(&headers) {
-        let created = CreatedMonitor {
-            id: monitor_id,
-            name,
-            slug: final_slug,
-            url: safe_url,
-            method,
-            expected_status,
-            interval_secs,
-            position: pos,
-            status: "pending".to_string(),
-            heartbeat_secret: hb_secret,
-        };
-        return Ok((StatusCode::CREATED, Json(created)).into_response());
+    if cfg!(test) {
+        ctx.jobs
+            .enqueue_with_options_in_tx(
+                &mut tx,
+                "check_monitors",
+                "checks",
+                json!({ "monitor_id": monitor_id }),
+                2,
+                0,
+            )
+            .await?;
     }
 
-    let jar = set_one_time_heartbeat_secret(&ctx, jar, &monitor_id, &hb_secret);
+    tx.commit().await?;
+
+    // In production, run an immediate first check so the user sees a live result right away.
+    let flash_message = if cfg!(not(test)) {
+        match run_initial_check(
+            &ctx,
+            &monitor_id,
+            &name,
+            &url,
+            &method,
+            expected_status,
+            auth_header_enc.as_deref(),
+        )
+        .await
+        {
+            Ok(Some((code, latency_ms))) => {
+                format!("Now monitoring {name}. First check passed (HTTP {code}, {latency_ms} ms).")
+            }
+            Ok(None) => {
+                format!("Now monitoring {name}. First check failed; retrying in 60 seconds.")
+            }
+            Err(_) => format!("Now monitoring {name}."),
+        }
+    } else {
+        format!("Now monitoring {name}.")
+    };
+
+    ctx.cache.delete(STATUS_SUMMARY_CACHE_KEY).await?;
+
+    let dest = safe_return_path(&input.return_to, crate::routes::monitors::list_monitors());
+    if wants_json(&headers) {
+        return Ok((
+            StatusCode::CREATED,
+            axum::Json(json!({ "id": monitor_id, "name": name, "url": url })),
+        )
+            .into_response());
+    }
+
     Ok(htmx::flash_redirect(
         &ctx.auth,
         &headers,
         jar,
-        &crate::routes::monitors::show_monitor(&monitor_id),
-        &Flash::success("Monitor created."),
+        dest,
+        &Flash::success(flash_message),
     ))
 }
 
-fn render_error_partial(errors: &BTreeMap<String, Vec<String>>) -> Markup {
-    maud! {
-        div class="space-y-2" {
-            (error_summary(errors))
-            (field_error(errors, "name"))
-            (field_error(errors, "url"))
-            (field_error(errors, "method"))
-            (field_error(errors, "expected_status"))
-            (field_error(errors, "interval_secs"))
-            (field_error(errors, "auth_header"))
+async fn run_initial_check(
+    ctx: &AppCtx,
+    monitor_id: &str,
+    monitor_name: &str,
+    url: &str,
+    method: &str,
+    expected_status: i64,
+    auth_header_enc: Option<&str>,
+) -> SlabResult<Option<(i64, i64)>> {
+    let mut req = if method == "HEAD" {
+        ctx.http_client().head(url)
+    } else {
+        ctx.http_client().get(url)
+    }
+    .header("user-agent", "BeaconProbes/1.0")
+    .timeout(std::time::Duration::from_secs(3));
+
+    if let Some(enc) = auth_header_enc {
+        if let Ok(raw) = ctx.auth.decrypt_str("monitor_auth", enc) {
+            if let Ok((h_name, h_val)) = parse_monitor_auth_header(&raw) {
+                req = req.header(h_name, h_val);
+            }
         }
     }
-}
 
-struct SubmittedFields<'a> {
-    name: &'a str,
-    url: &'a str,
-    method: &'a str,
-    expected_status: i64,
-    interval_secs: i64,
-}
+    let started = std::time::Instant::now();
+    let resp = req.send().await;
+    let latency_ms = i64::try_from(started.elapsed().as_millis()).unwrap_or(0);
+    let now = ctx.clock.now_rfc3339();
+    let check_id = id::new("chk");
 
-fn render_error_page(
-    ctx: &AppCtx,
-    brand: &Brand,
-    session: Option<&Session>,
-    org: Option<&CurrentOrganization>,
-    theme: Theme,
-    errors: &BTreeMap<String, Vec<String>>,
-    fields: &SubmittedFields<'_>,
-) -> Markup {
-    let body = maud! {
-        section class="card max-w-2xl" {
-            header {
-                h1 class="text-xl font-semibold tracking-[-0.025em]" { "Add monitor" }
-                p { "Fix the highlighted fields and try again." }
-            }
-            section class="space-y-4" {
-                div id="monitor-form-errors" {
-                    (error_summary(errors))
-                }
-                form method="post" action=(crate::routes::monitors::create_monitor()) class="space-y-4" {
-                    div class="space-y-1.5" {
-                        label for="name" class="label" { "Name" }
-                        input id="name" name="name" type="text" required value=(fields.name) class="input w-full";
-                        (field_error(errors, "name"))
-                    }
-                    div class="space-y-1.5" {
-                        label for="url" class="label" { "URL" }
-                        input id="url" name="url" type="url" spellcheck="false" required value=(fields.url) class="input w-full";
-                        (field_error(errors, "url"))
-                    }
-                    div class="grid grid-cols-1 sm:grid-cols-3 gap-4" {
-                        div class="space-y-1.5" {
-                            label for="method" class="label" { "Method" }
-                            select id="method" name="method" class="select w-full" {
-                                option value="GET" selected[fields.method == "GET"] { "GET" }
-                                option value="HEAD" selected[fields.method == "HEAD"] { "HEAD" }
-                            }
-                            (field_error(errors, "method"))
-                        }
-                        div class="space-y-1.5" {
-                            label for="expected_status" class="label" { "Expected HTTP status" }
-                            input id="expected_status" name="expected_status" type="number" inputmode="numeric" value=(fields.expected_status) class="input w-full";
-                            (field_error(errors, "expected_status"))
-                        }
-                        div class="space-y-1.5" {
-                            label for="interval_secs" class="label" { "Check interval in seconds" }
-                            input id="interval_secs" name="interval_secs" type="number" inputmode="numeric" value=(fields.interval_secs) class="input w-full";
-                            (field_error(errors, "interval_secs"))
-                        }
-                    }
-                    div class="flex items-center justify-between pt-2" {
-                        a href=(crate::routes::monitors::list_monitors()) class="btn-outline btn-sm" { "Back to monitors" }
-                        button type="submit" class="btn" { "Create monitor" }
-                    }
-                }
+    let (status, status_code, error_message) = match resp {
+        Ok(r) => {
+            let code = i64::from(r.status().as_u16());
+            if status_matches(code, expected_status) {
+                ("up", Some(code), None)
+            } else {
+                ("down", Some(code), Some(format!("HTTP {code}")))
             }
         }
+        Err(err) => (
+            "down",
+            None,
+            Some(slabs::redact::redact_text(&err.to_string())),
+        ),
     };
 
-    shell_themed(
-        ctx,
-        brand,
-        &ShellNav::new(session, org, crate::routes::monitors::list_monitors()),
-        theme,
-        "Add monitor",
-        None,
-        body,
+    let mut tx = ctx.db.begin().await?;
+    sqlx::query(
+        "INSERT INTO check_results (id, monitor_id, status, status_code, latency_ms, error_message, checked_at) \
+         VALUES (?, ?, ?, ?, ?, ?, ?)",
     )
+    .bind(&check_id)
+    .bind(monitor_id)
+    .bind(status)
+    .bind(status_code)
+    .bind(latency_ms)
+    .bind(&error_message)
+    .bind(&now)
+    .execute(&mut *tx)
+    .await?;
+
+    sqlx::query(
+        "UPDATE monitors \
+         SET status = ?, last_status_code = ?, last_latency_ms = ?, last_checked_at = ?, updated_at = ? \
+         WHERE id = ?",
+    )
+    .bind(status)
+    .bind(status_code)
+    .bind(latency_ms)
+    .bind(&now)
+    .bind(&now)
+    .bind(monitor_id)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+
+    ctx.realtime.publish_json(
+        STATUS_REALTIME_TOPIC,
+        "status_update",
+        &json!({
+            "kind": "probe",
+            "monitor_id": monitor_id,
+            "monitor_name": monitor_name,
+            "status": status,
+            "status_code": status_code,
+            "latency_ms": latency_ms,
+            "checked_at": now,
+        }),
+    );
+
+    Ok(if status == "up" {
+        status_code.map(|c| (c, latency_ms))
+    } else {
+        None
+    })
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use axum::{
-        body::Body,
-        http::{header, Method, Request},
-    };
-
     #[tokio::test]
-    async fn read_only_bearer_token_is_forbidden() {
+    async fn creates_monitor_from_single_url_with_inferred_name_and_ping_token() {
         let app = crate::test_app().await;
-        let read_token = crate::org_bearer(&app, "usr_1", "org_beacon", "read").await;
-        let req = Request::builder()
-            .method(Method::POST)
-            .uri("/monitors")
-            .header(header::AUTHORIZATION, format!("Bearer {read_token}"))
-            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
-            .body(Body::from("name=API&url=https://example.com/health"))
-            .unwrap();
-        app.request(req).await.assert_forbidden();
-    }
+        let cookie = app.acting_as("usr_1", "member").await;
 
-    #[tokio::test]
-    async fn write_bearer_creates_monitor_encrypts_secret_enqueues_job_and_audits() {
-        let app = crate::test_app().await;
-        let write_token = crate::org_bearer(&app, "usr_admin", "org_beacon", "write").await;
-        let plaintext_auth = "Bearer super-secret-upstream-token";
+        app.post_plain_form_with_cookie("/monitors", &cookie, "url=proofwrite.com")
+            .await
+            .assert_redirect("/monitors");
 
-        let req = Request::builder()
-            .method(Method::POST)
-            .uri("/monitors")
-            .header(header::AUTHORIZATION, format!("Bearer {write_token}"))
-            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
-            .body(Body::from(
-                "name=Public+API&url=https%3A%2F%2Fexample.com%2Fhealth&method=HEAD&auth_header=Bearer+super-secret-upstream-token",
-            ))
-            .unwrap();
-        let resp = app.request(req).await;
-        resp.assert_created();
-        let created: CreatedMonitor = resp.json();
-        assert_eq!(created.name, "Public API");
-        assert_eq!(created.method, "HEAD");
-        assert!(created.heartbeat_secret.starts_with("hbsec_"));
-
-        let (auth_enc, hb_enc): (Option<String>, Option<String>) = sqlx::query_as(
-            "SELECT auth_header_enc, heartbeat_secret_enc FROM monitors WHERE id = ?",
-        )
-        .bind(&created.id)
-        .fetch_one(app.ctx.db.reader())
-        .await
-        .unwrap();
-
-        let enc_auth = auth_enc.expect("auth_header_enc should be stored");
-        assert!(enc_auth.starts_with("v1."));
-        assert!(!enc_auth.contains(plaintext_auth));
-        assert_eq!(
-            app.ctx.auth.decrypt_str("monitor_auth", &enc_auth).unwrap(),
-            plaintext_auth
-        );
-
-        let enc_hb = hb_enc.expect("heartbeat_secret_enc should be stored");
-        assert!(enc_hb.starts_with("v1."));
-        assert!(!enc_hb.contains(&created.heartbeat_secret));
-
-        let jobs = app.enqueued_jobs().await;
-        assert!(jobs
-            .iter()
-            .any(|j| j.job_name == "check_monitors" && j.queue == "checks"));
-
-        let audits = app.audit_entries(10).await;
-        assert!(audits
-            .iter()
-            .any(|a| a.action == "monitor.created" && a.target_id == created.id));
-    }
-
-    #[tokio::test]
-    async fn private_url_returns_422_with_htmx_retarget_and_plain_full_page() {
-        let app = crate::test_app().await;
-        let cookie = app.acting_as("usr_admin", "admin").await;
-
-        let htmx_resp = app
-            .post_form_with_cookie(
-                "/monitors",
-                &cookie,
-                "name=Internal&url=http%3A%2F%2F127.0.0.1%3A8080%2Fsecret",
+        let (name, url, expected_status, ping_hash): (String, String, i64, Option<String>) =
+            sqlx::query_as(
+                "SELECT name, url, expected_status, ping_token_hash FROM monitors WHERE url = 'https://proofwrite.com'",
             )
-            .await;
-        htmx_resp
-            .assert_unprocessable()
-            .assert_header("hx-retarget", "#monitor-form-errors")
-            .assert_contains("data-form-errors");
-
-        let plain_resp = app
-            .post_plain_form_with_cookie(
-                "/monitors",
-                &cookie,
-                "name=Internal&url=http%3A%2F%2F127.0.0.1%3A8080%2Fsecret",
-            )
-            .await;
-        plain_resp
-            .assert_unprocessable()
-            .assert_contains("<!DOCTYPE html>")
-            .assert_contains("data-form-errors");
-    }
-
-    #[tokio::test]
-    async fn browser_create_sets_persistent_one_time_heartbeat_secret_cookie_cleared_on_view() {
-        let app = crate::test_app().await;
-        let session_cookie = app.acting_as("usr_admin", "admin").await;
-        let (cookie_name, cookie_value) =
-            session_cookie.split_once('=').expect("session cookie pair");
-        let mut client = app.client().with_cookie(cookie_name, cookie_value);
-
-        let resp = client
-            .post_plain_form(
-                "/monitors",
-                "name=Heartbeat+Svc&url=https%3A%2F%2Fexample.com%2Fhb",
-            )
-            .await;
-        assert_eq!(resp.status, StatusCode::SEE_OTHER);
-        let location = resp
-            .headers
-            .get(header::LOCATION)
-            .and_then(|v| v.to_str().ok())
-            .expect("redirect location")
-            .to_string();
-        assert!(location.starts_with("/monitors/mon_"));
-        assert!(client.cookie("beacon_hb_secret").is_some());
-
-        let first_view = client.get(&location).await;
-        first_view
-            .assert_ok()
-            .assert_contains("one-time-heartbeat-secret")
-            .assert_contains("hbsec_")
-            .assert_contains("data-copy-text=");
-        assert!(
-            client.cookie("beacon_hb_secret").is_none(),
-            "viewing the monitor should clear the one-time heartbeat secret cookie"
-        );
-
-        // Visiting again with the same stateful client must not expose any secret.
-        let second_view = client.get(&location).await;
-        second_view.assert_ok();
-        assert!(!second_view.text().contains("one-time-heartbeat-secret"));
-    }
-
-    #[tokio::test]
-    async fn member_cannot_create_a_monitor_and_the_tenth_is_the_limit() {
-        let app = crate::test_app().await;
-        let member = app.acting_as("usr_1", "member").await;
-        app.post_form_with_cookie(
-            "/monitors",
-            &member,
-            "name=API&url=https%3A%2F%2Fexample.com%2Fhealth",
-        )
-        .await
-        .assert_forbidden();
-
-        let now = app.ctx.clock.now_rfc3339();
-        for n in 0..10 {
-            let id = id::new("mon");
-            sqlx::query(
-                "INSERT INTO monitors (id, name, slug, url, method, expected_status, interval_secs, \
-                 position, status, consecutive_failures, enabled, created_by, created_at, updated_at) \
-                 VALUES (?, ?, ?, 'https://example.com', 'GET', 200, 60, ?, 'up', 0, 1, 'usr_1', ?, ?)",
-            )
-            .bind(&id)
-            .bind(format!("Monitor {n}"))
-            .bind(format!("monitor-{n}"))
-            .bind(n as f64)
-            .bind(&now)
-            .bind(&now)
-            .execute(app.ctx.db.writer())
+            .fetch_one(app.ctx.db.reader())
             .await
             .unwrap();
-        }
-
-        let admin = app.acting_as("usr_admin", "admin").await;
-        app.post_form_with_cookie(
-            "/monitors",
-            &admin,
-            "name=Eleventh&url=https%3A%2F%2Fexample.com%2Fhealth",
-        )
-        .await
-        .assert_unprocessable()
-        .assert_contains("This organization already has 10 monitors.");
-    }
-
-    #[tokio::test]
-    async fn rejects_sub_minute_interval_and_disallowed_auth_header_names() {
-        let app = crate::test_app().await;
-        let write_token = crate::org_bearer(&app, "usr_admin", "org_beacon", "write").await;
-
-        let short_interval = Request::builder()
-            .method(Method::POST)
-            .uri("/monitors")
-            .header(header::AUTHORIZATION, format!("Bearer {write_token}"))
-            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
-            .body(Body::from(
-                "name=Fast+API&url=https%3A%2F%2Fexample.com%2Fhealth&interval_secs=15",
-            ))
-            .unwrap();
-        app.request(short_interval).await.assert_unprocessable();
-
-        let bad_header = Request::builder()
-            .method(Method::POST)
-            .uri("/monitors")
-            .header(header::AUTHORIZATION, format!("Bearer {write_token}"))
-            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
-            .body(Body::from(
-                "name=Spoof+API&url=https%3A%2F%2Fexample.com%2Fhealth&auth_header=Host%3A+evil.example",
-            ))
-            .unwrap();
-        app.request(bad_header).await.assert_unprocessable();
+        assert_eq!(name, "Proofwrite");
+        assert_eq!(url, "https://proofwrite.com");
+        assert_eq!(expected_status, 0);
+        assert!(ping_hash.is_some());
     }
 }

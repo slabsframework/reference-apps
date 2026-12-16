@@ -25,22 +25,22 @@
   --color-ring: var(--ring);
 }
 
-/* Beacon surface & hairline tokens in OKLCH with single-source light-dark() switching */
+/* Beacon warm paper-and-ink surface & hairline tokens in OKLCH with light-dark() switching */
 :root {
   color-scheme: light;
-  --bc-page-bg: light-dark(oklch(98.2% 0.004 255), oklch(14.5% 0.012 255));
-  --bc-surface: light-dark(oklch(99.5% 0.002 255), oklch(18.2% 0.014 255));
-  --bc-surface-subtle: light-dark(oklch(95.8% 0.006 255), oklch(22.2% 0.016 255));
-  --bc-hairline: light-dark(oklch(22% 0.02 255 / 0.09), oklch(98% 0.005 255 / 0.09));
-  --bc-hairline-strong: light-dark(oklch(22% 0.02 255 / 0.16), oklch(98% 0.005 255 / 0.17));
+  --bc-page-bg: light-dark(oklch(97.6% 0.006 84), oklch(15.5% 0.008 75));
+  --bc-surface: light-dark(oklch(99.3% 0.003 84), oklch(19.2% 0.009 75));
+  --bc-surface-subtle: light-dark(oklch(94.8% 0.008 84), oklch(23.4% 0.01 75));
+  --bc-hairline: light-dark(oklch(24% 0.012 75 / 0.1), oklch(96% 0.006 84 / 0.1));
+  --bc-hairline-strong: light-dark(oklch(24% 0.012 75 / 0.18), oklch(96% 0.006 84 / 0.18));
   --bc-shadow-sm:
-    0 1px 2px light-dark(oklch(20% 0.02 255 / 0.045), oklch(8% 0.01 255 / 0.34)),
-    0 1px 3px light-dark(oklch(20% 0.02 255 / 0.03), oklch(8% 0.01 255 / 0.18));
+    0 1px 2px light-dark(oklch(22% 0.012 75 / 0.045), oklch(8% 0.006 75 / 0.34)),
+    0 1px 3px light-dark(oklch(22% 0.012 75 / 0.03), oklch(8% 0.006 75 / 0.18));
   --bc-shadow-md:
-    0 10px 28px -12px light-dark(oklch(20% 0.02 255 / 0.12), oklch(6% 0.01 255 / 0.56)),
-    0 1px 2px light-dark(oklch(20% 0.02 255 / 0.05), oklch(6% 0.01 255 / 0.28));
-  --bc-incident-ongoing-bg: light-dark(oklch(64% 0.22 14 / 0.08), oklch(64% 0.22 14 / 0.13));
-  --bc-incident-ongoing-hover-bg: light-dark(oklch(64% 0.22 14 / 0.13), oklch(64% 0.22 14 / 0.18));
+    0 10px 28px -12px light-dark(oklch(22% 0.012 75 / 0.12), oklch(6% 0.006 75 / 0.56)),
+    0 1px 2px light-dark(oklch(22% 0.012 75 / 0.05), oklch(6% 0.006 75 / 0.28));
+  --bc-incident-ongoing-bg: light-dark(oklch(64% 0.22 14 / 0.07), oklch(64% 0.22 14 / 0.12));
+  --bc-incident-ongoing-hover-bg: light-dark(oklch(64% 0.22 14 / 0.12), oklch(64% 0.22 14 / 0.17));
   --bc-incident-ongoing-border: light-dark(oklch(64% 0.22 14 / 0.2), oklch(64% 0.22 14 / 0.26));
 }
 
@@ -877,6 +877,11 @@ button.badge-outline:hover {
   color: #f43f5e;
   box-shadow: inset 0 0 0 1px rgba(244, 63, 94, 0.3);
 }
+.bc-hero-emblem-maint {
+  background-color: rgba(56, 189, 248, 0.14);
+  color: #0284c7;
+  box-shadow: inset 0 0 0 1px rgba(56, 189, 248, 0.3);
+}
 
 /* Unified 3-metric bar inside hero */
 .bc-metrics-bar {
@@ -1144,7 +1149,7 @@ button.badge-outline:hover {
   border-color: var(--bc-hairline);
 }
 
-/* Pulsing beacon status dots */
+/* Calm beacon status dots: steady when healthy, pulsing only when degraded or down */
 .beacon-dot {
   position: relative;
   display: inline-block;
@@ -1159,8 +1164,6 @@ button.badge-outline:hover {
 }
 .beacon-dot-up {
   background-color: #10b981;
-  box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.55);
-  animation: beacon-pulse-up 2.6s ease-out infinite;
 }
 .beacon-dot-resolved {
   background-color: #14b8a6;
@@ -2345,6 +2348,32 @@ details.bc-disclosure[open] .bc-disclosure-close {
   font-weight: 500;
   color: var(--foreground);
   opacity: 0.85;
+}
+
+/* Append-only incident journal timeline */
+.bc-journal {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.bc-journal-entry {
+  border-left: 2px solid var(--bc-hairline-strong);
+  padding: 0.25rem 0 0.25rem 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+.bc-journal-entry[data-status="down"] {
+  border-left-color: #f43f5e;
+}
+.bc-journal-entry[data-status="degraded"] {
+  border-left-color: #f59e0b;
+}
+.bc-journal-entry[data-status="resolved"] {
+  border-left-color: #14b8a6;
 }
 
 /* Incident detail lifecycle timeline */

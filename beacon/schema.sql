@@ -10,6 +10,28 @@ CREATE TABLE check_results (
     checked_at TEXT NOT NULL
 );
 
+CREATE TABLE incident_updates (
+    id TEXT PRIMARY KEY NOT NULL,
+    incident_id TEXT NOT NULL REFERENCES status_incidents(id) ON DELETE CASCADE,
+    status TEXT NOT NULL CHECK (status IN ('down', 'degraded', 'resolved')),
+    body_md TEXT NOT NULL,
+    author_name TEXT NOT NULL DEFAULT 'Beacon Probes',
+    created_by TEXT,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE maintenances (
+    id TEXT PRIMARY KEY NOT NULL,
+    title TEXT NOT NULL,
+    body_md TEXT NOT NULL DEFAULT '',
+    starts_at TEXT NOT NULL,
+    ends_at TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'scheduled' CHECK (status IN ('scheduled', 'in_progress', 'completed')),
+    created_by TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
 CREATE TABLE monitors (
     id TEXT PRIMARY KEY NOT NULL,
     name TEXT NOT NULL,
@@ -30,32 +52,7 @@ CREATE TABLE monitors (
     created_by TEXT NOT NULL,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
-, organization_id TEXT NOT NULL DEFAULT 'org_beacon');
-
-CREATE TABLE organization_invitations (
-    id TEXT PRIMARY KEY NOT NULL,
-    organization_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
-    email TEXT NOT NULL,
-    invited_by TEXT NOT NULL,
-    created_at TEXT NOT NULL,
-    accepted_at TEXT, role TEXT NOT NULL DEFAULT 'member' CHECK (role IN ('admin', 'member')),
-    UNIQUE (organization_id, email)
-);
-
-CREATE TABLE organization_members (
-    organization_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
-    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    role TEXT NOT NULL CHECK (role IN ('admin', 'member')),
-    created_at TEXT NOT NULL,
-    PRIMARY KEY (organization_id, user_id)
-);
-
-CREATE TABLE organizations (
-    id TEXT PRIMARY KEY NOT NULL,
-    name TEXT NOT NULL,
-    slug TEXT NOT NULL UNIQUE,
-    created_at TEXT NOT NULL
-, created_by TEXT);
+, ping_token_hash TEXT, ping_token_enc TEXT);
 
 CREATE TABLE settings (
     id TEXT PRIMARY KEY NOT NULL,
@@ -63,7 +60,7 @@ CREATE TABLE settings (
     tagline TEXT NOT NULL DEFAULT 'Real-time service health and incident updates.',
     logo_blob_id TEXT,
     updated_at TEXT NOT NULL
-);
+, join_code TEXT);
 
 CREATE TABLE status_incidents (
     id TEXT PRIMARY KEY NOT NULL,
@@ -81,33 +78,31 @@ CREATE TABLE status_incidents (
     created_by TEXT NOT NULL,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
-, organization_id TEXT NOT NULL DEFAULT 'org_beacon');
-
-CREATE VIRTUAL TABLE status_incidents_fts USING fts5(
-    incident_id UNINDEXED,
-    title,
-    body_md
 );
 
 CREATE TABLE "subscribers" (
     id TEXT PRIMARY KEY NOT NULL,
-    organization_id TEXT NOT NULL DEFAULT 'org_beacon',
-    email TEXT NOT NULL,
+    email TEXT NOT NULL UNIQUE,
     confirmed INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL,
     confirmed_at TEXT,
-    invitation_sent_at TEXT,
-    UNIQUE (organization_id, email)
+    invitation_sent_at TEXT
 );
 
-CREATE TABLE users (
+CREATE TABLE team_invitations (
+    id TEXT PRIMARY KEY NOT NULL,
+    email TEXT NOT NULL UNIQUE,
+    invited_by TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    accepted_at TEXT
+);
+
+CREATE TABLE "users" (
     id TEXT PRIMARY KEY NOT NULL,
     email TEXT NOT NULL UNIQUE,
     name TEXT NOT NULL,
-    password_hash TEXT NOT NULL,
-    role TEXT NOT NULL DEFAULT 'member',
     created_at TEXT NOT NULL
-, email_verified_at TEXT);
+);
 
 CREATE INDEX idx_check_results_checked_at ON check_results (checked_at);
 
@@ -115,28 +110,21 @@ CREATE INDEX idx_check_results_monitor_checked ON check_results (monitor_id, che
 
 CREATE INDEX idx_check_results_monitor_id ON check_results (monitor_id, id DESC);
 
+CREATE INDEX idx_incident_updates_incident_created
+    ON incident_updates (incident_id, created_at ASC, id ASC);
+
+CREATE INDEX idx_maintenances_status_starts
+    ON maintenances (status, starts_at ASC, id ASC);
+
 CREATE INDEX idx_monitors_created_by ON monitors (created_by);
 
 CREATE INDEX idx_monitors_enabled_position ON monitors (enabled, position ASC, id ASC);
 
-CREATE INDEX idx_monitors_org_enabled_position
-    ON monitors (organization_id, enabled, position ASC, id ASC);
-
-CREATE INDEX idx_monitors_org_position
-    ON monitors (organization_id, position ASC, id ASC);
+CREATE UNIQUE INDEX idx_monitors_ping_token_hash
+    ON monitors (ping_token_hash)
+    WHERE ping_token_hash IS NOT NULL;
 
 CREATE INDEX idx_monitors_position ON monitors (position ASC, id ASC);
-
-CREATE INDEX idx_organization_invitations_pending
-    ON organization_invitations (organization_id, email)
-    WHERE accepted_at IS NULL;
-
-CREATE INDEX idx_organization_members_user
-    ON organization_members (user_id, created_at);
-
-CREATE UNIQUE INDEX idx_organizations_created_by
-    ON organizations (created_by)
-    WHERE created_by IS NOT NULL;
 
 CREATE INDEX idx_status_incidents_id_desc ON status_incidents (id DESC);
 
@@ -146,64 +134,21 @@ CREATE INDEX idx_status_incidents_ongoing_updated_id
     ON status_incidents (updated_at DESC, id DESC)
     WHERE status != 'resolved';
 
-CREATE INDEX idx_status_incidents_org_ongoing_updated_id
-    ON status_incidents (organization_id, updated_at DESC, id DESC)
-    WHERE status != 'resolved';
-
-CREATE INDEX idx_status_incidents_org_updated_id
-    ON status_incidents (organization_id, updated_at DESC, id DESC);
-
 CREATE INDEX idx_status_incidents_status_created ON status_incidents (status, created_at DESC);
 
 CREATE INDEX idx_status_incidents_updated_id
     ON status_incidents (updated_at DESC, id DESC);
 
-CREATE INDEX idx_subscribers_email
-    ON subscribers (email);
-
-CREATE INDEX idx_subscribers_org_confirmed
-    ON subscribers (organization_id, confirmed, created_at DESC);
+CREATE INDEX idx_subscribers_confirmed
+    ON subscribers (confirmed, created_at DESC);
 
 CREATE INDEX idx_subscribers_unconfirmed_created
     ON subscribers (created_at)
     WHERE confirmed = 0;
 
-CREATE TRIGGER trg_organizations_ad AFTER DELETE ON organizations BEGIN
-    DELETE FROM monitors WHERE organization_id = old.id;
-    DELETE FROM status_incidents WHERE organization_id = old.id;
-    DELETE FROM subscribers WHERE organization_id = old.id;
-    DELETE FROM settings
-    WHERE id = CASE WHEN old.id = 'org_beacon' THEN 'default' ELSE old.id END;
-END;
-
-CREATE TRIGGER trg_organizations_protect_default_delete
-BEFORE DELETE ON organizations
-WHEN old.id = 'org_beacon'
-BEGIN
-    SELECT RAISE(ABORT, 'The default Beacon Probes organization cannot be deleted.');
-END;
-
-CREATE TRIGGER trg_organizations_protect_default_id_update
-BEFORE UPDATE OF id ON organizations
-WHEN old.id = 'org_beacon' AND new.id != 'org_beacon'
-BEGIN
-    SELECT RAISE(ABORT, 'The default Beacon Probes organization ID cannot be changed.');
-END;
-
-CREATE TRIGGER trg_status_incidents_ad AFTER DELETE ON status_incidents BEGIN
-    DELETE FROM status_incidents_fts WHERE incident_id = old.id;
-END;
-
-CREATE TRIGGER trg_status_incidents_ai AFTER INSERT ON status_incidents BEGIN
-    INSERT INTO status_incidents_fts (incident_id, title, body_md)
-    VALUES (new.id, new.title, new.body_md);
-END;
-
-CREATE TRIGGER trg_status_incidents_au AFTER UPDATE OF title, body_md ON status_incidents BEGIN
-    DELETE FROM status_incidents_fts WHERE incident_id = old.id;
-    INSERT INTO status_incidents_fts (incident_id, title, body_md)
-    VALUES (new.id, new.title, new.body_md);
-END;
+CREATE INDEX idx_team_invitations_pending
+    ON team_invitations (email)
+    WHERE accepted_at IS NULL;
 
 -- Managed framework system tables (created automatically by slabs-db):
 -- slabs_access_tokens, slabs_audit_log, slabs_blobs, slabs_cache, slabs_idempotency_keys, slabs_incidents, slabs_jobs, slabs_magic_links, slabs_mail_outbox, slabs_sessions, slabs_webhook_deliveries, slabs_webhooks

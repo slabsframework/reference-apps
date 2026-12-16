@@ -760,6 +760,275 @@ pub fn parse_monitor_auth_header(raw: &str) -> SlabResult<(&'static str, String)
     Ok(("authorization", trimmed.to_string()))
 }
 
+/// Check whether an HTTP status code is healthy. `expected_status == 0` accepts any 2xx response.
+#[must_use]
+pub const fn status_matches(code: i64, expected_status: i64) -> bool {
+    if expected_status == 0 {
+        code >= 200 && code <= 299
+    } else {
+        code == expected_status
+    }
+}
+
+/// Format an expected status code for human display (`2xx` when unset / `0`).
+#[must_use]
+pub fn format_expected_status(expected_status: i64) -> String {
+    if expected_status == 0 {
+        "2xx".to_string()
+    } else {
+        expected_status.to_string()
+    }
+}
+
+/// Derive a clean display name from a monitor URL when the user only pastes a URL.
+#[must_use]
+pub fn infer_name_from_url(raw_url: &str) -> String {
+    let trimmed = raw_url.trim();
+    let without_scheme = trimmed
+        .strip_prefix("https://")
+        .or_else(|| trimmed.strip_prefix("http://"))
+        .unwrap_or(trimmed);
+    let host_port = without_scheme
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or(without_scheme);
+    let host = host_port.split(':').next().unwrap_or(host_port);
+    let clean_host = host.strip_prefix("www.").unwrap_or(host);
+    if clean_host.is_empty() {
+        return "Website".to_string();
+    }
+    let parts: Vec<&str> = clean_host.split('.').collect();
+    if parts.len() == 2 {
+        if let Some(first_part) = parts.first() {
+            let mut chars = first_part.chars();
+            if let Some(first) = chars.next() {
+                return format!("{}{}", first.to_uppercase(), chars.as_str());
+            }
+        }
+    }
+    clean_host.to_string()
+}
+
+/// Normalize a pasted URL, defaulting bare hostnames like `example.com` to `https://example.com`.
+#[must_use]
+pub fn normalize_monitor_url(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.starts_with("https://")
+        || trimmed.starts_with("http://")
+        || trimmed.contains("://")
+    {
+        trimmed.to_string()
+    } else {
+        format!("https://{trimmed}")
+    }
+}
+
+/// Return true when a scheduled maintenance window is currently in progress.
+pub async fn is_in_active_maintenance(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    now: &str,
+) -> SlabResult<bool> {
+    let (active,): (i64,) = sqlx::query_as(
+        "SELECT EXISTS( \
+             SELECT 1 FROM maintenances \
+             WHERE status = 'in_progress' \
+                OR (status = 'scheduled' AND starts_at <= ? AND ends_at >= ?) \
+         )",
+    )
+    .bind(now)
+    .bind(now)
+    .fetch_one(&mut **tx)
+    .await?;
+    Ok(active != 0)
+}
+
+/// Build a signed one-click email response URL for an incident (valid 24 hours).
+pub fn signed_incident_respond_url(ctx: &AppCtx, incident_id: &str) -> SlabResult<String> {
+    let base_url = ctx.public_base_url(None);
+    ctx.auth.sign_absolute_url(
+        &base_url,
+        &crate::routes::incidents::signed_update_page(incident_id),
+        std::time::Duration::from_secs(24 * 3600),
+    )
+}
+
+/// Auto-resolve open incidents for `monitor_id`, append a recovery timeline entry,
+/// send one calm recovery email with downtime duration, and dispatch `incident.resolved`.
+pub async fn resolve_open_incidents_in_tx(
+    ctx: &AppCtx,
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    monitor_id: &str,
+    monitor_name: &str,
+    recovery_note: &str,
+    now: &str,
+) -> SlabResult<usize> {
+    use crate::discovered_slabs::_incident_state::{
+        apply, IncidentCommand, IncidentSideEffect, IncidentSnapshot, IncidentStatus,
+    };
+    use crate::discovered_slabs::_limits::format_downtime_duration;
+
+    #[derive(sqlx::FromRow)]
+    struct OpenIncidentRow {
+        id: String,
+        title: String,
+        status: String,
+        acknowledged_at: Option<String>,
+        resolved_at: Option<String>,
+        created_at: String,
+    }
+
+    let open_incidents: Vec<OpenIncidentRow> = sqlx::query_as(
+        "SELECT id, title, status, acknowledged_at, resolved_at, created_at \
+             FROM status_incidents \
+             WHERE monitor_id = ? AND status != 'resolved'",
+    )
+    .bind(monitor_id)
+    .fetch_all(&mut **tx)
+    .await?;
+
+    let mut resolved_count = 0usize;
+    let subscribers: Vec<(String, String)> =
+        sqlx::query_as("SELECT id, email FROM subscribers WHERE confirmed = 1")
+            .fetch_all(&mut **tx)
+            .await?;
+    let team_emails: Vec<(String,)> = sqlx::query_as("SELECT email FROM users")
+        .fetch_all(&mut **tx)
+        .await?;
+
+    for OpenIncidentRow {
+        id: inc_id,
+        title: inc_title,
+        status: inc_status,
+        acknowledged_at: ack_at,
+        resolved_at: res_at,
+        created_at,
+    } in open_incidents
+    {
+        let Some(status_enum) = IncidentStatus::parse(&inc_status) else {
+            continue;
+        };
+        let transition = apply(
+            IncidentSnapshot {
+                status: status_enum,
+                acknowledged: ack_at.is_some(),
+                resolved_at_set: res_at.is_some(),
+            },
+            IncidentCommand::AutoResolve,
+        );
+        if !transition.persist_incident {
+            continue;
+        }
+
+        let duration_text = format_downtime_duration(&created_at, now);
+        let note_with_duration = match duration_text.as_deref() {
+            Some(dur) => format!("{recovery_note} Total downtime: {dur}."),
+            None => recovery_note.to_string(),
+        };
+
+        sqlx::query(
+            "UPDATE status_incidents \
+             SET status = 'resolved', resolved_at = ?, updated_at = ? \
+             WHERE id = ?",
+        )
+        .bind(now)
+        .bind(now)
+        .bind(&inc_id)
+        .execute(&mut **tx)
+        .await?;
+
+        let update_id = id::new("upd");
+        sqlx::query(
+            "INSERT INTO incident_updates (id, incident_id, status, body_md, author_name, created_by, created_at) \
+             VALUES (?, ?, 'resolved', ?, 'Beacon Probes', NULL, ?)",
+        )
+        .bind(&update_id)
+        .bind(&inc_id)
+        .bind(&note_with_duration)
+        .bind(now)
+        .execute(&mut **tx)
+        .await?;
+
+        if transition.side_effect == Some(IncidentSideEffect::DispatchResolvedWebhook) {
+            ctx.webhooks
+                .dispatch_in_tx(
+                    tx,
+                    crate::discovered_slabs::_webhooks::WEBHOOK_SCOPE,
+                    "incident.resolved",
+                    &serde_json::json!({
+                        "incident_id": inc_id,
+                        "monitor_id": monitor_id,
+                        "title": inc_title,
+                        "status": "resolved",
+                        "downtime": duration_text,
+                    }),
+                )
+                .await?;
+        }
+
+        let headline = match duration_text.as_deref() {
+            Some(dur) => format!("{monitor_name} recovered after {dur}"),
+            None => format!("{monitor_name} recovered"),
+        };
+        let view_url = ctx.public_url(None, &crate::routes::incidents::show_incident(&inc_id));
+        let base_url = ctx.public_base_url(None);
+
+        let mut sent_to = std::collections::HashSet::new();
+        for (sub_id, email) in &subscribers {
+            sent_to.insert(email.clone());
+            let unsub_url = ctx.auth.sign_absolute_url(
+                &base_url,
+                &format!(
+                    "{}?id={}",
+                    crate::routes::subscribers::unsubscribe(),
+                    sub_id
+                ),
+                std::time::Duration::from_secs(30 * 24 * 3600),
+            )?;
+            ctx.jobs
+                .enqueue_in_tx(
+                    tx,
+                    "send_alert_email",
+                    serde_json::json!({
+                        "to": email,
+                        "subject": format!("[Resolved] {headline}"),
+                        "headline": headline,
+                        "body": note_with_duration,
+                        "cta_label": "View incident",
+                        "cta_url": view_url,
+                        "footer_link_label": "Unsubscribe",
+                        "footer_link_url": unsub_url,
+                    }),
+                )
+                .await?;
+        }
+
+        for (email,) in &team_emails {
+            if !sent_to.insert(email.clone()) {
+                continue;
+            }
+            ctx.jobs
+                .enqueue_in_tx(
+                    tx,
+                    "send_alert_email",
+                    serde_json::json!({
+                        "to": email,
+                        "subject": format!("[Resolved] {headline}"),
+                        "headline": headline,
+                        "body": note_with_duration,
+                        "cta_label": "View incident",
+                        "cta_url": view_url,
+                    }),
+                )
+                .await?;
+        }
+
+        resolved_count += 1;
+    }
+
+    Ok(resolved_count)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

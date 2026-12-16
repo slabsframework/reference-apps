@@ -15,7 +15,7 @@ pub struct AlertEmailPayload {
     pub headline: String,
     pub body: String,
     #[serde(default)]
-    pub organization_id: Option<String>,
+    pub scope: Option<String>,
     #[serde(default)]
     pub is_auth_email: bool,
     #[serde(default)]
@@ -151,13 +151,13 @@ async fn handle(ctx: AppCtx, payload: Value) -> SlabResult<()> {
         text_body.push_str(&format!("\n{label}: {url}"));
     }
 
-    // Mailer drops the email and logs a warning when the global or per-organization
-    // quota is spent. Auth emails skip the per-organization cap but not the global ones.
-    let organization_scope = input
-        .organization_id
+    // Mailer drops the email and logs a warning when the global or scoped
+    // quota is spent. Auth emails skip the scoped cap but not the global ones.
+    let mail_scope = input
+        .scope
         .as_deref()
         .map(str::trim)
-        .filter(|org_id| !org_id.is_empty());
+        .filter(|scope| !scope.is_empty());
     ctx.mail
         .send_with_quota(
             Email {
@@ -167,7 +167,7 @@ async fn handle(ctx: AppCtx, payload: Value) -> SlabResult<()> {
                 text_body,
                 html_body: Some(html_doc.into_string()),
             },
-            organization_scope,
+            mail_scope,
             is_auth,
         )
         .await?;
@@ -345,14 +345,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn drops_non_auth_email_once_per_org_daily_quota_is_exhausted() {
+    async fn drops_non_auth_email_once_scoped_daily_quota_is_exhausted() {
         let app = crate::test_app_with_config(|c| c.with_mail_max_per_scope_day(Some(50))).await;
 
         for idx in 0..52 {
             app.run_job_now(
                 "send_alert_email",
                 json!({
-                    "organization_id": "org_beacon",
+                    "scope": "default",
                     "to": format!("user{idx}@example.com"),
                     "subject": format!("Alert {idx}"),
                     "headline": "Monitor down",
@@ -364,7 +364,7 @@ mod tests {
 
         assert_eq!(app.sent_emails().await.len(), 50);
 
-        // Auth sign-in code emails bypass the per-org quota (subject only to global cap).
+        // Auth sign-in code emails bypass the scoped quota (subject only to global cap).
         app.run_job_now(
             "send_alert_email",
             json!({

@@ -84,6 +84,9 @@ async fn handle(State(ctx): State<AppCtx>, headers: HeaderMap) -> SlabResult<imp
         Some(&headers),
         crate::routes::incidents::list_incidents(),
     );
+    let feed_url = absolute_url(&ctx, Some(&headers), crate::routes::status::feed_rss());
+    let api_summary_url = absolute_url(&ctx, Some(&headers), crate::routes::status::api_summary());
+    let api_status_url = absolute_url(&ctx, Some(&headers), crate::routes::status::api_status());
     let sitemap_url = absolute_url(&ctx, Some(&headers), crate::routes::seo::sitemap_xml());
     let sse_url = absolute_url(&ctx, Some(&headers), crate::routes::realtime::status_sse());
     let manifest_url = absolute_url(&ctx, Some(&headers), crate::routes::pwa::manifest());
@@ -91,7 +94,7 @@ async fn handle(State(ctx): State<AppCtx>, headers: HeaderMap) -> SlabResult<imp
     let mut md = String::with_capacity(4096);
     md.push_str(&format!("# {}\n\n", brand.site_name));
     md.push_str(&format!("> {}\n\n", brand.tagline));
-    md.push_str("Beacon Probes is a single-tenant uptime monitor and public status page. It checks HTTP endpoints every 60 seconds, retries once to filter transient blips, and sends calm outage and recovery emails.\n\n");
+    md.push_str("Beacon Probes is a single-tenant uptime monitor and public status page. It checks HTTP, SMTP, and MCP endpoints every 60 seconds, retries once to filter transient blips, waits 5 minutes of green checks before resolving outages, and sends outage and recovery emails.\n\n");
 
     md.push_str("## Live status summary\n\n");
     md.push_str(&format!("- Overall status: {overall_label}\n"));
@@ -106,24 +109,33 @@ async fn handle(State(ctx): State<AppCtx>, headers: HeaderMap) -> SlabResult<imp
 
     md.push_str("## Public pages\n\n");
     md.push_str(&format!(
-        "- [Live status page]({status_url}): Monitored services, 60-check uptime bars, scheduled maintenance, live check log, and email alert subscription.\n"
+        "- [Live status page]({status_url}): Monitored services, 30-day uptime bars, scheduled maintenance, live check log, and email alert subscription.\n"
     ));
     md.push_str(&format!(
         "- [Incidents]({incidents_url}): Open and resolved incident reports with append-only update timelines.\n"
     ));
     md.push_str(&format!(
-        "- [XML sitemap]({sitemap_url}): Canonical public URLs and incident timestamps.\n\n"
+        "- [RSS feed]({feed_url}): RSS 2.0 feed of outages, incidents, and maintenance windows.\n"
+    ));
+    md.push_str(&format!(
+        "- [XML sitemap]({sitemap_url}): Canonical public URLs, service history pages, and incident timestamps.\n\n"
     ));
 
     md.push_str("## Machine-readable endpoints\n\n");
     md.push_str(&format!(
-        "- [Status snapshot JSON]({status_url}): Send `Accept: application/json` to read monitored services, 60-check histories, maintenance windows, and active incidents.\n"
+        "- [Statuspage v2 summary JSON]({api_summary_url}): Components, active incidents, scheduled maintenances, and overall status indicator.\n"
+    ));
+    md.push_str(&format!(
+        "- [Statuspage v2 status JSON]({api_status_url}): Overall status indicator and description.\n"
+    ));
+    md.push_str(&format!(
+        "- [Status snapshot JSON]({status_url}): Send `Accept: application/json` to read monitored services, 30-day daily uptime rollups, maintenance windows, and active incidents.\n"
     ));
     md.push_str(&format!(
         "- [Incidents JSON]({incidents_url}): Send `Accept: application/json` for recent incident reports.\n"
     ));
     md.push_str(&format!(
-        "- [Live check SSE stream]({sse_url}): Server-Sent Events stream emitting live HTTP check results.\n"
+        "- [Live check SSE stream]({sse_url}): Server-Sent Events stream emitting live check results.\n"
     ));
     md.push_str(&format!(
         "- [Web app manifest]({manifest_url}): Progressive Web App metadata and icons.\n\n"

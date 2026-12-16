@@ -11,7 +11,7 @@ pub const SLABS_DOCS_URL: &str = "https://slabsframework.github.io/slabs/docs/";
 pub const OG_IMAGE_WIDTH: u32 = 1200;
 pub const OG_IMAGE_HEIGHT: u32 = 630;
 pub const OG_IMAGE_ALT: &str =
-    "Beacon Probes uptime monitor and public status page with 60-second HTTP checks";
+    "Beacon Probes uptime monitor and status page with HTTP, SMTP, and MCP probes and 30-day uptime bars";
 
 #[derive(Debug, Clone)]
 pub struct AlternateLink {
@@ -76,32 +76,36 @@ pub struct SpecItem {
 pub const fn spec_items() -> &'static [SpecItem] {
     &[
         SpecItem {
-            capability: "Check interval",
-            detail: "Every 60 seconds via HTTP GET or HEAD, matching any 2xx response by default",
+            capability: "Probe types and interval",
+            detail: "Checks HTTP GET or HEAD, SMTP EHLO handshakes, and remote MCP OAuth discovery every 60 seconds, matching any 2xx HTTP response by default",
         },
         SpecItem {
-            capability: "Incident trigger",
-            detail: "Retries once after a short delay to filter transient blips, then opens an incident after two consecutive failures",
+            capability: "Incident trigger and recovery",
+            detail: "Retries once after a short delay to filter blips, opens an incident after two consecutive failures, and waits for 5 consecutive minutes of green checks before auto-resolving",
         },
         SpecItem {
             capability: "Scheduled maintenance",
-            detail: "Planned windows display on the public status page and suppress automatic outage emails",
+            detail: "Planned windows advance from scheduled to in progress to completed on their timestamps, suppress alerts 1 minute before start, and can target specific monitors or all services",
+        },
+        SpecItem {
+            capability: "Failure diagnostics",
+            detail: "Stores a redacted plain-text response snippet capped at 8 KB on failed checks",
         },
         SpecItem {
             capability: "Cron and job heartbeats",
             detail: "Each monitor provides a private /ping/{token} URL for curl check-ins",
         },
         SpecItem {
-            capability: "Public status history",
-            detail: "Last 60 checks per service with a live Server-Sent Events check log",
+            capability: "Public status history and feeds",
+            detail: "30-day daily uptime strips with downtime tooltips, per-service history pages at /services/{slug}, a live SSE check log, /feed.rss, and Statuspage v2 JSON at /api/v2/summary.json and /api/v2/status.json",
         },
         SpecItem {
             capability: "Check retention",
-            detail: "30 days, pruned daily",
+            detail: "Rolls up daily uptime, deletes passing checks after 24 hours, and keeps failed checks for 30 days up to 20,000 rows",
         },
         SpecItem {
             capability: "Network safety",
-            detail: "Blocks loopback, link-local, and private IP ranges",
+            detail: "Blocks loopback, link-local, and private IP ranges on both HTTP and SMTP targets",
         },
         SpecItem {
             capability: "Secret encryption",
@@ -124,11 +128,11 @@ pub const fn faq_items() -> &'static [FaqItem] {
     &[
         FaqItem {
             question: "What is Beacon Probes?",
-            answer: "Beacon Probes is a single-tenant uptime monitor and public status page. It checks HTTP endpoints every 60 seconds, tracks the last 60 results per service, and publishes live status and incident timelines.",
+            answer: "Beacon Probes is a single-tenant uptime monitor and public status page. It checks HTTP, SMTP, and MCP endpoints every 60 seconds, tracks 30-day daily uptime per service, and publishes live status, RSS, and Statuspage v2 JSON.",
         },
         FaqItem {
             question: "How do outage alerts work?",
-            answer: "When a check fails, Beacon Probes retries once after a short delay. Two consecutive failures open an incident and email subscribers and teammates. When the service recovers, Beacon Probes resolves the incident and sends a recovery email showing total downtime.",
+            answer: "When a check fails, Beacon Probes retries once after a short delay. Two consecutive failures open an incident and email subscribers and teammates. After 5 consecutive minutes of passing checks, Beacon Probes resolves the incident and sends one recovery email showing total downtime.",
         },
         FaqItem {
             question: "How do teammates sign in?",
@@ -140,7 +144,7 @@ pub const fn faq_items() -> &'static [FaqItem] {
         },
         FaqItem {
             question: "Can I self-host Beacon Probes?",
-            answer: "Yes. Beacon Probes uses the MIT license and runs as one binary with SQLite and a local data directory. It ships with Docker Compose, Caddy, and Litestream backup templates.",
+            answer: "Yes. Beacon Probes uses the MIT license and runs as one binary with SQLite and a local data directory. It ships with Docker Compose, Caddy, Fly.io, and Litestream backup templates.",
         },
     ]
 }
@@ -358,12 +362,12 @@ pub fn build_dashboard_seo(
     let page_title = format!("Status · {}", input.site_name);
     let description = if input.total_count > 0 {
         format!(
-            "{}. {} of {} monitored services are operational on {}. View 60-check uptime history, live response times, and incident updates.",
+            "{}. {} of {} monitored services are operational on {}. View 30-day uptime history, live response times, and incident updates.",
             input.overall_label, input.up_count, input.total_count, input.site_name
         )
     } else {
         format!(
-            "Live service status for {}. View 60-check uptime history, live HTTP checks, and incident updates.",
+            "Live service status for {}. View 30-day uptime history, live checks, and incident updates.",
             input.site_name
         )
     };

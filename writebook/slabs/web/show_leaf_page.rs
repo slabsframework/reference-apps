@@ -426,7 +426,7 @@ async fn handle(
     } else {
         &leaf.body
     };
-    let excerpt = layout::meta_excerpt(source_text, 155);
+    let excerpt = html::markdown_excerpt(source_text, 155);
     let description = if excerpt.is_empty() {
         format!("{} in {}.", leaf.title, book.title)
     } else {

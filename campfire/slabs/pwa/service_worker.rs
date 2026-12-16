@@ -13,7 +13,7 @@ pub fn slab() -> SlabDef {
 
 const SW_JS: &str = r#"const CACHE_NAME = "campfire-v2";
 
-self.addEventListener("install", (event) => {
+self.addEventListener("install", () => {
   self.skipWaiting();
 });
 
@@ -39,10 +39,12 @@ self.addEventListener("fetch", (event) => {
       caches.open(CACHE_NAME).then((cache) =>
         cache.match(req).then((cached) =>
           cached ||
-          fetch(req).then((res) => {
-            if (res.ok) cache.put(req, res.clone());
-            return res;
-          })
+          fetch(req)
+            .then((res) => {
+              if (res.ok) cache.put(req, res.clone());
+              return res;
+            })
+            .catch(() => new Response("", { status: 503 }))
         )
       )
     );
@@ -53,13 +55,15 @@ self.addEventListener("fetch", (event) => {
     event.respondWith(
       caches.open(CACHE_NAME).then((cache) =>
         cache.match(req).then((cached) => {
-          const networkFetch = fetch(req)
-            .then((res) => {
-              if (res.ok) cache.put(req, res.clone());
-              return res;
-            })
-            .catch(() => cached || new Response("", { status: 503 }));
-          return cached || networkFetch;
+          const network = fetch(req).then((res) => {
+            if (res.ok) cache.put(req, res.clone());
+            return res;
+          });
+          if (cached) {
+            event.waitUntil(network.catch(() => {}));
+            return cached;
+          }
+          return network.catch(() => new Response("", { status: 503 }));
         })
       )
     );
@@ -69,10 +73,13 @@ self.addEventListener("fetch", (event) => {
   if (req.mode === "navigate") {
     event.respondWith(
       fetch(req).catch(() =>
-        new Response("<h1>Offline</h1><p>Reconnect to continue using Campfire.</p>", {
-          status: 503,
-          headers: { "Content-Type": "text/html; charset=utf-8" },
-        })
+        new Response(
+          "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><meta name=\"color-scheme\" content=\"light dark\"><title>Offline · Campfire</title></head><body style=\"font-family:system-ui,sans-serif;max-width:34rem;margin:4rem auto;padding:0 1.25rem;line-height:1.5\"><h1>You are offline</h1><p>Reconnect to continue using Campfire.</p></body></html>",
+          {
+            status: 503,
+            headers: { "Content-Type": "text/html; charset=utf-8" },
+          }
+        )
       )
     );
   }
@@ -83,7 +90,7 @@ self.addEventListener("push", (event) => {
   if (event.data) {
     try {
       const parsed = event.data.json();
-      if (parsed && typeof parsed === "object") {
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
         data = {
           title: typeof parsed.title === "string" && parsed.title ? parsed.title : "Campfire",
           body: typeof parsed.body === "string" ? parsed.body : "",
@@ -149,7 +156,9 @@ mod tests {
         assert!(body.contains("url.origin !== self.location.origin"));
         assert!(body.contains("parsed.origin === self.location.origin"));
         assert!(body.contains("/_slabs/vendor/"));
-        assert!(body.contains("cached || new Response(\"\", { status: 503 })"));
+        assert!(body.contains("event.waitUntil(network.catch(() => {}))"));
+        assert!(body.contains("color-scheme"));
+        assert!(body.contains("!Array.isArray(parsed)"));
         assert!(body.contains(".then(() => self.clients.claim())"));
     }
 }

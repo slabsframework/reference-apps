@@ -305,12 +305,21 @@ mod tests {
         assert_eq!(filtered.status, StatusCode::OK);
         assert!(filtered.text().contains("Tailwind &lt;script&gt;"));
 
-        // Punctuation-only query returns empty filtered grid rather than full board
+        // Punctuation-only and quote-only queries return empty filtered grid rather than full board
         let punct = app
             .get_with_cookie(&format!("/web/boards/{board_id}/cards?q=!!!"), &cookie)
             .await;
         assert_eq!(punct.status, StatusCode::OK);
         assert!(punct.text().contains("No matching cards found."));
+
+        let quotes = app
+            .get_with_cookie(
+                &format!("/web/boards/{board_id}/cards?q=%22%22%22"),
+                &cookie,
+            )
+            .await;
+        assert_eq!(quotes.status, StatusCode::OK);
+        assert!(quotes.text().contains("No matching cards found."));
     }
 
     #[tokio::test]

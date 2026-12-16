@@ -179,8 +179,7 @@ async fn handle(
     let counts_oob = render_column_counts_oob(&ctx, &board_id, &account_id, &columns).await?;
 
     let oob = maud! {
-        (htmx::oob_delete(&format!("card-{card_id}")))
-        (htmx::oob("col-triage-cards", "afterbegin", card_html))
+        (htmx::oob_upsert("col-triage-cards", &format!("card-{card_id}"), "afterbegin", card_html))
         (counts_oob)
     };
     ctx.realtime

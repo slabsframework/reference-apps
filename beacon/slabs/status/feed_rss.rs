@@ -11,7 +11,6 @@ use time::{
 
 use super::_helpers::load_or_build_snapshot;
 use crate::discovered_slabs::_layout::load_brand;
-use crate::discovered_slabs::_seo::strip_markdown_excerpt;
 
 pub fn slab() -> SlabDef {
     SlabDef::get("/feed.rss", handle)
@@ -148,7 +147,7 @@ async fn handle(State(ctx): State<AppCtx>, headers: HeaderMap) -> SlabResult<Res
                 m.starts_at, m.ends_at
             )
         } else {
-            strip_markdown_excerpt(&m.body_md, 500)
+            html::markdown_excerpt(&m.body_md, 500)
         };
         xml.push_str("<item>\n");
         xml.push_str(&format!(
@@ -187,7 +186,7 @@ async fn handle(State(ctx): State<AppCtx>, headers: HeaderMap) -> SlabResult<Res
             "<title>{}: {status_label}</title>\n",
             xml_escape(&inc.title)
         ));
-        let plain_desc = strip_markdown_excerpt(&inc.body_md, 500);
+        let plain_desc = html::markdown_excerpt(&inc.body_md, 500);
         xml.push_str(&format!(
             "<description>{}</description>\n",
             xml_escape(&plain_desc)

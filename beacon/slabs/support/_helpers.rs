@@ -43,24 +43,15 @@ pub fn resolve_attachment_content_type(
 }
 
 pub fn verify_attachment_magic_bytes(content_type: &str, bytes: &[u8]) -> SlabResult<()> {
-    let valid = match content_type {
-        "image/png" => bytes.starts_with(b"\x89PNG\r\n\x1a\n"),
-        "image/jpeg" => bytes.starts_with(&[0xFF, 0xD8, 0xFF]),
-        "image/gif" => bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a"),
-        "image/webp" => {
-            bytes.len() >= 12 && bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP")
+    if content_type == "text/plain" {
+        if std::str::from_utf8(bytes).is_ok() && !bytes.contains(&0) {
+            return Ok(());
         }
-        "text/plain" => std::str::from_utf8(bytes).is_ok() && !bytes.contains(&0),
-        _ => false,
-    };
-
-    if valid {
-        Ok(())
-    } else {
-        Err(SlabError::bad_request(
+        return Err(SlabError::bad_request(
             "Attachment contents do not match the declared file type.",
-        ))
+        ));
     }
+    slabs::storage::verify_image_magic_bytes(content_type, bytes).map(|_| ())
 }
 
 pub fn sanitize_referer_path(headers: &HeaderMap) -> Option<String> {

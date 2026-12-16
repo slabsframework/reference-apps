@@ -287,5 +287,18 @@ mod tests {
         assert!(punct_html.contains("0 found"));
         assert!(punct_html.contains("No messages matched"));
         assert!(!punct_html.contains("Q4 confidential acquisition"));
+
+        // Quote-only query (fts5_query == None) must also return zero matches, never full room history.
+        let quotes_res = app
+            .get_with_cookie(
+                &format!("/web/search?room_id={closed_room_id}&q=%22%22%22"),
+                &admin_cookie,
+            )
+            .await;
+        assert_eq!(quotes_res.status, StatusCode::OK);
+        let quotes_html = quotes_res.text();
+        assert!(quotes_html.contains("0 found"));
+        assert!(quotes_html.contains("No messages matched"));
+        assert!(!quotes_html.contains("Q4 confidential acquisition"));
     }
 }

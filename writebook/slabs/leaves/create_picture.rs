@@ -1,7 +1,4 @@
-use std::pin::Pin;
-
 use axum::{
-    body::HttpBody,
     extract::{Multipart, Path, State},
     http::{HeaderMap, StatusCode},
     Json,
@@ -43,50 +40,6 @@ async fn cleanup_blob(ctx: &AppCtx, blob_id: &str) {
     if let Err(err) = ctx.storage.delete(blob_id).await {
         tracing::warn!(blob_id, error = %err, "failed to clean up orphaned picture blob");
     }
-}
-
-fn verify_image_magic_bytes(content_type: &str, bytes: &[u8]) -> bool {
-    match content_type {
-        "image/png" => bytes.starts_with(b"\x89PNG\r\n\x1a\n"),
-        "image/jpeg" => bytes.starts_with(&[0xFF, 0xD8, 0xFF]),
-        "image/gif" => bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a"),
-        "image/webp" => {
-            bytes.len() >= 12 && bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP")
-        }
-        _ => false,
-    }
-}
-
-async fn read_blob_header(ctx: &AppCtx, blob_id: &str) -> SlabResult<Vec<u8>> {
-    let Some((_meta, mut body)) = ctx
-        .storage
-        .get_scoped_stream(blob_id, Some("writebook_upload"))
-        .await?
-    else {
-        return Ok(Vec::new());
-    };
-
-    let mut header = Vec::with_capacity(12);
-    while header.len() < 12 {
-        let next = std::future::poll_fn(|cx| Pin::new(&mut body).poll_frame(cx)).await;
-        match next {
-            Some(Ok(frame)) => {
-                if let Ok(data) = frame.into_data() {
-                    let take = (12 - header.len()).min(data.len());
-                    if let Some(slice) = data.get(..take) {
-                        header.extend_from_slice(slice);
-                    }
-                }
-            }
-            Some(Err(err)) => {
-                return Err(SlabError::internal(format!(
-                    "failed to inspect uploaded image header: {err}"
-                )));
-            }
-            None => break,
-        }
-    }
-    Ok(header)
 }
 
 async fn handle(
@@ -199,63 +152,19 @@ async fn handle(
                     })
                     .filter(|s| !s.is_empty());
 
-                if let Some(ref ct) = declared_ct {
-                    if !matches!(
-                        ct.as_str(),
-                        "image/png" | "image/jpeg" | "image/webp" | "image/gif"
-                    ) {
-                        return Err(SlabError::validation(
-                            "file",
-                            "picture leaf must be a PNG, JPEG, WebP, or GIF image",
-                        ));
-                    }
-                }
-
                 let meta = ctx
                     .storage
-                    .put_scoped_stream("writebook_upload", &filename, declared_ct.as_deref(), field)
-                    .await?;
-
-                if meta.byte_size == 0 {
-                    cleanup_blob(&ctx, &meta.id).await;
-                    return Err(SlabError::validation(
-                        "file",
-                        "uploaded image cannot be empty",
-                    ));
-                }
-
-                let stored_ct = meta
-                    .content_type
-                    .split(';')
-                    .next()
-                    .unwrap_or("")
-                    .trim()
-                    .to_ascii_lowercase();
-                if !matches!(
-                    stored_ct.as_str(),
-                    "image/png" | "image/jpeg" | "image/webp" | "image/gif"
-                ) {
-                    cleanup_blob(&ctx, &meta.id).await;
-                    return Err(SlabError::validation(
-                        "file",
-                        "picture leaf must be a PNG, JPEG, WebP, or GIF image",
-                    ));
-                }
-
-                let magic_header = match read_blob_header(&ctx, &meta.id).await {
-                    Ok(bytes) => bytes,
-                    Err(err) => {
-                        cleanup_blob(&ctx, &meta.id).await;
-                        return Err(err);
-                    }
-                };
-                if !verify_image_magic_bytes(&stored_ct, &magic_header) {
-                    cleanup_blob(&ctx, &meta.id).await;
-                    return Err(SlabError::validation(
-                        "file",
-                        "uploaded file contents do not match the declared image format",
-                    ));
-                }
+                    .put_scoped_image_stream(
+                        "writebook_upload",
+                        &filename,
+                        declared_ct.as_deref(),
+                        field,
+                    )
+                    .await
+                    .map_err(|err| match err {
+                        SlabError::BadRequest(msg) => SlabError::validation("file", msg),
+                        other => other,
+                    })?;
 
                 uploaded_meta = Some(meta);
             }
@@ -546,6 +455,31 @@ mod tests {
             .unwrap();
         let res3 = app.request(req3).await;
         assert_eq!(res3.status, StatusCode::UNPROCESSABLE_ENTITY);
+
+        // Mismatched image header (JPEG bytes declared as image/png) is rejected cleanly
+        let mut body_mismatch = Vec::new();
+        body_mismatch.extend_from_slice(
+            format!(
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"wrong.png\"\r\nContent-Type: image/png\r\n\r\n"
+            )
+            .as_bytes(),
+        );
+        body_mismatch.extend_from_slice(&[
+            0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, b'J', b'F', b'I', b'F', 0, 1,
+        ]);
+        body_mismatch.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+        let req4 = Request::builder()
+            .method(Method::POST)
+            .uri(format!("/api/books/{book_id}/pictures"))
+            .header(
+                header::CONTENT_TYPE,
+                format!("multipart/form-data; boundary={boundary}"),
+            )
+            .header(header::COOKIE, &cookie)
+            .body(Body::from(body_mismatch))
+            .unwrap();
+        let res4 = app.request(req4).await;
+        assert_eq!(res4.status, StatusCode::UNPROCESSABLE_ENTITY);
 
         let (blob_count,): (i64,) =
             sqlx::query_as("SELECT COUNT(*) FROM slabs_blobs WHERE scope = 'writebook_upload'")

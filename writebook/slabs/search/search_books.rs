@@ -57,7 +57,7 @@ async fn handle(
 
     let Some(fts_expr) = slabs::db::fts5_query(raw_query) else {
         return Ok(Json(Output {
-            query: String::new(),
+            query: raw_query.to_string(),
             results: vec![],
         }));
     };
@@ -107,7 +107,7 @@ async fn handle(
         .await?;
 
     for hit in &mut results {
-        hit.snippet = crate::discovered_slabs::_layout::markdown_to_plain_text(&hit.snippet);
+        hit.snippet = html::markdown_to_plain_text(&hit.snippet);
     }
 
     Ok(Json(Output {
@@ -188,5 +188,13 @@ mod tests {
             .await;
         let admin_body: Value = admin_res.json();
         assert_eq!(admin_body["results"].as_array().unwrap().len(), 2);
+
+        // Quote-only search yields no FTS5 terms and returns zero results instead of unfiltered rows
+        let quote_only_res = app
+            .get_with_cookie("/api/search?q=%22%22%22", &admin_cookie)
+            .await;
+        assert_eq!(quote_only_res.status, StatusCode::OK);
+        let quote_only_body: Value = quote_only_res.json();
+        assert_eq!(quote_only_body["results"].as_array().unwrap().len(), 0);
     }
 }

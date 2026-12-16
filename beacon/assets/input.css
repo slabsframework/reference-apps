@@ -90,7 +90,6 @@ summary {
   touch-action: manipulation;
 }
 
-.font-mono,
 table td,
 table th {
   font-variant-numeric: tabular-nums;
@@ -99,6 +98,11 @@ table th {
 :where(button, a, summary, input, select, textarea):focus-visible {
   outline: 2px solid #10b981;
   outline-offset: 2px;
+}
+
+@layer components {
+.font-mono {
+  font-variant-numeric: tabular-nums;
 }
 
 /* Skip to content link (WCAG 2.4.1) */
@@ -1988,4 +1992,5 @@ details.bc-disclosure[open] .bc-disclosure-close {
   background: var(--secondary);
   color: var(--foreground);
   border-color: var(--muted-foreground);
+}
 }

@@ -75,8 +75,7 @@ async fn handle(
     let counts_oob =
         render_column_counts_oob(&ctx, &card.board_id, &card.account_id, &columns).await?;
     let oob = maud! {
-        (htmx::oob_delete(&format!("card-{card_id}")))
-        (htmx::oob(&target_col, "afterbegin", card_html))
+        (htmx::oob_upsert(&target_col, &format!("card-{card_id}"), "afterbegin", card_html))
         (counts_oob)
     };
     if persisted {

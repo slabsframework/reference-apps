@@ -130,7 +130,7 @@ pub async fn seed_demo_data(ctx: &AppCtx) -> SlabResult<()> {
         "INSERT OR IGNORE INTO messages (id, room_id, user_id, author_name, body) VALUES
          ('msg_demo_1', ?, ?, 'Elena Vance', 'Welcome to Slabs Camp! Every room streams live over SSE and WebSockets straight from a single 43 MB Rust binary.'),
          ('msg_demo_2', ?, ?, 'Marco Diaz', 'Full-text search runs on SQLite FTS5. Try searching for \"SQLite\" or \"binary\" in the sidebar.'),
-         ('msg_demo_3', ?, ?, 'Elena Vance', 'Slabs v0.21.5 is live on crates.io. Warm Fly.io deploys finish in about 60 seconds with cargo-chef on Bookworm.'),
+         ('msg_demo_3', ?, ?, 'Elena Vance', 'Slabs v0.22.0 is live on crates.io. Warm Fly.io deploys finish in about 60 seconds with cargo-chef on Bookworm.'),
          ('msg_demo_4', ?, ?, 'Marco Diaz', 'Switched the sidebar, transcript spacing, and emoji boost pills to match ONCE Campfire closely.')",
     )
     .bind(DEMO_ROOM_ID)

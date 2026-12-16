@@ -236,6 +236,7 @@ html[data-theme="dark"] {
    Core Page Defaults & Utilities
    ========================================================================== */
 
+@layer base {
 html {
   overscroll-behavior: none;
   scroll-behavior: smooth;
@@ -257,11 +258,13 @@ body:has(.cf-app) {
   height: 100dvh;
   overflow: hidden;
 }
+}
 
 [x-cloak] {
   display: none !important;
 }
 
+@layer components {
 .cf-sr-only {
   block-size: 1px;
   clip-path: inset(50%);
@@ -1616,6 +1619,7 @@ body:has(.cf-app) {
 
 .flash-toast-error .flash-toast-icon,
 .flash-toast-error .flash-toast-progress { background-color: var(--color-negative); }
+}
 
 @keyframes flash-toast-in {
   from {

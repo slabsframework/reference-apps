@@ -142,5 +142,14 @@ mod tests {
         let punct_body: Value = punct.json();
         assert_eq!(punct_body["query"], "???");
         assert!(punct_body["results"].as_array().unwrap().is_empty());
+
+        // Quote-only query returns None from fts5_query, echoes the query, and returns zero results.
+        let quotes = app
+            .get_with_cookie("/api/messages/search?q=%22%22%22", &cookie)
+            .await;
+        assert_eq!(quotes.status, StatusCode::OK);
+        let quotes_body: Value = quotes.json();
+        assert_eq!(quotes_body["query"], "\"\"\"");
+        assert!(quotes_body["results"].as_array().unwrap().is_empty());
     }
 }

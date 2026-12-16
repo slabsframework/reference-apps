@@ -490,6 +490,7 @@ html[data-theme="dark"] {
    Base Surface, Typography & Icons
    ============================================================================ */
 
+@layer base {
 body {
   -moz-osx-font-smoothing: grayscale;
   -webkit-font-smoothing: antialiased;
@@ -515,7 +516,9 @@ html[data-theme="dark"] ::selection {
     background: var(--color-selected-dark);
   }
 }
+}
 
+@layer components {
 .fz-canvas {
   background-color: var(--color-canvas);
   color: var(--color-ink);
@@ -2111,4 +2114,5 @@ html[data-theme="dark"] .fz-card-golden {
   font-weight: 700;
   padding: 0.05rem 0.45rem;
   text-transform: uppercase;
+}
 }

@@ -19,11 +19,13 @@ self.addEventListener("install", () => {
 
 self.addEventListener("activate", (event) => {
   event.waitUntil(
-    caches.keys().then((keys) =>
-      Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))
-    )
+    caches
+      .keys()
+      .then((keys) =>
+        Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))
+      )
+      .then(() => self.clients.claim())
   );
-  self.clients.claim();
 });
 
 self.addEventListener("fetch", (event) => {
@@ -37,10 +39,12 @@ self.addEventListener("fetch", (event) => {
       caches.open(CACHE_NAME).then((cache) =>
         cache.match(req).then((cached) =>
           cached ||
-          fetch(req).then((res) => {
-            if (res.ok) cache.put(req, res.clone());
-            return res;
-          })
+          fetch(req)
+            .then((res) => {
+              if (res.ok) cache.put(req, res.clone());
+              return res;
+            })
+            .catch(() => new Response("", { status: 503 }))
         )
       )
     );
@@ -59,7 +63,7 @@ self.addEventListener("fetch", (event) => {
             event.waitUntil(network.catch(() => {}));
             return cached;
           }
-          return network;
+          return network.catch(() => new Response("", { status: 503 }));
         })
       )
     );
@@ -145,9 +149,11 @@ mod tests {
         let res = app.get("/sw.js").await;
         assert_eq!(res.status, StatusCode::OK);
         let body = res.text();
+        assert!(body.contains(".then(() => self.clients.claim())"));
         assert!(body.contains("url.origin !== self.location.origin"));
         assert!(body.contains("resolved.origin === self.location.origin"));
         assert!(body.contains("event.waitUntil(network.catch(() => {}))"));
+        assert!(body.contains("return network.catch(() => new Response(\"\", { status: 503 }))"));
         assert!(body.contains("<!DOCTYPE html>"));
         assert!(body.contains("!Array.isArray(parsed)"));
     }

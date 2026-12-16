@@ -19,11 +19,13 @@ self.addEventListener("install", () => {
 
 self.addEventListener("activate", (event) => {
   event.waitUntil(
-    caches.keys().then((keys) =>
-      Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))
-    )
+    caches
+      .keys()
+      .then((keys) =>
+        Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))
+      )
+      .then(() => self.clients.claim())
   );
-  self.clients.claim();
 });
 
 self.addEventListener("fetch", (event) => {
@@ -37,10 +39,12 @@ self.addEventListener("fetch", (event) => {
       caches.open(CACHE_NAME).then((cache) =>
         cache.match(req).then((cached) =>
           cached ||
-          fetch(req).then((res) => {
-            if (res.ok) cache.put(req, res.clone());
-            return res;
-          })
+          fetch(req)
+            .then((res) => {
+              if (res.ok) cache.put(req, res.clone());
+              return res;
+            })
+            .catch(() => new Response("", { status: 503 }))
         )
       )
     );
@@ -55,7 +59,11 @@ self.addEventListener("fetch", (event) => {
             if (res.ok) cache.put(req, res.clone());
             return res;
           });
-          return cached || network;
+          if (cached) {
+            event.waitUntil(network.catch(() => {}));
+            return cached;
+          }
+          return network.catch(() => new Response("", { status: 503 }));
         })
       )
     );
@@ -65,29 +73,33 @@ self.addEventListener("fetch", (event) => {
   if (req.mode === "navigate") {
     event.respondWith(
       fetch(req).catch(() =>
-        new Response("<h1>Offline</h1><p>Reconnect to continue using Beacon Probes.</p>", {
-          status: 503,
-          headers: { "Content-Type": "text/html; charset=utf-8" },
-        })
+        new Response(
+          "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><meta name=\"color-scheme\" content=\"light dark\"><title>Offline · Beacon Probes</title></head><body style=\"font-family:system-ui,sans-serif;max-width:34rem;margin:4rem auto;padding:0 1.25rem;line-height:1.5\"><h1>You are offline</h1><p>Reconnect to continue using Beacon Probes.</p></body></html>",
+          {
+            status: 503,
+            headers: { "Content-Type": "text/html; charset=utf-8" },
+          }
+        )
       )
     );
   }
 });
 
 self.addEventListener("push", (event) => {
-  let data = { title: "Beacon Probes", body: "New update", url: "/" };
+  const defaults = { title: "Beacon Probes", body: "New update", url: "/" };
+  let data = defaults;
   if (event.data) {
     try {
       const parsed = event.data.json();
-      if (parsed && typeof parsed === "object") {
-        data = parsed;
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        data = Object.assign({}, defaults, parsed);
       }
     } catch (_err) {
-      data = { title: "Beacon Probes", body: event.data.text() || "New update", url: "/" };
+      data = Object.assign({}, defaults, { body: event.data.text() || defaults.body });
     }
   }
   event.waitUntil(
-    self.registration.showNotification(data.title || "Beacon Probes", {
+    self.registration.showNotification(data.title || defaults.title, {
       body: data.body || "",
       data: { url: data.url || "/" },
     })
@@ -137,6 +149,10 @@ mod tests {
         let app = crate::test_app().await;
         let res = app.get("/sw.js").await;
         assert_eq!(res.status, StatusCode::OK);
-        assert!(res.text().contains("url.origin !== self.location.origin"));
+        let body = res.text();
+        assert!(body.contains("url.origin !== self.location.origin"));
+        assert!(body.contains(".then(() => self.clients.claim())"));
+        assert!(body.contains("event.waitUntil(network.catch(() => {}))"));
+        assert!(body.contains("!Array.isArray(parsed)"));
     }
 }

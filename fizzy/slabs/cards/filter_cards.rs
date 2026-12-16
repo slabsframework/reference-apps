@@ -306,12 +306,18 @@ mod tests {
             .json();
         assert!(non_golden["cards"].as_array().unwrap().is_empty());
 
-        // punctuation-only q returns no matches instead of falling back to all cards
+        // punctuation-only and quote-only q return no matches instead of falling back to all cards
         let punct: Value = app
             .get_with_cookie("/api/cards?state=open&q=!!!", &cookie)
             .await
             .json();
         assert!(punct["cards"].as_array().unwrap().is_empty());
+
+        let quotes: Value = app
+            .get_with_cookie("/api/cards?state=open&q=%22%22%22", &cookie)
+            .await
+            .json();
+        assert!(quotes["cards"].as_array().unwrap().is_empty());
 
         // empty optional query parameters are ignored rather than matching empty strings
         let empty_params: Value = app

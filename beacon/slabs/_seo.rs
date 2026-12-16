@@ -189,97 +189,6 @@ pub fn public_alternates(
     links
 }
 
-/// Strip common Markdown syntax and collapse whitespace into a clean plain-text excerpt
-/// truncated at a word boundary for `<meta name="description">` and JSON-LD `description`.
-#[must_use]
-pub fn strip_markdown_excerpt(markdown: &str, max_chars: usize) -> String {
-    let mut plain = String::with_capacity(markdown.len());
-    let mut prev_space = true;
-
-    for raw_line in markdown.lines() {
-        let trimmed = raw_line.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        let stripped = trimmed
-            .trim_start_matches('#')
-            .trim_start()
-            .trim_start_matches("- ")
-            .trim_start_matches("* ")
-            .trim_start_matches("> ");
-
-        let mut chars = stripped.chars().peekable();
-        while let Some(ch) = chars.next() {
-            match ch {
-                '`' | '*' | '_' | '[' => {}
-                '<' if chars.peek().is_some_and(|next| {
-                    next.is_ascii_alphabetic() || matches!(next, '/' | '!')
-                }) =>
-                {
-                    for inner in chars.by_ref() {
-                        if inner == '>' {
-                            break;
-                        }
-                    }
-                }
-                ']' => {
-                    if chars.peek() == Some(&'(') {
-                        chars.next();
-                        for inner in chars.by_ref() {
-                            if inner == ')' {
-                                break;
-                            }
-                        }
-                    }
-                }
-                c if c.is_whitespace() => {
-                    if !prev_space {
-                        plain.push(' ');
-                        prev_space = true;
-                    }
-                }
-                c => {
-                    plain.push(c);
-                    prev_space = false;
-                }
-            }
-        }
-        if !prev_space {
-            plain.push(' ');
-            prev_space = true;
-        }
-    }
-
-    let cleaned = plain.trim();
-    truncate_words(cleaned, max_chars)
-}
-
-/// Truncate text cleanly at a word boundary without splitting UTF-8 code points.
-#[must_use]
-pub fn truncate_words(text: &str, max_chars: usize) -> String {
-    if text.chars().count() <= max_chars {
-        return text.to_string();
-    }
-    let limit = max_chars.saturating_sub(3);
-    let mut out = String::new();
-    for word in text.split_whitespace() {
-        let sep_len = usize::from(!out.is_empty());
-        if out.chars().count() + sep_len + word.chars().count() > limit {
-            break;
-        }
-        if !out.is_empty() {
-            out.push(' ');
-        }
-        out.push_str(word);
-    }
-    if out.is_empty() {
-        let hard: String = text.chars().take(limit).collect();
-        format!("{hard}...")
-    } else {
-        format!("{out}...")
-    }
-}
-
 /// Build the `Organization` JSON-LD entity shared across public pages.
 #[must_use]
 pub fn organization_entity(ctx: &AppCtx, headers: Option<&HeaderMap>, name: &str) -> Value {
@@ -524,7 +433,7 @@ pub fn build_incident_detail_seo(
     let created_at = input.created_at;
     let updated_at = input.updated_at;
     let page_title = format!("{title} · {site_name}");
-    let excerpt = strip_markdown_excerpt(body_md, 160);
+    let excerpt = html::markdown_excerpt(body_md, 160);
     let description = if excerpt.is_empty() {
         format!("Incident report and status timeline on {site_name}.")
     } else {
@@ -707,21 +616,22 @@ mod tests {
         assert!(!out.contains("</script><img"));
     }
 
-    #[test]
-    fn markdown_excerpt_drops_syntax_links_and_html_tags() {
-        let md = "## Root cause\n\n**Edge** cache stalled. See [docs](https://example.com).\n\n<script>alert(1)</script> a < b";
-        let out = strip_markdown_excerpt(md, 200);
-        assert_eq!(
-            out,
-            "Root cause Edge cache stalled. See docs. alert(1) a < b"
+    #[tokio::test]
+    async fn incident_detail_seo_uses_plain_text_markdown_excerpt() {
+        let app = crate::test_app().await;
+        let seo = build_incident_detail_seo(
+            &app.ctx,
+            &HeaderMap::new(),
+            &IncidentDetailSeoInput {
+                site_name: "Beacon Probes",
+                incident_id: "inc_123",
+                title: "Edge outage",
+                body_md: "## Root cause\n\n**Edge** cache stalled. See [docs](https://example.com).\n\n<script>alert(1)</script>",
+                created_at: "2026-12-16T00:00:00Z",
+                updated_at: "2026-12-16T00:05:00Z",
+            },
         );
-    }
-
-    #[test]
-    fn truncate_words_respects_limit_and_word_boundaries() {
-        assert_eq!(truncate_words("short text", 50), "short text");
-        let out = truncate_words("one two three four five six", 15);
-        assert_eq!(out, "one two...");
-        assert!(out.chars().count() <= 15);
+        assert_eq!(seo.description, "Root cause Edge cache stalled. See docs.");
+        assert!(!seo.description.contains("script"));
     }
 }

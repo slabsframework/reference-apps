@@ -116,6 +116,11 @@ jobs:
         run: flyctl auth docker
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         if: steps.guard.outputs.skip != 'true'
+        with:
+          driver-opts: image=mirror.gcr.io/moby/buildkit:buildx-stable-1
+          buildkitd-config-inline: |
+            [registry."docker.io"]
+              mirrors = ["mirror.gcr.io"]
       - name: Build and push the image
         if: steps.guard.outputs.skip != 'true'
         timeout-minutes: 30

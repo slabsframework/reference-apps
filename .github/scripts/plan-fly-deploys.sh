@@ -16,7 +16,7 @@ set -euo pipefail
 
 # Each app's folder, its public URL, and the secret that holds its Fly deploy token.
 apps=(
-  "beacon https://app.beaconprobes.com FLY_API_TOKEN_BEACON"
+  "beacon https://status.beaconprobes.com FLY_API_TOKEN_BEACON"
   "fizzy https://slabs-fizzy.fly.dev FLY_API_TOKEN_FIZZY"
   "writebook https://slabs-writebook.fly.dev FLY_API_TOKEN_WRITEBOOK"
   "campfire https://slabs-campfire.fly.dev FLY_API_TOKEN_CAMPFIRE"

@@ -6,8 +6,8 @@ Open [beacon/index.html](beacon/index.html) in a browser. The page uses local as
 
 ## Domain setup
 
-1. Attach `app.beaconprobes.com` to `slabs-beacon` with [Fly certificates](https://fly.io/docs/networking/custom-domain/). Add the DNS records Fly reports for `app`. Keep the apex on Fly until HTTPS works on the subdomain.
-2. Check `https://app.beaconprobes.com/health/ready`, the public status page and `/login`. Deploy the app with `SLABS_PUBLIC_URL=https://app.beaconprobes.com`. Check the host in `/sitemap.xml` before moving the apex.
+1. Attach `status.beaconprobes.com` to `slabs-beacon` with [Fly certificates](https://fly.io/docs/networking/custom-domain/). Add the DNS records Fly reports for `status`. Keep the apex on Fly until HTTPS works on the subdomain.
+2. Check `https://status.beaconprobes.com/health/ready`, the public status page and `/login`. Deploy the app with `SLABS_PUBLIC_URL=https://status.beaconprobes.com`. Check the host in `/sitemap.xml` before moving the apex.
 3. Move heartbeat senders, JSON clients, RSS readers, status streams and health checks to the app host. Pages cannot forward POSTs or serve the old API. [404.html](beacon/404.html) forwards known browser routes and preserves signed query strings for old email links. Users sign in again on the new host. [sw.js](beacon/sw.js) retires the old app worker at the apex.
 4. Choose GitHub Actions in [Pages settings](https://github.com/slabsframework/reference-apps/settings/pages). Check the published page before assigning `beaconprobes.com` there. GitHub ignores a CNAME file for Actions deployments.
 5. Replace the apex web records with [GitHub Pages A and AAAA records](https://docs.github.com/en/pages/configuring-a-custom-domain-for-your-github-pages-site/managing-a-custom-domain-for-your-github-pages-site#configuring-an-apex-domain). Keep mail, verification and subdomain records intact. Enable HTTPS enforcement once GitHub issues the certificate.

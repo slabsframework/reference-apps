@@ -56,10 +56,11 @@ async fn handle(
     let duration_mins = input.duration_minutes.unwrap_or(30).clamp(5, 24 * 60);
     let now_dt = ctx.clock.now();
     let now = format_rfc3339(now_dt);
-    let (status, starts_dt) = if input.start_mode.trim() == "scheduled" {
-        ("scheduled", now_dt + Duration::hours(1))
-    } else {
-        ("in_progress", now_dt)
+    let (status, starts_dt) = match input.start_mode.trim() {
+        "in_15m" => ("scheduled", now_dt + Duration::minutes(15)),
+        "in_1h" | "scheduled" => ("scheduled", now_dt + Duration::hours(1)),
+        "in_24h" => ("scheduled", now_dt + Duration::hours(24)),
+        _ => ("in_progress", now_dt),
     };
     let ends_dt = starts_dt + Duration::minutes(duration_mins);
     let starts_at = format_rfc3339(starts_dt);

@@ -93,7 +93,7 @@ async fn handle(
                                         autofocus
                                         maxlength="12"
                                         placeholder="123456"
-                                        class="input w-full tracking-widest font-mono";
+                                        class="input w-full text-lg text-center tracking-[0.35em] font-mono";
                                 }
                                 button type="submit" class="btn-primary w-full" { "Sign in" }
                             }
@@ -119,7 +119,7 @@ async fn handle(
                     } @else {
                         header class="space-y-1" {
                             h1 class="text-xl font-semibold tracking-[-0.025em]" { "Sign in" }
-                            p { "Enter your team email address. We will send you a 6-digit sign-in code." }
+                            p { "Enter your team email to get a 6-digit sign-in code." }
                         }
                         section {
                             form

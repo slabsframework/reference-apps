@@ -125,7 +125,7 @@ async fn handle(
                         div class="space-y-1" {
                             h1 class="text-2xl font-semibold tracking-[-0.025em]" { "Incidents" }
                             p class="text-sm text-muted-foreground" {
-                                "Updates, outages, and scheduled maintenance for " (brand.site_name) "."
+                                "Outages and planned maintenance for " (brand.site_name) "."
                             }
                         }
                         nav class="bc-filter-group" aria-label="Filter incidents" {
@@ -192,7 +192,7 @@ async fn handle(
                                         }
                                         div class="space-y-1.5" {
                                             label for="inc-body" class="label" { "Update" }
-                                            textarea id="inc-body" name="body_md" rows="3" required placeholder="We are looking into the issue and will post an update here shortly." class="textarea w-full" {}
+                                            textarea id="inc-body" name="body_md" rows="3" required placeholder="Investigating slow responses on checkout. Next update in 15 minutes." class="textarea w-full" {}
                                         }
                                         button type="submit" class="btn-primary w-full sm:w-auto" { "Post incident" }
                                     }
@@ -229,7 +229,9 @@ async fn handle(
                                                 label for="maint-when" class="label" { "When" }
                                                 select id="maint-when" name="start_mode" class="select w-full" {
                                                     option value="now" selected { "Start right now" }
-                                                    option value="scheduled" { "Schedule for later" }
+                                                    option value="in_15m" { "In 15 minutes" }
+                                                    option value="in_1h" { "In 1 hour" }
+                                                    option value="in_24h" { "In 24 hours" }
                                                 }
                                             }
                                             div class="space-y-1.5" {
@@ -302,7 +304,7 @@ async fn handle(
                                 p class="font-medium text-foreground" {
                                     @if ongoing_only { "No ongoing incidents" } @else { "No incidents recorded" }
                                 }
-                                p { "Everything is running cleanly." }
+                                p { "All monitored services are up." }
                             }
                         } @else {
                             div class="bc-panel bc-service-list" {

@@ -5,7 +5,8 @@ use serde::Serialize;
 use slabs::prelude::*;
 
 use crate::discovered_slabs::_layout::{
-    format_timestamp, load_brand, resolve_theme, shell_themed_with_seo, status_badge, ShellNav,
+    format_timestamp, icon_minus, icon_plus, load_brand, resolve_theme, shell_themed_with_seo,
+    status_badge, ShellNav,
 };
 use crate::discovered_slabs::_limits::format_downtime_duration;
 use crate::discovered_slabs::_seo::{build_incident_detail_seo, IncidentDetailSeoInput};
@@ -163,39 +164,56 @@ async fn handle(
                     }
 
                     @if session.is_some() {
-                        article class="card min-w-0" {
-                            header {
-                                h2 class="text-base font-semibold tracking-[-0.015em]" { "Post an update" }
-                                p { "Appends a new entry to this incident timeline without overwriting previous notes." }
-                            }
-                            section {
-                                form
-                                    id="post-update-form"
-                                    method="post"
-                                    action=(crate::routes::incidents::post_update(&incident.id))
-                                    class="space-y-4"
-                                {
-                                    div class="space-y-1.5" {
-                                        label for="update-status" class="label" { "Status" }
-                                        select id="update-status" name="status" class="select w-full sm:max-w-xs" {
-                                            option value="down" selected[incident.status == "down"] { "Down" }
-                                            option value="degraded" selected[incident.status == "degraded"] { "Degraded" }
-                                            option value="resolved" selected[incident.status == "resolved"] { "Resolved" }
-                                        }
+                        @let update_form = maud! {
+                            form
+                                id="post-update-form"
+                                method="post"
+                                action=(crate::routes::incidents::post_update(&incident.id))
+                                class="space-y-4"
+                            {
+                                div class="space-y-1.5" {
+                                    label for="update-status" class="label" { "Status" }
+                                    select id="update-status" name="status" class="select w-full sm:max-w-xs" {
+                                        option value="down" selected[incident.status == "down"] { "Down" }
+                                        option value="degraded" selected[incident.status == "degraded"] { "Degraded" }
+                                        option value="resolved" selected[incident.status == "resolved"] { "Resolved" }
                                     }
-                                    div class="space-y-1.5" {
-                                        label for="update-body" class="label" { "Update note" }
-                                        textarea
-                                            id="update-body"
-                                            name="body_md"
-                                            rows="3"
-                                            required
-                                            placeholder="Share what changed, what you found, or confirm everything is back up."
-                                            class="textarea w-full"
-                                        {}
-                                    }
-                                    button type="submit" class="btn-primary w-full sm:w-auto" { "Post update" }
                                 }
+                                div class="space-y-1.5" {
+                                    label for="update-body" class="label" { "Update note" }
+                                    textarea
+                                        id="update-body"
+                                        name="body_md"
+                                        rows="3"
+                                        required
+                                        placeholder="Share what changed, what you found, or confirm everything is back up."
+                                        class="textarea w-full"
+                                    {}
+                                }
+                                button type="submit" class="btn-primary w-full sm:w-auto" { "Post update" }
+                            }
+                        };
+                        @if incident.status == "resolved" {
+                            details class="card bc-disclosure" {
+                                summary class="cursor-pointer flex items-center gap-3.5" {
+                                    span class="bc-disclosure-icon" aria-hidden="true" {
+                                        (icon_plus("h-4 w-4 bc-disclosure-open"))
+                                        (icon_minus("h-4 w-4 bc-disclosure-close"))
+                                    }
+                                    div class="space-y-0.5 min-w-0" {
+                                        p class="text-base font-semibold text-foreground" { "Add a follow-up note" }
+                                        p class="text-xs text-muted-foreground" { "Adds a timestamped entry below previous updates." }
+                                    }
+                                }
+                                section { (update_form) }
+                            }
+                        } @else {
+                            article class="card min-w-0" {
+                                header {
+                                    h2 class="text-base font-semibold tracking-[-0.015em]" { "Post an update" }
+                                    p { "Adds a timestamped entry below previous updates." }
+                                }
+                                section { (update_form) }
                             }
                         }
                     }

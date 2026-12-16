@@ -171,13 +171,21 @@ async fn handle(
 
             @if let Some(ref url) = ping_url {
                 article class="card min-w-0" {
-                    header {
-                        h2 class="text-base font-semibold tracking-[-0.015em]" { "Cron and background job ping" }
-                        p { "Call this private URL at the end of a scheduled job to mark this monitor up." }
+                    header class="flex flex-wrap items-start justify-between gap-3" {
+                        div class="space-y-1 min-w-0" {
+                            h2 class="text-base font-semibold tracking-[-0.015em]" { "Cron and background job ping" }
+                            p { "Call this private URL at the end of a scheduled job to mark this monitor up." }
+                        }
+                        button
+                            type="button"
+                            class="btn-outline btn-sm shrink-0"
+                            data-copy-target="ping-curl-cmd"
+                            data-copied-label="Copied"
+                        { "Copy command" }
                     }
                     section {
                         pre class="rounded-md bg-background border border-border p-3 text-xs font-mono overflow-x-auto" {
-                            code { "curl -fsS -X POST " (url) }
+                            code id="ping-curl-cmd" { "curl -fsS -X POST " (url) }
                         }
                     }
                 }

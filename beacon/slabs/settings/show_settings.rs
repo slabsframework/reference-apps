@@ -104,7 +104,7 @@ async fn handle(
             header class="space-y-1" {
                 h1 class="text-2xl font-semibold tracking-[-0.025em]" { "Settings" }
                 p class="text-sm text-muted-foreground" {
-                    "Customize your status page, manage your team, and configure outgoing alerts."
+                    "Change your status page name, invite teammates, and manage alert webhooks."
                 }
             }
 
@@ -201,14 +201,23 @@ async fn handle(
                         p class="text-xs font-medium text-muted-foreground" { "Shareable invite link" }
                         div class="flex flex-col sm:flex-row sm:items-center gap-2.5" {
                             input
+                                id="team-join-url"
                                 type="text"
                                 readonly
                                 value=(join_url)
                                 aria-label="Shareable team invite link"
                                 class="input flex-1 font-mono text-xs";
-                            form method="post" action=(crate::routes::team::regenerate_join_code()) class="m-0" {
-                                input type="hidden" name="csrf_token" value=(rotate_join_token);
-                                button type="submit" class="btn-outline btn-sm w-full sm:w-auto" { "Create new link" }
+                            div class="flex items-center gap-2 shrink-0" {
+                                button
+                                    type="button"
+                                    class="btn-outline btn-sm flex-1 sm:flex-initial"
+                                    data-copy-target="team-join-url"
+                                    data-copied-label="Copied"
+                                { "Copy link" }
+                                form method="post" action=(crate::routes::team::regenerate_join_code()) class="m-0 flex-1 sm:flex-initial" {
+                                    input type="hidden" name="csrf_token" value=(rotate_join_token);
+                                    button type="submit" class="btn-outline btn-sm w-full sm:w-auto" { "New link" }
+                                }
                             }
                         }
                     }
@@ -238,7 +247,7 @@ async fn handle(
                                 div class="min-w-0" {
                                     span class="font-medium text-foreground" { (member.name) }
                                     @if is_self {
-                                        span class="text-xs text-muted-foreground ml-1.5" { "(You)" }
+                                        span class="text-xs text-muted-foreground ml-1.5" { "· You" }
                                     }
                                     p class="text-xs font-mono text-muted-foreground truncate" { (member.email) }
                                 }

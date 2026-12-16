@@ -260,6 +260,44 @@ async fn handle(
                                 a href=(crate::routes::incidents::list_incidents()) class="underline underline-offset-4 hover:text-foreground transition-colors" {
                                     "Post incident or maintenance"
                                 }
+                            } @else {
+                                a href=(crate::routes::incidents::list_incidents()) class="underline underline-offset-4 hover:text-foreground transition-colors" {
+                                    "Incident history"
+                                }
+                            }
+                        }
+                    }
+
+                    @if !snapshot.active_incidents.is_empty() {
+                        section id="ongoing-incidents" class="space-y-3" {
+                            div class="flex flex-wrap items-center justify-between gap-3" {
+                                h2 class="text-base font-semibold tracking-[-0.015em]" { "Ongoing incidents" }
+                                span class="text-xs font-mono text-muted-foreground" {
+                                    (snapshot.active_incidents.len())
+                                    @if snapshot.active_incidents.len() == 1 { " incident" } @else { " incidents" }
+                                }
+                            }
+
+                            div class="bc-panel bc-service-list" {
+                                @for inc in &snapshot.active_incidents {
+                                    article class="bc-service-row bc-incident-row-ongoing flex flex-wrap items-start justify-between gap-4" data-incident-status=(inc.status) {
+                                        div class="space-y-1.5 min-w-0 flex-1" {
+                                            div class="flex flex-wrap items-center gap-2.5" {
+                                                a href=(crate::routes::incidents::show_incident(&inc.id)) class="font-semibold text-foreground hover:underline break-words" {
+                                                    (inc.title)
+                                                }
+                                                (status_badge(&inc.status))
+                                            }
+                                            p class="text-sm text-muted-foreground max-w-[65ch]" { (inc.body_md) }
+                                            p class="text-xs text-muted-foreground" {
+                                                "Updated " (format_timestamp(&inc.updated_at))
+                                            }
+                                        }
+                                        a href=(crate::routes::incidents::show_incident(&inc.id)) class="btn-outline btn-sm shrink-0" {
+                                            "Timeline"
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -302,7 +340,7 @@ async fn handle(
                                 section class="card" {
                                     header class="space-y-1" {
                                         h3 class="text-base font-semibold" { "Add your first monitor" }
-                                        p { "Paste any website or API URL below. We will check it right away and every 60 seconds after that." }
+                                        p { "Paste any website or API URL below. Beacon checks it right away and every 60 seconds after that." }
                                     }
                                     section {
                                         form
@@ -326,7 +364,7 @@ async fn handle(
                                 }
                             } @else {
                                 div class="bc-panel px-6 py-10 text-center text-sm text-muted-foreground" {
-                                    p { "No services are configured yet." }
+                                    p { "No services monitored yet." }
                                 }
                             }
                         } @else {
@@ -435,54 +473,6 @@ async fn handle(
 
                     @if session.is_none() {
                         (build_probe_terminal(&snapshot))
-                    }
-
-                    section id="ongoing-incidents" class="space-y-3" {
-                        div class="flex flex-wrap items-center justify-between gap-3" {
-                            h2 class="text-base font-semibold tracking-[-0.015em]" { "Ongoing incidents" }
-                            span class="text-xs font-mono text-muted-foreground" {
-                                (snapshot.active_incidents.len())
-                                @if snapshot.active_incidents.len() == 1 { " incident" } @else { " incidents" }
-                            }
-                        }
-
-                        @if snapshot.active_incidents.is_empty() {
-                            div class="bc-panel px-6 py-8 text-center space-y-1 text-sm text-muted-foreground" {
-                                p class="font-medium text-foreground" { "No ongoing incidents" }
-                                p {
-                                    "Active outages appear here. "
-                                    a href=(crate::routes::incidents::list_incidents()) class="underline hover:text-foreground transition-colors" {
-                                        "View incident history"
-                                    }
-                                    "."
-                                }
-                            }
-                        } @else {
-                            div class="bc-panel bc-service-list" {
-                                @for inc in &snapshot.active_incidents {
-                                    article class="bc-service-row bc-incident-row-ongoing flex flex-wrap items-start justify-between gap-4" data-incident-status=(inc.status) {
-                                        div class="space-y-1.5 min-w-0 flex-1" {
-                                            div class="flex flex-wrap items-center gap-2.5" {
-                                                a href=(crate::routes::incidents::show_incident(&inc.id)) class="font-semibold text-foreground hover:underline break-words" {
-                                                    (inc.title)
-                                                }
-                                                (status_badge(&inc.status))
-                                            }
-                                            p class="text-sm text-muted-foreground max-w-[65ch]" { (inc.body_md) }
-                                            p class="text-xs text-muted-foreground" {
-                                                "Updated " (format_timestamp(&inc.updated_at))
-                                            }
-                                        }
-                                        a href=(crate::routes::incidents::show_incident(&inc.id)) class="btn-outline btn-sm shrink-0" {
-                                            "Timeline"
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    @if session.is_none() {
                         (render_subscribe_cta())
                     }
                 },
@@ -530,14 +520,45 @@ mod tests {
             .text();
         let services_pos = html.find("id=\"live-status\"").unwrap();
         let terminal_pos = html.find("id=\"probe-terminal\"").unwrap();
-        let incidents_pos = html.find("id=\"ongoing-incidents\"").unwrap();
         let subscribe_pos = html.find("id=\"subscribe\"").unwrap();
-        assert!(
-            services_pos < terminal_pos
-                && terminal_pos < incidents_pos
-                && incidents_pos < subscribe_pos
-        );
+        assert!(!html.contains("id=\"ongoing-incidents\""));
+        assert!(services_pos < terminal_pos && terminal_pos < subscribe_pos);
         assert!(!html.contains("Slabs v"));
+
+        let inc_id = id::new("inc");
+        sqlx::query(
+            "INSERT INTO status_incidents (id, monitor_id, title, slug, severity, status, body_md, fingerprint, created_by, created_at, updated_at) \
+             VALUES (?, ?, 'Core API down', 'core-api-down', 'major', 'down', 'Investigating elevated error rate.', 'fp_core_api_down', 'usr_1', ?, ?)",
+        )
+        .bind(&inc_id)
+        .bind(&mon_id)
+        .bind(&now)
+        .bind(&now)
+        .execute(app.ctx.db.writer())
+        .await
+        .unwrap();
+        app.ctx
+            .cache
+            .delete(crate::discovered_slabs::_limits::STATUS_SUMMARY_CACHE_KEY)
+            .await
+            .unwrap();
+
+        let outage_html = app.get("/").await.assert_ok().text();
+        let incidents_pos = outage_html.find("id=\"ongoing-incidents\"").unwrap();
+        let outage_services_pos = outage_html.find("id=\"live-status\"").unwrap();
+        assert!(incidents_pos < outage_services_pos);
+
+        // Clean up active incident before asserting the JSON operational snapshot below.
+        sqlx::query("DELETE FROM status_incidents WHERE id = ?")
+            .bind(&inc_id)
+            .execute(app.ctx.db.writer())
+            .await
+            .unwrap();
+        app.ctx
+            .cache
+            .delete(crate::discovered_slabs::_limits::STATUS_SUMMARY_CACHE_KEY)
+            .await
+            .unwrap();
 
         let json_req = Request::builder()
             .method(Method::GET)

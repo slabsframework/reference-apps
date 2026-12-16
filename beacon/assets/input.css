@@ -329,20 +329,6 @@ button.badge-outline:hover {
   flex-shrink: 1;
 }
 
-.bc-brand-mark {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 2rem;
-  height: 2rem;
-  border-radius: 0.55rem;
-  background-color: oklch(17% 0.008 75);
-  color: #34d399;
-  border: 1px solid rgba(52, 211, 153, 0.28);
-  box-shadow: 0 1px 3px rgba(15, 14, 12, 0.14);
-  flex-shrink: 0;
-}
-
 .bc-nav-links {
   display: flex;
   align-items: center;

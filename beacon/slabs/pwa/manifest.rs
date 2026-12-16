@@ -32,13 +32,13 @@ async fn handle(State(ctx): State<AppCtx>) -> impl IntoResponse {
                 "src": icon_url,
                 "sizes": "any",
                 "type": "image/svg+xml",
-                "purpose": "any maskable"
+                "purpose": "any"
             },
             {
                 "src": png_icon_url,
                 "sizes": "512x512",
                 "type": "image/png",
-                "purpose": "any"
+                "purpose": "any maskable"
             }
         ]
     })

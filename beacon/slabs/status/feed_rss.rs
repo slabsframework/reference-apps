@@ -11,6 +11,7 @@ use time::{
 
 use super::_helpers::load_or_build_snapshot;
 use crate::discovered_slabs::_layout::load_brand;
+use crate::discovered_slabs::_seo::strip_markdown_excerpt;
 
 pub fn slab() -> SlabDef {
     SlabDef::get("/feed.rss", handle)
@@ -147,7 +148,7 @@ async fn handle(State(ctx): State<AppCtx>, headers: HeaderMap) -> SlabResult<Res
                 m.starts_at, m.ends_at
             )
         } else {
-            m.body_md.clone()
+            strip_markdown_excerpt(&m.body_md, 500)
         };
         xml.push_str("<item>\n");
         xml.push_str(&format!(
@@ -186,9 +187,10 @@ async fn handle(State(ctx): State<AppCtx>, headers: HeaderMap) -> SlabResult<Res
             "<title>{}: {status_label}</title>\n",
             xml_escape(&inc.title)
         ));
+        let plain_desc = strip_markdown_excerpt(&inc.body_md, 500);
         xml.push_str(&format!(
             "<description>{}</description>\n",
-            xml_escape(&inc.body_md)
+            xml_escape(&plain_desc)
         ));
         xml.push_str(&format!("<link>{}</link>\n", xml_escape(&inc_url)));
         if !pub_date.is_empty() {
@@ -224,7 +226,7 @@ mod tests {
         sqlx::query(
             "INSERT INTO status_incidents \
              (id, title, slug, severity, status, body_md, fingerprint, version, created_by, created_at, updated_at) \
-             VALUES (?, 'Checkout outage', 'checkout-outage', 'major', 'down', 'Investigating 502s.', 'fp_rss', 1, 'usr_1', ?, ?)",
+             VALUES (?, 'Checkout outage', 'checkout-outage', 'major', 'down', 'Investigating **Checkout** `HTTP 502` errors.', 'fp_rss', 1, 'usr_1', ?, ?)",
         )
         .bind(&inc_id)
         .bind(&now)
@@ -239,6 +241,9 @@ mod tests {
         let xml = res.text();
         assert!(xml.contains("<rss version=\"2.0\""));
         assert!(xml.contains("Checkout outage: Down"));
+        assert!(xml.contains("Investigating Checkout HTTP 502 errors."));
+        assert!(!xml.contains("**Checkout**"));
+        assert!(!xml.contains("`HTTP 502`"));
         assert!(xml.contains(&format!("/incidents/{inc_id}</link>")));
     }
 }

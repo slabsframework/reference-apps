@@ -21,16 +21,14 @@
     function clearError() {
       if (errorBox) {
         errorBox.textContent = "";
+        errorBox.hidden = true;
       }
     }
 
     function showError(message) {
       if (!errorBox) return;
-      errorBox.textContent = "";
-      const box = document.createElement("div");
-      box.className = "bc-bug-error";
-      box.textContent = message;
-      errorBox.appendChild(box);
+      errorBox.textContent = message;
+      errorBox.hidden = false;
     }
 
     function isOpen() {

@@ -65,7 +65,7 @@ self.addEventListener("fetch", (event) => {
   if (req.mode === "navigate") {
     event.respondWith(
       fetch(req).catch(() =>
-        new Response("<h1>Offline</h1><p>Reconnect to continue using beacon.</p>", {
+        new Response("<h1>Offline</h1><p>Reconnect to continue using Beacon Probes.</p>", {
           status: 503,
           headers: { "Content-Type": "text/html; charset=utf-8" },
         })
@@ -75,7 +75,7 @@ self.addEventListener("fetch", (event) => {
 });
 
 self.addEventListener("push", (event) => {
-  let data = { title: "beacon", body: "New update", url: "/" };
+  let data = { title: "Beacon Probes", body: "New update", url: "/" };
   if (event.data) {
     try {
       const parsed = event.data.json();
@@ -83,11 +83,11 @@ self.addEventListener("push", (event) => {
         data = parsed;
       }
     } catch (_err) {
-      data = { title: "beacon", body: event.data.text() || "New update", url: "/" };
+      data = { title: "Beacon Probes", body: event.data.text() || "New update", url: "/" };
     }
   }
   event.waitUntil(
-    self.registration.showNotification(data.title || "beacon", {
+    self.registration.showNotification(data.title || "Beacon Probes", {
       body: data.body || "",
       data: { url: data.url || "/" },
     })

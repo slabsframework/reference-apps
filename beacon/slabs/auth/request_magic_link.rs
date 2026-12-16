@@ -11,9 +11,6 @@ use slabs::prelude::*;
 
 const MAGIC_LINK_PURPOSE: &str = "login";
 const MAGIC_LINK_TTL_MINUTES: i64 = 15;
-/// Gmail's copy-code extractor skips an all-letter token, so reissue until the
-/// code contains a digit. Each issue replaces the previous code for this email.
-const SIGN_IN_CODE_ATTEMPTS: usize = 16;
 
 pub fn slab() -> SlabDef {
     SlabDef::post("/auth/magic-link", handle)
@@ -51,19 +48,10 @@ async fn handle(
         .await?;
 
     if user.is_some() {
-        let mut issued = ctx
+        let issued = ctx
             .auth
             .issue_magic_link(&email, MAGIC_LINK_PURPOSE, MAGIC_LINK_TTL_MINUTES)
             .await?;
-        for _ in 1..SIGN_IN_CODE_ATTEMPTS {
-            if issued.code.bytes().any(|b| b.is_ascii_digit()) {
-                break;
-            }
-            issued = ctx
-                .auth
-                .issue_magic_link(&email, MAGIC_LINK_PURPOSE, MAGIC_LINK_TTL_MINUTES)
-                .await?;
-        }
 
         let mut tx = ctx.db.begin().await?;
         let _job_id = ctx
@@ -74,7 +62,7 @@ async fn handle(
                 json!({
                     "is_auth_email": true,
                     "to": email,
-                    "subject": "Your Beacon Probes verification code",
+                    "subject": format!("{} is your Beacon Probes verification code", issued.code),
                     "headline": "Sign in to Beacon Probes",
                     "code": issued.code,
                     "body": "This code expires in 15 minutes. If you did not ask for it, you can ignore this email.",
@@ -143,9 +131,12 @@ mod tests {
         assert_eq!(jobs[0].job_name, "send_alert_email");
         assert!(jobs[0].payload_json.contains("ops@example.com"));
         let payload: serde_json::Value = serde_json::from_str(&jobs[0].payload_json).unwrap();
-        assert_eq!(payload["subject"], "Your Beacon Probes verification code");
-        assert_eq!(payload["headline"], "Sign in to Beacon Probes");
         let code = payload["code"].as_str().unwrap();
+        assert_eq!(
+            payload["subject"],
+            format!("{code} is your Beacon Probes verification code")
+        );
+        assert_eq!(payload["headline"], "Sign in to Beacon Probes");
         assert_eq!(code.len(), 6);
         assert!(
             code.bytes().any(|b| b.is_ascii_digit()),

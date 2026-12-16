@@ -63,7 +63,7 @@ async fn handle(
                 json!({
                     "is_auth_email": true,
                     "to": email,
-                    "subject": "Your Beacon Probes password reset code",
+                    "subject": format!("{code} is your Beacon Probes password reset code"),
                     "headline": "Reset your Beacon Probes password",
                     "code": code,
                     "body": "Enter this code on Beacon Probes to choose a new password. The code expires in 15 minutes.\nIf you did not ask to reset your password, you can ignore this email. Your password has not changed.",
@@ -98,7 +98,11 @@ mod tests {
             .into_iter()
             .filter(|job| job.job_name == "send_alert_email")
             .map(|job| serde_json::from_str::<serde_json::Value>(&job.payload_json).unwrap())
-            .filter(|payload| payload["subject"] == "Your Beacon Probes password reset code")
+            .filter(|payload| {
+                payload["subject"]
+                    .as_str()
+                    .is_some_and(|s| s.ends_with(" is your Beacon Probes password reset code"))
+            })
             .collect()
     }
 
@@ -125,6 +129,10 @@ mod tests {
         let code = payload["code"].as_str().unwrap();
         assert_eq!(code.len(), 6);
         assert!(code.bytes().any(|b| b.is_ascii_digit()));
+        assert_eq!(
+            payload["subject"],
+            format!("{code} is your Beacon Probes password reset code")
+        );
         assert!(payload["body"]
             .as_str()
             .unwrap()

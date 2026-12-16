@@ -12,9 +12,6 @@ use slabs::prelude::*;
 use crate::discovered_slabs::_organizations::{error_flash_message, EMAIL_VERIFICATION_PURPOSE};
 
 const CODE_TTL_MINUTES: i64 = 15;
-/// Gmail's copy-code extractor skips an all-letter token, so reissue until the
-/// code contains a digit. Each issue replaces the previous code for this email.
-const CODE_GENERATION_ATTEMPTS: usize = 16;
 
 pub fn slab() -> SlabDef {
     SlabDef::post("/account/email-verification/send", handle)
@@ -85,19 +82,10 @@ async fn handle(
         ));
     }
 
-    let mut issued = ctx
+    let issued = ctx
         .auth
         .issue_magic_link(&email, EMAIL_VERIFICATION_PURPOSE, CODE_TTL_MINUTES)
         .await?;
-    for _ in 1..CODE_GENERATION_ATTEMPTS {
-        if issued.code.bytes().any(|b| b.is_ascii_digit()) {
-            break;
-        }
-        issued = ctx
-            .auth
-            .issue_magic_link(&email, EMAIL_VERIFICATION_PURPOSE, CODE_TTL_MINUTES)
-            .await?;
-    }
 
     let mut tx = ctx.db.begin().await?;
     let _job_id = ctx
@@ -108,7 +96,7 @@ async fn handle(
             json!({
                 "is_auth_email": true,
                 "to": email,
-                "subject": "Verify your Beacon Probes email address",
+                "subject": format!("{} is your Beacon Probes verification code", issued.code),
                 "headline": "Verify your email address",
                 "code": issued.code,
                 "body": "Enter this code in Beacon Probes to verify your email address. This code expires in 15 minutes. If you did not ask for it, you can ignore this email.",
@@ -170,7 +158,7 @@ mod tests {
                 job.job_name == "send_alert_email"
                     && job
                         .payload_json
-                        .contains("Verify your Beacon Probes email address")
+                        .contains("is your Beacon Probes verification code")
             })
             .expect("verification email job");
         let payload: serde_json::Value = serde_json::from_str(&verify_job.payload_json).unwrap();
@@ -179,6 +167,10 @@ mod tests {
         let code = payload["code"].as_str().expect("code");
         assert_eq!(code.len(), 6);
         assert!(code.bytes().any(|b| b.is_ascii_digit()));
+        assert_eq!(
+            payload["subject"],
+            format!("{code} is your Beacon Probes verification code")
+        );
 
         // Unsafe return paths fall back to /account.
         app.post_plain_form_with_cookie(

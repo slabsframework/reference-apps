@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Beacon Probes | Self-hosted uptime monitoring and status pages</title>
+  <meta name="description" content="Monitor your services every minute, send outage alerts, and publish a status page on your own domain. Beacon Probes is free, open source, and self-hosted.">
+  <link rel="canonical" href="https://beaconprobes.com/">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="preload" href="fraunces.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="site.css">
+  <meta property="og:title" content="Beacon Probes | Self-hosted uptime monitoring">
+  <meta property="og:description" content="Check your services every minute and keep customers informed on your own status page.">
+  <meta property="og:url" content="https://beaconprobes.com/">
+  <meta property="og:image" content="https://beaconprobes.com/coast.webp">
+</head>
+<body>
+  <header class="coast">
+    <nav class="wrap" aria-label="Main">
+      <a class="brand" href="./"><img src="icon.svg" alt="" width="38" height="38">Beacon Probes</a>
+      <a class="section-link" href="#how">How it works</a>
+      <a class="section-link" href="#hosting">Self-hosting</a>
+      <a class="source" aria-label="GitHub" href="https://github.com/slabsframework/reference-apps/tree/main/beacon">
+        <svg width="21" height="21" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="M12 .5a12 12 0 0 0-3.8 23.4c.6.1.82-.26.82-.58v-2.23c-3.34.73-4.04-1.42-4.04-1.42-.54-1.39-1.33-1.76-1.33-1.76-1.09-.75.08-.73.08-.73 1.21.08 1.84 1.24 1.84 1.24 1.07 1.84 2.81 1.31 3.49 1 .11-.78.42-1.31.76-1.61-2.67-.3-5.47-1.33-5.47-5.93 0-1.31.47-2.38 1.24-3.22-.12-.3-.54-1.53.12-3.18 0 0 1.01-.32 3.3 1.23a11.5 11.5 0 0 1 6 0c2.29-1.55 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18a4.64 4.64 0 0 1 1.24 3.22c0 4.61-2.81 5.62-5.48 5.92.43.37.81 1.1.81 2.22v3.3c0 .32.22.69.83.58A12 12 0 0 0 12 .5Z"/></svg>
+        <span>GitHub</span>
+      </a>
+      <a class="sign-in" href="https://app.beaconprobes.com/login">Sign in</a>
+    </nav>
+    <div class="hero wrap">
+      <h1>Know when your<br>site goes down.</h1>
+      <p>Beacon Probes checks your services every minute, alerts your team when something breaks, and keeps your public status page up to date.</p>
+      <div class="actions">
+        <a class="button" href="#hosting">Host it yourself</a>
+        <a class="live" href="https://app.beaconprobes.com/">View live status page
+          <svg width="19" height="19" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 16 16 4M4 4h12v12"/></svg>
+        </a>
+      </div>
+    </div>
+  </header>
+  <main>
+    <section id="how" class="wrap tour">
+      <div>
+        <h2>How it works</h2>
+        <details name="tour" open>
+          <summary>Check your services</summary>
+          <p>Paste a URL to run the first check. Beacon also checks mail servers and MCP servers. Give a cron job a private URL to call each time it runs.</p>
+        </details>
+        <details name="tour">
+          <summary>Report an outage</summary>
+          <p>Beacon retries a failed check. If the retry fails too, it opens an incident and emails subscribers. Your team can post updates straight from the alert email.</p>
+        </details>
+        <details name="tour">
+          <summary>Confirm recovery</summary>
+          <p>After five minutes of passing checks, Beacon closes the incident and emails subscribers the total downtime. Anyone can review the last 30 days on your status page.</p>
+        </details>
+      </div>
+      <figure aria-label="Example status page">
+        <figcaption>Example status page</figcaption>
+        <div class="status">
+          <strong class="healthy">All systems operational</strong>
+          <strong class="outage">Service outage</strong>
+          <div class="service">Website <span>Operational</span></div>
+          <div class="bars"></div>
+          <div class="service">Checkout API <span class="healthy">Operational</span><span class="outage">Down</span></div>
+          <div class="bars checkout"></div>
+          <div class="service">Email <span>Operational</span></div>
+          <div class="bars"></div>
+          <div class="axis">30 days ago <span>Today</span></div>
+          <p class="outage">The checkout API stopped responding at 9:12 am.</p>
+          <p class="resolved">The checkout API recovered at 9:24 am.</p>
+        </div>
+      </figure>
+    </section>
+    <section id="hosting">
+      <div class="wrap">
+        <h2>Run Beacon on your server.</h2>
+        <p>Beacon Probes is free and open source. You pay for hosting and email delivery. One server runs the app and stores your checks in a SQLite file.</p>
+        <a class="button" href="https://github.com/slabsframework/reference-apps/blob/main/beacon/DEPLOY.md">Read the setup guide</a>
+        <p class="hosts">Docker Compose, Fly.io, Railway or Render</p>
+      </div>
+    </section>
+  </main>
+  <footer class="wrap">
+    <a class="brand" href="./"><img src="icon.svg" alt="" width="28" height="28">Beacon Probes</a>
+    <a href="https://slabsframework.github.io/slabs/">Built with Slabs</a>
+    <a href="https://github.com/slabsframework/reference-apps/tree/main/beacon">Source code</a>
+    <a href="https://github.com/slabsframework/reference-apps/blob/main/beacon/LICENSE">MIT license</a>
+  </footer>
+</body>
+</html>

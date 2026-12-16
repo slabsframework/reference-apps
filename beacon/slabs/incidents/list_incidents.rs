@@ -354,44 +354,46 @@ async fn handle(
                                     @for m in &maintenances {
                                         @let del_url = crate::routes::maintenance::delete_maintenance(&m.id);
                                         @let del_headers = htmx::action_token_headers(&ctx.auth, &ses.id, &Method::DELETE, &del_url);
-                                        article id=(format!("maintenance-row-{}", m.id)) class="bc-service-row flex flex-col sm:flex-row sm:items-start justify-between gap-3 sm:gap-4" {
-                                            div class="space-y-1 min-w-0 flex-1" {
-                                                div class="flex items-start justify-between gap-3" {
-                                                    span class="font-semibold text-foreground break-words min-w-0 flex-1" { (m.title) }
-                                                    span class="status-pill pill-info" {
-                                                        @if m.status == "in_progress" { "In progress" } @else { "Scheduled" }
-                                                    }
-                                                }
-                                                @if let Some(names) = maint_services.get(&m.id) {
-                                                    p class="text-xs font-mono text-muted-foreground" {
-                                                        "Scope: " (names.join(", "))
-                                                    }
-                                                }
-                                                @if !m.body_md.trim().is_empty() {
-                                                    p class="text-sm text-muted-foreground" { (html::markdown_to_plain_text(&m.body_md)) }
-                                                }
-                                                p class="text-xs text-muted-foreground" {
-                                                    (format_timestamp(&m.starts_at)) " to " (format_timestamp(&m.ends_at))
+                                        article id=(format!("maintenance-row-{}", m.id)) class="bc-service-row space-y-2" {
+                                            div class="flex items-start justify-between gap-3" {
+                                                span class="font-semibold text-foreground break-words min-w-0 flex-1" { (m.title) }
+                                                span class="status-pill pill-info" {
+                                                    @if m.status == "in_progress" { "In progress" } @else { "Scheduled" }
                                                 }
                                             }
-                                            div class="flex flex-wrap items-center justify-end gap-2 w-full sm:w-auto shrink-0" {
-                                                @if m.status == "scheduled" {
-                                                    form method="post" action=(crate::routes::maintenance::update_maintenance(&m.id)) class="m-0" {
-                                                        input type="hidden" name="status" value="in_progress";
-                                                        button type="submit" class="btn-outline btn-sm" { "Start now" }
+                                            div class="flex flex-col sm:flex-row sm:items-end justify-between gap-3 sm:gap-4" {
+                                                div class="space-y-1 min-w-0 flex-1" {
+                                                    @if let Some(names) = maint_services.get(&m.id) {
+                                                        p class="text-xs font-mono text-muted-foreground" {
+                                                            "Scope: " (names.join(", "))
+                                                        }
+                                                    }
+                                                    @if !m.body_md.trim().is_empty() {
+                                                        p class="text-sm text-muted-foreground" { (html::markdown_to_plain_text(&m.body_md)) }
+                                                    }
+                                                    p class="text-xs text-muted-foreground" {
+                                                        (format_timestamp(&m.starts_at)) " to " (format_timestamp(&m.ends_at))
                                                     }
                                                 }
-                                                form method="post" action=(crate::routes::maintenance::update_maintenance(&m.id)) class="m-0" {
-                                                    input type="hidden" name="status" value="completed";
-                                                    button type="submit" class="btn-outline btn-sm" { "Mark done" }
+                                                div class="flex flex-wrap items-center justify-end gap-2 w-full sm:w-auto shrink-0" {
+                                                    @if m.status == "scheduled" {
+                                                        form method="post" action=(crate::routes::maintenance::update_maintenance(&m.id)) class="m-0" {
+                                                            input type="hidden" name="status" value="in_progress";
+                                                            button type="submit" class="btn-outline btn-sm" { "Start now" }
+                                                        }
+                                                    }
+                                                    form method="post" action=(crate::routes::maintenance::update_maintenance(&m.id)) class="m-0" {
+                                                        input type="hidden" name="status" value="completed";
+                                                        button type="submit" class="btn-outline btn-sm" { "Mark done" }
+                                                    }
+                                                    button
+                                                        type="button"
+                                                        class="btn-outline btn-sm text-destructive"
+                                                        hx-delete=(del_url)
+                                                        hx-headers=(del_headers)
+                                                        hx-swap="none"
+                                                    { "Cancel" }
                                                 }
-                                                button
-                                                    type="button"
-                                                    class="btn-outline btn-sm text-destructive"
-                                                    hx-delete=(del_url)
-                                                    hx-headers=(del_headers)
-                                                    hx-swap="none"
-                                                { "Cancel" }
                                             }
                                         }
                                     }
@@ -411,34 +413,36 @@ async fn handle(
                         } @else {
                             div class="bc-panel bc-service-list" {
                                 @for inc in &incidents {
-                                    article class="bc-service-row flex flex-col sm:flex-row sm:items-start justify-between gap-3 sm:gap-4" {
-                                        div class="space-y-1.5 min-w-0 flex-1" {
-                                            div class="flex items-start justify-between gap-3" {
-                                                a href=(crate::routes::incidents::show_incident(&inc.id)) class="font-semibold text-foreground hover:underline break-words min-w-0 flex-1" {
-                                                    (inc.title)
-                                                }
-                                                (status_badge(&inc.status))
+                                    article class="bc-service-row space-y-2" {
+                                        div class="flex items-start justify-between gap-3" {
+                                            a href=(crate::routes::incidents::show_incident(&inc.id)) class="font-semibold text-foreground hover:underline break-words min-w-0 flex-1" {
+                                                (inc.title)
                                             }
-                                            p class="text-sm text-muted-foreground line-clamp-2 max-w-[65ch]" {
-                                                (html::markdown_to_plain_text(&inc.body_md))
-                                            }
-                                            p class="text-xs text-muted-foreground" {
-                                                "Opened " (format_timestamp(&inc.created_at))
-                                                @if let Some(ref res) = inc.resolved_at {
-                                                    " · Resolved " (format_timestamp(res))
-                                                }
-                                            }
+                                            (status_badge(&inc.status))
                                         }
-                                        div class="flex flex-wrap items-center justify-end gap-2 w-full sm:w-auto shrink-0" {
-                                            @if let Some(svcs) = incident_services.get(&inc.id) {
-                                                @for (svc_name, svc_slug) in svcs {
-                                                    a href=(crate::routes::status::show_service(svc_slug)) class="badge-outline font-mono" {
-                                                        (svc_name)
+                                        div class="flex flex-col sm:flex-row sm:items-end justify-between gap-3 sm:gap-4" {
+                                            div class="space-y-1.5 min-w-0 flex-1" {
+                                                p class="text-sm text-muted-foreground line-clamp-2 max-w-[65ch]" {
+                                                    (html::markdown_to_plain_text(&inc.body_md))
+                                                }
+                                                p class="text-xs text-muted-foreground" {
+                                                    "Opened " (format_timestamp(&inc.created_at))
+                                                    @if let Some(ref res) = inc.resolved_at {
+                                                        " · Resolved " (format_timestamp(res))
                                                     }
                                                 }
                                             }
-                                            a href=(crate::routes::incidents::show_incident(&inc.id)) class="btn-outline btn-sm shrink-0" {
-                                                "Timeline"
+                                            div class="flex flex-wrap items-center justify-end gap-2 w-full sm:w-auto shrink-0" {
+                                                @if let Some(svcs) = incident_services.get(&inc.id) {
+                                                    @for (svc_name, svc_slug) in svcs {
+                                                        a href=(crate::routes::status::show_service(svc_slug)) class="btn-outline btn-sm font-mono text-muted-foreground hover:text-foreground" {
+                                                            (svc_name)
+                                                        }
+                                                    }
+                                                }
+                                                a href=(crate::routes::incidents::show_incident(&inc.id)) class="btn-outline btn-sm shrink-0" {
+                                                    "Timeline"
+                                                }
                                             }
                                         }
                                     }

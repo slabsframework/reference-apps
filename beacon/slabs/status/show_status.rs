@@ -283,27 +283,29 @@ async fn handle(
 
                             div class="bc-panel bc-service-list" {
                                 @for inc in &snapshot.active_incidents {
-                                    article class="bc-service-row bc-incident-row-ongoing flex flex-col sm:flex-row sm:items-start justify-between gap-3 sm:gap-4" data-incident-status=(inc.status) {
-                                        div class="space-y-1.5 min-w-0 flex-1" {
-                                            div class="flex items-start justify-between gap-3" {
-                                                a href=(crate::routes::incidents::show_incident(&inc.id)) class="font-semibold text-foreground hover:underline break-words min-w-0 flex-1" {
-                                                    (inc.title)
-                                                }
-                                                (status_badge(&inc.status))
+                                    article class="bc-service-row bc-incident-row-ongoing space-y-2" data-incident-status=(inc.status) {
+                                        div class="flex items-start justify-between gap-3" {
+                                            a href=(crate::routes::incidents::show_incident(&inc.id)) class="font-semibold text-foreground hover:underline break-words min-w-0 flex-1" {
+                                                (inc.title)
                                             }
-                                            @if !inc.monitor_names.is_empty() {
-                                                p class="text-xs font-mono text-muted-foreground" {
-                                                    "Affected: " (inc.monitor_names.join(", "))
-                                                }
-                                            }
-                                            p class="text-sm text-muted-foreground max-w-[65ch]" { (html::markdown_to_plain_text(&inc.body_md)) }
-                                            p class="text-xs text-muted-foreground" {
-                                                "Updated " (format_timestamp(&inc.updated_at))
-                                            }
+                                            (status_badge(&inc.status))
                                         }
-                                        div class="flex items-center justify-end w-full sm:w-auto shrink-0" {
-                                            a href=(crate::routes::incidents::show_incident(&inc.id)) class="btn-outline btn-sm shrink-0" {
-                                                "Timeline"
+                                        div class="flex flex-col sm:flex-row sm:items-end justify-between gap-3 sm:gap-4" {
+                                            div class="space-y-1.5 min-w-0 flex-1" {
+                                                @if !inc.monitor_names.is_empty() {
+                                                    p class="text-xs font-mono text-muted-foreground" {
+                                                        "Affected: " (inc.monitor_names.join(", "))
+                                                    }
+                                                }
+                                                p class="text-sm text-muted-foreground max-w-[65ch]" { (html::markdown_to_plain_text(&inc.body_md)) }
+                                                p class="text-xs text-muted-foreground" {
+                                                    "Updated " (format_timestamp(&inc.updated_at))
+                                                }
+                                            }
+                                            div class="flex items-center justify-end w-full sm:w-auto shrink-0" {
+                                                a href=(crate::routes::incidents::show_incident(&inc.id)) class="btn-outline btn-sm shrink-0" {
+                                                    "Timeline"
+                                                }
                                             }
                                         }
                                     }

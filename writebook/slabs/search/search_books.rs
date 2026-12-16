@@ -101,10 +101,14 @@ async fn handle(
     qb.push(" ORDER BY bm25(leaf_search_index), l.updated_at DESC LIMIT ");
     qb.push_bind(limit);
 
-    let results: Vec<SearchHit> = qb
+    let mut results: Vec<SearchHit> = qb
         .build_query_as::<SearchHit>()
         .fetch_all(ctx.db.reader())
         .await?;
+
+    for hit in &mut results {
+        hit.snippet = crate::discovered_slabs::_layout::markdown_to_plain_text(&hit.snippet);
+    }
 
     Ok(Json(Output {
         query: raw_query.to_string(),
@@ -154,7 +158,10 @@ mod tests {
         app.post_json_with_cookie(
             &format!("/api/books/{}/pages", public_book["id"].as_str().unwrap()),
             &admin_cookie,
-            &json!({ "title": "Architecture", "body": "SQLite WAL concurrency patterns" }),
+            &json!({
+                "title": "Architecture",
+                "body": "## Overview\n\nUse **SQLite WAL** with `BEGIN IMMEDIATE` and [Slabs docs](https://slabsframework.github.io/slabs/docs/)."
+            }),
         )
         .await;
         app.post_json_with_cookie(
@@ -169,6 +176,12 @@ mod tests {
         let guest_body: Value = guest_res.json();
         assert_eq!(guest_body["results"].as_array().unwrap().len(), 1);
         assert_eq!(guest_body["results"][0]["title"], "Architecture");
+        let snippet = guest_body["results"][0]["snippet"].as_str().unwrap();
+        assert!(snippet.contains("SQLite WAL"));
+        assert!(!snippet.contains("**"));
+        assert!(!snippet.contains('`'));
+        assert!(!snippet.contains("##"));
+        assert!(!snippet.contains("https://slabsframework.github.io"));
 
         let admin_res = app
             .get_with_cookie("/api/search?q=SQLite+WAL", &admin_cookie)

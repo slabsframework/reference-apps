@@ -83,11 +83,15 @@ async fn handle(
     let principal = ctx.auth.require_write_auth(&jar, &headers).await?;
 
     let title = input.title.trim();
+    let subtitle = input.subtitle.trim();
+    let author = input.author.trim();
     let theme = input.theme.trim().to_lowercase();
 
     let mut v = Validate::new();
     v.required("title", title)
         .max_len("title", title, 160)
+        .max_len("subtitle", subtitle, 300)
+        .max_len("author", author, 120)
         .one_of(
             "theme",
             &theme,
@@ -97,8 +101,8 @@ async fn handle(
         );
     v.finish()?;
 
-    let subtitle = input.subtitle.trim().to_string();
-    let author = input.author.trim().to_string();
+    let subtitle = subtitle.to_string();
+    let author = author.to_string();
     let slug = slug::slugify(title);
     let book_id = id::new("bok");
     let now = ctx.clock.now_rfc3339();

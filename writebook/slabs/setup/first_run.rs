@@ -158,6 +158,18 @@ async fn handle(
         .await?;
 
         sqlx::query(
+            "INSERT INTO edits (id, leaf_id, user_id, action, title_snapshot, body_snapshot, created_at)
+             VALUES (?, ?, ?, 'create', ?, '', ?)",
+        )
+        .bind(id::new("edt"))
+        .bind(&section_id)
+        .bind(&admin_id)
+        .bind(section_title)
+        .bind(&now)
+        .execute(&mut *tx)
+        .await?;
+
+        sqlx::query(
             "INSERT INTO leaf_search_index (leaf_id, book_id, title, content)
              VALUES (?, ?, ?, '')",
         )
@@ -275,7 +287,17 @@ mod tests {
         assert!(res.session_cookie().is_some());
         let body: Value = res.json();
         assert_eq!(body["account_name"], "37signals Library");
-        assert!(body["demo_book_id"].as_str().unwrap().starts_with("bok_"));
+        let demo_book_id = body["demo_book_id"].as_str().unwrap();
+        assert!(demo_book_id.starts_with("bok_"));
+
+        let (edit_count,): (i64,) = sqlx::query_as(
+            "SELECT COUNT(*) FROM edits e JOIN leaves l ON l.id = e.leaf_id WHERE l.book_id = ?",
+        )
+        .bind(demo_book_id)
+        .fetch_one(app.ctx.db.reader())
+        .await
+        .unwrap();
+        assert_eq!(edit_count, 2);
 
         let second = app
             .post_json(

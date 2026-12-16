@@ -118,6 +118,11 @@ async fn handle(
     let author = input
         .author
         .map_or(current.author, |s| s.trim().to_string());
+    let mut meta_v = Validate::new();
+    meta_v
+        .max_len("subtitle", &subtitle, 300)
+        .max_len("author", &author, 120);
+    meta_v.finish()?;
     let published = input.published.unwrap_or(current.published);
     let everyone_access = input.everyone_access.unwrap_or(current.everyone_access);
     let slug = slug::slugify(&title);

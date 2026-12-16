@@ -1,6 +1,6 @@
 use axum::{
     extract::{Path, State},
-    response::{IntoResponse, Response},
+    response::{IntoResponse, Redirect, Response},
 };
 use axum_extra::extract::CookieJar;
 use slabs::prelude::*;
@@ -47,7 +47,7 @@ struct NavLeaf {
 async fn handle(
     State(ctx): State<AppCtx>,
     jar: CookieJar,
-    Path((book_id, _book_slug, leaf_id, _leaf_slug)): Path<(String, String, String, String)>,
+    Path((book_id, book_slug, leaf_id, leaf_slug)): Path<(String, String, String, String)>,
 ) -> SlabResult<Response> {
     use crate::discovered_slabs::{_icons as icons, _layout as layout};
 
@@ -96,6 +96,13 @@ async fn handle(
     .fetch_optional(ctx.db.reader())
     .await?
     .ok_or_else(|| SlabError::not_found("leaf not found"))?;
+
+    if book_slug != book.slug || leaf_slug != leaf.slug {
+        return Ok(Redirect::permanent(&crate::routes::web::show_leaf_page(
+            &book.id, &book.slug, &leaf.id, &leaf.slug,
+        ))
+        .into_response());
+    }
 
     let nav_leaves: Vec<NavLeaf> = sqlx::query_as(
         "SELECT id, kind, title, slug
@@ -148,7 +155,7 @@ async fn handle(
 
     let body = maud! {
         div class=(shell_cls)
-            x-data="{ sidebarOpen: false, editing: false, showHistory: false, historyLoaded: false, edits: [], saveError: '', saving: false }" {
+            x-data="{ sidebarOpen: false, editing: false, showHistory: false, historyLoaded: false, historyError: '', edits: [], saveError: '', saving: false }" {
             aside id="sidebar"
                   class="wb-sidebar"
                   aria-label="Table of Contents"
@@ -256,7 +263,7 @@ async fn handle(
                                class="wb-btn wb-btn-small"
                                ":class"="showHistory ? 'wb-btn-active' : ''"
                                data-edits-url=(crate::routes::leaves::list_edits(&book.id, &leaf.id))
-                               "@click"="showHistory = !showHistory; editing = false; if (showHistory && !historyLoaded) { fetch($el.dataset.editsUrl).then(r => r.json()).then(d => { edits = d.edits || []; historyLoaded = true; }); }" {
+                               "@click"="showHistory = !showHistory; editing = false; if (showHistory && !historyLoaded) { historyError = ''; fetch($el.dataset.editsUrl).then(r => { if (!r.ok) throw new Error('Could not load revision history'); return r.json(); }).then(d => { edits = d.edits || []; historyLoaded = true; }).catch(() => { historyError = 'Could not load revision history.'; historyLoaded = true; }); }" {
                             (icons::history())
                             span { (edit_label) }
                         }
@@ -281,7 +288,7 @@ async fn handle(
                              data-patch-url=(crate::routes::leaves::update_page(&book.id, &leaf.id))
                              data-book-base=(format!("/b/{}/{}/{}", book.id, book.slug, leaf.id))
                              data-fingerprint=(leaf.fingerprint)
-                             "@submit.prevent"="saving = true; saveError = ''; fetch($el.dataset.patchUrl, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title: $refs.editTitle.value, body: $refs.editBody.value, expected_fingerprint: $el.dataset.fingerprint }) }).then(async r => { saving = false; if (r.ok) { const u = await r.json(); window.location.href = $el.dataset.bookBase + '/' + u.slug; } else { const j = await r.json(); saveError = j.message || 'Could not save changes'; } })" {
+                             "@submit.prevent"="saving = true; saveError = ''; fetch($el.dataset.patchUrl, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title: $refs.editTitle.value, body: $refs.editBody.value, expected_fingerprint: $el.dataset.fingerprint }) }).then(async r => { saving = false; if (r.ok) { const u = await r.json(); window.location.href = $el.dataset.bookBase + '/' + u.slug; } else { const j = await r.json().catch(() => ({})); const firstField = j.fields && Object.values(j.fields).flat()[0]; saveError = firstField || j.message || 'Could not save changes'; } }).catch(() => { saving = false; saveError = 'Could not save changes. Check your connection and try again.'; })" {
                             div class="flex flex-col gap-1" {
                                 label class="text-xs font-semibold text-muted-foreground" { "Page Title" }
                                 input class="wb-input font-bold" name="title" x-ref="editTitle" value=(leaf.title) required;
@@ -311,7 +318,8 @@ async fn handle(
                         template x-if="!historyLoaded" {
                             p class="text-sm text-muted-foreground" { "Loading revision history..." }
                         }
-                        template x-if="historyLoaded && edits.length === 0" {
+                        p class="text-sm text-destructive m-0" x-show="historyError" x-text="historyError" x-cloak {}
+                        template x-if="historyLoaded && !historyError && edits.length === 0" {
                             p class="text-sm text-muted-foreground" { "No revisions recorded yet." }
                         }
                         ul class="divide-y divide-border" {
@@ -413,7 +421,17 @@ async fn handle(
     };
 
     let title = format!("{} · {}", leaf.title, book.title);
-    let description = format!("{} — from {}.", leaf.title, book.title);
+    let source_text = if leaf.kind == "picture" {
+        &leaf.caption
+    } else {
+        &leaf.body
+    };
+    let excerpt = layout::meta_excerpt(source_text, 155);
+    let description = if excerpt.is_empty() {
+        format!("{} in {}.", leaf.title, book.title)
+    } else {
+        excerpt
+    };
     // Mirrors the book page: only a published book's leaves are public and indexable, and
     // absolute URLs come only from a pinned SLABS_PUBLIC_URL.
     let seo = if book.published && ctx.has_pinned_public_url() {
@@ -528,6 +546,31 @@ mod tests {
         assert!(html.contains("<strong>here</strong>"));
         assert!(html.contains("Next Steps"));
         assert!(html.contains("1 edit"));
+        assert!(html.contains("name=\"description\" content=\"Start here\""));
+        assert!(!html.contains("— from"));
+
+        // Stale leaf or book slug redirects permanently to canonical URL
+        let stale = app
+            .get(&format!(
+                "/b/{pub_id}/old-book-slug/{}/old-page-slug",
+                p1["id"].as_str().unwrap()
+            ))
+            .await;
+        assert_eq!(stale.status, StatusCode::PERMANENT_REDIRECT);
+        assert_eq!(
+            stale
+                .headers
+                .get(axum::http::header::LOCATION)
+                .and_then(|v| v.to_str().ok()),
+            Some(
+                format!(
+                    "/b/{pub_id}/{pub_slug}/{}/{}",
+                    p1["id"].as_str().unwrap(),
+                    p1["slug"].as_str().unwrap()
+                )
+                .as_str()
+            )
+        );
 
         let priv_book: Value = app
             .post_json_with_cookie(
@@ -549,6 +592,16 @@ mod tests {
         assert_eq!(
             app.get(&format!(
                 "/b/{priv_id}/private/{}/secret",
+                priv_page["id"].as_str().unwrap()
+            ))
+            .await
+            .status,
+            StatusCode::NOT_FOUND
+        );
+        // Stale slug on private book leaf still returns 404 (never leaks canonical slug)
+        assert_eq!(
+            app.get(&format!(
+                "/b/{priv_id}/wrong/{}/wrong",
                 priv_page["id"].as_str().unwrap()
             ))
             .await

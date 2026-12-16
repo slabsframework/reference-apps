@@ -169,11 +169,11 @@ fn sanitize_referer_path(headers: &HeaderMap) -> Option<String> {
         return None;
     }
     let path_only = if raw.starts_with("http://") || raw.starts_with("https://") {
-        raw.parse::<Uri>()
-            .ok()
-            .map_or_else(|| "/".to_string(), |uri| uri.path().to_string())
+        raw.parse::<Uri>().ok()?.path().to_string()
+    } else if raw.starts_with('/') {
+        raw.split(['?', '#']).next().unwrap_or("").to_string()
     } else {
-        raw.split(['?', '#']).next().unwrap_or("/").to_string()
+        return None;
     };
     let clean: String = path_only
         .trim()
@@ -181,7 +181,11 @@ fn sanitize_referer_path(headers: &HeaderMap) -> Option<String> {
         .filter(|&c| !c.is_control())
         .take(256)
         .collect();
-    if clean.is_empty() {
+    if clean.is_empty()
+        || !clean.starts_with('/')
+        || clean.starts_with("//")
+        || clean.contains('\\')
+    {
         None
     } else {
         Some(clean)
@@ -413,7 +417,7 @@ async fn handle(
     let confirmation = maud! {
         div class="wb-page items-center justify-center px-4 py-12" {
             main id="main" class="w-full max-w-xl" {
-                section class="wb-panel wb-shadow flex flex-col gap-4" {
+                section class="wb-panel wb-shadow w-full flex flex-col gap-4" {
                     header class="space-y-1" {
                         h1 class="text-xl sm:text-2xl font-extrabold tracking-tight m-0" {
                             "Bug report submitted"
@@ -652,5 +656,32 @@ mod tests {
         assert!(super::verify_attachment_magic_bytes("text/plain", b"abc\0def").is_err());
         assert!(super::resolve_attachment_content_type(Some("video/mp4"), "clip.mp4").is_err());
         assert!(super::resolve_attachment_content_type(Some("video/webm"), "clip.webm").is_err());
+    }
+
+    #[test]
+    fn sanitize_referer_rejects_unsafe_schemes_and_protocol_relative_paths() {
+        for bad in [
+            "javascript:alert(1)",
+            "//evil.example/phish",
+            "https://evil.example//evil.example/phish",
+            "/books\\evil",
+            "data:text/html,<script>alert(1)</script>",
+        ] {
+            let mut headers = axum::http::HeaderMap::new();
+            headers.insert(header::REFERER, bad.parse().unwrap());
+            assert_eq!(super::sanitize_referer_path(&headers), None, "input: {bad}");
+        }
+
+        let mut ok_headers = axum::http::HeaderMap::new();
+        ok_headers.insert(
+            header::REFERER,
+            "https://books.example.com/1/handbook?token=secret"
+                .parse()
+                .unwrap(),
+        );
+        assert_eq!(
+            super::sanitize_referer_path(&ok_headers).as_deref(),
+            Some("/1/handbook")
+        );
     }
 }

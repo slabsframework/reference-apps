@@ -54,7 +54,7 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<Respons
                      action=(crate::routes::setup::first_run())
                      method="post"
                      x-data="{ account_name: '', admin_name: '', admin_email: '', password: '', error: '' }"
-                     "@submit.prevent"="fetch($el.action, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ account_name, admin_name, admin_email, password, create_demo_book: true }) }).then(async r => { if (r.ok) { window.location.reload(); } else { const j = await r.json(); error = j.message || 'Setup failed'; } })" {
+                     "@submit.prevent"="error = ''; fetch($el.action, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ account_name, admin_name, admin_email, password, create_demo_book: true }) }).then(async r => { if (r.ok) { window.location.reload(); } else { const j = await r.json().catch(() => ({})); const firstField = j.fields && Object.values(j.fields).flat()[0]; error = firstField || j.message || 'Setup failed'; } }).catch(() => { error = 'Setup failed. Check your connection and try again.'; })" {
                     label class="wb-input-actor" {
                         input class="wb-input" name="account_name" x-model="account_name" placeholder="Library name (e.g. 37signals Press)" required autofocus;
                         (icons::books())
@@ -135,6 +135,8 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<Respons
         ("black", "Black", "wb-swatch-black"),
     ];
 
+    let can_create_book = session.is_some() && !crate::is_demo_mode();
+
     let body = maud! {
         div class="wb-page"
             x-data="{ q: '', hits: [], searched: false }" {
@@ -142,7 +144,7 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<Respons
                 nav class="wb-header-nav" {
                     button type="button"
                            class="wb-btn wb-btn-circle"
-                           aria-label="Search books"
+                           aria-label="Search library"
                            title="Search library"
                            "@click"="document.getElementById('search-dialog').showModal()" {
                         (icons::search())
@@ -161,7 +163,7 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<Respons
                                    aria-label="Sign out"
                                    title="Sign out"
                                    data-sign-out-url=(crate::routes::auth::sign_out())
-                                   "@click"="fetch($el.dataset.signOutUrl, { method: 'DELETE' }).then(() => window.location.reload())" {
+                                   "@click"="fetch($el.dataset.signOutUrl, { method: 'DELETE' }).then(() => window.location.reload()).catch(() => window.location.reload())" {
                                 (icons::logout())
                                 span class="wb-sr-only" { "Sign out" }
                             }
@@ -227,7 +229,7 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<Respons
                             }
                         }
 
-                        @if session.is_some() {
+                        @if can_create_book {
                             figure class="wb-library-book" {
                                 button type="button"
                                        class="wb-library-empty"
@@ -269,7 +271,7 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<Respons
                     form class="flex items-center gap-2"
                          action=(crate::routes::search::search_books())
                          method="get"
-                         "@submit.prevent"="if (q.trim()) { fetch($el.action + '?q=' + encodeURIComponent(q)).then(r => r.json()).then(d => { hits = d.results || []; searched = true; }); } else { searched = false; hits = []; }" {
+                         "@submit.prevent"="if (q.trim()) { fetch($el.action + '?q=' + encodeURIComponent(q)).then(r => { if (!r.ok) throw new Error('Search failed'); return r.json(); }).then(d => { hits = d.results || []; searched = true; }).catch(() => { hits = []; searched = true; }); } else { searched = false; hits = []; }" {
                         label class="wb-input-actor flex-1" {
                             input class="wb-input"
                                   type="search"
@@ -291,7 +293,7 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<Respons
                             a class="wb-search-result"
                               ":href"="'/b/' + hit.book_id + '/' + hit.book_slug + '/' + hit.leaf_id + '/' + hit.slug" {
                                 strong class="text-sm font-bold" x-text="hit.title" {}
-                                span class="text-xs text-muted-foreground" x-text="hit.book_title + ' — ' + hit.snippet" {}
+                                span class="text-xs text-muted-foreground" x-text="hit.snippet ? (hit.book_title + ' · ' + hit.snippet) : hit.book_title" {}
                             }
                         }
                     }
@@ -313,7 +315,7 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<Respons
                         form class="flex flex-col gap-3.5 text-left"
                              data-sign-in-url=(crate::routes::auth::sign_in())
                              x-data="{ email: '', password: '', error: '' }"
-                             "@submit.prevent"="fetch($el.dataset.signInUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, password }) }).then(async r => { if (r.ok) { window.location.reload(); } else { const j = await r.json(); error = j.message || 'Invalid credentials'; } })" {
+                             "@submit.prevent"="error = ''; fetch($el.dataset.signInUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, password }) }).then(async r => { if (r.ok) { window.location.reload(); } else { const j = await r.json().catch(() => ({})); const firstField = j.fields && Object.values(j.fields).flat()[0]; error = firstField || j.message || 'Invalid credentials'; } }).catch(() => { error = 'Sign in failed. Check your connection and try again.'; })" {
                             label class="wb-input-actor" {
                                 input class="wb-input" type="email" name="email" x-model="email" placeholder="Enter your email address" autocomplete="username" required;
                                 (icons::email())
@@ -334,61 +336,63 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<Respons
                 }
             }
 
-            dialog id="new-book-dialog" class="wb-dialog wb-shadow" {
-                div class="flex flex-col gap-5" {
-                    header class="flex items-center justify-between" {
-                        h2 class="text-xl font-extrabold tracking-tight m-0" { "New Book" }
-                        form method="dialog" {
-                            button type="submit" class="wb-btn wb-btn-circle wb-btn-small wb-btn-borderless" aria-label="Close" {
-                                (icons::remove())
-                            }
-                        }
-                    }
-                    form id="close-new-book-dialog" method="dialog" {}
-                    form class="flex flex-col gap-3.5"
-                         data-create-book-url=(crate::routes::books::create_book())
-                         x-data="{ title: '', subtitle: '', author: '', theme: 'blue', published: false, everyone_access: true, error: '' }"
-                         "@submit.prevent"="fetch($el.dataset.createBookUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title, subtitle, author, theme, published, everyone_access }) }).then(async r => { if (r.ok) { const b = await r.json(); window.location.href = '/b/' + b.id + '/' + b.slug; } else { const j = await r.json(); error = j.message || 'Could not create book'; } })" {
-                        div class="flex flex-col gap-1" {
-                            label class="text-xs font-semibold text-muted-foreground" { "Title" }
-                            input class="wb-input" name="title" x-model="title" placeholder="Shape Up" required;
-                        }
-                        div class="flex flex-col gap-1" {
-                            label class="text-xs font-semibold text-muted-foreground" { "Subtitle" }
-                            input class="wb-input" name="subtitle" x-model="subtitle" placeholder="Stop Running in Circles and Ship Work that Matters";
-                        }
-                        div class="flex flex-col gap-1" {
-                            label class="text-xs font-semibold text-muted-foreground" { "Author" }
-                            input class="wb-input" name="author" x-model="author" placeholder="Ryan Singer";
-                        }
-                        div class="flex flex-col gap-1.5" {
-                            span class="text-xs font-semibold text-muted-foreground" { "Cover Color" }
-                            div class="wb-swatch-row" {
-                                @for (value, label, swatch_cls) in themes {
-                                    label class=(format!("wb-swatch {swatch_cls}")) title=(label) {
-                                        input type="radio" name="theme" value=(value) x-model="theme";
-                                        span x-show=(format!("theme === '{value}'")) x-cloak {
-                                            (icons::check())
-                                        }
-                                        span class="wb-sr-only" { (label) }
-                                    }
+            @if can_create_book {
+                dialog id="new-book-dialog" class="wb-dialog wb-shadow" {
+                    div class="flex flex-col gap-5" {
+                        header class="flex items-center justify-between" {
+                            h2 class="text-xl font-extrabold tracking-tight m-0" { "New Book" }
+                            form method="dialog" {
+                                button type="submit" class="wb-btn wb-btn-circle wb-btn-small wb-btn-borderless" aria-label="Close" {
+                                    (icons::remove())
                                 }
                             }
                         }
-                        div class="flex flex-wrap items-center gap-4 text-sm pt-1" {
-                            label class="flex items-center gap-2 cursor-pointer" {
-                                input type="checkbox" x-model="published";
-                                span { "Published publicly" }
+                        form id="close-new-book-dialog" method="dialog" {}
+                        form class="flex flex-col gap-3.5"
+                             data-create-book-url=(crate::routes::books::create_book())
+                             x-data="{ title: '', subtitle: '', author: '', theme: 'blue', published: false, everyone_access: true, error: '' }"
+                             "@submit.prevent"="error = ''; fetch($el.dataset.createBookUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title, subtitle, author, theme, published, everyone_access }) }).then(async r => { if (r.ok) { const b = await r.json(); window.location.href = '/b/' + b.id + '/' + b.slug; } else { const j = await r.json().catch(() => ({})); const firstField = j.fields && Object.values(j.fields).flat()[0]; error = firstField || j.message || 'Could not create book'; } }).catch(() => { error = 'Could not create book. Check your connection and try again.'; })" {
+                            div class="flex flex-col gap-1" {
+                                label class="text-xs font-semibold text-muted-foreground" { "Title" }
+                                input class="wb-input" name="title" x-model="title" placeholder="Shape Up" required;
                             }
-                            label class="flex items-center gap-2 cursor-pointer" {
-                                input type="checkbox" x-model="everyone_access";
-                                span { "Everyone in library" }
+                            div class="flex flex-col gap-1" {
+                                label class="text-xs font-semibold text-muted-foreground" { "Subtitle" }
+                                input class="wb-input" name="subtitle" x-model="subtitle" placeholder="Stop Running in Circles and Ship Work that Matters";
                             }
-                        }
-                        p class="text-sm text-destructive m-0" x-show="error" x-text="error" x-cloak {}
-                        div class="flex justify-end gap-2 pt-2" {
-                            button type="submit" form="close-new-book-dialog" class="wb-btn" { "Cancel" }
-                            button type="submit" class="wb-btn wb-btn-positive" { "Create Book" }
+                            div class="flex flex-col gap-1" {
+                                label class="text-xs font-semibold text-muted-foreground" { "Author" }
+                                input class="wb-input" name="author" x-model="author" placeholder="Ryan Singer";
+                            }
+                            div class="flex flex-col gap-1.5" {
+                                span class="text-xs font-semibold text-muted-foreground" { "Cover Color" }
+                                div class="wb-swatch-row" {
+                                    @for (value, label, swatch_cls) in themes {
+                                        label class=(format!("wb-swatch {swatch_cls}")) title=(label) {
+                                            input type="radio" name="theme" value=(value) x-model="theme";
+                                            span x-show=(format!("theme === '{value}'")) x-cloak {
+                                                (icons::check())
+                                            }
+                                            span class="wb-sr-only" { (label) }
+                                        }
+                                    }
+                                }
+                            }
+                            div class="flex flex-wrap items-center gap-4 text-sm pt-1" {
+                                label class="flex items-center gap-2 cursor-pointer" {
+                                    input type="checkbox" x-model="published";
+                                    span { "Published publicly" }
+                                }
+                                label class="flex items-center gap-2 cursor-pointer" {
+                                    input type="checkbox" x-model="everyone_access";
+                                    span { "Everyone in library" }
+                                }
+                            }
+                            p class="text-sm text-destructive m-0" x-show="error" x-text="error" x-cloak {}
+                            div class="flex justify-end gap-2 pt-2" {
+                                button type="submit" form="close-new-book-dialog" class="wb-btn" { "Cancel" }
+                                button type="submit" class="wb-btn wb-btn-positive" { "Create Book" }
+                            }
                         }
                     }
                 }
@@ -451,6 +455,10 @@ mod tests {
             )
             .await;
         let cookie = setup.session_cookie().unwrap();
+
+        let guest_shelf = app.get("/").await;
+        assert_eq!(guest_shelf.status, StatusCode::OK);
+        assert!(!guest_shelf.text().contains("new-book-dialog"));
 
         let shelf = app.get_with_cookie("/", &cookie).await;
         assert_eq!(shelf.status, StatusCode::OK);

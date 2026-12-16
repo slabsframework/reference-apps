@@ -30,6 +30,7 @@ struct LeafRow {
     status: String,
     title: String,
     body: String,
+    caption: String,
     fingerprint: String,
 }
 
@@ -88,7 +89,7 @@ async fn handle(
         resolve_expected_fingerprint(params.expected_fingerprint.as_deref(), &headers)?;
 
     let leaf: Option<LeafRow> = sqlx::query_as(
-        "SELECT kind, status, title, body, fingerprint
+        "SELECT kind, status, title, body, caption, fingerprint
          FROM leaves
          WHERE id = ? AND book_id = ?",
     )
@@ -168,6 +169,11 @@ async fn handle(
     }
 
     if let Some(edit_action) = edit_action {
+        let snapshot_body = if leaf.kind == "picture" {
+            &leaf.caption
+        } else {
+            &leaf.body
+        };
         sqlx::query(
             "INSERT INTO edits (id, leaf_id, user_id, action, title_snapshot, body_snapshot, created_at)
              VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -177,7 +183,7 @@ async fn handle(
         .bind(&principal.user_id)
         .bind(edit_action.as_str())
         .bind(&leaf.title)
-        .bind(&leaf.body)
+        .bind(snapshot_body)
         .bind(&now)
         .execute(&mut *tx)
         .await?;
@@ -374,5 +380,73 @@ mod tests {
             .await
             .unwrap();
         assert!(audit_entries.iter().any(|e| e.action == "leaf.trashed"));
+    }
+
+    #[tokio::test]
+    async fn trashing_picture_leaf_preserves_caption_in_edit_snapshot() {
+        let app = crate::test_app().await;
+
+        let setup = app
+            .post_json(
+                "/api/first_run",
+                &json!({
+                    "account_name": "Picture Trash Press",
+                    "admin_name": "Ada",
+                    "admin_email": "ada@example.com",
+                    "password": "super-secret-password"
+                }),
+            )
+            .await;
+        let cookie = setup.session_cookie().unwrap();
+
+        let book: Value = app
+            .post_json_with_cookie(
+                "/api/books",
+                &cookie,
+                &json!({ "title": "Photo Book", "published": true }),
+            )
+            .await
+            .json();
+        let book_id = book["id"].as_str().unwrap();
+
+        let boundary = "----TrashPicBoundary";
+        let mut mp = Vec::new();
+        mp.extend_from_slice(
+            format!(
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"title\"\r\n\r\nDiagram\r\n\
+                 --{boundary}\r\nContent-Disposition: form-data; name=\"caption\"\r\n\r\nSystem architecture overview\r\n\
+                 --{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"arch.png\"\r\nContent-Type: image/png\r\n\r\n"
+            )
+            .as_bytes(),
+        );
+        mp.extend_from_slice(b"\x89PNG\r\n\x1a\nfake-png-bytes");
+        mp.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+
+        let pic_req = Request::builder()
+            .method(Method::POST)
+            .uri(format!("/api/books/{book_id}/pictures"))
+            .header(
+                axum::http::header::CONTENT_TYPE,
+                format!("multipart/form-data; boundary={boundary}"),
+            )
+            .header(axum::http::header::COOKIE, &cookie)
+            .body(Body::from(mp))
+            .unwrap();
+        let pic: Value = app.request(pic_req).await.json();
+        let leaf_id = pic["id"].as_str().unwrap();
+
+        let trash = app
+            .delete_with_cookie(&format!("/api/books/{book_id}/leaves/{leaf_id}"), &cookie)
+            .await;
+        assert_eq!(trash.status, StatusCode::OK);
+
+        let (snapshot,): (String,) = sqlx::query_as(
+            "SELECT body_snapshot FROM edits WHERE leaf_id = ? AND action = 'trash'",
+        )
+        .bind(leaf_id)
+        .fetch_one(app.ctx.db.reader())
+        .await
+        .unwrap();
+        assert_eq!(snapshot, "System architecture overview");
     }
 }

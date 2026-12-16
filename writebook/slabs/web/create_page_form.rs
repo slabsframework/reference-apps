@@ -50,7 +50,7 @@ fn render_error_page(
     let page_body = maud! {
         div class="wb-page items-center justify-center px-4 py-12" {
             main id="main" class="w-full max-w-2xl" {
-                section class="wb-panel wb-shadow flex flex-col gap-5" {
+                section class="wb-panel wb-shadow w-full flex flex-col gap-5" {
                     header class="flex items-center justify-between gap-3" {
                         h1 class="text-xl font-extrabold tracking-tight m-0" {
                             "New Page · " (book_title)
@@ -151,7 +151,12 @@ async fn handle(
             title,
             &input.body,
         );
-        return Ok(htmx::form_error_response(&headers, partial, full_page));
+        return Ok(htmx::form_error_retarget(
+            &headers,
+            "#new-page-errors",
+            partial,
+            full_page,
+        ));
     }
 
     let (max_pos,): (Option<f64>,) = sqlx::query_as(
@@ -229,19 +234,31 @@ async fn handle(
     tx.commit().await?;
 
     if htmx::is_htmx(&headers) {
+        let item = crate::discovered_slabs::_layout::render_toc_leaf_item(
+            &book_id,
+            &book_slug,
+            &leaf_id,
+            "page",
+            title,
+            &leaf_slug,
+            &input.body,
+            None,
+            None,
+        );
+        let clear_errors =
+            htmx::oob_replace("new-page-errors", maud! { div id="new-page-errors" {} });
+        let clear_empty = if max_pos.is_none() {
+            htmx::oob_delete("book-empty-state")
+        } else {
+            maud! {}
+        };
         return Ok((
             StatusCode::OK,
-            crate::discovered_slabs::_layout::render_toc_leaf_item(
-                &book_id,
-                &book_slug,
-                &leaf_id,
-                "page",
-                title,
-                &leaf_slug,
-                &input.body,
-                None,
-                None,
-            ),
+            maud! {
+                (item)
+                (clear_errors)
+                (clear_empty)
+            },
         )
             .into_response());
     }
@@ -292,7 +309,7 @@ mod tests {
         let book_id = book["id"].as_str().unwrap();
         let form_url = format!("/b/{book_id}/pages");
 
-        // HTMX validation error returns 422 partial with field_error
+        // HTMX validation error returns 422 partial retargeted to #new-page-errors inside the dialog
         let htmx_err = app
             .post_form_with_cookie(&form_url, &cookie, "title=+++&body=Draft")
             .await;
@@ -300,6 +317,20 @@ mod tests {
             .assert_unprocessable()
             .assert_contains("data-field-error=\"title\"")
             .assert_contains("data-form-errors=\"true\"");
+        assert_eq!(
+            htmx_err
+                .headers
+                .get("hx-retarget")
+                .and_then(|v| v.to_str().ok()),
+            Some("#new-page-errors")
+        );
+        assert_eq!(
+            htmx_err
+                .headers
+                .get("hx-reswap")
+                .and_then(|v| v.to_str().ok()),
+            Some("innerHTML")
+        );
         assert!(!htmx_err.text().contains("<!DOCTYPE html>"));
 
         // Plain browser validation error returns 422 full HTML page
@@ -312,7 +343,7 @@ mod tests {
             .assert_contains("data-field-error=\"title\"")
             .assert_contains("data-form-errors=\"true\"");
 
-        // HTMX valid submission returns 200 TOC row fragment
+        // HTMX valid submission on an empty book returns 200 TOC row fragment + OOB empty-state cleanup
         let res = app
             .post_form_with_cookie(&form_url, &cookie, "title=Chapter+One&body=Hello+Markdown")
             .await;
@@ -320,6 +351,8 @@ mod tests {
         let html = res.text();
         assert!(html.contains("Chapter One"));
         assert!(html.contains(&format!("/b/{book_id}/field-guide/")));
+        assert!(html.contains("id=\"book-empty-state\""));
+        assert!(html.contains("id=\"new-page-errors\""));
 
         // Plain browser valid submission returns 303 flash redirect and book page renders flash once
         let plain_ok = app

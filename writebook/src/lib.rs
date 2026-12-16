@@ -29,7 +29,7 @@ pub fn demo_read_only_mode() -> ReadOnlyMode {
     ReadOnlyMode::new()
         .allow(Method::POST, "/web/demo-sign-in")
         .allow(Method::DELETE, "/api/session")
-        .message("Read-only demo mode — mutations are disabled on this public preview.")
+        .message("Read-only demo mode. Mutations are disabled on this public preview.")
 }
 
 /// Returns `true` if `method` + `path` is permitted while running in locked read-only demo mode.
@@ -138,7 +138,6 @@ pub async fn seed_demo_data(ctx: &AppCtx) -> SlabResult<()> {
         slug: &'a str,
         body: &'a str,
         pos: f64,
-        fp: &'a str,
     }
 
     let leaves: &[SeedLeaf<'_>] = &[
@@ -146,11 +145,10 @@ pub async fn seed_demo_data(ctx: &AppCtx) -> SlabResult<()> {
             id: "lf_demo_1",
             book_id: "bk_demo_slabs",
             kind: "section",
-            title: "Part I — Architecture",
+            title: "Part I: Architecture",
             slug: "part-1-architecture",
             body: "",
             pos: 1.0,
-            fp: "fp_demo_1",
         },
         SeedLeaf {
             id: "lf_demo_2",
@@ -160,7 +158,6 @@ pub async fn seed_demo_data(ctx: &AppCtx) -> SlabResult<()> {
             slug: "why-one-file-per-endpoint-works",
             body: "Conventional MVC frameworks scatter a single feature across controllers, models, routes, serializers, and services.\n\nIn **Slabs**, every HTTP endpoint lives in a single self-contained file under `slabs/<feature>/<action>.rs`:\n\n- Route declaration (`pub fn slab() -> SlabDef`)\n- Explicit line-1 auth and rate-limit guards\n- Parameterized raw SQL inside `BEGIN IMMEDIATE` transactions\n- Co-located `#[cfg(test)] mod tests` running in parallel against ephemeral SQLite\n\nWhen twenty contributors or AI agents open twenty pull requests at once, they touch twenty distinct files with zero merge conflicts.",
             pos: 2.0,
-            fp: "fp_demo_2",
         },
         SeedLeaf {
             id: "lf_demo_3",
@@ -170,7 +167,6 @@ pub async fn seed_demo_data(ctx: &AppCtx) -> SlabResult<()> {
             slug: "compile-time-discovery-and-static-checks",
             body: "There is no central `routes.rs` to edit. A three-line `build.rs` discovers every slab and background job at compile time.\n\nBefore code ever deploys, `slabs check --strict-explain` verifies:\n\n1. Zero unsafe code (`unsafe_code = \"forbid\"`) and zero `.unwrap()` in handlers\n2. Every static SQL query prepares cleanly against `migrations/`\n3. Every static read query uses an index instead of a full-table `SCAN`\n4. Every slab passes Clippy `-D warnings` and its co-located isolated tests",
             pos: 3.0,
-            fp: "fp_demo_3",
         },
         SeedLeaf {
             id: "lf_demo_4",
@@ -180,7 +176,6 @@ pub async fn seed_demo_data(ctx: &AppCtx) -> SlabResult<()> {
             slug: "split-read-and-write-pools-in-wal-mode",
             body: "SQLite in WAL mode handles concurrent readers alongside a single writer effortlessly when you separate the pools:\n\n- **16-connection read-only pool** (`ctx.db.reader()`) for concurrent `SELECT` queries\n- **1-connection writer pool** (`ctx.db.writer()`) executing `BEGIN IMMEDIATE` transactions so two writers never deadlock on a deferred lock upgrade\n- **Off-path background WAL checkpointer** keeping the `-wal` file bounded without blocking request latency",
             pos: 1.0,
-            fp: "fp_demo_4",
         },
         SeedLeaf {
             id: "lf_demo_5",
@@ -190,7 +185,6 @@ pub async fn seed_demo_data(ctx: &AppCtx) -> SlabResult<()> {
             slug: "continuous-replication-with-litestream",
             body: "Pairing a single native Rust binary with pinned **Litestream** WAL streaming to S3 or R2 gives you point-in-time recovery without managing a separate database cluster.\n\nOn `SIGTERM`, Slabs drains active HTTP requests, finishes in-flight jobs, and runs `PRAGMA wal_checkpoint(TRUNCATE)` cleanly before exit.",
             pos: 2.0,
-            fp: "fp_demo_5",
         },
         SeedLeaf {
             id: "lf_demo_6",
@@ -200,7 +194,6 @@ pub async fn seed_demo_data(ctx: &AppCtx) -> SlabResult<()> {
             slug: "server-rendered-html-without-build-chains",
             body: "Most web applications do not need a 500 MB `node_modules` tree, a bundler, and a duplicated client-side state store.\n\nWritebook renders HTML5 at compile time with **Maud**, compiles Tailwind v4 via a single standalone binary, and uses native `<dialog>`, HTMX, and Alpine.js directly from the server binary.",
             pos: 1.0,
-            fp: "fp_demo_6",
         },
         SeedLeaf {
             id: "lf_demo_7",
@@ -210,11 +203,11 @@ pub async fn seed_demo_data(ctx: &AppCtx) -> SlabResult<()> {
             slug: "boring-deployments-and-fast-rollbacks",
             body: "One stripped 43 MB Docker image contains the entire application: server, migrations, content-hashed assets, and Litestream.\n\nDeploying is a single command; rolling back to a previous immutable image takes seconds.",
             pos: 2.0,
-            fp: "fp_demo_7",
         },
     ];
 
     for leaf in leaves {
+        let fp = fingerprint(&[leaf.title, leaf.body]);
         sqlx::query(
             "INSERT INTO leaves (id, book_id, kind, title, slug, body, position_score, status, fingerprint)
              VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?)",
@@ -226,22 +219,31 @@ pub async fn seed_demo_data(ctx: &AppCtx) -> SlabResult<()> {
         .bind(leaf.slug)
         .bind(leaf.body)
         .bind(leaf.pos)
-        .bind(leaf.fp)
+        .bind(&fp)
         .execute(&mut *tx)
         .await?;
 
-        if leaf.kind == "page" {
-            sqlx::query(
-                "INSERT INTO leaf_search_index (leaf_id, book_id, title, content)
-                 VALUES (?, ?, ?, ?)",
-            )
-            .bind(leaf.id)
-            .bind(leaf.book_id)
-            .bind(leaf.title)
-            .bind(leaf.body)
-            .execute(&mut *tx)
-            .await?;
-        }
+        sqlx::query(
+            "INSERT INTO edits (id, leaf_id, user_id, action, title_snapshot, body_snapshot)
+             VALUES (?, ?, NULL, 'create', ?, ?)",
+        )
+        .bind(format!("edt_{}", leaf.id))
+        .bind(leaf.id)
+        .bind(leaf.title)
+        .bind(leaf.body)
+        .execute(&mut *tx)
+        .await?;
+
+        sqlx::query(
+            "INSERT INTO leaf_search_index (leaf_id, book_id, title, content)
+             VALUES (?, ?, ?, ?)",
+        )
+        .bind(leaf.id)
+        .bind(leaf.book_id)
+        .bind(leaf.title)
+        .bind(leaf.body)
+        .execute(&mut *tx)
+        .await?;
     }
 
     tx.commit().await?;

@@ -70,6 +70,23 @@ mod tests {
                 .unwrap();
         assert_eq!(book_count, 3);
 
+        let (leaf_count,): (i64,) =
+            sqlx::query_as("SELECT COUNT(*) FROM leaves WHERE status = 'active'")
+                .fetch_one(app.ctx.db.reader())
+                .await
+                .unwrap();
+        let (edit_count,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM edits")
+            .fetch_one(app.ctx.db.reader())
+            .await
+            .unwrap();
+        let (fts_count,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM leaf_search_index")
+            .fetch_one(app.ctx.db.reader())
+            .await
+            .unwrap();
+        assert_eq!(leaf_count, 7);
+        assert_eq!(edit_count, 7);
+        assert_eq!(fts_count, 7);
+
         assert!(crate::demo_read_only_allows(&Method::GET, "/"));
         assert!(crate::demo_read_only_allows(
             &Method::POST,

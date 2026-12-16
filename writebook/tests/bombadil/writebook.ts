@@ -99,6 +99,7 @@ const pageSnapshot = extract((state) => {
   // Guest/demo reader must never see admin join secrets or editor-only create modals.
   const leaksSecretsOrEditorUi =
     visibleText.includes("DEMO-LOCKED") ||
+    doc.querySelector("#new-book-dialog") !== null ||
     doc.querySelector("#new-page-dialog") !== null ||
     doc.querySelector("#new-section-dialog") !== null ||
     doc.querySelector("#new-picture-dialog") !== null;
@@ -177,7 +178,7 @@ const keyControls = extract((state): ClickTarget[] => {
     ".wb-book-nav a",
     'header#header button[aria-label="Toggle table of contents"]',
     'button[aria-label="Search library"]',
-    'button[aria-label="Search book"]',
+    'button[aria-label="Search this book"]',
     'dialog[open] button[aria-label="Close"]',
     'form[action="/web/demo-sign-in"] button[type="submit"]',
   ];

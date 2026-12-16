@@ -2,7 +2,7 @@
 
 Writebook rebuilds the book publishing app [`basecamp/writebook`](https://github.com/basecamp/writebook) with [Slabs v0.21.5](https://github.com/slabsframework/slabs/releases/tag/v0.21.5). Every HTTP route lives in a self-contained slab under [`slabs/`](slabs/) with raw SQL, explicit SQLite transactions, and co-located tests.
 
-- **Live read-only demo:** [slabs-writebook.fly.dev](https://slabs-writebook.fly.dev/) *(uses a locked example account with `DEMO_MODE=true`; clone this folder to run a writable instance)*
+- **Live read-only demo:** [slabs-writebook.fly.dev](https://slabs-writebook.fly.dev/), running a locked example account with `DEMO_MODE=true`. Clone this folder to run a writable instance.
 
 ## Key features
 
@@ -12,7 +12,7 @@ Writebook rebuilds the book publishing app [`basecamp/writebook`](https://github
 - **Conflict detection, ordering, revisions, and audit logs:** Guard page edits and leaf deletion with SHA-256 content fingerprints through `expected_fingerprint` or `If-Match`. Skip duplicate `edits` rows and FTS5 rewrites on no-op saves. Reorder leaves in O(1) with fractional `position_score` values and rebalance inside the transaction if midpoint precision runs out. Record revision snapshots in `edits`, write transactional audit entries with `ctx.audit.record_in_tx`, and refresh cached book activity in `jobs/record_book_activity.rs`. Pure leaf transitions live in [`slabs/leaves/_state.rs`](slabs/leaves/_state.rs) and are checked by Stateright and live SQLite conformance tests in [`tests/formal_leaf_ordering.rs`](tests/formal_leaf_ordering.rs).
 - **Search engine discovery:** Published books and their pages carry a canonical link, Open Graph tags, and `Book` and `Chapter` JSON-LD. `/sitemap.xml` lists only published content and `/robots.txt` points crawlers to it. Drafts, member-only books, and every other page are `noindex`. Set `SLABS_PUBLIC_URL` so canonical URLs and the sitemap use your domain.
 - **Full-text search:** Query book pages across titles and content with SQLite FTS5 using the `porter` tokenizer (`leaf_search_index`).
-- **Progressive HTML & incident inbox:** Render pages with typed reverse routes (`crate::routes::*`), `htmx::form_error_response` / `field_error` inline validation, signed one-shot `htmx::flash_redirect` / `take_flash` banners, and user bug reports with scoped `bug_report` attachments recorded in `ctx.incidents`.
+- **Progressive HTML and incident inbox:** Render pages with typed reverse routes (`crate::routes::*`), `htmx::form_error_retarget` and `field_error` inline validation, signed one-shot `htmx::flash_redirect` and `take_flash` banners, and user bug reports with scoped `bug_report` attachments recorded in `ctx.incidents`.
 
 ## Structure
 

@@ -106,7 +106,7 @@ pub fn page_with_seo(
     let wrapped = if crate::is_demo_mode() {
         maud! {
             div class="border-b border-border bg-muted px-4 py-2 text-center text-xs font-medium text-foreground" role="note" {
-                "Public read-only demo · Locked example account (edits & sign-ups disabled) · "
+                "Public read-only demo · Locked example account, edits and sign-ups disabled · "
                 a class="underline underline-offset-2 font-semibold" href="https://github.com/slabsframework/reference-apps/tree/main/writebook" target="_blank" rel="noopener noreferrer" {
                     "Run your own copy"
                 }
@@ -208,6 +208,147 @@ pub fn preview_excerpt(markdown: &str) -> String {
     markdown.chars().take(320).collect()
 }
 
+/// Strip common Markdown syntax and HTML tags to produce clean plain text for
+/// meta descriptions and search snippets.
+pub fn markdown_to_plain_text(markdown: &str) -> String {
+    let mut lines_out = String::with_capacity(markdown.len());
+    for raw_line in markdown.lines() {
+        let trimmed = raw_line.trim();
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            continue;
+        }
+        // Strip leading blockquote and heading markers.
+        let mut line = trimmed;
+        loop {
+            let next = line
+                .strip_prefix("> ")
+                .or_else(|| line.strip_prefix('>'))
+                .or_else(|| line.strip_prefix('#'))
+                .map(str::trim_start);
+            match next {
+                Some(rest) if rest.len() < line.len() => line = rest,
+                _ => break,
+            }
+        }
+        // Strip leading unordered or ordered list markers.
+        if let Some(rest) = line
+            .strip_prefix("- ")
+            .or_else(|| line.strip_prefix("* "))
+            .or_else(|| line.strip_prefix("+ "))
+        {
+            line = rest;
+        } else if let Some((prefix, rest)) = line.split_once(". ") {
+            if !prefix.is_empty() && prefix.bytes().all(|b| b.is_ascii_digit()) {
+                line = rest;
+            }
+        }
+        // Skip pure Markdown table separator lines like `| --- | --- |`.
+        let is_table_sep = !line.is_empty()
+            && line
+                .chars()
+                .all(|c| matches!(c, '|' | '-' | ':' | ' ' | '\t'));
+        if is_table_sep {
+            continue;
+        }
+        if !lines_out.is_empty() {
+            lines_out.push(' ');
+        }
+        lines_out.push_str(line);
+    }
+
+    // Remove raw HTML tags (`<...>`), convert Markdown links/images to their visible label,
+    // and drop inline emphasis/code punctuation while preserving underscores inside words.
+    let chars: Vec<char> = lines_out.chars().collect();
+    let len = chars.len();
+    let mut out = String::with_capacity(len);
+    let mut i = 0;
+
+    while i < len {
+        let ch = chars.get(i).copied().unwrap_or(' ');
+        // Strip HTML tags `<...>`
+        if ch == '<' {
+            if let Some(rel_end) = chars
+                .get(i + 1..)
+                .and_then(|s| s.iter().position(|&c| c == '>'))
+            {
+                i += rel_end + 2;
+                out.push(' ');
+                continue;
+            }
+        }
+        // Convert `![alt](url)` or `[label](url)` into `alt` / `label`
+        let is_img = ch == '!' && chars.get(i + 1) == Some(&'[');
+        if is_img || ch == '[' {
+            let label_start = if is_img { i + 2 } else { i + 1 };
+            if let Some(rel_close) = chars
+                .get(label_start..)
+                .and_then(|s| s.iter().position(|&c| c == ']'))
+            {
+                let close_bracket = label_start + rel_close;
+                if chars.get(close_bracket + 1) == Some(&'(') {
+                    if let Some(rel_paren) = chars
+                        .get(close_bracket + 2..)
+                        .and_then(|s| s.iter().position(|&c| c == ')'))
+                    {
+                        if let Some(label_slice) = chars.get(label_start..close_bracket) {
+                            for &lc in label_slice {
+                                if !matches!(lc, '`' | '*' | '~') {
+                                    out.push(lc);
+                                }
+                            }
+                        }
+                        i = close_bracket + 2 + rel_paren + 1;
+                        continue;
+                    }
+                }
+            }
+        }
+        match ch {
+            '`' | '*' | '~' => {
+                i += 1;
+            }
+            '|' => {
+                out.push(' ');
+                i += 1;
+            }
+            '_' => {
+                let prev_alnum = i
+                    .checked_sub(1)
+                    .and_then(|idx| chars.get(idx))
+                    .is_some_and(|c| c.is_alphanumeric());
+                let next_alnum = chars.get(i + 1).is_some_and(|c| c.is_alphanumeric());
+                if prev_alnum && next_alnum {
+                    out.push('_');
+                }
+                i += 1;
+            }
+            _ => {
+                out.push(ch);
+                i += 1;
+            }
+        }
+    }
+
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Build a concise plain-text excerpt suitable for `<meta name="description">`.
+pub fn meta_excerpt(markdown: &str, max_chars: usize) -> String {
+    let plain = markdown_to_plain_text(markdown);
+    if plain.chars().count() <= max_chars {
+        return plain;
+    }
+    let truncated: String = plain.chars().take(max_chars).collect();
+    match truncated.rfind(' ').and_then(|idx| {
+        (idx > max_chars / 2)
+            .then(|| truncated.get(..idx))
+            .flatten()
+    }) {
+        Some(prefix) => format!("{prefix}..."),
+        None => format!("{truncated}..."),
+    }
+}
+
 /// Render a single Table of Contents `<li>` item supporting both Grid thumbnails and List dotted leaders.
 #[expect(
     clippy::too_many_arguments,
@@ -274,5 +415,30 @@ pub fn render_toc_leaf_item(
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{markdown_to_plain_text, meta_excerpt};
+
+    #[test]
+    fn strips_markdown_and_html_while_preserving_snake_case_identifiers() {
+        let md = "# Heading\n\n> Use **slabs_blobs** and `DEMO_MODE` with [docs](https://example.com) and ![diagram](https://example.com/a.png) <script>x</script>.\n\n- First item\n1. Second item";
+        let plain = markdown_to_plain_text(md);
+        assert_eq!(
+            plain,
+            "Heading Use slabs_blobs and DEMO_MODE with docs and diagram x . First item Second item"
+        );
+        assert!(!plain.contains("**"));
+        assert!(!plain.contains('`'));
+        assert!(!plain.contains("https://"));
+        assert!(!plain.contains('<'));
+    }
+
+    #[test]
+    fn meta_excerpt_truncates_on_word_boundary() {
+        let text = "One two three four five six seven eight nine ten";
+        assert_eq!(meta_excerpt(text, 20), "One two three four...");
     }
 }

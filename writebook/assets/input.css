@@ -197,25 +197,28 @@ html[data-theme="dark"] {
    2. Base Typography & Selection
    ========================================================================== */
 
-html,
-body {
-  background: var(--color-bg);
-  color: var(--color-ink);
-  font-family: var(--font-wb-sans);
-  line-height: 1.4;
-  text-rendering: optimizeLegibility;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
-}
+@layer base {
+  html,
+  body {
+    background: var(--color-bg);
+    color: var(--color-ink);
+    font-family: var(--font-wb-sans);
+    line-height: 1.4;
+    text-rendering: optimizeLegibility;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
 
-::selection {
-  background-color: var(--color-selected);
+  ::selection {
+    background-color: var(--color-selected);
+  }
 }
 
 [x-cloak] {
   display: none !important;
 }
 
+@layer components {
 .wb-sr-only {
   block-size: 1px;
   clip-path: inset(50%);
@@ -1731,4 +1734,5 @@ html[data-theme="dark"] .wb-section-inverted {
   color: var(--color-ink);
   border-radius: 0.2em;
   padding: 0 0.15em;
+}
 }

@@ -55,7 +55,11 @@ self.addEventListener("fetch", (event) => {
             if (res.ok) cache.put(req, res.clone());
             return res;
           });
-          return cached || network;
+          if (cached) {
+            event.waitUntil(network.catch(() => {}));
+            return cached;
+          }
+          return network;
         })
       )
     );
@@ -65,10 +69,13 @@ self.addEventListener("fetch", (event) => {
   if (req.mode === "navigate") {
     event.respondWith(
       fetch(req).catch(() =>
-        new Response("<h1>Offline</h1><p>Reconnect to continue reading on Writebook.</p>", {
-          status: 503,
-          headers: { "Content-Type": "text/html; charset=utf-8" },
-        })
+        new Response(
+          "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Offline · Writebook</title><style>:root{color-scheme:light dark}body{margin:0;min-height:100dvh;display:grid;place-items:center;padding:2rem;font-family:system-ui,-apple-system,sans-serif;line-height:1.5}main{max-width:28rem;text-align:center}h1{margin:0 0 .5rem;font-size:1.5rem}p{margin:0;opacity:.75}</style></head><body><main><h1>You are offline</h1><p>Reconnect to continue reading on Writebook.</p></main></body></html>",
+          {
+            status: 503,
+            headers: { "Content-Type": "text/html; charset=utf-8" },
+          }
+        )
       )
     );
   }
@@ -79,8 +86,8 @@ self.addEventListener("push", (event) => {
   if (event.data) {
     try {
       const parsed = event.data.json();
-      if (parsed && typeof parsed === "object") {
-        data = parsed;
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        data = { ...data, ...parsed };
       }
     } catch (_err) {
       data = { title: "Writebook", body: event.data.text() || "New chapter published", url: "/" };
@@ -140,5 +147,8 @@ mod tests {
         let body = res.text();
         assert!(body.contains("url.origin !== self.location.origin"));
         assert!(body.contains("resolved.origin === self.location.origin"));
+        assert!(body.contains("event.waitUntil(network.catch(() => {}))"));
+        assert!(body.contains("<!DOCTYPE html>"));
+        assert!(body.contains("!Array.isArray(parsed)"));
     }
 }

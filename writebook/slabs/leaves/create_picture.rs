@@ -1,4 +1,7 @@
+use std::pin::Pin;
+
 use axum::{
+    body::HttpBody,
     extract::{Multipart, Path, State},
     http::{HeaderMap, StatusCode},
     Json,
@@ -40,6 +43,50 @@ async fn cleanup_blob(ctx: &AppCtx, blob_id: &str) {
     if let Err(err) = ctx.storage.delete(blob_id).await {
         tracing::warn!(blob_id, error = %err, "failed to clean up orphaned picture blob");
     }
+}
+
+fn verify_image_magic_bytes(content_type: &str, bytes: &[u8]) -> bool {
+    match content_type {
+        "image/png" => bytes.starts_with(b"\x89PNG\r\n\x1a\n"),
+        "image/jpeg" => bytes.starts_with(&[0xFF, 0xD8, 0xFF]),
+        "image/gif" => bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a"),
+        "image/webp" => {
+            bytes.len() >= 12 && bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP")
+        }
+        _ => false,
+    }
+}
+
+async fn read_blob_header(ctx: &AppCtx, blob_id: &str) -> SlabResult<Vec<u8>> {
+    let Some((_meta, mut body)) = ctx
+        .storage
+        .get_scoped_stream(blob_id, Some("writebook_upload"))
+        .await?
+    else {
+        return Ok(Vec::new());
+    };
+
+    let mut header = Vec::with_capacity(12);
+    while header.len() < 12 {
+        let next = std::future::poll_fn(|cx| Pin::new(&mut body).poll_frame(cx)).await;
+        match next {
+            Some(Ok(frame)) => {
+                if let Ok(data) = frame.into_data() {
+                    let take = (12 - header.len()).min(data.len());
+                    if let Some(slice) = data.get(..take) {
+                        header.extend_from_slice(slice);
+                    }
+                }
+            }
+            Some(Err(err)) => {
+                return Err(SlabError::internal(format!(
+                    "failed to inspect uploaded image header: {err}"
+                )));
+            }
+            None => break,
+        }
+    }
+    Ok(header)
 }
 
 async fn handle(
@@ -192,6 +239,21 @@ async fn handle(
                     return Err(SlabError::validation(
                         "file",
                         "picture leaf must be a PNG, JPEG, WebP, or GIF image",
+                    ));
+                }
+
+                let magic_header = match read_blob_header(&ctx, &meta.id).await {
+                    Ok(bytes) => bytes,
+                    Err(err) => {
+                        cleanup_blob(&ctx, &meta.id).await;
+                        return Err(err);
+                    }
+                };
+                if !verify_image_magic_bytes(&stored_ct, &magic_header) {
+                    cleanup_blob(&ctx, &meta.id).await;
+                    return Err(SlabError::validation(
+                        "file",
+                        "uploaded file contents do not match the declared image format",
                     ));
                 }
 
@@ -467,5 +529,29 @@ mod tests {
             .unwrap();
         let res2 = app.request(req2).await;
         assert_eq!(res2.status, StatusCode::UNPROCESSABLE_ENTITY);
+
+        // Spoofed Content-Type: image/png with non-PNG payload is rejected and blob is cleaned up
+        let body_spoofed = format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"spoofed.png\"\r\nContent-Type: image/png\r\n\r\n{svg_payload}\r\n--{boundary}--\r\n"
+        );
+        let req3 = Request::builder()
+            .method(Method::POST)
+            .uri(format!("/api/books/{book_id}/pictures"))
+            .header(
+                header::CONTENT_TYPE,
+                format!("multipart/form-data; boundary={boundary}"),
+            )
+            .header(header::COOKIE, &cookie)
+            .body(Body::from(body_spoofed))
+            .unwrap();
+        let res3 = app.request(req3).await;
+        assert_eq!(res3.status, StatusCode::UNPROCESSABLE_ENTITY);
+
+        let (blob_count,): (i64,) =
+            sqlx::query_as("SELECT COUNT(*) FROM slabs_blobs WHERE scope = 'writebook_upload'")
+                .fetch_one(app.ctx.db.reader())
+                .await
+                .unwrap();
+        assert_eq!(blob_count, 0);
     }
 }

@@ -1,6 +1,6 @@
 use axum::{
     extract::{Path, State},
-    response::{IntoResponse, Response},
+    response::{IntoResponse, Redirect, Response},
 };
 use axum_extra::extract::CookieJar;
 use slabs::prelude::*;
@@ -40,11 +40,10 @@ struct LeafRow {
 async fn handle(
     State(ctx): State<AppCtx>,
     jar: CookieJar,
-    Path((book_id, _slug)): Path<(String, String)>,
+    Path((book_id, slug)): Path<(String, String)>,
 ) -> SlabResult<Response> {
     use crate::discovered_slabs::{_icons as icons, _layout as layout};
 
-    let (jar, flash) = htmx::take_flash(&ctx.auth, jar);
     let session = ctx.auth.optional_session(&jar).await?;
 
     let book: BookRow = sqlx::query_as(
@@ -78,6 +77,15 @@ async fn handle(
     if !can_read {
         return Err(SlabError::not_found("book not found"));
     }
+
+    if slug != book.slug {
+        return Ok(
+            Redirect::permanent(&crate::routes::web::show_book_page(&book.id, &book.slug))
+                .into_response(),
+        );
+    }
+
+    let (jar, flash) = htmx::take_flash(&ctx.auth, jar);
 
     let leaves: Vec<LeafRow> = sqlx::query_as(
         "SELECT id, kind, title, slug, body, blob_id, section_theme
@@ -158,7 +166,7 @@ async fn handle(
                                           class="wb-switch-input"
                                           ":checked"="published"
                                           data-update-url=(crate::routes::books::update_book(&book.id))
-                                          "@change"="const next = $event.target.checked; fetch($el.dataset.updateUrl, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ published: next }) }).then(r => { if (r.ok) { published = next; } else { $event.target.checked = published; } })";
+                                          "@change"="const next = $event.target.checked; fetch($el.dataset.updateUrl, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ published: next }) }).then(r => { if (r.ok) { published = next; } else { $event.target.checked = published; } }).catch(() => { $event.target.checked = published; })";
                                     span class="wb-switch-btn" {}
                                     span class="wb-sr-only" { "Publish this book" }
                                 }
@@ -201,7 +209,7 @@ async fn handle(
                     }
 
                     div class="wb-book-toolbar" {
-                        label class="wb-btn wb-btn-circle wb-btn-small" title="List view" {
+                        label for="toc-list" class="wb-btn wb-btn-circle wb-btn-small" title="List view" {
                             input type="radio"
                                   name="view"
                                   id="toc-list"
@@ -211,7 +219,7 @@ async fn handle(
                             span class="wb-sr-only" { "List view" }
                         }
 
-                        label class="wb-btn wb-btn-circle wb-btn-small" title="Page view" {
+                        label for="toc-grid" class="wb-btn wb-btn-circle wb-btn-small" title="Page view" {
                             input type="radio"
                                   name="view"
                                   id="toc-grid"
@@ -255,7 +263,7 @@ async fn handle(
                     }
 
                     @if leaves.is_empty() {
-                        div class="py-12 text-center space-y-2 border border-dashed border-border rounded-xl" {
+                        div id="book-empty-state" class="py-12 text-center space-y-2 border border-dashed border-border rounded-xl" {
                             p class="font-bold text-base m-0" { "This book has no pages yet." }
                             p class="text-sm text-muted-foreground m-0" {
                                 @if can_edit {
@@ -307,7 +315,7 @@ async fn handle(
                     form class="flex items-center gap-2"
                          data-book-id=(book.id)
                          data-search-url=(crate::routes::search::search_books())
-                         "@submit.prevent"="if (q.trim()) { fetch($el.dataset.searchUrl + '?book_id=' + encodeURIComponent($el.dataset.bookId) + '&q=' + encodeURIComponent(q)).then(r => r.json()).then(d => { hits = d.results || []; searched = true; }); } else { searched = false; hits = []; }" {
+                         "@submit.prevent"="if (q.trim()) { fetch($el.dataset.searchUrl + '?book_id=' + encodeURIComponent($el.dataset.bookId) + '&q=' + encodeURIComponent(q)).then(r => { if (!r.ok) throw new Error('Search failed'); return r.json(); }).then(d => { hits = d.results || []; searched = true; }).catch(() => { hits = []; searched = true; }); } else { searched = false; hits = []; }" {
                         label class="wb-input-actor flex-1" {
                             input class="wb-input"
                                   type="search"
@@ -354,7 +362,8 @@ async fn handle(
                              hx-post=(crate::routes::web::create_page_form(&book.id))
                              hx-target="#book-toc"
                              hx-swap="beforeend"
-                             "hx-on::after-request"="if (event.detail.successful) { this.reset(); document.getElementById('new-page-dialog').close(); }" {
+                             "hx-on::after-request"="if (event.detail.successful) { this.reset(); document.getElementById('new-page-errors').innerHTML = ''; document.getElementById('book-empty-state')?.remove(); document.getElementById('new-page-dialog').close(); }" {
+                            div id="new-page-errors" {}
                             div class="flex flex-col gap-1" {
                                 label class="text-xs font-semibold text-muted-foreground" { "Page Title" }
                                 input class="wb-input" name="title" placeholder="Chapter 1: Getting Started" required;
@@ -385,7 +394,7 @@ async fn handle(
                         form class="flex flex-col gap-3.5"
                              data-sections-url=(crate::routes::leaves::create_section(&book.id))
                              x-data="{ title: '', body: '', section_theme: 'white', error: '' }"
-                             "@submit.prevent"="fetch($el.dataset.sectionsUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title, body, section_theme }) }).then(async r => { if (r.ok) { window.location.reload(); } else { const j = await r.json(); error = j.message || 'Could not create section'; } })" {
+                             "@submit.prevent"="error = ''; fetch($el.dataset.sectionsUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title, body, section_theme }) }).then(async r => { if (r.ok) { window.location.reload(); } else { const j = await r.json().catch(() => ({})); const firstField = j.fields && Object.values(j.fields).flat()[0]; error = firstField || j.message || 'Could not create section'; } }).catch(() => { error = 'Could not create section. Check your connection and try again.'; })" {
                             div class="flex flex-col gap-1" {
                                 label class="text-xs font-semibold text-muted-foreground" { "Section Title" }
                                 input class="wb-input" name="title" x-model="title" placeholder="Part I: Foundations" required;
@@ -430,7 +439,7 @@ async fn handle(
                         form class="flex flex-col gap-3.5"
                              data-pictures-url=(crate::routes::leaves::create_picture(&book.id))
                              x-data="{ uploading: false, error: '' }"
-                             "@submit.prevent"="uploading = true; error = ''; const fd = new FormData($el); fetch($el.dataset.picturesUrl, { method: 'POST', body: fd }).then(async r => { uploading = false; if (r.ok) { window.location.reload(); } else { const j = await r.json(); error = j.message || 'Could not upload picture'; } })" {
+                             "@submit.prevent"="uploading = true; error = ''; const fd = new FormData($el); fetch($el.dataset.picturesUrl, { method: 'POST', body: fd }).then(async r => { uploading = false; if (r.ok) { window.location.reload(); } else { const j = await r.json().catch(() => ({})); const firstField = j.fields && Object.values(j.fields).flat()[0]; error = firstField || j.message || 'Could not upload picture'; } }).catch(() => { uploading = false; error = 'Upload failed. Check your connection and try again.'; })" {
                             div class="flex flex-col gap-1" {
                                 label class="text-xs font-semibold text-muted-foreground" { "Image (PNG, JPEG, WebP, GIF)" }
                                 input class="wb-input" type="file" name="file" accept="image/png,image/jpeg,image/webp,image/gif" required;
@@ -579,7 +588,22 @@ mod tests {
             .get_with_cookie(&format!("/b/{pub_id}/{pub_slug}"), &cookie)
             .await;
         assert_eq!(editor.status, StatusCode::OK);
-        assert!(editor.text().contains("new-page-dialog"));
+        let editor_html = editor.text();
+        assert!(editor_html.contains("new-page-dialog"));
+        assert!(editor_html.contains("id=\"new-page-errors\""));
+        assert!(editor_html.contains("for=\"toc-list\""));
+        assert!(editor_html.contains("for=\"toc-grid\""));
+
+        // Stale book slug redirects permanently to canonical slug
+        let stale = app.get(&format!("/b/{pub_id}/old-slug")).await;
+        assert_eq!(stale.status, StatusCode::PERMANENT_REDIRECT);
+        assert_eq!(
+            stale
+                .headers
+                .get(axum::http::header::LOCATION)
+                .and_then(|v| v.to_str().ok()),
+            Some(format!("/b/{pub_id}/{pub_slug}").as_str())
+        );
 
         let priv_book: Value = app
             .post_json_with_cookie(
@@ -589,14 +613,19 @@ mod tests {
             )
             .await
             .json();
+        let priv_id = priv_book["id"].as_str().unwrap();
         assert_eq!(
             app.get(&format!(
-                "/b/{}/{}",
-                priv_book["id"].as_str().unwrap(),
+                "/b/{priv_id}/{}",
                 priv_book["slug"].as_str().unwrap()
             ))
             .await
             .status,
+            StatusCode::NOT_FOUND
+        );
+        // Stale slug on private book still returns 404 (never leaks canonical slug via redirect)
+        assert_eq!(
+            app.get(&format!("/b/{priv_id}/wrong-slug")).await.status,
             StatusCode::NOT_FOUND
         );
     }

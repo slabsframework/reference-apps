@@ -492,6 +492,10 @@ fn render_status_page(ctx: &AppCtx, view: &StatusPageView<'_>) -> Markup {
                 }
             }
 
+            @if !is_authenticated {
+                (build_probe_terminal(snapshot))
+            }
+
             section id="ongoing-incidents" class="space-y-3" {
                 div class="flex flex-wrap items-center justify-between gap-3" {
                     div class="flex items-center gap-2.5" {
@@ -553,7 +557,6 @@ fn render_status_page(ctx: &AppCtx, view: &StatusPageView<'_>) -> Markup {
             }
 
             @if !is_authenticated {
-                (build_probe_terminal(snapshot))
                 (render_subscribe_cta())
             }
         },
@@ -621,10 +624,10 @@ mod tests {
         let terminal_pos = anon_html.find("id=\"probe-terminal\"").unwrap();
         let subscribe_pos = anon_html.find("id=\"subscribe\"").unwrap();
         assert!(
-            services_pos < incidents_pos
-                && incidents_pos < terminal_pos
-                && terminal_pos < subscribe_pos,
-            "status page should order monitored services, ongoing incidents, live probe stream, then subscribe CTA"
+            services_pos < terminal_pos
+                && terminal_pos < incidents_pos
+                && incidents_pos < subscribe_pos,
+            "status page should order monitored services, live probe stream, ongoing incidents, then subscribe CTA"
         );
         assert!(anon_html.contains("Ongoing incidents"));
         assert!(anon_html.contains("No ongoing incidents"));

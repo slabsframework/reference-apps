@@ -321,10 +321,10 @@ pub fn shell_themed_with_seo(
             a href="#main-content" class="skip-link" { "Skip to content" }
             div class="min-h-screen flex flex-col beacon-canvas" {
                 header class="bc-header" {
-                    div class="mx-auto w-full max-w-4xl px-4 sm:px-6 min-h-14 py-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-2" {
-                        a href=(crate::routes::status::show_status()) class="flex items-center gap-2.5 font-semibold tracking-tight text-foreground shrink-0" {
+                    nav aria-label="Primary" class="bc-nav mx-auto w-full max-w-4xl px-4 sm:px-6 text-sm" {
+                        a href=(crate::routes::status::show_status()) class="bc-brand flex items-center gap-2.5 font-semibold tracking-tight text-foreground min-w-0" {
                             @if let Some(ref blob_id) = brand.logo_blob_id {
-                                img src=(crate::routes::status::serve_logo(blob_id)) alt=(brand.site_name) width="32" height="32" class="h-8 w-8 rounded-lg object-cover border border-border";
+                                img src=(crate::routes::status::serve_logo(blob_id)) alt=(brand.site_name) width="32" height="32" class="h-8 w-8 rounded-lg object-cover border border-border shrink-0";
                             } @else {
                                 span class="bc-brand-mark" aria-hidden="true" {
                                     svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" class="h-4 w-4" {
@@ -336,10 +336,10 @@ pub fn shell_themed_with_seo(
                                     }
                                 }
                             }
-                            span class="text-[0.95rem] font-semibold tracking-[-0.02em]" translate="no" { (brand.site_name) }
+                            span class="bc-brand-name text-[0.95rem] font-semibold tracking-[-0.02em] truncate" translate="no" { (brand.site_name) }
                         }
 
-                        nav aria-label="Primary" class="flex flex-wrap items-center gap-1 text-sm" {
+                        div class="bc-nav-links" {
                             a
                                 href=(crate::routes::status::show_status())
                                 class=(nav_pill(title == "Status"))
@@ -362,9 +362,11 @@ pub fn shell_themed_with_seo(
                                     aria-current=[if title == "Settings" { Some("page") } else { None }]
                                 { "Settings" }
                             }
+                        }
 
-                            span class="bc-nav-sep hidden sm:inline-block" aria-hidden="true" {}
+                        span class="bc-nav-sep" aria-hidden="true" {}
 
+                        div class="bc-nav-actions" {
                             form method="post" action=(crate::routes::status::set_prefs()) class="inline-flex" aria-label="Theme preference" {
                                 button
                                     id="theme-toggle"
@@ -399,12 +401,12 @@ pub fn shell_themed_with_seo(
                             }
 
                             @if let Some(ses) = session {
-                                form method="post" action=(crate::routes::auth::logout()) class="inline-flex ml-1" {
+                                form method="post" action=(crate::routes::auth::logout()) class="inline-flex" {
                                     input type="hidden" name="csrf_token" value=(html::action_token(&ctx.auth, &ses.id, &axum::http::Method::POST, crate::routes::auth::logout()));
                                     button type="submit" class="btn-outline btn-sm" { "Sign out" }
                                 }
                             } @else {
-                                a href=(crate::routes::auth::show_login()) class="btn-outline btn-sm ml-1" { "Sign in" }
+                                a href=(crate::routes::auth::show_login()) class="btn-outline btn-sm" { "Sign in" }
                             }
                         }
                     }

@@ -1044,7 +1044,7 @@ pub fn render_marketing_bento() -> Markup {
                     }
                     h3 class="text-sm font-semibold text-foreground" { "Email and webhook alerts" }
                     p class="text-xs leading-relaxed text-muted-foreground" {
-                        "Two consecutive failed checks open an incident automatically and dispatch signed HMAC-SHA256 webhooks. Email subscribers confirm before receiving alerts. Responders see who is viewing the same incident live."
+                        "Two consecutive failed checks open an incident and send signed HMAC-SHA256 webhooks. Email subscribers confirm before receiving alerts. Responders see who is viewing the same incident live."
                     }
                 }
                 article class="bc-bento-card" {
@@ -1077,16 +1077,13 @@ pub fn render_marketing_bento() -> Markup {
                 h2 id="heading-status-pages" class="text-base font-semibold tracking-[-0.015em]" { "Public status pages and incident response" }
                 span class="text-xs text-muted-foreground" { "Live uptime history and team coordination" }
             }
-            div class="bc-bento-grid" {
-                article class="bc-bento-card" {
-                    span class="bc-bento-icon" aria-hidden="true" {
-                        svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" class="h-4 w-4" {
-                            circle cx="12" cy="12" r="9" {}
-                            path d="M12 7v5l3 2" {}
-                        }
+            div class="bc-editorial-list" {
+                article class="bc-editorial-row" {
+                    div class="bc-editorial-lead" {
+                        span class="bc-editorial-index" aria-hidden="true" { "01" }
+                        h3 class="text-sm font-semibold text-foreground" { "Live status page and history" }
                     }
-                    h3 class="text-sm font-semibold text-foreground" { "Live status page and history" }
-                    p class="text-xs leading-relaxed text-muted-foreground" {
+                    p class="bc-editorial-copy" {
                         "Publish a "
                         a href=(crate::routes::status::show_status()) class="font-medium text-foreground underline underline-offset-4 hover:opacity-80 transition-opacity" {
                             "public status page"
@@ -1094,15 +1091,12 @@ pub fn render_marketing_bento() -> Markup {
                         " with the last 60 checks, millisecond response times, and a live Server-Sent Events stream. New results appear as each check finishes."
                     }
                 }
-                article class="bc-bento-card" {
-                    span class="bc-bento-icon" aria-hidden="true" {
-                        svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" class="h-4 w-4" {
-                            path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10" {}
-                            path d="m9 12 2 2 4-4" {}
-                        }
+                article class="bc-editorial-row" {
+                    div class="bc-editorial-lead" {
+                        span class="bc-editorial-index" aria-hidden="true" { "02" }
+                        h3 class="text-sm font-semibold text-foreground" { "Coordinated incident workflow" }
                     }
-                    h3 class="text-sm font-semibold text-foreground" { "Coordinated incident workflow" }
-                    p class="text-xs leading-relaxed text-muted-foreground" {
+                    p class="bc-editorial-copy" {
                         "Publish "
                         a href=(crate::routes::incidents::list_incidents()) class="font-medium text-foreground underline underline-offset-4 hover:opacity-80 transition-opacity" {
                             "incident reports"
@@ -1110,15 +1104,12 @@ pub fn render_marketing_bento() -> Markup {
                         " and acknowledge alerts in one click. Beacon Probes blocks conflicting edits from teammates and escalates unacknowledged outages after 15 minutes."
                     }
                 }
-                article class="bc-bento-card" {
-                    span class="bc-bento-icon" aria-hidden="true" {
-                        svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" class="h-4 w-4" {
-                            path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" {}
-                            path d="M18.375 2.625a2.121 2.121 0 1 1 3 3L12 15l-4 1 1-4Z" {}
-                        }
+                article class="bc-editorial-row" {
+                    div class="bc-editorial-lead" {
+                        span class="bc-editorial-index" aria-hidden="true" { "03" }
+                        h3 class="text-sm font-semibold text-foreground" { "Branded and scriptable" }
                     }
-                    h3 class="text-sm font-semibold text-foreground" { "Branded and scriptable" }
-                    p class="text-xs leading-relaxed text-muted-foreground" {
+                    p class="bc-editorial-copy" {
                         "Upload your logo and tagline, with light and dark themes built in. Manage monitors and incidents through the JSON API with scoped tokens, or connect signed webhooks. Every change goes into an audit log."
                     }
                 }
@@ -1232,7 +1223,7 @@ pub fn bug_report_widget(source_file: &str) -> Markup {
                             "Report a bug"
                         }
                         p id="bug-report-dialog-desc" class="text-xs leading-relaxed text-muted-foreground" {
-                            "Submit diagnostics and optional screenshots directly to the runtime incident inbox."
+                            "Send diagnostics and optional screenshots to the runtime incident inbox."
                         }
                     }
                     button

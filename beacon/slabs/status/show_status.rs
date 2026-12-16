@@ -361,7 +361,7 @@ fn render_status_page(ctx: &AppCtx, view: &StatusPageView<'_>) -> Markup {
                             @if is_authenticated {
                                 h2 class="text-base font-semibold tracking-[-0.015em]" { "Monitored services" }
                             } @else {
-                                h1 class="text-base font-semibold tracking-[-0.015em]" { "Monitored services" }
+                                h1 class="text-xl sm:text-2xl font-semibold tracking-[-0.025em]" { "Monitored services" }
                                 a
                                     href="#probe-terminal"
                                     class="status-pill pill-info hover:opacity-90 transition-opacity"
@@ -421,12 +421,19 @@ fn render_status_page(ctx: &AppCtx, view: &StatusPageView<'_>) -> Markup {
                                             div class="text-xs font-mono text-muted-foreground truncate" { (monitor.url) }
                                         }
                                     }
-                                    div class="flex flex-wrap items-center gap-2 text-xs text-muted-foreground shrink-0" {
-                                        @if let Some(code) = monitor.last_status_code {
-                                            span class="bc-meta-chip bc-compact-only" { "HTTP " (code) }
-                                        }
-                                        @if let Some(ms) = monitor.last_latency_ms {
-                                            span class="bc-meta-chip bc-compact-only" { (ms) " ms" }
+                                    div class="flex flex-wrap items-center gap-2.5 text-xs text-muted-foreground shrink-0" {
+                                        @if monitor.last_status_code.is_some() || monitor.last_latency_ms.is_some() {
+                                            span class="bc-inline-meta bc-compact-only" {
+                                                @if let Some(code) = monitor.last_status_code {
+                                                    span { "HTTP " (code) }
+                                                }
+                                                @if monitor.last_status_code.is_some() && monitor.last_latency_ms.is_some() {
+                                                    span class="bc-inline-meta-sep" aria-hidden="true" { "·" }
+                                                }
+                                                @if let Some(ms) = monitor.last_latency_ms {
+                                                    span { (ms) " ms" }
+                                                }
+                                            }
                                         }
                                         @if let Some(pct) = uptime_pct {
                                             span class="bc-detail-only text-xs font-mono font-semibold text-foreground" {
@@ -462,15 +469,22 @@ fn render_status_page(ctx: &AppCtx, view: &StatusPageView<'_>) -> Markup {
                                     }
 
                                     div class="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground" {
-                                        div class="flex flex-wrap items-center gap-1.5" {
-                                            @if let Some(code) = monitor.last_status_code {
-                                                span class="bc-meta-chip" { "HTTP " (code) }
-                                            }
-                                            @if let Some(ms) = monitor.last_latency_ms {
-                                                span class="bc-meta-chip" { (ms) " ms" }
+                                        div class="flex flex-wrap items-center gap-2" {
+                                            @if monitor.last_status_code.is_some() || monitor.last_latency_ms.is_some() {
+                                                span class="bc-inline-meta" {
+                                                    @if let Some(code) = monitor.last_status_code {
+                                                        span { "HTTP " (code) }
+                                                    }
+                                                    @if monitor.last_status_code.is_some() && monitor.last_latency_ms.is_some() {
+                                                        span class="bc-inline-meta-sep" aria-hidden="true" { "·" }
+                                                    }
+                                                    @if let Some(ms) = monitor.last_latency_ms {
+                                                        span { (ms) " ms" }
+                                                    }
+                                                }
                                             }
                                             @if let Some(ref ts) = monitor.last_checked_at {
-                                                span class="ml-1" {
+                                                span {
                                                     "Checked "
                                                     (format_timestamp(ts))
                                                 }

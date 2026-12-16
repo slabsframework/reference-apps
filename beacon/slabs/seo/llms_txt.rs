@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::time::Duration;
 
 use axum::{
@@ -30,6 +31,7 @@ struct RecentIncidentRow {
 
 #[derive(Debug, sqlx::FromRow)]
 struct MonitorHealthRow {
+    id: String,
     status: String,
     last_latency_ms: Option<i64>,
 }
@@ -38,12 +40,38 @@ async fn handle(State(ctx): State<AppCtx>, headers: HeaderMap) -> SlabResult<imp
     let brand = load_brand(&ctx).await;
 
     let monitors: Vec<MonitorHealthRow> = sqlx::query_as(
-        "SELECT status, last_latency_ms
+        "SELECT id, status, last_latency_ms
          FROM monitors
          WHERE enabled = 1",
     )
     .fetch_all(ctx.db.reader())
     .await?;
+
+    let active_maint_ids: Vec<(String,)> = sqlx::query_as(
+        "SELECT id
+         FROM maintenances
+         WHERE status = 'in_progress'
+         ORDER BY starts_at ASC",
+    )
+    .fetch_all(ctx.db.reader())
+    .await?;
+
+    let mut maint_monitor_ids: HashSet<String> = HashSet::new();
+    let mut maint_affects_all = false;
+    for (maint_id,) in &active_maint_ids {
+        let linked: Vec<(String,)> =
+            sqlx::query_as("SELECT monitor_id FROM maintenance_monitors WHERE maintenance_id = ?")
+                .bind(maint_id)
+                .fetch_all(ctx.db.reader())
+                .await?;
+        if linked.is_empty() {
+            maint_affects_all = true;
+        } else {
+            for (mon_id,) in linked {
+                maint_monitor_ids.insert(mon_id);
+            }
+        }
+    }
 
     let recent_incidents: Vec<RecentIncidentRow> = sqlx::query_as(
         "SELECT id, title, severity, status, updated_at
@@ -58,6 +86,7 @@ async fn handle(State(ctx): State<AppCtx>, headers: HeaderMap) -> SlabResult<imp
         .iter()
         .filter(|inc| inc.status != "resolved")
         .collect();
+    let under_maint = |id: &str| maint_affects_all || maint_monitor_ids.contains(id);
     let up_count = monitors.iter().filter(|m| m.status == "up").count();
     let total_count = monitors.len();
     let latencies: Vec<i64> = monitors.iter().filter_map(|m| m.last_latency_ms).collect();
@@ -65,12 +94,19 @@ async fn handle(State(ctx): State<AppCtx>, headers: HeaderMap) -> SlabResult<imp
         .ok()
         .filter(|&n| n > 0)
         .map(|n| latencies.iter().copied().sum::<i64>() / n);
-    let has_outage = monitors.iter().any(|m| m.status == "down")
+    let has_outage = monitors
+        .iter()
+        .any(|m| !under_maint(&m.id) && m.status == "down")
         || active_incidents.iter().any(|inc| inc.status == "down");
-    let has_degraded =
-        monitors.iter().any(|m| m.status == "degraded") || !active_incidents.is_empty();
+    let has_degraded = monitors
+        .iter()
+        .any(|m| !under_maint(&m.id) && m.status == "degraded")
+        || !active_incidents.is_empty();
+    let has_active_maintenance = !active_maint_ids.is_empty();
     let overall_label = if has_outage {
-        "Major outage"
+        "Service outage"
+    } else if has_active_maintenance {
+        "Maintenance in progress"
     } else if has_degraded {
         "Degraded performance"
     } else {
@@ -246,5 +282,54 @@ mod tests {
         )));
         assert!(body.contains("## Frequently asked questions"));
         assert!(body.contains("## Optional"));
+    }
+
+    #[tokio::test]
+    async fn aligns_overall_label_for_active_maintenance_and_outage() {
+        let app =
+            crate::test_app_with_config(|c| c.with_public_url("https://beaconprobes.com")).await;
+        let now_dt = app.ctx.clock.now();
+        let now = format_rfc3339(now_dt);
+        let ends = format_rfc3339(now_dt + slabs::time::Duration::minutes(30));
+        let mon_id = id::new("mon");
+        let maint_id = id::new("mnt");
+
+        sqlx::query(
+            "INSERT INTO monitors (id, name, slug, url, position, status, last_status_code, last_latency_ms, last_checked_at, enabled, created_by, created_at, updated_at)
+             VALUES (?, 'Core API', 'core-api', 'https://api.example.com/health', 100.0, 'down', 503, 12, ?, 1, 'usr_admin', ?, ?)",
+        )
+        .bind(&mon_id)
+        .bind(&now)
+        .bind(&now)
+        .bind(&now)
+        .execute(app.ctx.db.writer())
+        .await
+        .unwrap();
+
+        let outage_body = app.get("/llms.txt").await.assert_ok().text();
+        assert!(outage_body.contains("- Overall status: Service outage"));
+
+        sqlx::query(
+            "INSERT INTO maintenances (id, title, body_md, starts_at, ends_at, status, created_by, created_at, updated_at)
+             VALUES (?, 'Core upgrade', 'Restarting workers.', ?, ?, 'in_progress', 'usr_admin', ?, ?)",
+        )
+        .bind(&maint_id)
+        .bind(&now)
+        .bind(&ends)
+        .bind(&now)
+        .bind(&now)
+        .execute(app.ctx.db.writer())
+        .await
+        .unwrap();
+
+        sqlx::query("INSERT INTO maintenance_monitors (maintenance_id, monitor_id) VALUES (?, ?)")
+            .bind(&maint_id)
+            .bind(&mon_id)
+            .execute(app.ctx.db.writer())
+            .await
+            .unwrap();
+
+        let maint_body = app.get("/llms.txt").await.assert_ok().text();
+        assert!(maint_body.contains("- Overall status: Maintenance in progress"));
     }
 }

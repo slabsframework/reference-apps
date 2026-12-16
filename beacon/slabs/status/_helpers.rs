@@ -462,9 +462,13 @@ pub async fn load_or_build_snapshot(ctx: &AppCtx) -> SlabResult<StatusSnapshot> 
     let in_maintenance = active_maintenances
         .iter()
         .any(|m| m.status == "in_progress");
-    let has_outage = monitors.iter().any(|m| m.status == "down")
+    let has_outage = monitors
+        .iter()
+        .any(|m| !m.under_maintenance && m.status == "down")
         || active_incidents.iter().any(|inc| inc.status == "down");
-    let has_degraded = monitors.iter().any(|m| m.status == "degraded")
+    let has_degraded = monitors
+        .iter()
+        .any(|m| !m.under_maintenance && m.status == "degraded")
         || active_incidents.iter().any(|inc| inc.status == "degraded");
 
     let (overall_status, overall_label) = if has_outage {

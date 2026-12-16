@@ -16,7 +16,7 @@ const CODE_TTL_MINUTES: i64 = 15;
 pub fn slab() -> SlabDef {
     SlabDef::post("/account/email-verification/send", handle)
         .name("settings.send_email_verification")
-        .summary("Send a 6-character email verification code to the signed-in user")
+        .summary("Send a 6-digit email verification code to the signed-in user")
 }
 
 #[derive(Debug, Deserialize)]
@@ -166,7 +166,7 @@ mod tests {
         assert_eq!(payload["is_auth_email"], true);
         let code = payload["code"].as_str().expect("code");
         assert_eq!(code.len(), 6);
-        assert!(code.bytes().any(|b| b.is_ascii_digit()));
+        assert!(code.bytes().all(|b| b.is_ascii_digit()));
         assert_eq!(
             payload["subject"],
             format!("{code} is your Beacon Probes verification code")

@@ -1,12 +1,12 @@
 # Fizzy
 
-Fizzy rebuilds the Ruby on Rails Kanban issue tracker [`basecamp/fizzy`](https://github.com/basecamp/fizzy) with [Slabs v0.21.4](https://github.com/slabsframework/slabs/releases/tag/v0.21.4). Every HTTP route lives in a self-contained slab under [`slabs/`](slabs/) with raw SQL, explicit SQLite transactions, and co-located tests.
+Fizzy rebuilds the Ruby on Rails Kanban issue tracker [`basecamp/fizzy`](https://github.com/basecamp/fizzy) with [Slabs v0.21.5](https://github.com/slabsframework/slabs/releases/tag/v0.21.5). Every HTTP route lives in a self-contained slab under [`slabs/`](slabs/) with raw SQL, explicit SQLite transactions, and co-located tests.
 
 - **Live read-only demo:** [slabs-fizzy.fly.dev](https://slabs-fizzy.fly.dev/) *(uses a locked example account with `DEMO_MODE=true`; clone this folder to run a writable instance)*
 
 ## Key features
 
-- **Passwordless and API authentication:** Request and consume single-use 6-character magic links (`slabs/auth/`) and mint SHA-256 Bearer access tokens for API clients.
+- **Passwordless and API authentication:** Sign in with a single-use 6-digit code sent by email. API clients can use SHA-256 Bearer access tokens (`slabs/auth/`).
 - **Boards, columns, and live SSE updates:** Create boards and custom columns, filter cards by state, column, tag, assignee, or FTS5 search (`cards_fts`), and broadcast board changes over Server-Sent Events (`slabs/boards/board_sse.rs`).
 - **Card workflows:** Triage cards into columns, mark cards gold, pin cards, postpone to "Not Now", close or reopen cards, manage checklist steps, assign users, tag cards, and comment inside native `<dialog>` modals updated with HTMX and Idiomorph.
 - **Activity log, audit trail, and signed webhooks:** Cursor-paginated card event timeline (`slabs/events/list_events.rs`), transactional audit logging (`ctx.audit.record_in_tx`) for cards, boards, access tokens, and webhooks, responsive HTML watcher notifications (`jobs/notify_card_watchers.rs`), and HMAC-SHA256 signed outbound & inbound webhooks with delivery tracking.
@@ -28,11 +28,11 @@ From inside `fizzy/`:
 slabs dev
 ```
 
-Open `http://127.0.0.1:3000` in your browser to request a magic link and start tracking boards and cards. Inspect outgoing magic link emails at `/_slabs/mail` during local development.
+Open `http://127.0.0.1:3000` in your browser to request a sign-in code. Read the email at `/_slabs/mail` during local development.
 
 ## Deploying to production
 
-Fizzy signs users in with passwordless magic links and disables `/_slabs/mail` in production. Set `SLABS_RESEND_API_KEY` (or `SLABS_SMTP_URL`) and `SLABS_MAIL_FROM` alongside `SLABS_SECRET_KEY` before deploying. See [`.env.example`](.env.example) for all options.
+Fizzy emails 6-digit sign-in codes and disables `/_slabs/mail` in production. Set `SLABS_RESEND_API_KEY` (or `SLABS_SMTP_URL`) and `SLABS_MAIL_FROM` alongside `SLABS_SECRET_KEY` before deploying. See [`.env.example`](.env.example) for all options.
 
 - **Fly.io** (from inside `fizzy/`):
   ```bash

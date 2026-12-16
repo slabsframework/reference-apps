@@ -45,7 +45,7 @@ mod tests {
         let html = client.get("/password/code").await.assert_ok().text();
         assert!(html.contains("<title>Enter your reset code · "));
         assert!(html.contains("nobody@example.test"));
-        assert!(html.contains("autocomplete=\"one-time-code\""));
+        assert!(html.contains("inputmode=\"numeric\" autocomplete=\"one-time-code\""));
         assert!(html.contains("action=\"/password/code\""));
         assert!(html.contains("name=\"resend\" value=\"1\""));
         assert!(html.contains("Use a different email address"));

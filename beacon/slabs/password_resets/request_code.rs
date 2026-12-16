@@ -128,7 +128,7 @@ mod tests {
         assert_eq!(payload["to"], "usr_member@example.test");
         let code = payload["code"].as_str().unwrap();
         assert_eq!(code.len(), 6);
-        assert!(code.bytes().any(|b| b.is_ascii_digit()));
+        assert!(code.bytes().all(|b| b.is_ascii_digit()));
         assert_eq!(
             payload["subject"],
             format!("{code} is your Beacon Probes password reset code")

@@ -6,7 +6,7 @@ use slabs::prelude::*;
 pub fn slab() -> SlabDef {
     SlabDef::post("/api/auth/magic-link/consume", handle)
         .name("auth.consume_magic_link")
-        .summary("Consume a 6-character magic link code bound to email & purpose, provisioning workspace/user and rotating session")
+        .summary("Consume a sign-in code bound to email and purpose, provision the user or workspace, and rotate the session")
         .public()
 }
 

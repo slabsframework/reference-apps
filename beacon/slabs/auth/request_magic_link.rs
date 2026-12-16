@@ -138,10 +138,7 @@ mod tests {
         );
         assert_eq!(payload["headline"], "Sign in to Beacon Probes");
         assert_eq!(code.len(), 6);
-        assert!(
-            code.bytes().any(|b| b.is_ascii_digit()),
-            "sign-in code should contain a digit so Gmail extracts it: {code}"
-        );
+        assert!(code.bytes().all(|b| b.is_ascii_digit()));
         assert!(!payload["body"].as_str().unwrap().contains(code));
 
         // JSON clients (used by the single-card sign-in code flow) receive 200 OK JSON.

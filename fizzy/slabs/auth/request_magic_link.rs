@@ -5,7 +5,7 @@ use slabs::prelude::*;
 pub fn slab() -> SlabDef {
     SlabDef::post("/api/auth/magic-link", handle)
         .name("auth.request_magic_link")
-        .summary("Issue a 6-character passwordless magic link code and send it via slabs-mail")
+        .summary("Issue and email a 6-digit sign-in code")
         .public()
 }
 
@@ -53,7 +53,7 @@ async fn handle(
                 "Sign in to Fizzy"
             }
             p style="margin:0 0 16px;color:#3f3f46;line-height:1.5;" {
-                "Enter this 6-character verification code to continue:"
+                "Enter this 6-digit code to sign in:"
             }
             p style="margin:0 0 16px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:28px;font-weight:800;letter-spacing:0.25em;color:#18181b;" {
                 (issued.code)
@@ -71,7 +71,7 @@ async fn handle(
                 to: issued.email.clone(),
                 subject: format!("Your Fizzy sign-in code: {}", issued.code),
                 text_body: format!(
-                    "Enter this 6-character code to continue in Fizzy:\n\n  {}\n\nExpires at {}.",
+                    "Enter this 6-digit code to sign in to Fizzy:\n\n  {}\n\nExpires at {}.",
                     issued.code, issued.expires_at
                 ),
                 html_body: Some(html_doc.into_string()),
@@ -105,6 +105,9 @@ mod tests {
 
         let sent = app.sent_emails().await;
         let code = sent[0].subject.rsplit(": ").next().unwrap().to_string();
+        assert_eq!(code.len(), 6);
+        assert!(code.bytes().all(|byte| byte.is_ascii_digit()));
+        assert!(sent[0].text_body.contains(&code));
         let html = sent[0]
             .html_body
             .as_deref()

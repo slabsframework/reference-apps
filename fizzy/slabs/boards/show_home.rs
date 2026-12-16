@@ -45,7 +45,7 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<Respons
                 div class="space-y-1.5" {
                     h1 class="fz-signin-title" { "Sign in to Fizzy" }
                     p class="text-sm text-muted-foreground" {
-                        "Enter your email for a passwordless 6-character code."
+                        "Enter your email to get a 6-digit sign-in code."
                         @if ctx.config.env.is_dev_or_test() {
                             " · "
                             a class="font-semibold underline underline-offset-4"
@@ -104,8 +104,8 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<Respons
             }
 
             div class="space-y-3" {
-                p class="text-center text-xs text-muted-foreground" {
-                    "Enter the 6-character verification code we emailed you:"
+                label for="magic-code" class="block text-center text-xs text-muted-foreground" {
+                    "Enter the code we emailed you."
                 }
                 form class="space-y-3"
                      method="post"
@@ -120,7 +120,10 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<Respons
                           autocomplete="email"
                           required;
                     input class="fz-input fz-input-code"
+                          id="magic-code"
                           name="code"
+                          type="text"
+                          inputmode="numeric"
                           placeholder="••••••"
                           maxlength="6"
                           autocomplete="one-time-code"
@@ -173,6 +176,9 @@ mod tests {
         let html = guest.text();
         assert!(html.contains("Sign in to Fizzy"));
         assert!(html.contains("/web/magic-link"));
+        assert!(html.contains(r#"for="magic-code""#));
+        assert!(html.contains(r#"id="magic-code" name="code" type="text" inputmode="numeric""#));
+        assert!(html.contains(r#"autocomplete="one-time-code""#));
         assert!(html.contains(r#"<meta name="robots" content="noindex, follow">"#));
         assert!(!html.contains(r#"rel="canonical""#));
         assert!(html.contains(r#"rel="apple-touch-icon""#));

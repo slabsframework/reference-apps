@@ -27,8 +27,7 @@ const EMAIL_COOKIE: &str = "beacon_password_reset_email";
 const GRANT_COOKIE: &str = "beacon_password_reset";
 const GRANT_DOMAIN: &str = "password_reset_grant";
 
-/// Issue a reset code for `email`, replacing any earlier one. Slabs puts a digit in
-/// every code, so Gmail's copy-code button picks it up.
+/// Issue a six-digit reset code for `email`, replacing any earlier one.
 pub async fn issue_reset_code(ctx: &AppCtx, email: &str) -> SlabResult<String> {
     let issued = ctx
         .auth
@@ -205,7 +204,7 @@ pub async fn render_forgot_page(
         crate::routes::password_resets::show_forgot(),
         "Reset your password",
         flash,
-        maud! { "Enter the email address you sign in with. We will email you a 6-character code." },
+        maud! { "Enter the email address you sign in with. We will email you a 6-digit code." },
         content,
     )
     .await
@@ -232,14 +231,14 @@ pub async fn render_code_page(
                     id="reset-code"
                     type="text"
                     name="code"
+                    inputmode="numeric"
                     autocomplete="one-time-code"
-                    autocapitalize="characters"
                     spellcheck="false"
                     required
                     autofocus
                     maxlength="12"
                     aria-invalid=[invalid.then_some("true")]
-                    placeholder="ABC234"
+                    placeholder="123456"
                     class="input w-full uppercase tracking-widest font-mono";
                 (field_error(errors, "code"))
             }
@@ -271,7 +270,7 @@ pub async fn render_code_page(
         maud! {
             "If "
             strong class="font-medium text-foreground break-all" { (email) }
-            " belongs to a Beacon Probes account, we sent it a 6-character code. The code expires in 15 minutes."
+            " belongs to a Beacon Probes account, we sent it a 6-digit code. The code expires in 15 minutes."
         },
         content,
     )

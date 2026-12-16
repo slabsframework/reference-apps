@@ -82,7 +82,7 @@
         } else if (inPassword) {
           subtitleEl.textContent = "Enter your password to sign in.";
         } else {
-          subtitleEl.textContent = "Enter the 6-character sign-in code sent to your email.";
+          subtitleEl.textContent = "Enter the 6-digit sign-in code sent to your email.";
         }
       }
 
@@ -134,7 +134,7 @@
       if (!email || sendingCode) return;
       sendingCode = true;
       if (codeStatus) {
-        codeStatus.textContent = `Sending a 6-character sign-in code to ${email}...`;
+        codeStatus.textContent = `Sending a 6-digit sign-in code to ${email}...`;
       }
       if (resendBtn) resendBtn.disabled = true;
 

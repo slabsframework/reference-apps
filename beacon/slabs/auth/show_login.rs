@@ -84,7 +84,7 @@ async fn handle(
 
                             div class="bc-auth-code-notice" role="status" aria-live="polite" {
                                 p class="text-xs leading-relaxed text-muted-foreground" data-auth-code-status="" {
-                                    "Sending a 6-character sign-in code..."
+                                    "Sending a 6-digit sign-in code..."
                                 }
                                 button
                                     type="button"
@@ -101,10 +101,11 @@ async fn handle(
                                     id="magic-verify-code"
                                     type="text"
                                     name="code"
+                                    inputmode="numeric"
                                     autocomplete="one-time-code"
                                     required
                                     maxlength="12"
-                                    placeholder="ABC234"
+                                    placeholder="123456"
                                     class="input w-full uppercase tracking-widest font-mono";
                             }
 
@@ -225,6 +226,7 @@ mod tests {
             .assert_contains("action=\"/signup\"")
             .assert_contains("data-magic-link-url=\"/auth/magic-link\"")
             .assert_contains("action=\"/auth/magic-link/verify\"")
+            .assert_contains("inputmode=\"numeric\" autocomplete=\"one-time-code\"")
             .assert_contains("Get sign-in code instead")
             .assert_contains("Sign in with password")
             .assert_contains("No account?")

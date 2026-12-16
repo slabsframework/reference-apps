@@ -16,7 +16,7 @@ use crate::discovered_slabs::_organizations::{
 pub fn slab() -> SlabDef {
     SlabDef::post("/account/email-verification/verify", handle)
         .name("settings.verify_email")
-        .summary("Verify the signed-in user's email address with a 6-character code")
+        .summary("Verify the signed-in user's email address with a 6-digit code")
 }
 
 #[derive(Debug, Deserialize)]

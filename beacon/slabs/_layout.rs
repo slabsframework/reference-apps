@@ -1466,7 +1466,7 @@ pub fn render_subscriber_row(
     }
 }
 
-/// Render an inline card that lets a signed-in user verify their email address with a 6-character code.
+/// Render an inline card that lets a signed-in user verify their email address with a 6-digit code.
 pub fn render_email_verification_card(email: &str, reason: &str, return_to: &str) -> Markup {
     maud! {
         article id="verify-email-card" class="card min-w-0" {
@@ -1481,7 +1481,7 @@ pub fn render_email_verification_card(email: &str, reason: &str, return_to: &str
             }
             section class="space-y-4" {
                 p class="text-sm text-muted-foreground" {
-                    "Send a 6-character code to "
+                    "Send a 6-digit code to "
                     strong class="font-mono text-foreground break-all" { (email) }
                     ", then enter it below. Codes expire in 15 minutes."
                 }
@@ -1508,10 +1508,11 @@ pub fn render_email_verification_card(email: &str, reason: &str, return_to: &str
                                 id="email-verification-code"
                                 name="code"
                                 type="text"
+                                inputmode="numeric"
                                 autocomplete="one-time-code"
                                 required
                                 maxlength="12"
-                                placeholder="ABC234"
+                                placeholder="123456"
                                 class="input w-full uppercase tracking-widest font-mono";
                         }
                         button type="submit" class="btn w-full sm:w-auto" {

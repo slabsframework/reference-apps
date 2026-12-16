@@ -663,6 +663,7 @@ mod tests {
         assert!(!html.contains("href=\"/monitors\""));
         assert!(!html.contains("href=\"/docs\""));
         assert!(html.contains("id=\"verify-email-card\""));
+        assert!(html.contains("inputmode=\"numeric\" autocomplete=\"one-time-code\""));
         assert!(html.contains("Send verification code"));
     }
 }

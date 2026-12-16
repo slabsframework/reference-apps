@@ -242,7 +242,7 @@ pub fn format_timestamp(raw: &str) -> Markup {
         })
         .unwrap_or_else(|| raw.to_string());
     maud! {
-        time datetime=(raw) title=(raw) class="font-mono" { (display) }
+        time datetime=(raw) title=(raw) data-local-time="full" class="font-mono" { (display) }
     }
 }
 
@@ -431,6 +431,7 @@ pub fn shell_themed_with_seo(
                         nav aria-label="Footer" class="bc-footer-nav" {
                             a href=(crate::routes::status::show_status()) class="hover:text-foreground transition-colors" { "Status" }
                             a href=(crate::routes::incidents::list_incidents()) class="hover:text-foreground transition-colors" { "Incidents" }
+                            a href=(crate::routes::status::feed_rss()) class="hover:text-foreground transition-colors" { "RSS" }
                             a
                                 href=(BEACON_REPO_URL)
                                 target="_blank"
@@ -452,7 +453,14 @@ pub fn shell_themed_with_seo(
     .icon(crate::routes::pwa::favicon())
     .icon(ctx.assets.url("icon.svg"))
     .apple_touch_icon(ctx.assets.url("apple-touch-icon.png"))
-    .head(seo_head_tags(seo));
+    .head(maud! {
+        (seo_head_tags(seo))
+        link
+            rel="alternate"
+            type="application/rss+xml"
+            title=(format!("{} Status Feed", brand.site_name))
+            href=(crate::routes::status::feed_rss());
+    });
     let page = match &seo.canonical_url {
         Some(canonical) => page.canonical(canonical.clone()),
         None => page,

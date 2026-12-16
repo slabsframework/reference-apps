@@ -17,6 +17,12 @@ struct SitemapIncidentRow {
     updated_at: String,
 }
 
+#[derive(Debug, sqlx::FromRow)]
+struct SitemapServiceRow {
+    slug: String,
+    updated_at: String,
+}
+
 fn lastmod(raw: &str) -> Option<slabs::time::OffsetDateTime> {
     slabs::time::OffsetDateTime::parse(raw, &slabs::time::format_description::well_known::Rfc3339)
         .ok()
@@ -59,12 +65,27 @@ async fn handle(State(ctx): State<AppCtx>, headers: HeaderMap) -> SlabResult<Res
         (None, None) => None,
     };
 
+    let services: Vec<SitemapServiceRow> = sqlx::query_as(
+        "SELECT slug, updated_at \
+         FROM monitors \
+         WHERE enabled = 1 \
+         ORDER BY position ASC, id ASC",
+    )
+    .fetch_all(ctx.db.reader())
+    .await?;
+
     let mut sitemap = Sitemap::new()
         .url(entry(crate::routes::status::show_status(), status_lastmod))
         .url(entry(
             crate::routes::incidents::list_incidents(),
             latest_incident_at,
         ));
+    for svc in &services {
+        sitemap.push(entry(
+            crate::routes::status::show_service(&svc.slug),
+            Some(&svc.updated_at),
+        ));
+    }
     for inc in &incidents {
         sitemap.push(entry(
             crate::routes::incidents::show_incident(&inc.id),

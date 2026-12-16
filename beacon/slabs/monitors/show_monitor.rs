@@ -10,6 +10,7 @@ use super::_helpers::{
     paused_badge, render_latency_chart, render_run_check_button, toggle_monitor_form, TimeWindow,
     TimeWindowBounds,
 };
+use super::_probes::ProbeType;
 use crate::discovered_slabs::_layout::{
     format_timestamp, load_brand, resolve_theme, shell_themed, status_badge, ShellNav,
 };
@@ -30,7 +31,9 @@ struct ShowMonitorQuery {
 struct MonitorDetail {
     id: String,
     name: String,
+    slug: String,
     url: String,
+    probe_type: String,
     method: String,
     expected_status: i64,
     interval_secs: i64,
@@ -48,6 +51,7 @@ struct CheckRow {
     status_code: Option<i64>,
     latency_ms: i64,
     error_message: Option<String>,
+    response_snippet: Option<String>,
     checked_at: String,
 }
 
@@ -65,7 +69,7 @@ async fn handle(
 
     // slabs:allow-unscoped: single-tenant flat team where all teammates view monitors
     let monitor: MonitorDetail = sqlx::query_as(
-        "SELECT id, name, url, method, expected_status, interval_secs, status, \
+        "SELECT id, name, slug, url, probe_type, method, expected_status, interval_secs, status, \
                 last_status_code, last_latency_ms, last_checked_at, enabled, ping_token_enc \
          FROM monitors \
          WHERE id = ?",
@@ -80,7 +84,7 @@ async fn handle(
     let chart = load_latency_buckets(ctx.db.reader(), &monitor.id, &bounds).await?;
 
     let checks: Vec<CheckRow> = sqlx::query_as(
-        "SELECT status, status_code, latency_ms, error_message, checked_at \
+        "SELECT status, status_code, latency_ms, error_message, response_snippet, checked_at \
          FROM check_results \
          WHERE monitor_id = ? \
          ORDER BY id DESC \
@@ -146,10 +150,20 @@ async fn handle(
                     div class="flex flex-wrap items-center gap-2.5" {
                         h1 class="text-2xl font-semibold tracking-[-0.025em] truncate" { (monitor.name) }
                         span id="monitor-current-status" { (status_badge(&monitor.status)) }
+                        @let probe_kind = ProbeType::parse(&monitor.probe_type);
+                        @if probe_kind != ProbeType::Http {
+                            span class="badge-outline font-mono" { (probe_kind.badge_label()) }
+                        }
                         (paused_badge(&monitor.id, monitor.enabled, false))
                     }
                     p class="text-sm font-mono text-muted-foreground break-all" {
-                        (monitor.method) " " (monitor.url) " · expects " (format_expected_status(monitor.expected_status)) " every " (monitor.interval_secs) "s"
+                        @if ProbeType::parse(&monitor.probe_type) == ProbeType::Smtp {
+                            "SMTP " (monitor.url) " · EHLO every " (monitor.interval_secs) "s"
+                        } @else if ProbeType::parse(&monitor.probe_type) == ProbeType::Mcp {
+                            "MCP " (monitor.url) " · OAuth discovery every " (monitor.interval_secs) "s"
+                        } @else {
+                            (monitor.method) " " (monitor.url) " · expects " (format_expected_status(monitor.expected_status)) " every " (monitor.interval_secs) "s"
+                        }
                     }
                     @if let Some(ref checked_at) = monitor.last_checked_at {
                         p class="text-xs text-muted-foreground" {
@@ -160,6 +174,9 @@ async fn handle(
                     }
                 }
                 div class="flex flex-wrap items-center gap-2 shrink-0" {
+                    a href=(crate::routes::status::show_service(&monitor.slug)) class="btn-outline btn-sm" {
+                        "Public history"
+                    }
                     (render_run_check_button(&monitor.id, window, false))
                     (toggle_monitor_form(&monitor.id, monitor.enabled, Some("show")))
                 }
@@ -213,7 +230,7 @@ async fn handle(
                                 tbody id="monitor-checks-tbody" {
                                     @for chk in &checks {
                                         @let detail = chk.error_message.as_deref().unwrap_or("OK");
-                                        (check_result_row(&chk.checked_at, &chk.status, chk.status_code, chk.latency_ms, detail))
+                                        (check_result_row(&chk.checked_at, &chk.status, chk.status_code, chk.latency_ms, detail, chk.response_snippet.as_deref()))
                                     }
                                 }
                             }

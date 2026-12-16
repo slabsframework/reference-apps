@@ -198,6 +198,7 @@ const pageSnapshot = extract((state) => {
 const excludedClickRects = extract((state): Rect[] => {
   const selectors = [
     'a[href^="/go/"]',
+    'a[href="/feed.rss"]',
     'a[target="_blank"]',
     'form[action="/setup"] button[type="submit"]',
     'form[action="/auth/code"] button[type="submit"]',
@@ -414,7 +415,13 @@ const safeClicks = clicks.filter((action) => {
     return true;
   }
   const href = action.Click.fingerprint.href;
-  if (href && (href.startsWith("/go/") || href.startsWith("http://") || href.startsWith("https://"))) {
+  if (
+    href &&
+    (href.startsWith("/go/") ||
+      href === "/feed.rss" ||
+      href.startsWith("http://") ||
+      href.startsWith("https://"))
+  ) {
     return false;
   }
   return !pointInExcludedRect(action.Click.point);

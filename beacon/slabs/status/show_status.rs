@@ -8,13 +8,15 @@ use time::{
 };
 
 use super::_helpers::{
-    load_or_build_snapshot, summarize_snapshot, StatusSnapshot, RECENT_CHECKS_LIMIT,
+    format_window_uptime_pct, load_or_build_snapshot, render_daily_uptime_strip,
+    summarize_snapshot, StatusSnapshot, RECENT_CHECKS_LIMIT,
 };
 use crate::discovered_slabs::_layout::{
     format_timestamp, icon_alert_triangle, icon_check, icon_chevron_down, icon_close,
     icon_info_circle, load_brand, render_probe_terminal, render_subscribe_cta, resolve_theme,
     shell_themed_with_seo, status_badge, SeedProbe, ShellNav,
 };
+use crate::discovered_slabs::_limits::ProbeType;
 use crate::discovered_slabs::_seo::{build_dashboard_seo, DashboardSeoInput};
 
 const FMT_FULL_UTC: &[FormatItem<'static>] =
@@ -288,6 +290,11 @@ async fn handle(
                                                 }
                                                 (status_badge(&inc.status))
                                             }
+                                            @if !inc.monitor_names.is_empty() {
+                                                p class="text-xs font-mono text-muted-foreground" {
+                                                    "Affected: " (inc.monitor_names.join(", "))
+                                                }
+                                            }
                                             p class="text-sm text-muted-foreground max-w-[65ch]" { (inc.body_md) }
                                             p class="text-xs text-muted-foreground" {
                                                 "Updated " (format_timestamp(&inc.updated_at))
@@ -313,6 +320,11 @@ async fn handle(
                                                 @if m.status == "in_progress" { "In progress" } @else { "Scheduled" }
                                             }
                                             span class="font-semibold text-foreground" { (m.title) }
+                                        }
+                                        @if !m.monitor_names.is_empty() {
+                                            p class="text-xs font-mono text-muted-foreground" {
+                                                "Affected: " (m.monitor_names.join(", "))
+                                            }
                                         }
                                         @if !m.body_md.trim().is_empty() {
                                             p class="text-sm text-muted-foreground max-w-[65ch]" { (m.body_md) }
@@ -369,19 +381,31 @@ async fn handle(
                             }
                         } @else {
                             div class="bc-panel bc-service-list" {
+                                @let today_iso = snapshot.generated_at.get(..10).unwrap_or("1970-01-01");
                                 @for monitor in &snapshot.monitors {
-                                    @let uptime_pct = if monitor.recent_statuses.is_empty() {
-                                        None
-                                    } else {
-                                        let ok = monitor.recent_statuses.iter().filter(|s| s.as_str() == "up").count();
-                                        Some((ok * 100) / monitor.recent_statuses.len())
-                                    };
+                                    @let daily_pct = format_window_uptime_pct(&monitor.daily_uptimes);
+                                    @let has_daily = daily_pct.is_some();
+                                    @let uptime_label = daily_pct.or_else(|| {
+                                        if monitor.recent_statuses.is_empty() {
+                                            None
+                                        } else {
+                                            let ok = monitor.recent_statuses.iter().filter(|s| s.as_str() == "up").count();
+                                            Some(format!("{}%", (ok * 100) / monitor.recent_statuses.len()))
+                                        }
+                                    });
+                                    @let effective_status = if monitor.under_maintenance { "maintenance" } else { monitor.status.as_str() };
+                                    @let probe_kind = ProbeType::parse(&monitor.probe_type);
                                     details class="bc-service-row bc-service-disclosure" data-service-card="" {
                                         summary class="bc-service-summary flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-x-3 text-sm" {
                                             div class="flex items-center gap-3 min-w-0 flex-1" {
-                                                (status_badge(&monitor.status))
+                                                (status_badge(effective_status))
                                                 div class="min-w-0 flex-1" {
-                                                    div class="font-semibold text-foreground truncate" { (monitor.name) }
+                                                    div class="flex items-center gap-2 min-w-0" {
+                                                        span class="font-semibold text-foreground truncate" { (monitor.name) }
+                                                        @if probe_kind != ProbeType::Http {
+                                                            span class="badge-outline font-mono shrink-0" { (probe_kind.badge_label()) }
+                                                        }
+                                                    }
                                                     div class="text-xs font-mono text-muted-foreground truncate" { (monitor.url) }
                                                 }
                                             }
@@ -400,20 +424,22 @@ async fn handle(
                                                             }
                                                         }
                                                     }
-                                                    @if let Some(pct) = uptime_pct {
+                                                    @if let Some(ref pct) = uptime_label {
                                                         span class="bc-detail-only text-xs font-mono font-semibold text-foreground" {
-                                                            (pct) "% uptime"
+                                                            (pct) " uptime"
                                                         }
                                                     }
                                                 }
                                                 div class="flex items-center gap-2 shrink-0" {
-                                                    a href=(crate::routes::status::visit_monitor(&monitor.slug))
-                                                        class="badge-outline"
-                                                        target="_blank"
-                                                        rel="nofollow noopener noreferrer"
-                                                        aria-label=(format!("Visit {}", monitor.name))
-                                                    {
-                                                        "Visit"
+                                                    @if probe_kind != ProbeType::Smtp {
+                                                        a href=(crate::routes::status::visit_monitor(&monitor.slug))
+                                                            class="badge-outline"
+                                                            target="_blank"
+                                                            rel="nofollow noopener noreferrer"
+                                                            aria-label=(format!("Visit {}", monitor.name))
+                                                        {
+                                                            "Visit"
+                                                        }
                                                     }
                                                     span class="bc-service-chevron" aria-hidden="true" {
                                                         (icon_chevron_down("h-4 w-4"))
@@ -423,17 +449,21 @@ async fn handle(
                                         }
 
                                         div class="bc-service-detail space-y-3" {
-                                            @let slot_times = compute_slot_times(
-                                                &monitor.recent_checked_at,
-                                                monitor.interval_secs,
-                                                monitor
-                                                    .last_checked_at
-                                                    .as_deref()
-                                                    .unwrap_or(&snapshot.generated_at),
-                                            );
-                                            div {
-                                                (render_uptime_strip(&monitor.recent_statuses, &slot_times))
-                                                (render_uptime_axis(&slot_times))
+                                            @if has_daily {
+                                                (render_daily_uptime_strip(&monitor.daily_uptimes, today_iso))
+                                            } @else {
+                                                @let slot_times = compute_slot_times(
+                                                    &monitor.recent_checked_at,
+                                                    monitor.interval_secs,
+                                                    monitor
+                                                        .last_checked_at
+                                                        .as_deref()
+                                                        .unwrap_or(&snapshot.generated_at),
+                                                );
+                                                div {
+                                                    (render_uptime_strip(&monitor.recent_statuses, &slot_times))
+                                                    (render_uptime_axis(&slot_times))
+                                                }
                                             }
 
                                             div class="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground" {
@@ -455,12 +485,20 @@ async fn handle(
                                                         span { "Checked " (format_timestamp(ts)) }
                                                     }
                                                 }
-                                                @if session.is_some() {
-                                                    a href=(crate::routes::monitors::show_monitor(&monitor.id))
+                                                div class="flex items-center gap-2" {
+                                                    a href=(crate::routes::status::show_service(&monitor.slug))
                                                         class="badge-outline"
-                                                        aria-label=(format!("Inspect {}", monitor.name))
+                                                        aria-label=(format!("History for {}", monitor.name))
                                                     {
-                                                        "Inspect"
+                                                        "History"
+                                                    }
+                                                    @if session.is_some() {
+                                                        a href=(crate::routes::monitors::show_monitor(&monitor.id))
+                                                            class="badge-outline"
+                                                            aria-label=(format!("Inspect {}", monitor.name))
+                                                        {
+                                                            "Inspect"
+                                                        }
                                                     }
                                                 }
                                             }

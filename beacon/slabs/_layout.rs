@@ -343,15 +343,7 @@ pub fn shell_themed_with_seo(
                             @if let Some(ref blob_id) = brand.logo_blob_id {
                                 img src=(crate::routes::status::serve_logo(blob_id)) alt=(brand.site_name) width="32" height="32" class="h-8 w-8 rounded-lg object-cover border border-border shrink-0";
                             } @else {
-                                span class="bc-brand-mark" aria-hidden="true" {
-                                    svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" class="h-4 w-4" {
-                                        circle cx="12" cy="12" r="2.5" fill="currentColor" stroke="none" {}
-                                        path d="M16.24 7.76a6 6 0 0 1 0 8.49" {}
-                                        path d="M7.76 16.24a6 6 0 0 1 0-8.49" {}
-                                        path d="M19.07 4.93a10 10 0 0 1 0 14.14" opacity="0.55" {}
-                                        path d="M4.93 19.07a10 10 0 0 1 0-14.14" opacity="0.55" {}
-                                    }
-                                }
+                                img src=(ctx.assets.url("icon.svg")) alt="" width="32" height="32" class="h-8 w-8 shrink-0";
                             }
                             span class="bc-brand-name text-[0.95rem] font-semibold tracking-[-0.02em] truncate" translate="no" { (brand.site_name) }
                         }

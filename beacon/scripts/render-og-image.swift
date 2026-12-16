@@ -100,36 +100,12 @@ ctx.setStrokeColor(color(0xffffff, alpha: 0.11))
 ctx.setLineWidth(1.5)
 ctx.strokePath()
 
-// 3. Beacon Probes emblem (matching assets/icon.svg)
-let iconRect = CGRect(x: 104, y: 104, width: 64, height: 64)
-let iconPath = CGPath(roundedRect: iconRect, cornerWidth: 16, cornerHeight: 16, transform: nil)
-ctx.addPath(iconPath)
-ctx.setFillColor(color(0x0b1120))
-ctx.fillPath()
-ctx.addPath(iconPath)
-ctx.setStrokeColor(color(0x34d399, alpha: 0.35))
-ctx.setLineWidth(1.5)
-ctx.strokePath()
-
-let cx = iconRect.midX
-let cy = iconRect.midY
-ctx.setStrokeColor(color(0x34d399, alpha: 1.0))
-ctx.setLineWidth(3.6)
-ctx.setLineCap(.round)
-// Inner arcs
-ctx.addArc(center: CGPoint(x: cx, y: cy), radius: 13, startAngle: -.pi * 0.25, endAngle: .pi * 0.25, clockwise: false)
-ctx.strokePath()
-ctx.addArc(center: CGPoint(x: cx, y: cy), radius: 13, startAngle: .pi * 0.75, endAngle: .pi * 1.25, clockwise: false)
-ctx.strokePath()
-// Outer arcs
-ctx.setStrokeColor(color(0x34d399, alpha: 0.5))
-ctx.addArc(center: CGPoint(x: cx, y: cy), radius: 22, startAngle: -.pi * 0.25, endAngle: .pi * 0.25, clockwise: false)
-ctx.strokePath()
-ctx.addArc(center: CGPoint(x: cx, y: cy), radius: 22, startAngle: .pi * 0.75, endAngle: .pi * 1.25, clockwise: false)
-ctx.strokePath()
-// Center dot
-ctx.setFillColor(color(0x34d399, alpha: 1.0))
-ctx.fillEllipse(in: CGRect(x: cx - 5.5, y: cy - 5.5, width: 11, height: 11))
+// 3. Reuse the app icon so the preview and browser tabs stay in sync.
+guard let icon = NSImage(contentsOfFile: "assets/icon.svg") else {
+    fatalError("Could not load assets/icon.svg")
+}
+icon.draw(in: CGRect(x: 104, y: 104, width: 64, height: 64),
+          from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
 
 // Brand name next to icon
 let brandAttrs: [NSAttributedString.Key: Any] = [

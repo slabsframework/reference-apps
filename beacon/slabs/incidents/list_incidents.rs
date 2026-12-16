@@ -356,8 +356,8 @@ async fn handle(
                                         @let del_headers = htmx::action_token_headers(&ctx.auth, &ses.id, &Method::DELETE, &del_url);
                                         article id=(format!("maintenance-row-{}", m.id)) class="bc-service-row flex flex-col sm:flex-row sm:items-start justify-between gap-3 sm:gap-4" {
                                             div class="space-y-1 min-w-0 flex-1" {
-                                                div class="flex flex-wrap items-center justify-between sm:justify-start gap-2" {
-                                                    span class="font-semibold text-foreground" { (m.title) }
+                                                div class="flex items-start justify-between gap-3" {
+                                                    span class="font-semibold text-foreground break-words min-w-0 flex-1" { (m.title) }
                                                     span class="status-pill pill-info" {
                                                         @if m.status == "in_progress" { "In progress" } @else { "Scheduled" }
                                                     }
@@ -413,8 +413,8 @@ async fn handle(
                                 @for inc in &incidents {
                                     article class="bc-service-row flex flex-col sm:flex-row sm:items-start justify-between gap-3 sm:gap-4" {
                                         div class="space-y-1.5 min-w-0 flex-1" {
-                                            div class="flex flex-wrap items-center justify-between sm:justify-start gap-x-2.5 gap-y-1.5" {
-                                                a href=(crate::routes::incidents::show_incident(&inc.id)) class="font-semibold text-foreground hover:underline break-words" {
+                                            div class="flex items-start justify-between gap-3" {
+                                                a href=(crate::routes::incidents::show_incident(&inc.id)) class="font-semibold text-foreground hover:underline break-words min-w-0 flex-1" {
                                                     (inc.title)
                                                 }
                                                 (status_badge(&inc.status))

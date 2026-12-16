@@ -187,8 +187,8 @@ async fn handle(
                         @for inc in &active_incidents {
                             article class="bc-service-row bc-incident-row-ongoing flex flex-col sm:flex-row sm:items-start justify-between gap-3 sm:gap-4" data-incident-status=(inc.status) {
                                 div class="space-y-1.5 min-w-0 flex-1" {
-                                    div class="flex flex-wrap items-center justify-between sm:justify-start gap-x-2.5 gap-y-1.5" {
-                                        a href=(crate::routes::incidents::show_incident(&inc.id)) class="font-semibold text-foreground hover:underline break-words" {
+                                    div class="flex items-start justify-between gap-3" {
+                                        a href=(crate::routes::incidents::show_incident(&inc.id)) class="font-semibold text-foreground hover:underline break-words min-w-0 flex-1" {
                                             (inc.title)
                                         }
                                         (status_badge(&inc.status))
@@ -220,8 +220,8 @@ async fn handle(
                         @for inc in &past_incidents {
                             article class="bc-service-row flex flex-col sm:flex-row sm:items-start justify-between gap-3 sm:gap-4" {
                                 div class="space-y-1.5 min-w-0 flex-1" {
-                                    div class="flex flex-wrap items-center justify-between sm:justify-start gap-x-2.5 gap-y-1.5" {
-                                        a href=(crate::routes::incidents::show_incident(&inc.id)) class="font-semibold text-foreground hover:underline break-words" {
+                                    div class="flex items-start justify-between gap-3" {
+                                        a href=(crate::routes::incidents::show_incident(&inc.id)) class="font-semibold text-foreground hover:underline break-words min-w-0 flex-1" {
                                             (inc.title)
                                         }
                                         (status_badge(&inc.status))

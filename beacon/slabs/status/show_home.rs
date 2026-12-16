@@ -256,4 +256,40 @@ mod tests {
             assert!(!html.contains("/brand/logo/"));
         }
     }
+
+    #[tokio::test]
+    async fn header_brand_links_to_dashboard_when_signed_in_to_an_organization() {
+        let app = crate::test_app().await;
+
+        let anon_html = app.get("/dashboard").await.assert_ok().text();
+        let anon_header = anon_html.split("</header>").next().expect("header markup");
+        assert!(
+            anon_header.contains(
+                r#"<a class="flex items-center gap-2.5 font-semibold tracking-tight text-foreground shrink-0" href="/">"#
+            ) || anon_header.contains(
+                r#"<a href="/" class="flex items-center gap-2.5 font-semibold tracking-tight text-foreground shrink-0">"#
+            ),
+            "signed-out header brand should link to /: {anon_header}"
+        );
+
+        let admin = app.acting_as("usr_admin", "admin").await;
+        let org_html = app
+            .get_with_cookie("/organization", &admin)
+            .await
+            .assert_ok()
+            .text();
+        let org_header = org_html.split("</header>").next().expect("header markup");
+        assert!(
+            org_header.contains(
+                r#"<a class="flex items-center gap-2.5 font-semibold tracking-tight text-foreground shrink-0" href="/dashboard">"#
+            ) || org_header.contains(
+                r#"<a href="/dashboard" class="flex items-center gap-2.5 font-semibold tracking-tight text-foreground shrink-0">"#
+            ),
+            "signed-in organization header brand should link to /dashboard: {org_header}"
+        );
+        assert!(
+            !org_header.contains(r#"href="/""#),
+            "signed-in organization header should not send users back to /: {org_header}"
+        );
+    }
 }

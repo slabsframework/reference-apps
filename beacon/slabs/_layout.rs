@@ -473,6 +473,12 @@ pub fn shell_themed_with_seo(
         Theme::System => ("system", "light", "Switch theme to light"),
     };
 
+    let brand_href = if session.is_some() && org.is_some() {
+        crate::routes::status::show_status()
+    } else {
+        crate::routes::status::show_home()
+    };
+
     let page = html::Page::new(
         page_title,
         maud! {
@@ -480,7 +486,7 @@ pub fn shell_themed_with_seo(
             div class="min-h-screen flex flex-col beacon-canvas" {
                 header class="bc-header" {
                     div class="mx-auto w-full max-w-4xl px-4 sm:px-6 min-h-14 py-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-2" {
-                        a href=(crate::routes::status::show_home()) class="flex items-center gap-2.5 font-semibold tracking-tight text-foreground shrink-0" {
+                        a href=(brand_href) class="flex items-center gap-2.5 font-semibold tracking-tight text-foreground shrink-0" {
                             @if let Some(ref blob_id) = brand.logo_blob_id {
                                 img src=(crate::routes::status::serve_logo(blob_id)) alt=(brand.site_name) width="32" height="32" class="h-8 w-8 rounded-lg object-cover border border-border";
                             } @else {

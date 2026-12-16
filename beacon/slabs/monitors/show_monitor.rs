@@ -191,7 +191,7 @@ async fn handle(
                     @if checks.is_empty() {
                         p class="text-sm text-muted-foreground" { "No checks recorded yet." }
                     } @else {
-                        div class="overflow-x-auto" {
+                        div class="bc-check-log" {
                             table class="table w-full text-sm" {
                                 thead {
                                     tr {

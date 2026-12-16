@@ -270,37 +270,29 @@ async fn handle(
                 }
                 section class="space-y-5" {
                     @if !webhooks.is_empty() {
-                        div class="overflow-x-auto" {
-                            table class="table w-full text-sm" {
-                                thead {
-                                    tr {
-                                        th { "Name" }
-                                        th { "URL" }
-                                        th { "Status" }
-                                        th { "Actions" }
-                                    }
-                                }
-                                tbody {
-                                    @for hook in &webhooks {
-                                        @let del_url = crate::routes::webhooks::delete_webhook(&hook.id);
-                                        @let del_headers = htmx::action_token_headers(&ctx.auth, &session.id, &Method::DELETE, &del_url);
-                                        tr id=(format!("webhook-row-{}", hook.id)) {
-                                            td class="font-medium" { (hook.name) }
-                                            td class="font-mono text-xs break-all text-muted-foreground" { (hook.url) }
-                                            td { (webhook_status(hook)) }
-                                            td class="whitespace-nowrap space-x-2" {
-                                                @if !hook.active {
-                                                    (webhook_reactivate_button(hook))
-                                                }
-                                                button
-                                                    type="button"
-                                                    class="btn-outline btn-sm text-destructive"
-                                                    hx-delete=(del_url)
-                                                    hx-headers=(del_headers)
-                                                    hx-swap="none"
-                                                { "Delete" }
-                                            }
+                        div class="divide-y divide-border" {
+                            @for hook in &webhooks {
+                                @let del_url = crate::routes::webhooks::delete_webhook(&hook.id);
+                                @let del_headers = htmx::action_token_headers(&ctx.auth, &session.id, &Method::DELETE, &del_url);
+                                div id=(format!("webhook-row-{}", hook.id)) class="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-sm" {
+                                    div class="min-w-0 flex-1 space-y-1" {
+                                        div class="flex flex-wrap items-center gap-2" {
+                                            span class="font-medium text-foreground" { (hook.name) }
+                                            (webhook_status(hook))
                                         }
+                                        p class="font-mono text-xs break-all text-muted-foreground" { (hook.url) }
+                                    }
+                                    div class="flex flex-wrap items-center gap-2 shrink-0" {
+                                        @if !hook.active {
+                                            (webhook_reactivate_button(hook))
+                                        }
+                                        button
+                                            type="button"
+                                            class="btn-outline btn-sm text-destructive"
+                                            hx-delete=(del_url)
+                                            hx-headers=(del_headers)
+                                            hx-swap="none"
+                                        { "Delete" }
                                     }
                                 }
                             }

@@ -339,7 +339,7 @@ async fn handle(
                                         Some((ok * 100) / monitor.recent_statuses.len())
                                     };
                                     details class="bc-service-row bc-service-disclosure" data-service-card="" {
-                                        summary class="bc-service-summary flex flex-wrap items-center justify-between gap-x-3 gap-y-2 text-sm" {
+                                        summary class="bc-service-summary flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-x-3 text-sm" {
                                             div class="flex items-center gap-3 min-w-0 flex-1" {
                                                 (status_badge(&monitor.status))
                                                 div class="min-w-0 flex-1" {
@@ -347,35 +347,39 @@ async fn handle(
                                                     div class="text-xs font-mono text-muted-foreground truncate" { (monitor.url) }
                                                 }
                                             }
-                                            div class="flex flex-wrap items-center gap-2.5 text-xs text-muted-foreground shrink-0" {
-                                                @if monitor.last_status_code.is_some() || monitor.last_latency_ms.is_some() {
-                                                    span class="bc-inline-meta bc-compact-only" {
-                                                        @if let Some(code) = monitor.last_status_code {
-                                                            span { "HTTP " (code) }
+                                            div class="flex items-center justify-between sm:justify-end gap-2.5 text-xs text-muted-foreground w-full sm:w-auto shrink-0" {
+                                                div class="flex items-center gap-2.5 min-w-0" {
+                                                    @if monitor.last_status_code.is_some() || monitor.last_latency_ms.is_some() {
+                                                        span class="bc-inline-meta bc-compact-only" {
+                                                            @if let Some(code) = monitor.last_status_code {
+                                                                span { "HTTP " (code) }
+                                                            }
+                                                            @if monitor.last_status_code.is_some() && monitor.last_latency_ms.is_some() {
+                                                                span class="bc-inline-meta-sep" aria-hidden="true" { "·" }
+                                                            }
+                                                            @if let Some(ms) = monitor.last_latency_ms {
+                                                                span { (ms) " ms" }
+                                                            }
                                                         }
-                                                        @if monitor.last_status_code.is_some() && monitor.last_latency_ms.is_some() {
-                                                            span class="bc-inline-meta-sep" aria-hidden="true" { "·" }
-                                                        }
-                                                        @if let Some(ms) = monitor.last_latency_ms {
-                                                            span { (ms) " ms" }
+                                                    }
+                                                    @if let Some(pct) = uptime_pct {
+                                                        span class="bc-detail-only text-xs font-mono font-semibold text-foreground" {
+                                                            (pct) "% uptime"
                                                         }
                                                     }
                                                 }
-                                                @if let Some(pct) = uptime_pct {
-                                                    span class="bc-detail-only text-xs font-mono font-semibold text-foreground" {
-                                                        (pct) "% uptime"
+                                                div class="flex items-center gap-2 shrink-0" {
+                                                    a href=(crate::routes::status::visit_monitor(&monitor.slug))
+                                                        class="badge-outline"
+                                                        target="_blank"
+                                                        rel="nofollow noopener noreferrer"
+                                                        aria-label=(format!("Visit {}", monitor.name))
+                                                    {
+                                                        "Visit"
                                                     }
-                                                }
-                                                a href=(crate::routes::status::visit_monitor(&monitor.slug))
-                                                    class="badge-outline"
-                                                    target="_blank"
-                                                    rel="nofollow noopener noreferrer"
-                                                    aria-label=(format!("Visit {}", monitor.name))
-                                                {
-                                                    "Visit"
-                                                }
-                                                span class="bc-service-chevron" aria-hidden="true" {
-                                                    (icon_chevron_down("h-4 w-4"))
+                                                    span class="bc-service-chevron" aria-hidden="true" {
+                                                        (icon_chevron_down("h-4 w-4"))
+                                                    }
                                                 }
                                             }
                                         }

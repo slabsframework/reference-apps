@@ -113,17 +113,17 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
                     @for m in &monitors {
                         @let delete_url = crate::routes::monitors::delete_monitor(&m.id);
                         @let delete_headers = htmx::action_token_headers(&ctx.auth, &session.id, &Method::DELETE, &delete_url);
-                        article id=(format!("monitor-row-{}", m.id)) class="bc-service-row flex flex-wrap items-center justify-between gap-4" {
+                        article id=(format!("monitor-row-{}", m.id)) class="bc-service-row flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4" {
                             div class="min-w-0 flex-1 space-y-1" {
-                                div class="flex flex-wrap items-center gap-2.5" {
+                                div class="flex flex-wrap items-center gap-2" {
                                     (status_badge(&m.status))
                                     a href=(crate::routes::monitors::show_monitor(&m.id)) class="font-semibold text-foreground hover:underline truncate" {
                                         (m.name)
                                     }
                                     (paused_badge(&m.id, m.enabled, false))
                                 }
-                                div class="flex flex-wrap items-center gap-2 text-xs text-muted-foreground font-mono" {
-                                    span class="truncate max-w-md" { (m.url) }
+                                div class="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground font-mono" {
+                                    span class="truncate max-w-full sm:max-w-md" { (m.url) }
                                     span class="bc-inline-meta-sep" aria-hidden="true" { "·" }
                                     span { (m.method) " " (format_expected_status(m.expected_status)) }
                                     @if let Some(code) = m.last_status_code {
@@ -136,7 +136,7 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
                                     }
                                 }
                             }
-                            div class="flex flex-wrap items-center gap-2 shrink-0" {
+                            div class="flex flex-wrap items-center gap-2 shrink-0 pt-0.5 sm:pt-0" {
                                 a href=(crate::routes::monitors::show_monitor(&m.id)) class="btn-outline btn-sm" {
                                     "Details"
                                 }

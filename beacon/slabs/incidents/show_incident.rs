@@ -121,7 +121,7 @@ async fn handle(
                             li aria-hidden="true" { "/" }
                             li { a href=(crate::routes::incidents::list_incidents()) class="hover:text-foreground transition-colors" { "Incidents" } }
                             li aria-hidden="true" { "/" }
-                            li aria-current="page" class="text-foreground font-medium truncate max-w-xs" { (incident.title) }
+                            li aria-current="page" class="text-foreground font-medium truncate max-w-[14rem] sm:max-w-md" { (incident.title) }
                         }
                     }
 
@@ -147,7 +147,7 @@ async fn handle(
                     section aria-label="Incident timeline" class="space-y-4" {
                         ol class="bc-journal" {
                             @for entry in &updates {
-                                li class="bc-journal-entry" {
+                                li class="bc-journal-entry" data-status=(entry.status) {
                                     div class="flex flex-wrap items-center gap-2.5 text-xs text-muted-foreground" {
                                         (status_badge(&entry.status))
                                         span class="font-medium text-foreground" { (entry.author_name) }

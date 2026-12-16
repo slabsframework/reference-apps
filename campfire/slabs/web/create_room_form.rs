@@ -97,6 +97,26 @@ async fn handle(
     .execute(&mut *tx)
     .await?;
 
+    let mut cache_users_to_bust = vec![session.user_id.clone()];
+    let account_users: Vec<(String,)> = sqlx::query_as("SELECT id FROM users WHERE account_id = ?")
+        .bind(&account_id)
+        .fetch_all(&mut *tx)
+        .await?;
+    for (uid,) in account_users {
+        if uid == session.user_id {
+            continue;
+        }
+        sqlx::query(
+            "INSERT OR IGNORE INTO memberships (id, room_id, user_id, involvement) VALUES (?, ?, ?, 'everything')",
+        )
+        .bind(id::new("mem"))
+        .bind(&room_id)
+        .bind(&uid)
+        .execute(&mut *tx)
+        .await?;
+        cache_users_to_bust.push(uid);
+    }
+
     ctx.audit
         .record_in_tx(
             &mut tx,
@@ -116,10 +136,9 @@ async fn handle(
     .await?;
     tx.commit().await?;
 
-    ctx.cache
-        .scoped(&session.user_id)
-        .delete("rooms_list")
-        .await?;
+    for uid in &cache_users_to_bust {
+        ctx.cache.scoped(uid).delete("rooms_list").await?;
+    }
     ctx.realtime
         .scoped(&account_id)
         .publish_json("rooms", "room.created", &room);
@@ -216,5 +235,39 @@ mod tests {
             .get(header::LOCATION)
             .and_then(|v| v.to_str().ok())
             .is_some_and(|l| l.starts_with("/rooms/rm_")));
+
+        // Existing workspace members are enrolled automatically in web-created rooms.
+        let join_code = setup["join_code"].as_str().unwrap();
+        let bob_res = app
+            .post_json(
+                "/api/auth/sign-up",
+                &json!({
+                    "join_code": join_code,
+                    "name": "Bob",
+                    "handle": "bob",
+                    "email": "bob@example.com",
+                    "password": "password123"
+                }),
+            )
+            .await;
+        let bob_cookie = bob_res.session_cookie().unwrap();
+        let bob_before: Value = app.get_with_cookie("/api/rooms", &bob_cookie).await.json();
+        let before_len = bob_before["rooms"].as_array().unwrap().len();
+
+        let web_room = app
+            .post_form_with_cookie("/web/rooms", &cookie, "name=Watercooler")
+            .await;
+        assert_eq!(web_room.status, StatusCode::OK);
+        let new_room_path = web_room
+            .headers
+            .get("hx-redirect")
+            .and_then(|v| v.to_str().ok())
+            .unwrap();
+
+        let bob_after: Value = app.get_with_cookie("/api/rooms", &bob_cookie).await.json();
+        assert_eq!(bob_after["rooms"].as_array().unwrap().len(), before_len + 1);
+        let bob_view = app.get_with_cookie(new_room_path, &bob_cookie).await;
+        assert_eq!(bob_view.status, StatusCode::OK);
+        assert!(bob_view.text().contains("Watercooler"));
     }
 }

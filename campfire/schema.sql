@@ -94,6 +94,8 @@ CREATE INDEX idx_rooms_account_kind
 
 CREATE INDEX idx_upload_owners_account_user ON upload_owners(account_id, user_id);
 
+CREATE INDEX idx_users_account ON users(account_id);
+
 CREATE TRIGGER trg_messages_fts_delete AFTER DELETE ON messages BEGIN
     DELETE FROM messages_fts WHERE message_id = OLD.id;
 END;

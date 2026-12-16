@@ -43,27 +43,35 @@ async fn handle(
     let session = ctx.auth.require_session(&jar).await?;
     let q = params.q.as_deref().unwrap_or("").trim();
 
-    let rows: Vec<Row> = if let Some(fts) = slabs::db::fts5_query(q) {
-        // slabs:allow-scan: FTS5 virtual table MATCH reports SCAN VIRTUAL TABLE INDEX in EXPLAIN QUERY PLAN
-        sqlx::query_as(
-            "SELECT m.id, m.user_id, m.author_name, m.body, m.attachment_blob_id, m.created_at
-             FROM messages_fts fts
-             JOIN messages m ON m.id = fts.message_id
-             JOIN rooms r ON r.id = m.room_id
-             JOIN users u ON u.id = ?
-             JOIN memberships mem ON mem.room_id = m.room_id AND mem.user_id = u.id
-             WHERE r.account_id = u.account_id
-               AND messages_fts MATCH ?
-             ORDER BY bm25(messages_fts), m.created_at DESC
-             LIMIT 30",
-        )
-        .bind(&session.user_id)
-        .bind(&fts)
-        .fetch_all(ctx.db.reader())
-        .await?
+    let is_search = !q.is_empty();
+    let mut room_intro: Option<(String, String)> = None;
+
+    let rows: Vec<Row> = if is_search {
+        if let Some(fts) = slabs::db::fts5_query(q) {
+            // slabs:allow-scan: FTS5 virtual table MATCH reports SCAN VIRTUAL TABLE INDEX in EXPLAIN QUERY PLAN
+            sqlx::query_as(
+                "SELECT m.id, m.user_id, m.author_name, m.body, m.attachment_blob_id, m.created_at
+                 FROM messages_fts fts
+                 JOIN messages m ON m.id = fts.message_id
+                 JOIN rooms r ON r.id = m.room_id
+                 JOIN users u ON u.id = ?
+                 LEFT JOIN memberships mem ON mem.room_id = m.room_id AND mem.user_id = u.id
+                 WHERE r.account_id = u.account_id
+                   AND (r.kind = 'open' OR mem.id IS NOT NULL)
+                   AND messages_fts MATCH ?
+                 ORDER BY bm25(messages_fts), m.created_at DESC
+                 LIMIT 30",
+            )
+            .bind(&session.user_id)
+            .bind(&fts)
+            .fetch_all(ctx.db.reader())
+            .await?
+        } else {
+            Vec::new()
+        }
     } else {
-        let allowed: Option<(i64,)> = sqlx::query_as(
-            "SELECT 1
+        let allowed: Option<(String, String)> = sqlx::query_as(
+            "SELECT r.name, r.kind
              FROM rooms r
              JOIN users u ON u.id = ?
              LEFT JOIN memberships m ON m.room_id = r.id AND m.user_id = u.id
@@ -76,9 +84,10 @@ async fn handle(
         .fetch_optional(ctx.db.reader())
         .await?;
 
-        if allowed.is_none() {
+        let Some((room_name, room_kind)) = allowed else {
             return Err(SlabError::forbidden("no access to this room"));
-        }
+        };
+        room_intro = Some((room_name, room_kind));
 
         let mut r: Vec<Row> = sqlx::query_as(
             "SELECT id, user_id, author_name, body, attachment_blob_id, created_at
@@ -121,7 +130,6 @@ async fn handle(
     let mut rendered: Vec<Markup> = Vec::with_capacity(rows.len());
     let mut prev_day: Option<&str> = None;
     let mut prev_author: Option<&str> = None;
-    let is_search = !q.is_empty();
 
     for m in &rows {
         let cur_day = _layout::day_key(&m.created_at);
@@ -154,6 +162,21 @@ async fn handle(
     }
 
     Ok(maud! {
+        @if let Some((room_name, room_kind)) = room_intro {
+            @let room_kind_label = match room_kind.as_str() {
+                "closed" => "Private room",
+                "direct" => "Direct conversation",
+                _ => "Open room",
+            };
+            div class="cf-room-intro" {
+                p class="cf-room-intro-title" {
+                    (room_kind_label) " · " (room_name)
+                }
+                p class="cf-room-intro-sub" {
+                    "Messages stream live over SSE. Mention teammates with @handle or react with emoji boosts."
+                }
+            }
+        }
         @if is_search {
             div class="cf-search-banner" {
                 span { "Search results for \"" (q) "\"" }
@@ -239,7 +262,7 @@ mod tests {
         assert_eq!(idor_res.status, StatusCode::FORBIDDEN);
         assert!(!idor_res.text().contains("confidential acquisition"));
 
-        // Alice (member of closed room) can still load messages via empty query
+        // Alice (member of closed room) can still load messages via empty query and keeps room intro
         let ok_res = app
             .get_with_cookie(
                 &format!("/web/search?room_id={closed_room_id}"),
@@ -247,6 +270,22 @@ mod tests {
             )
             .await;
         assert_eq!(ok_res.status, StatusCode::OK);
-        assert!(ok_res.text().contains("Q4 confidential acquisition"));
+        let ok_html = ok_res.text();
+        assert!(ok_html.contains("cf-room-intro"));
+        assert!(ok_html.contains("Private room · Executive"));
+        assert!(ok_html.contains("Q4 confidential acquisition"));
+
+        // Punctuation-only query must return zero matches, never fall back to full room history.
+        let punct_res = app
+            .get_with_cookie(
+                &format!("/web/search?room_id={closed_room_id}&q=%3F%3F%3F"),
+                &admin_cookie,
+            )
+            .await;
+        assert_eq!(punct_res.status, StatusCode::OK);
+        let punct_html = punct_res.text();
+        assert!(punct_html.contains("0 found"));
+        assert!(punct_html.contains("No messages matched"));
+        assert!(!punct_html.contains("Q4 confidential acquisition"));
     }
 }

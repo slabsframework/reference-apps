@@ -51,7 +51,7 @@ async fn handle(
 
     let Some(fts_query) = slabs::db::fts5_query(raw_query) else {
         return Ok(Json(Output {
-            query: String::new(),
+            query: raw_query.to_string(),
             results: vec![],
         }));
     };
@@ -65,8 +65,9 @@ async fn handle(
          JOIN messages m ON m.id = fts.message_id
          JOIN rooms r ON r.id = m.room_id
          JOIN users u ON u.id = ?
-         JOIN memberships mem ON mem.room_id = m.room_id AND mem.user_id = u.id
+         LEFT JOIN memberships mem ON mem.room_id = m.room_id AND mem.user_id = u.id
          WHERE r.account_id = u.account_id
+           AND (r.kind = 'open' OR mem.id IS NOT NULL)
            AND messages_fts MATCH ?
          ORDER BY bm25(messages_fts), m.created_at DESC
          LIMIT ?",
@@ -132,5 +133,14 @@ mod tests {
             .as_str()
             .unwrap()
             .contains("Transaction scripts"));
+
+        // Punctuation-only query echoes the query string and returns zero results.
+        let punct = app
+            .get_with_cookie("/api/messages/search?q=%3F%3F%3F", &cookie)
+            .await;
+        assert_eq!(punct.status, StatusCode::OK);
+        let punct_body: Value = punct.json();
+        assert_eq!(punct_body["query"], "???");
+        assert!(punct_body["results"].as_array().unwrap().is_empty());
     }
 }

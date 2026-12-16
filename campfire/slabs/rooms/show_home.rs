@@ -33,6 +33,8 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<Respons
                         }
                     }
                     form class="space-y-3.5"
+                         method="post"
+                         action=(crate::routes::web::setup_form())
                          hx-post=(crate::routes::web::setup_form())
                          hx-target="#setup-error"
                          hx-swap="innerHTML" {
@@ -94,9 +96,10 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<Respons
     if let Some(session) = ctx.auth.optional_session(&jar).await? {
         let first_room: Option<(String,)> = sqlx::query_as(
             "SELECT r.id FROM rooms r
-             JOIN memberships m ON m.room_id = r.id
-             JOIN users u ON u.id = m.user_id
-             WHERE m.user_id = ? AND r.account_id = u.account_id
+             JOIN users u ON u.id = ?
+             LEFT JOIN memberships m ON m.room_id = r.id AND m.user_id = u.id
+             WHERE r.account_id = u.account_id
+               AND (r.kind = 'open' OR m.id IS NOT NULL)
              ORDER BY r.created_at ASC
              LIMIT 1",
         )
@@ -133,6 +136,8 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<Respons
                 }
             }
             form class="space-y-3.5"
+                 method="post"
+                 action=(crate::routes::web::sign_in_form())
                  hx-post=(crate::routes::web::sign_in_form())
                  hx-target="#auth-error"
                  hx-swap="innerHTML" {
@@ -165,35 +170,38 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<Respons
                 p class="text-xs text-muted-foreground" { "New here? Enter your invite code to join the conversation." }
             }
             form class="space-y-3"
+                 method="post"
+                 action=(crate::routes::web::sign_up_form())
                  hx-post=(crate::routes::web::sign_up_form())
-                 hx-target="#auth-error"
+                 hx-target="#signup-error"
                  hx-swap="innerHTML" {
                 label class="cf-input-actor" {
                     (_icons::key("cf-input-actor-icon"))
-                    input class="cf-input" name="join_code" placeholder="Ask your workspace admin for a join code" required;
+                    input class="cf-input" name="join_code" aria-label="Workspace join code" placeholder="Ask your workspace admin for a join code" required;
                 }
                 div class="grid grid-cols-1 sm:grid-cols-2 gap-3" {
                     label class="cf-input-actor" {
                         (_icons::person("cf-input-actor-icon"))
-                        input class="cf-input" name="name" placeholder="Name" required;
+                        input class="cf-input" name="name" aria-label="Your name" placeholder="Name" required;
                     }
                     label class="cf-input-actor" {
                         (_icons::person("cf-input-actor-icon"))
-                        input class="cf-input" name="handle" placeholder="Handle" required;
+                        input class="cf-input" name="handle" aria-label="Handle" placeholder="Handle" required;
                     }
                 }
                 label class="cf-input-actor" {
                     (_icons::email("cf-input-actor-icon"))
-                    input class="cf-input" name="email" type="email" placeholder="Email" required;
+                    input class="cf-input" name="email" type="email" aria-label="Email address" placeholder="Email" required;
                 }
                 label class="cf-input-actor" {
                     (_icons::password("cf-input-actor-icon"))
-                    input class="cf-input" name="password" type="password" placeholder="Password (min 8 chars)" required;
+                    input class="cf-input" name="password" type="password" aria-label="Password" placeholder="Password (min 8 chars)" required;
                 }
                 button class="cf-btn w-full" type="submit" {
                     span { "Create Account" }
                     (_icons::arrow_right("cf-icon-sm"))
                 }
+                div id="signup-error" class="cf-auth-error" {}
             }
         }
     };
@@ -258,5 +266,9 @@ mod tests {
             "unauthenticated GET / must never leak workspace join_code"
         );
         assert!(body.contains("Ask your workspace admin for a join code"));
+        assert!(body.contains("method=\"post\" action=\"/web/sign-in\""));
+        assert!(body.contains("method=\"post\" action=\"/web/sign-up\""));
+        assert!(body.contains("hx-target=\"#signup-error\""));
+        assert!(body.contains("id=\"signup-error\""));
     }
 }

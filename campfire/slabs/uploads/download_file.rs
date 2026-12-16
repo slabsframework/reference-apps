@@ -60,12 +60,11 @@ async fn handle(
                  JOIN users u ON u.id = ?
                  WHERE uo.blob_id = ?
                    AND uo.account_id = u.account_id
-                   AND (uo.user_id = u.id OR ? = 'admin')
+                   AND (uo.user_id = u.id OR u.role = 'admin')
                  LIMIT 1",
             )
             .bind(&session.user_id)
             .bind(&blob_id)
-            .bind(&session.role)
             .fetch_optional(ctx.db.reader())
             .await?;
             owner_access.is_some()
@@ -331,5 +330,26 @@ mod tests {
             .get_with_cookie(&format!("/uploads/{}", bug_blob.id), &admin_cookie)
             .await;
         assert_eq!(bug_dl.status, StatusCode::NOT_FOUND);
+
+        // Unattached upload owned by Bob: Alice (admin) can download until demoted in users.role
+        let bob_upload = upload_bytes(&app, &bob_cookie, "draft.txt", "text/plain", b"draft").await;
+        let bob_blob_id = bob_upload["id"].as_str().unwrap();
+
+        let admin_dl = app
+            .get_with_cookie(&format!("/uploads/{bob_blob_id}"), &admin_cookie)
+            .await;
+        assert_eq!(admin_dl.status, StatusCode::OK);
+
+        let admin_id = setup["admin_user_id"].as_str().unwrap();
+        sqlx::query("UPDATE users SET role = 'member' WHERE id = ?")
+            .bind(admin_id)
+            .execute(app.ctx.db.writer())
+            .await
+            .unwrap();
+
+        let demoted_dl = app
+            .get_with_cookie(&format!("/uploads/{bob_blob_id}"), &admin_cookie)
+            .await;
+        assert_eq!(demoted_dl.status, StatusCode::NOT_FOUND);
     }
 }

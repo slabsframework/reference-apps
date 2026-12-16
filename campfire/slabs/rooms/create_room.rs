@@ -97,6 +97,30 @@ async fn handle(
     .execute(&mut *tx)
     .await?;
 
+    let mut cache_users_to_bust = vec![session.user_id.clone()];
+    if input.kind == "open" {
+        let account_users: Vec<(String,)> =
+            sqlx::query_as("SELECT id FROM users WHERE account_id = ?")
+                .bind(&account_id)
+                .fetch_all(&mut *tx)
+                .await?;
+        for (uid,) in account_users {
+            if uid == session.user_id {
+                continue;
+            }
+            sqlx::query(
+                "INSERT OR IGNORE INTO memberships (id, room_id, user_id, involvement)
+                 VALUES (?, ?, ?, 'everything')",
+            )
+            .bind(id::new("mem"))
+            .bind(&room_id)
+            .bind(&uid)
+            .execute(&mut *tx)
+            .await?;
+            cache_users_to_bust.push(uid);
+        }
+    }
+
     ctx.audit
         .record_in_tx(
             &mut tx,
@@ -117,10 +141,9 @@ async fn handle(
 
     tx.commit().await?;
 
-    ctx.cache
-        .scoped(&session.user_id)
-        .delete("rooms_list")
-        .await?;
+    for uid in &cache_users_to_bust {
+        ctx.cache.scoped(uid).delete("rooms_list").await?;
+    }
     ctx.realtime
         .scoped(&account_id)
         .publish_json("rooms", "room.created", &room);
@@ -197,5 +220,77 @@ mod tests {
         assert!(audits
             .iter()
             .any(|entry| entry.action == "room.created" && entry.target_id == room_id));
+    }
+
+    #[tokio::test]
+    async fn creating_open_room_enrolls_existing_members_and_invalidates_their_cache() {
+        let app = crate::test_app().await;
+
+        let setup_res = app
+            .post_json(
+                "/api/setup",
+                &json!({
+                    "account_name": "Open Rooms HQ",
+                    "admin_name": "Alice",
+                    "admin_handle": "alice",
+                    "admin_email": "alice@example.com",
+                    "password": "password123"
+                }),
+            )
+            .await;
+        let admin_cookie = setup_res.session_cookie().unwrap();
+        let setup: Value = setup_res.json();
+        let join_code = setup["join_code"].as_str().unwrap();
+
+        let bob_res = app
+            .post_json(
+                "/api/auth/sign-up",
+                &json!({
+                    "join_code": join_code,
+                    "name": "Bob",
+                    "handle": "bob",
+                    "email": "bob@example.com",
+                    "password": "password123"
+                }),
+            )
+            .await;
+        let bob_cookie = bob_res.session_cookie().unwrap();
+
+        // Warm Bob's rooms_list cache before Alice creates a new open room.
+        let bob_before: Value = app.get_with_cookie("/api/rooms", &bob_cookie).await.json();
+        assert_eq!(bob_before["rooms"].as_array().unwrap().len(), 1);
+
+        let open_room: Value = app
+            .post_json_with_cookie(
+                "/api/rooms",
+                &admin_cookie,
+                &json!({ "name": "Engineering", "kind": "open" }),
+            )
+            .await
+            .json();
+        let eng_id = open_room["id"].as_str().unwrap();
+
+        // Bob's cache is invalidated and he is enrolled automatically.
+        let bob_after: Value = app.get_with_cookie("/api/rooms", &bob_cookie).await.json();
+        let bob_rooms = bob_after["rooms"].as_array().unwrap();
+        assert_eq!(bob_rooms.len(), 2);
+        let eng = bob_rooms.iter().find(|r| r["id"] == eng_id).unwrap();
+        assert_eq!(eng["is_member"], true);
+
+        // Bob can open the room page and post directly without getting 403.
+        let bob_page = app
+            .get_with_cookie(&format!("/rooms/{eng_id}"), &bob_cookie)
+            .await;
+        assert_eq!(bob_page.status, StatusCode::OK);
+        assert!(bob_page.text().contains("Engineering"));
+
+        let bob_post = app
+            .post_json_with_cookie(
+                &format!("/api/rooms/{eng_id}/messages"),
+                &bob_cookie,
+                &json!({ "body": "Ready to ship!" }),
+            )
+            .await;
+        assert_eq!(bob_post.status, StatusCode::CREATED);
     }
 }

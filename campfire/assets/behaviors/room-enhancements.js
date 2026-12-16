@@ -9,7 +9,11 @@
     feed.scrollTop = feed.scrollHeight;
   }
 
-  function enhanceStreamedMessage(feed, article) {
+  function isSearchView(feed) {
+    return Boolean(feed && feed.querySelector(".cf-search-banner"));
+  }
+
+  function enhanceStreamedMessage(feed, article, searchMode) {
     if (!feed || !article || article.dataset.cfEnhanced === "true") return;
     article.dataset.cfEnhanced = "true";
 
@@ -18,6 +22,8 @@
     if (currentUserId && authorId && currentUserId === authorId) {
       article.classList.add("cf-msg-me");
     }
+
+    if (searchMode) return;
 
     const prev = article.previousElementSibling;
     if (prev && prev.classList && prev.classList.contains("cf-msg")) {
@@ -39,16 +45,24 @@
     if (typeof MutationObserver !== "undefined" && !feed.dataset.cfObserverBound) {
       feed.dataset.cfObserverBound = "true";
       const observer = new MutationObserver((mutations) => {
-        let added = false;
+        const searchMode = isSearchView(feed);
+        let addedMsg = false;
+        let addedSearchBanner = false;
         for (const mutation of mutations) {
           for (const node of mutation.addedNodes) {
-            if (node instanceof HTMLElement && node.classList.contains("cf-msg")) {
-              enhanceStreamedMessage(feed, node);
-              added = true;
+            if (!(node instanceof HTMLElement)) continue;
+            if (node.classList.contains("cf-search-banner")) {
+              addedSearchBanner = true;
+            }
+            if (node.classList.contains("cf-msg")) {
+              enhanceStreamedMessage(feed, node, searchMode);
+              addedMsg = true;
             }
           }
         }
-        if (added) {
+        if (addedSearchBanner) {
+          feed.scrollTop = 0;
+        } else if (addedMsg && !searchMode) {
           scrollFeedToBottom(feed);
         }
       });
@@ -78,6 +92,9 @@
   }
 
   document.addEventListener("htmx:sseAfterMessage", () => {
-    scrollFeedToBottom(document.getElementById("feed"));
+    const feed = document.getElementById("feed");
+    if (!isSearchView(feed)) {
+      scrollFeedToBottom(feed);
+    }
   });
 })();

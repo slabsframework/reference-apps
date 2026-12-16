@@ -19,11 +19,13 @@ self.addEventListener("install", (event) => {
 
 self.addEventListener("activate", (event) => {
   event.waitUntil(
-    caches.keys().then((keys) =>
-      Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))
-    )
+    caches
+      .keys()
+      .then((keys) =>
+        Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))
+      )
+      .then(() => self.clients.claim())
   );
-  self.clients.claim();
 });
 
 self.addEventListener("fetch", (event) => {
@@ -56,7 +58,7 @@ self.addEventListener("fetch", (event) => {
               if (res.ok) cache.put(req, res.clone());
               return res;
             })
-            .catch(() => cached);
+            .catch(() => cached || new Response("", { status: 503 }));
           return cached || networkFetch;
         })
       )
@@ -147,5 +149,7 @@ mod tests {
         assert!(body.contains("url.origin !== self.location.origin"));
         assert!(body.contains("parsed.origin === self.location.origin"));
         assert!(body.contains("/_slabs/vendor/"));
+        assert!(body.contains("cached || new Response(\"\", { status: 503 })"));
+        assert!(body.contains(".then(() => self.clients.claim())"));
     }
 }

@@ -45,11 +45,13 @@ async fn run(ctx: AppCtx, raw: Value) -> SlabResult<()> {
              FROM users u
              JOIN memberships m ON m.user_id = u.id
              WHERE u.handle = ?
+               AND u.account_id = ?
                AND m.room_id = ?
                AND u.id != ?
                AND m.involvement != 'nothing'",
         )
         .bind(&handle)
+        .bind(&account_id)
         .bind(&payload.room_id)
         .bind(&payload.author_id)
         .fetch_optional(ctx.db.reader())
@@ -116,15 +118,28 @@ async fn run(ctx: AppCtx, raw: Value) -> SlabResult<()> {
 
 fn extract_handles(body: &str) -> HashSet<String> {
     let mut handles = HashSet::new();
-    for token in body.split_whitespace() {
-        if let Some(rest) = token.strip_prefix('@') {
-            let clean: String = rest
-                .chars()
-                .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
-                .collect();
-            if !clean.is_empty() {
-                handles.insert(clean.to_lowercase());
+    let mut chars = body.char_indices().peekable();
+    let mut prev: Option<char> = None;
+
+    while let Some((_idx, ch)) = chars.next() {
+        let valid_boundary =
+            prev.is_none_or(|p| !(p.is_ascii_alphanumeric() || p == '_' || p == '.'));
+        if ch == '@' && valid_boundary {
+            let mut clean = String::new();
+            while let Some(&(_, next_ch)) = chars.peek() {
+                if next_ch.is_ascii_alphanumeric() || next_ch == '_' {
+                    clean.push(next_ch.to_ascii_lowercase());
+                    prev = Some(next_ch);
+                    chars.next();
+                } else {
+                    break;
+                }
             }
+            if !clean.is_empty() {
+                handles.insert(clean);
+            }
+        } else {
+            prev = Some(ch);
         }
     }
     handles
@@ -244,5 +259,18 @@ mod tests {
         }
 
         assert_eq!(app.sent_emails().await.len(), 1);
+    }
+
+    #[test]
+    fn extract_handles_supports_punctuation_and_ignores_emails() {
+        let handles = super::extract_handles(
+            "Hey (@Alice), \"@bob_2\" and cc:@Carol! Email dev@example.com or a.b@corp.io.",
+        );
+        assert!(handles.contains("alice"));
+        assert!(handles.contains("bob_2"));
+        assert!(handles.contains("carol"));
+        assert!(!handles.contains("example"));
+        assert!(!handles.contains("corp"));
+        assert_eq!(handles.len(), 3);
     }
 }

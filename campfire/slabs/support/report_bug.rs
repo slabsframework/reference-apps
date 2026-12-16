@@ -183,7 +183,11 @@ fn sanitize_referer_path(headers: &HeaderMap) -> Option<String> {
         .filter(|&c| !c.is_control())
         .take(256)
         .collect();
-    if clean.is_empty() {
+    if clean.is_empty()
+        || !clean.starts_with('/')
+        || clean.starts_with("//")
+        || clean.contains('\\')
+    {
         None
     } else {
         Some(clean)
@@ -579,5 +583,36 @@ mod tests {
         assert!(super::verify_attachment_magic_bytes("text/plain", b"abc\0def").is_err());
         assert!(super::resolve_attachment_content_type(Some("video/mp4"), "clip.mp4").is_err());
         assert!(super::resolve_attachment_content_type(Some("video/webm"), "clip.webm").is_err());
+    }
+
+    #[test]
+    fn sanitize_referer_path_rejects_unsafe_schemes_and_protocol_relative_urls() {
+        use axum::http::{header, HeaderMap, HeaderValue};
+
+        for bad in [
+            "javascript:alert(1)",
+            "//evil.example/phish",
+            "https://evil.example//evil.example/phish",
+            "/\\evil.example",
+            "relative/path",
+        ] {
+            let mut headers = HeaderMap::new();
+            headers.insert(header::REFERER, HeaderValue::from_str(bad).unwrap());
+            assert_eq!(
+                super::sanitize_referer_path(&headers),
+                None,
+                "expected unsafe referer `{bad}` to be rejected"
+            );
+        }
+
+        let mut ok_headers = HeaderMap::new();
+        ok_headers.insert(
+            header::REFERER,
+            HeaderValue::from_static("https://campfire.example/rooms/rm_1?foo=bar#top"),
+        );
+        assert_eq!(
+            super::sanitize_referer_path(&ok_headers).as_deref(),
+            Some("/rooms/rm_1")
+        );
     }
 }

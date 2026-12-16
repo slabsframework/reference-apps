@@ -67,14 +67,15 @@ async fn handle(
     .fetch_one(ctx.db.reader())
     .await?;
 
-    let admin_join_code = (session.role == "admin").then_some(raw_join_code);
+    let admin_join_code = (user_role == "admin").then_some(raw_join_code);
 
     let rooms: Vec<RoomLink> = sqlx::query_as(
         "SELECT r.id, r.name, r.kind
          FROM rooms r
-         JOIN memberships m ON m.room_id = r.id
-         JOIN users u ON u.id = m.user_id
-         WHERE m.user_id = ? AND r.account_id = u.account_id
+         JOIN users u ON u.id = ?
+         LEFT JOIN memberships m ON m.room_id = r.id AND m.user_id = u.id
+         WHERE r.account_id = u.account_id
+           AND (r.kind = 'open' OR m.id IS NOT NULL)
          ORDER BY r.created_at ASC",
     )
     .bind(&session.user_id)
@@ -271,12 +272,15 @@ async fn handle(
                             (_icons::search("cf-icon"))
                         }
                         form class="cf-composer"
+                             method="post"
+                             action=(crate::routes::web::post_message_form(&room_id))
                              hx-post=(crate::routes::web::post_message_form(&room_id))
                              hx-swap="none"
-                             "hx-on::after-request"="this.reset()" {
+                             "hx-on::after-request"="if(event.detail.successful) this.reset()" {
                             (_icons::messages_outlined("cf-composer-hint"))
                             input class="cf-composer-input"
                                   name="body"
+                                  aria-label=(format!("Write a message in {}", active_room.name))
                                   placeholder=(format!("Write a message in {} (mention @handle)...", active_room.name))
                                   autocomplete="off"
                                   required;
@@ -392,9 +396,10 @@ async fn handle(
                                   class="cf-input"
                                   type="search"
                                   name="q"
+                                  aria-label="Search messages"
                                   placeholder="Search messages..."
                                   hx-get=(format!("{}?room_id={room_id}", crate::routes::web::search_messages_fragment()))
-                                  hx-trigger="input changed delay:200ms, slabs:sse-restored from:#main-content"
+                                  hx-trigger="input changed delay:200ms, search, slabs:sse-restored from:#main-content"
                                   hx-target="#feed"
                                   hx-swap="morph:innerHTML";
                         }
@@ -428,12 +433,16 @@ async fn handle(
                         form class="cf-new-room-form"
                              x-show="addingRoom"
                              x-cloak=""
+                             method="post"
+                             action=(crate::routes::web::create_room_form())
                              hx-post=(crate::routes::web::create_room_form())
-                             hx-swap="none"
+                             hx-target="#new-room-error"
+                             hx-swap="innerHTML"
                              "@keydown.escape.prevent"="addingRoom = false" {
                             input class="cf-input"
                                   x-ref="newRoomInput"
                                   name="name"
+                                  aria-label="New room name"
                                   placeholder="New room name..."
                                   required;
                             button class="cf-btn cf-btn-reversed cf-btn-circle cf-btn-sm"
@@ -443,6 +452,7 @@ async fn handle(
                                 (_icons::arrow_right("cf-icon-sm"))
                             }
                         }
+                        div id="new-room-error" class="cf-auth-error text-left" x-show="addingRoom" x-cloak="" {}
                     }
 
                     @if let Some(ref join_code) = admin_join_code {
@@ -468,13 +478,17 @@ async fn handle(
                                 (_icons::settings("cf-icon-sm"))
                             }
                         }
-                        button class="cf-btn cf-btn-circle cf-btn-sm"
-                               type="button"
-                               hx-post=(crate::routes::web::sign_out_form())
-                               hx-swap="none"
-                               title="Sign out"
-                               aria-label="Sign out" {
-                            (_icons::logout("cf-icon-sm"))
+                        form class="inline-flex"
+                             method="post"
+                             action=(crate::routes::web::sign_out_form())
+                             hx-post=(crate::routes::web::sign_out_form())
+                             hx-swap="none" {
+                            button class="cf-btn cf-btn-circle cf-btn-sm"
+                                   type="submit"
+                                   title="Sign out"
+                                   aria-label="Sign out" {
+                                (_icons::logout("cf-icon-sm"))
+                            }
                         }
                     }
                 }
@@ -612,5 +626,24 @@ mod tests {
         let member_html = member_after.text();
         assert!(member_html.contains("Testing boost serialization"));
         assert!(!member_html.contains("cf-msg cf-msg-me"));
+        assert!(member_html.contains("hx-target=\"#new-room-error\""));
+        assert!(member_html.contains("id=\"new-room-error\""));
+        assert!(member_html.contains("if(event.detail.successful) this.reset()"));
+
+        // Demoting admin in users.role immediately hides join_code even with an existing admin session cookie.
+        let admin_id = setup["admin_user_id"].as_str().unwrap();
+        sqlx::query("UPDATE users SET role = 'member' WHERE id = ?")
+            .bind(admin_id)
+            .execute(app.ctx.db.writer())
+            .await
+            .unwrap();
+        let demoted_page = app
+            .get_with_cookie(&format!("/rooms/{room_id}"), &admin_cookie)
+            .await;
+        assert_eq!(demoted_page.status, StatusCode::OK);
+        assert!(
+            !demoted_page.text().contains(join_code),
+            "demoted admin must not see workspace join_code from stale session.role"
+        );
     }
 }

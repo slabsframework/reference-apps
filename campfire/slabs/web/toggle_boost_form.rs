@@ -1,6 +1,7 @@
 use axum::extract::{Path, State};
 use axum_extra::extract::CookieJar;
 use serde::Deserialize;
+use serde_json::json;
 use slabs::prelude::*;
 
 pub fn slab() -> SlabDef {
@@ -51,11 +52,12 @@ async fn handle(
             .fetch_optional(&mut *tx)
             .await?;
 
-    if let Some((bid,)) = existing {
+    let active = if let Some((bid,)) = existing {
         sqlx::query("DELETE FROM boosts WHERE id = ?")
             .bind(&bid)
             .execute(&mut *tx)
             .await?;
+        false
     } else {
         sqlx::query("INSERT INTO boosts (id, message_id, user_id, emoji) VALUES (?, ?, ?, ?)")
             .bind(id::new("bst"))
@@ -64,7 +66,8 @@ async fn handle(
             .bind(emoji)
             .execute(&mut *tx)
             .await?;
-    }
+        true
+    };
 
     let boosts: Vec<(String, i64)> = sqlx::query_as(
         "SELECT emoji, COUNT(*) FROM boosts WHERE message_id = ? GROUP BY emoji ORDER BY emoji ASC",
@@ -74,12 +77,24 @@ async fn handle(
     .await?;
     tx.commit().await?;
 
+    let count = boosts
+        .iter()
+        .find(|(e, _)| e == emoji)
+        .map_or(0, |(_, c)| *c);
     let oob_markup = crate::discovered_slabs::_layout::render_boosts(&message_id, &boosts, true);
 
-    ctx.realtime.publish_html(
-        &format!("room:{room_id}"),
-        "boost-updated",
-        oob_markup.clone().into_string(),
+    let topic = format!("room:{room_id}");
+    ctx.realtime
+        .publish_html(&topic, "boost-updated", oob_markup.clone().into_string());
+    ctx.realtime.publish_json(
+        &topic,
+        "boost.updated",
+        &json!({
+            "message_id": message_id,
+            "emoji": emoji,
+            "active": active,
+            "count": count,
+        }),
     );
 
     Ok(oob_markup)
@@ -149,6 +164,11 @@ mod tests {
         let evt = rx.try_recv().expect("expected SSE boost-updated event");
         assert_eq!(evt.event, "boost-updated");
         assert!(evt.data.contains("🔥 1"));
+
+        let json_evt = rx
+            .try_recv()
+            .expect("expected JSON boost.updated event for WS clients");
+        assert_eq!(json_evt.event, "boost.updated");
 
         let off = app
             .post_form_with_cookie(&uri, &cookie, "emoji=%F0%9F%94%A5")

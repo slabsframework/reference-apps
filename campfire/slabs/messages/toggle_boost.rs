@@ -90,17 +90,28 @@ async fn handle(
             .fetch_one(&mut *tx)
             .await?;
 
+    let boosts: Vec<(String, i64)> = sqlx::query_as(
+        "SELECT emoji, COUNT(*) FROM boosts WHERE message_id = ? GROUP BY emoji ORDER BY emoji ASC",
+    )
+    .bind(&message_id)
+    .fetch_all(&mut *tx)
+    .await?;
+
     tx.commit().await?;
 
     let output = Output {
-        message_id,
+        message_id: message_id.clone(),
         emoji: emoji.to_string(),
         active,
         count,
     };
 
+    let topic = format!("room:{room_id}");
+    ctx.realtime.publish_json(&topic, "boost.updated", &output);
+
+    let oob_markup = crate::discovered_slabs::_layout::render_boosts(&message_id, &boosts, true);
     ctx.realtime
-        .publish_json(&format!("room:{room_id}"), "boost.updated", &output);
+        .publish_html(&topic, "boost-updated", oob_markup.into_string());
 
     Ok((StatusCode::OK, Json(output)))
 }
@@ -181,6 +192,10 @@ mod tests {
         assert_eq!(added["count"], 1);
         let evt = rx.try_recv().expect("expected boost.updated event");
         assert_eq!(evt.event, "boost.updated");
+        let html_evt = rx.try_recv().expect("expected SSE boost-updated OOB event");
+        assert_eq!(html_evt.event, "boost-updated");
+        assert!(html_evt.data.contains("hx-swap-oob=\"outerHTML\""));
+        assert!(html_evt.data.contains("🔥 1"));
 
         let remove_res = app
             .post_json_with_cookie(

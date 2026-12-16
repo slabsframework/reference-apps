@@ -34,7 +34,9 @@ pub fn demo_read_only_mode() -> ReadOnlyMode {
         .allow(Method::POST, "/web/demo-sign-in")
         .allow(Method::POST, "/web/sign-out")
         .allow(Method::POST, "/api/auth/sign-out")
-        .message("Read-only demo mode — mutations are disabled on this public preview.")
+        .message(
+            "Read-only demo mode. Posting and account changes are disabled on this public preview.",
+        )
 }
 
 /// Returns `true` if `method` + `path` is permitted while running in locked read-only demo mode.
@@ -127,8 +129,8 @@ pub async fn seed_demo_data(ctx: &AppCtx) -> SlabResult<()> {
     sqlx::query(
         "INSERT OR IGNORE INTO messages (id, room_id, user_id, author_name, body) VALUES
          ('msg_demo_1', ?, ?, 'Elena Vance', 'Welcome to Slabs Camp! Every room streams live over SSE and WebSockets straight from a single 43 MB Rust binary.'),
-         ('msg_demo_2', ?, ?, 'Marco Diaz', 'And full-text search uses SQLite FTS5 — try searching for \"SQLite\" or \"binary\" in the top bar.'),
-         ('msg_demo_3', ?, ?, 'Elena Vance', 'Slabs v0.14.1 is live on crates.io! Warm Fly.io deploys are down to ~60s with cargo-chef on Bookworm.'),
+         ('msg_demo_2', ?, ?, 'Marco Diaz', 'Full-text search runs on SQLite FTS5. Try searching for \"SQLite\" or \"binary\" in the sidebar.'),
+         ('msg_demo_3', ?, ?, 'Elena Vance', 'Slabs v0.21.5 is live on crates.io. Warm Fly.io deploys finish in about 60 seconds with cargo-chef on Bookworm.'),
          ('msg_demo_4', ?, ?, 'Marco Diaz', 'Switched the sidebar, transcript spacing, and emoji boost pills to match ONCE Campfire closely.')",
     )
     .bind(DEMO_ROOM_ID)

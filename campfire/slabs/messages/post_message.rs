@@ -140,8 +140,26 @@ async fn handle(
 
     tx.commit().await?;
 
+    let topic = format!("room:{room_id}");
     ctx.realtime
-        .publish_json(&format!("room:{room_id}"), "message.created", &message);
+        .publish_json(&topic, "message.created", &message);
+
+    let html_markup = crate::discovered_slabs::_layout::render_message(
+        &crate::discovered_slabs::_layout::MessageView {
+            id: &message.id,
+            author_id: message.user_id.as_deref(),
+            author_name: &message.author_name,
+            body: &message.body,
+            created_at: &message.created_at,
+            attachment_blob_id: message.attachment_blob_id.as_deref(),
+            boosts: Some(&[]),
+            is_me: false,
+            is_threaded: false,
+            day_separator: None,
+        },
+    );
+    ctx.realtime
+        .publish_html(&topic, "message-created", html_markup.into_string());
 
     Ok((StatusCode::CREATED, Json(message)))
 }
@@ -197,12 +215,19 @@ mod tests {
             .await;
         assert_eq!(post_res.status, StatusCode::CREATED);
 
-        // Realtime broadcast arrived
+        // Realtime JSON and SSE HTML broadcasts arrived
         let evt = rx
             .try_recv()
             .expect("expected realtime message.created event");
         assert_eq!(evt.event, "message.created");
         assert!(evt.data.contains("check out Slabs!"));
+
+        let html_evt = rx
+            .try_recv()
+            .expect("expected SSE HTML message-created event");
+        assert_eq!(html_evt.event, "message-created");
+        assert!(html_evt.data.contains("check out Slabs!"));
+        assert!(html_evt.data.contains("cf-msg"));
 
         // Drain mention job and verify outbox email
         let drained = app.drain_jobs().await;

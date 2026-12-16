@@ -198,10 +198,10 @@ pub fn format_day_label(day: &str) -> String {
         .unwrap_or_else(|| day.to_string())
 }
 
-/// Format an ISO-8601 UTC timestamp (`YYYY-MM-DDTHH:MM:...`) into a compact `HH:MM` label.
+/// Format an ISO-8601 UTC timestamp (`YYYY-MM-DDTHH:MM:...` or `YYYY-MM-DD HH:MM:...`) into a compact `HH:MM` label.
 #[must_use]
 pub fn format_time(iso: &str) -> String {
-    if let Some((_date, time_part)) = iso.split_once('T') {
+    if let Some((_date, time_part)) = iso.split_once('T').or_else(|| iso.split_once(' ')) {
         let hhmm: String = time_part.chars().take(5).collect();
         if hhmm.len() == 5 {
             return hhmm;

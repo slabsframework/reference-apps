@@ -1,4 +1,8 @@
-use axum::extract::{Path, State};
+use axum::{
+    extract::{Path, State},
+    http::HeaderMap,
+    response::{IntoResponse, Redirect, Response},
+};
 use axum_extra::extract::CookieJar;
 use serde::Deserialize;
 use serde_json::json;
@@ -19,14 +23,18 @@ pub struct Input {
 
 async fn handle(
     State(ctx): State<AppCtx>,
+    headers: HeaderMap,
     jar: CookieJar,
     Path(room_id): Path<String>,
     SlabForm(input): SlabForm<Input>,
-) -> SlabResult<Markup> {
+) -> SlabResult<Response> {
     let session = ctx.auth.require_session(&jar).await?;
     let body = input.body.trim();
     if body.is_empty() {
-        return Ok(maud! {});
+        if !htmx::is_htmx(&headers) {
+            return Ok(Redirect::to(&crate::routes::rooms::show_room(&room_id)).into_response());
+        }
+        return Ok(maud! {}.into_response());
     }
     let mut v = Validate::new();
     v.max_len("body", body, MAX_MESSAGE_BODY_CHARS);
@@ -100,13 +108,28 @@ async fn handle(
         },
     );
 
-    ctx.realtime.publish_html(
-        &format!("room:{room_id}"),
-        "message-created",
-        markup.clone().into_string(),
+    let topic = format!("room:{room_id}");
+    ctx.realtime
+        .publish_html(&topic, "message-created", markup.clone().into_string());
+    ctx.realtime.publish_json(
+        &topic,
+        "message.created",
+        &json!({
+            "id": message_id,
+            "room_id": room_id,
+            "user_id": session.user_id,
+            "author_name": author_name,
+            "body": body,
+            "attachment_blob_id": Option::<String>::None,
+            "created_at": created_at,
+        }),
     );
 
-    Ok(markup)
+    if !htmx::is_htmx(&headers) {
+        return Ok(Redirect::to(&crate::routes::rooms::show_room(&room_id)).into_response());
+    }
+
+    Ok(markup.into_response())
 }
 
 #[cfg(test)]
@@ -151,5 +174,27 @@ mod tests {
         let evt = rx.try_recv().expect("expected SSE message-created event");
         assert_eq!(evt.event, "message-created");
         assert!(evt.data.contains("Hello &lt;b&gt;htmx&lt;/b&gt;"));
+
+        let json_evt = rx
+            .try_recv()
+            .expect("expected JSON message.created event for WS clients");
+        assert_eq!(json_evt.event, "message.created");
+
+        // Plain non-HTMX form post redirects cleanly back to the room.
+        let plain = app
+            .post_plain_form_with_cookie(
+                &format!("/web/rooms/{room_id}/messages"),
+                &cookie,
+                "body=No+JS+message",
+            )
+            .await;
+        assert_eq!(plain.status, StatusCode::SEE_OTHER);
+        assert_eq!(
+            plain
+                .headers
+                .get(axum::http::header::LOCATION)
+                .and_then(|v| v.to_str().ok()),
+            Some(format!("/rooms/{room_id}").as_str())
+        );
     }
 }

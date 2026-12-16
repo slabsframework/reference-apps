@@ -4,6 +4,7 @@ use axum::{
     Json,
 };
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use slabs::prelude::*;
 
 const MAX_BOT_MESSAGE_BODY_CHARS: usize = 10_000;
@@ -65,18 +66,10 @@ async fn handle(
     ctx.rate_limit
         .check_in("bot_msg_token", &token_hash, 60, 60)?;
 
-    let body = input.body.trim();
-    let mut v = Validate::new();
-    v.required("body", body)
-        .max_len("body", body, MAX_BOT_MESSAGE_BODY_CHARS);
-    v.finish()?;
-
-    let mut tx = ctx.db.begin().await?;
-
     let bot: Option<(String, String, String)> =
         sqlx::query_as("SELECT id, account_id, name FROM bots WHERE token_hash = ?")
             .bind(&token_hash)
-            .fetch_optional(&mut *tx)
+            .fetch_optional(ctx.db.reader())
             .await?;
 
     let Some((bot_id, account_id, bot_name)) = bot else {
@@ -84,6 +77,14 @@ async fn handle(
     };
 
     ctx.rate_limit.check_in("bot_msg_bot", &bot_id, 60, 60)?;
+
+    let body = input.body.trim();
+    let mut v = Validate::new();
+    v.required("body", body)
+        .max_len("body", body, MAX_BOT_MESSAGE_BODY_CHARS);
+    v.finish()?;
+
+    let mut tx = ctx.db.begin().await?;
 
     let room_exists: Option<(i64,)> =
         sqlx::query_as("SELECT 1 FROM rooms WHERE id = ? AND account_id = ? AND kind = 'open'")
@@ -118,10 +119,44 @@ async fn handle(
     .fetch_one(&mut *tx)
     .await?;
 
+    if body.contains('@') {
+        ctx.jobs
+            .enqueue_in_tx(
+                &mut tx,
+                "notify_mentions",
+                json!({
+                    "message_id": message.id,
+                    "room_id": message.room_id,
+                    "author_id": bot_id,
+                    "author_name": bot_name,
+                    "body": message.body,
+                }),
+            )
+            .await?;
+    }
+
     tx.commit().await?;
 
+    let topic = format!("room:{room_id}");
     ctx.realtime
-        .publish_json(&format!("room:{room_id}"), "message.created", &message);
+        .publish_json(&topic, "message.created", &message);
+
+    let html_markup = crate::discovered_slabs::_layout::render_message(
+        &crate::discovered_slabs::_layout::MessageView {
+            id: &message.id,
+            author_id: None,
+            author_name: &message.author_name,
+            body: &message.body,
+            created_at: &message.created_at,
+            attachment_blob_id: None,
+            boosts: Some(&[]),
+            is_me: false,
+            is_threaded: false,
+            day_separator: None,
+        },
+    );
+    ctx.realtime
+        .publish_html(&topic, "message-created", html_markup.into_string());
 
     Ok((StatusCode::CREATED, Json(message)))
 }
@@ -158,16 +193,45 @@ mod tests {
         let bot: Value = bot_res.json();
         let token = bot["token"].as_str().unwrap();
 
+        // Invalid bot token returns 401 even when body is empty (auth runs before validation).
+        let bad_token = app
+            .post_json_with_bearer(
+                &format!("/api/bots/rooms/{room_id}/messages"),
+                "not-a-valid-token",
+                &json!({ "body": "   " }),
+            )
+            .await;
+        assert_eq!(bad_token.status, StatusCode::UNAUTHORIZED);
+
+        let mut rx = app.ctx.realtime.subscribe(&format!("room:{room_id}"));
+
         let post_res = app
             .post_json_with_bearer(
                 &format!("/api/bots/rooms/{room_id}/messages"),
                 token,
-                &json!({ "body": "Production deploy v42 succeeded" }),
+                &json!({ "body": "Production deploy v42 succeeded @admin" }),
             )
             .await;
         assert_eq!(post_res.status, StatusCode::CREATED);
         let msg: Value = post_res.json();
         assert_eq!(msg["author_name"], "DeployBot");
+
+        // Broadcasts both JSON and SSE HTML for live browser rooms.
+        let json_evt = rx.try_recv().expect("expected message.created JSON event");
+        assert_eq!(json_evt.event, "message.created");
+        let html_evt = rx
+            .try_recv()
+            .expect("expected message-created SSE HTML event");
+        assert_eq!(html_evt.event, "message-created");
+        assert!(html_evt.data.contains("DeployBot"));
+        assert!(html_evt.data.contains("Production deploy v42 succeeded"));
+
+        // Bot @mentions enqueue notify_mentions and deliver email.
+        assert_eq!(app.drain_jobs().await, 1);
+        let emails = app.sent_emails().await;
+        assert!(emails
+            .iter()
+            .any(|e| e.to_addr == "admin@example.com" && e.subject.contains("DeployBot")));
 
         // Bots cannot post into closed rooms
         let closed: Value = app

@@ -6,6 +6,7 @@ use time::{
     OffsetDateTime, UtcOffset,
 };
 
+use crate::discovered_slabs::_limits::ProbeType;
 use crate::discovered_slabs::_seo::{seo_head_tags, PageSeo, BEACON_REPO_URL};
 
 const DISPLAY_TIMESTAMP_FORMAT: &[FormatItem<'static>] =
@@ -540,6 +541,7 @@ pub fn flash_toast(flash: Option<&Flash>) -> Markup {
 
 pub struct SeedProbe<'a> {
     pub name: &'a str,
+    pub probe_type: &'a str,
     pub status: &'a str,
     pub status_code: Option<i64>,
     pub latency_ms: Option<i64>,
@@ -636,7 +638,7 @@ pub fn render_probe_terminal(seeded: &[SeedProbe<'_>]) -> Markup {
                         span class="probe-name" { (probe.name) }
                         span class=(code_cls) {
                             @if let Some(code) = probe.status_code {
-                                "HTTP " (code)
+                                (ProbeType::parse(probe.probe_type).code_prefix()) " " (code)
                             } @else {
                                 "N/A"
                             }

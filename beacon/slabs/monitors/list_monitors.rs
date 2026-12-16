@@ -123,6 +123,7 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
                     @for m in &monitors {
                         @let delete_url = crate::routes::monitors::delete_monitor(&m.id);
                         @let delete_headers = htmx::action_token_headers(&ctx.auth, &session.id, &Method::DELETE, &delete_url);
+                        @let probe_kind = ProbeType::parse(&m.probe_type);
                         article id=(format!("monitor-row-{}", m.id)) class="bc-service-row flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4" {
                             div class="min-w-0 flex-1 space-y-1" {
                                 div class="flex flex-wrap items-center gap-2" {
@@ -130,7 +131,6 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
                                     a href=(crate::routes::monitors::show_monitor(&m.id)) class="font-semibold text-foreground hover:underline truncate" {
                                         (m.name)
                                     }
-                                    @let probe_kind = ProbeType::parse(&m.probe_type);
                                     @if probe_kind != ProbeType::Http {
                                         span class="badge-outline font-mono" { (probe_kind.badge_label()) }
                                     }
@@ -139,16 +139,16 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
                                 div class="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground font-mono" {
                                     span class="truncate max-w-full sm:max-w-md" { (m.url) }
                                     span class="bc-inline-meta-sep" aria-hidden="true" { "·" }
-                                    @if ProbeType::parse(&m.probe_type) == ProbeType::Smtp {
+                                    @if probe_kind == ProbeType::Smtp {
                                         span { "SMTP EHLO" }
-                                    } @else if ProbeType::parse(&m.probe_type) == ProbeType::Mcp {
+                                    } @else if probe_kind == ProbeType::Mcp {
                                         span { "MCP OAuth" }
                                     } @else {
                                         span { (m.method) " " (format_expected_status(m.expected_status)) }
                                     }
                                     @if let Some(code) = m.last_status_code {
                                         span class="bc-inline-meta-sep" aria-hidden="true" { "·" }
-                                        span { "HTTP " (code) }
+                                        span { (probe_kind.code_prefix()) " " (code) }
                                     }
                                     @if let Some(ms) = m.last_latency_ms {
                                         span class="bc-inline-meta-sep" aria-hidden="true" { "·" }

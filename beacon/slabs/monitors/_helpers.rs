@@ -938,8 +938,8 @@ pub async fn is_in_active_maintenance(
     Ok(active != 0)
 }
 
-/// Check whether `monitor_id` has an open incident and whether its recovery
-/// debounce timer has elapsed (`>= RECOVERY_DEBOUNCE_SECS`).
+/// Check whether `monitor_id` has an open incident and whether any open incident
+/// whose affected monitors are ALL up has elapsed its recovery debounce timer.
 pub async fn open_incident_recovery_state_in_tx(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     monitor_id: &str,
@@ -947,12 +947,21 @@ pub async fn open_incident_recovery_state_in_tx(
 ) -> SlabResult<(bool, bool)> {
     use crate::discovered_slabs::_incident_state::RECOVERY_DEBOUNCE_SECS;
 
-    let rows: Vec<(Option<String>,)> = sqlx::query_as(
-        "SELECT recovery_started_at FROM status_incidents \
+    let rows: Vec<(Option<String>, i64)> = sqlx::query_as(
+        "SELECT recovery_started_at, \
+                EXISTS( \
+                    SELECT 1 FROM incident_monitors im2 \
+                    JOIN monitors m2 ON m2.id = im2.monitor_id \
+                    WHERE im2.incident_id = status_incidents.id \
+                      AND m2.id != ? \
+                      AND m2.status != 'up' \
+                ) AS has_other_unhealthy \
+         FROM status_incidents \
          WHERE status != 'resolved' \
            AND (monitor_id = ? \
                 OR EXISTS (SELECT 1 FROM incident_monitors im WHERE im.incident_id = status_incidents.id AND im.monitor_id = ?))",
     )
+    .bind(monitor_id)
     .bind(monitor_id)
     .bind(monitor_id)
     .fetch_all(&mut **tx)
@@ -962,19 +971,22 @@ pub async fn open_incident_recovery_state_in_tx(
         return Ok((false, false));
     }
 
-    let recovery_ready = rows.iter().any(|(raw,)| {
-        raw.as_deref()
-            .and_then(|ts| OffsetDateTime::parse(ts, &Rfc3339).ok())
-            .is_some_and(|started| {
-                (now_dt.to_offset(UtcOffset::UTC) - started.to_offset(UtcOffset::UTC))
-                    .whole_seconds()
-                    >= RECOVERY_DEBOUNCE_SECS
-            })
+    let recovery_ready = rows.iter().any(|(raw, has_other_unhealthy)| {
+        *has_other_unhealthy == 0
+            && raw
+                .as_deref()
+                .and_then(|ts| OffsetDateTime::parse(ts, &Rfc3339).ok())
+                .is_some_and(|started| {
+                    (now_dt.to_offset(UtcOffset::UTC) - started.to_offset(UtcOffset::UTC))
+                        .whole_seconds()
+                        >= RECOVERY_DEBOUNCE_SECS
+                })
     });
     Ok((true, recovery_ready))
 }
 
-/// Start the recovery debounce clock on open incidents for `monitor_id` if unset.
+/// Start the recovery debounce clock on open incidents for `monitor_id` only when
+/// every other monitor linked to that incident is already up.
 pub async fn mark_open_incidents_recovering_in_tx(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     monitor_id: &str,
@@ -985,9 +997,17 @@ pub async fn mark_open_incidents_recovering_in_tx(
          SET recovery_started_at = COALESCE(recovery_started_at, ?) \
          WHERE status != 'resolved' \
            AND (monitor_id = ? \
-                OR EXISTS (SELECT 1 FROM incident_monitors im WHERE im.incident_id = status_incidents.id AND im.monitor_id = ?))",
+                OR EXISTS (SELECT 1 FROM incident_monitors im WHERE im.incident_id = status_incidents.id AND im.monitor_id = ?)) \
+           AND NOT EXISTS ( \
+                SELECT 1 FROM incident_monitors im2 \
+                JOIN monitors m2 ON m2.id = im2.monitor_id \
+                WHERE im2.incident_id = status_incidents.id \
+                  AND m2.id != ? \
+                  AND m2.status != 'up' \
+           )",
     )
     .bind(now)
+    .bind(monitor_id)
     .bind(monitor_id)
     .bind(monitor_id)
     .execute(&mut **tx)
@@ -1054,8 +1074,16 @@ pub async fn resolve_open_incidents_in_tx(
              FROM status_incidents \
              WHERE status != 'resolved' \
                AND (monitor_id = ? \
-                    OR EXISTS (SELECT 1 FROM incident_monitors im WHERE im.incident_id = status_incidents.id AND im.monitor_id = ?))",
+                    OR EXISTS (SELECT 1 FROM incident_monitors im WHERE im.incident_id = status_incidents.id AND im.monitor_id = ?)) \
+               AND NOT EXISTS ( \
+                    SELECT 1 FROM incident_monitors im2 \
+                    JOIN monitors m2 ON m2.id = im2.monitor_id \
+                    WHERE im2.incident_id = status_incidents.id \
+                      AND m2.id != ? \
+                      AND m2.status != 'up' \
+               )",
     )
+    .bind(monitor_id)
     .bind(monitor_id)
     .bind(monitor_id)
     .fetch_all(&mut **tx)

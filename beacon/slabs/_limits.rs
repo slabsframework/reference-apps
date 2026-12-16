@@ -194,6 +194,14 @@ impl ProbeType {
             Self::Mcp => "MCP",
         }
     }
+
+    #[must_use]
+    pub const fn code_prefix(self) -> &'static str {
+        match self {
+            Self::Smtp => "SMTP",
+            Self::Http | Self::Mcp => "HTTP",
+        }
+    }
 }
 
 fn percent_decode(raw: &str) -> String {

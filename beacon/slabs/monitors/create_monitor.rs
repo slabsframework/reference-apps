@@ -370,6 +370,7 @@ async fn run_initial_check(
             "kind": "probe",
             "monitor_id": monitor_id,
             "monitor_name": monitor_name,
+            "probe_type": probe_type.as_str(),
             "status": probe.status,
             "status_code": probe.status_code,
             "latency_ms": probe.latency_ms,

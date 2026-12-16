@@ -411,8 +411,9 @@ async fn check_one_monitor(ctx: &AppCtx, monitor: &MonitorTarget) -> SlabResult<
             clear_open_incidents_recovery_in_tx(&mut tx, &monitor.id).await?;
         }
         MonitorIncidentEffect::AutoResolveOpenIncidents => {
+            let probe_kind = ProbeType::parse(&monitor.probe_type);
             let code_note = status_code
-                .map(|c| format!("HTTP {c}"))
+                .map(|c| format!("{} {c}", probe_kind.code_prefix()))
                 .unwrap_or_else(|| "OK".to_string());
             resolve_open_incidents_in_tx(
                 ctx,
@@ -440,6 +441,7 @@ async fn check_one_monitor(ctx: &AppCtx, monitor: &MonitorTarget) -> SlabResult<
             "kind": "probe",
             "monitor_id": monitor.id,
             "monitor_name": monitor.name,
+            "probe_type": ProbeType::parse(&monitor.probe_type).as_str(),
             "status": persisted_status,
             "status_code": status_code,
             "latency_ms": latency_ms,
@@ -640,6 +642,109 @@ mod tests {
             .unwrap(),
             (true, false)
         );
+        tx.commit().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn multi_service_incident_waits_for_all_affected_monitors_before_resolving() {
+        let app = crate::test_app().await;
+        let t0 = app.ctx.clock.now();
+        let t0_str = format_rfc3339(t0);
+
+        for (mid, slug, status) in [
+            ("mon_multi_a", "multi-a", "up"),
+            ("mon_multi_b", "multi-b", "down"),
+        ] {
+            sqlx::query(
+                "INSERT INTO monitors (id, name, slug, url, position, status, enabled, created_by, created_at, updated_at) \
+                 VALUES (?, ?, ?, 'https://example.com', 10.0, ?, 1, 'usr_1', ?, ?)",
+            )
+            .bind(mid)
+            .bind(slug)
+            .bind(slug)
+            .bind(status)
+            .bind(&t0_str)
+            .bind(&t0_str)
+            .execute(app.ctx.db.writer())
+            .await
+            .unwrap();
+        }
+
+        sqlx::query(
+            "INSERT INTO status_incidents \
+             (id, monitor_id, title, slug, severity, status, body_md, fingerprint, version, created_by, created_at, updated_at) \
+             VALUES ('inc_multi', 'mon_multi_a', 'Shared outage', 'shared-outage', 'major', 'down', 'Both down.', 'fp_multi', 1, 'usr_1', ?, ?)",
+        )
+        .bind(&t0_str)
+        .bind(&t0_str)
+        .execute(app.ctx.db.writer())
+        .await
+        .unwrap();
+
+        sqlx::query(
+            "INSERT INTO incident_monitors (incident_id, monitor_id) \
+             VALUES ('inc_multi', 'mon_multi_a'), ('inc_multi', 'mon_multi_b')",
+        )
+        .execute(app.ctx.db.writer())
+        .await
+        .unwrap();
+
+        // Monitor A is up, but Monitor B is still down: must NOT mark recovering or auto-resolve.
+        let mut tx = app.ctx.db.begin().await.unwrap();
+        mark_open_incidents_recovering_in_tx(&mut tx, "mon_multi_a", &t0_str)
+            .await
+            .unwrap();
+        assert_eq!(
+            open_incident_recovery_state_in_tx(
+                &mut tx,
+                "mon_multi_a",
+                t0 + slabs::time::Duration::minutes(10)
+            )
+            .await
+            .unwrap(),
+            (true, false)
+        );
+        let resolved_early = resolve_open_incidents_in_tx(
+            &app.ctx,
+            &mut tx,
+            "mon_multi_a",
+            "multi-a",
+            "Recovered",
+            &t0_str,
+        )
+        .await
+        .unwrap();
+        assert_eq!(resolved_early, 0);
+
+        // Once Monitor B is also up, recovery debounce starts and resolves cleanly.
+        sqlx::query("UPDATE monitors SET status = 'up' WHERE id = 'mon_multi_b'")
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        mark_open_incidents_recovering_in_tx(&mut tx, "mon_multi_b", &t0_str)
+            .await
+            .unwrap();
+        assert_eq!(
+            open_incident_recovery_state_in_tx(
+                &mut tx,
+                "mon_multi_b",
+                t0 + slabs::time::Duration::minutes(5)
+            )
+            .await
+            .unwrap(),
+            (true, true)
+        );
+        let resolved_now = resolve_open_incidents_in_tx(
+            &app.ctx,
+            &mut tx,
+            "mon_multi_b",
+            "multi-b",
+            "Recovered",
+            &format_rfc3339(t0 + slabs::time::Duration::minutes(5)),
+        )
+        .await
+        .unwrap();
+        assert_eq!(resolved_now, 1);
         tx.commit().await.unwrap();
     }
 }

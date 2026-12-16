@@ -149,7 +149,7 @@ async fn handle(
                     @if let Some(ref ts) = service.last_checked_at {
                         p class="text-xs text-muted-foreground" {
                             "Last checked " (format_timestamp(ts))
-                            @if let Some(code) = service.last_status_code { " · HTTP " (code) }
+                            @if let Some(code) = service.last_status_code { " · " (probe_kind.code_prefix()) " " (code) }
                             @if let Some(ms) = service.last_latency_ms { " · " (ms) " ms" }
                         }
                     }

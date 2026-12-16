@@ -145,7 +145,8 @@
       detail.textContent = "HEARTBEAT";
     } else if (typeof payload.status_code === "number") {
       detail.className = codeClass(payload.status_code);
-      detail.textContent = `HTTP ${payload.status_code}`;
+      const codePrefix = payload.probe_type === "smtp" ? "SMTP" : "HTTP";
+      detail.textContent = `${codePrefix} ${payload.status_code}`;
     } else {
       detail.className = "probe-code probe-code-err";
       detail.textContent = "NO RESP";

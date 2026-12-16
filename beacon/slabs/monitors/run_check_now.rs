@@ -71,10 +71,11 @@ async fn handle(
         None => None,
     };
 
+    let probe_kind = ProbeType::parse(&monitor.probe_type);
     let probe = run_probe(
         &ctx,
         ProbeSpec {
-            probe_type: ProbeType::parse(&monitor.probe_type),
+            probe_type: probe_kind,
             target: &monitor.url,
             method: &monitor.method,
             expected_status: monitor.expected_status,
@@ -162,7 +163,7 @@ async fn handle(
     match probe_transition.incident_effect {
         MonitorIncidentEffect::AutoResolveOpenIncidents => {
             let code_note = status_code
-                .map(|c| format!("HTTP {c}"))
+                .map(|c| format!("{} {c}", probe_kind.code_prefix()))
                 .unwrap_or_else(|| "OK".to_string());
             resolve_open_incidents_in_tx(
                 &ctx,
@@ -190,6 +191,7 @@ async fn handle(
             "kind": "probe",
             "monitor_id": monitor.id,
             "monitor_name": monitor.name,
+            "probe_type": probe_kind.as_str(),
             "status": persisted_status,
             "status_code": status_code,
             "latency_ms": latency_ms,
@@ -206,7 +208,7 @@ async fn handle(
                 div class="flex items-center gap-2.5" {
                     (status_badge(persisted_status))
                     span {
-                        @if let Some(code) = status_code { "HTTP " (code) " · " }
+                        @if let Some(code) = status_code { (probe_kind.code_prefix()) " " (code) " · " }
                         (latency_ms) " ms"
                     }
                 }

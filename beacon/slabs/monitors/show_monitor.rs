@@ -135,6 +135,8 @@ async fn handle(
         return Ok((jar, history_card).into_response());
     }
 
+    let probe_kind = ProbeType::parse(&monitor.probe_type);
+
     let body = maud! {
         div class="space-y-7" {
             nav aria-label="Breadcrumb" {
@@ -150,16 +152,15 @@ async fn handle(
                     div class="flex flex-wrap items-center gap-2.5" {
                         h1 class="text-2xl font-semibold tracking-[-0.025em] truncate" { (monitor.name) }
                         span id="monitor-current-status" { (status_badge(&monitor.status)) }
-                        @let probe_kind = ProbeType::parse(&monitor.probe_type);
                         @if probe_kind != ProbeType::Http {
                             span class="badge-outline font-mono" { (probe_kind.badge_label()) }
                         }
                         (paused_badge(&monitor.id, monitor.enabled, false))
                     }
                     p class="text-sm font-mono text-muted-foreground break-all" {
-                        @if ProbeType::parse(&monitor.probe_type) == ProbeType::Smtp {
+                        @if probe_kind == ProbeType::Smtp {
                             "SMTP " (monitor.url) " · EHLO every " (monitor.interval_secs) "s"
-                        } @else if ProbeType::parse(&monitor.probe_type) == ProbeType::Mcp {
+                        } @else if probe_kind == ProbeType::Mcp {
                             "MCP " (monitor.url) " · OAuth discovery every " (monitor.interval_secs) "s"
                         } @else {
                             (monitor.method) " " (monitor.url) " · expects " (format_expected_status(monitor.expected_status)) " every " (monitor.interval_secs) "s"
@@ -168,7 +169,7 @@ async fn handle(
                     @if let Some(ref checked_at) = monitor.last_checked_at {
                         p class="text-xs text-muted-foreground" {
                             "Last checked " (format_timestamp(checked_at))
-                            @if let Some(code) = monitor.last_status_code { " · HTTP " (code) }
+                            @if let Some(code) = monitor.last_status_code { " · " (probe_kind.code_prefix()) " " (code) }
                             @if let Some(ms) = monitor.last_latency_ms { " · " (ms) " ms" }
                         }
                     }

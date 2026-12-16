@@ -142,6 +142,7 @@ fn build_probe_terminal(snapshot: &StatusSnapshot) -> Markup {
             let checked_at = m.last_checked_at.as_deref()?;
             Some(SeedProbe {
                 name: &m.name,
+                probe_type: &m.probe_type,
                 status: &m.status,
                 status_code: m.last_status_code,
                 latency_ms: m.last_latency_ms,
@@ -414,7 +415,7 @@ async fn handle(
                                                     @if monitor.last_status_code.is_some() || monitor.last_latency_ms.is_some() {
                                                         span class="bc-inline-meta bc-compact-only" {
                                                             @if let Some(code) = monitor.last_status_code {
-                                                                span { "HTTP " (code) }
+                                                                span { (probe_kind.code_prefix()) " " (code) }
                                                             }
                                                             @if monitor.last_status_code.is_some() && monitor.last_latency_ms.is_some() {
                                                                 span class="bc-inline-meta-sep" aria-hidden="true" { "·" }
@@ -471,7 +472,7 @@ async fn handle(
                                                     @if monitor.last_status_code.is_some() || monitor.last_latency_ms.is_some() {
                                                         span class="bc-inline-meta" {
                                                             @if let Some(code) = monitor.last_status_code {
-                                                                span { "HTTP " (code) }
+                                                                span { (probe_kind.code_prefix()) " " (code) }
                                                             }
                                                             @if monitor.last_status_code.is_some() && monitor.last_latency_ms.is_some() {
                                                                 span class="bc-inline-meta-sep" aria-hidden="true" { "·" }
@@ -607,5 +608,67 @@ mod tests {
         let snapshot: StatusSnapshot = app.request(json_req).await.assert_ok().json();
         assert_eq!(snapshot.overall_status, "operational");
         assert_eq!(snapshot.monitors.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn maintenance_masks_down_monitor_and_smtp_renders_smtp_code_prefix() {
+        let app = crate::test_app().await;
+        let now_dt = app.ctx.clock.now();
+        let now = format_rfc3339(now_dt);
+        let ends = format_rfc3339(now_dt + Duration::minutes(30));
+        let mon_id = id::new("mon");
+        let maint_id = id::new("mnt");
+
+        sqlx::query(
+            "INSERT INTO monitors (id, name, slug, url, probe_type, position, status, last_status_code, last_latency_ms, last_checked_at, enabled, created_by, created_at, updated_at) \
+             VALUES (?, 'Mail Relay', 'mail-relay', 'mail.example.com:25', 'smtp', 100.0, 'down', 250, 28, ?, 1, 'usr_1', ?, ?)",
+        )
+        .bind(&mon_id)
+        .bind(&now)
+        .bind(&now)
+        .bind(&now)
+        .execute(app.ctx.db.writer())
+        .await
+        .unwrap();
+
+        sqlx::query(
+            "INSERT INTO maintenances (id, title, body_md, starts_at, ends_at, status, created_by, created_at, updated_at) \
+             VALUES (?, 'Relay upgrade', 'Updating mail server.', ?, ?, 'in_progress', 'usr_1', ?, ?)",
+        )
+        .bind(&maint_id)
+        .bind(&now)
+        .bind(&ends)
+        .bind(&now)
+        .bind(&now)
+        .execute(app.ctx.db.writer())
+        .await
+        .unwrap();
+
+        sqlx::query("INSERT INTO maintenance_monitors (maintenance_id, monitor_id) VALUES (?, ?)")
+            .bind(&maint_id)
+            .bind(&mon_id)
+            .execute(app.ctx.db.writer())
+            .await
+            .unwrap();
+
+        let html = app
+            .get("/")
+            .await
+            .assert_ok()
+            .assert_contains("Maintenance in progress")
+            .assert_contains("SMTP 250")
+            .text();
+        assert!(!html.contains("Service outage"));
+        assert!(!html.contains("HTTP 250"));
+
+        let json_req = Request::builder()
+            .method(Method::GET)
+            .uri("/")
+            .header(header::ACCEPT, "application/json")
+            .body(Body::empty())
+            .unwrap();
+        let snapshot: StatusSnapshot = app.request(json_req).await.assert_ok().json();
+        assert_eq!(snapshot.overall_status, "maintenance");
+        assert!(snapshot.monitors[0].under_maintenance);
     }
 }

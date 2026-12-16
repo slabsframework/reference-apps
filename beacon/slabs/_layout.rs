@@ -772,7 +772,7 @@ pub fn bug_report_form(source_file: &str) -> Markup {
                     name="title"
                     type="text"
                     maxlength="200"
-                    placeholder="Short summary (optional)"
+                    placeholder="Optional summary"
                     class="input w-full";
             }
 

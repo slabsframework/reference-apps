@@ -135,7 +135,7 @@ async fn handle(
                 &headers,
                 jar,
                 fallback,
-                &Flash::error("Enter a valid website URL (for example, https://example.com)."),
+                &Flash::error("Enter a valid website URL, such as https://example.com."),
             ));
         }
         return Err(err);
@@ -220,15 +220,15 @@ async fn handle(
         .await
         {
             Ok(Some((code, latency_ms))) => {
-                format!("Now monitoring {name}. First check passed (HTTP {code}, {latency_ms} ms).")
+                format!("Monitoring {name}. First check returned HTTP {code} in {latency_ms} ms.")
             }
             Ok(None) => {
-                format!("Now monitoring {name}. First check failed; retrying in 60 seconds.")
+                format!("Monitoring {name}. First check failed. Retrying in 60 seconds.")
             }
-            Err(_) => format!("Now monitoring {name}."),
+            Err(_) => format!("Monitoring {name}."),
         }
     } else {
-        format!("Now monitoring {name}.")
+        format!("Monitoring {name}.")
     };
 
     ctx.cache.delete(STATUS_SUMMARY_CACHE_KEY).await?;

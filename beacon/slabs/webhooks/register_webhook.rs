@@ -119,7 +119,7 @@ async fn handle(
         jar,
         crate::routes::settings::show_settings(),
         &Flash::success(format!(
-            "Added webhook {}. Signing secret (shown once): {}",
+            "Added webhook {}. Copy this signing secret now: {}",
             record.name, record.signing_secret
         )),
     ))

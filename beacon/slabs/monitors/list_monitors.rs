@@ -75,7 +75,7 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
 
                         details class="text-sm" {
                             summary class="cursor-pointer text-xs font-medium text-muted-foreground hover:text-foreground select-none" {
-                                "Optional settings (name, HTTP method, status code, access header)"
+                                "More options: name, HTTP method, status code, and header"
                             }
                             div class="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-4" {
                                 div class="space-y-1.5" {

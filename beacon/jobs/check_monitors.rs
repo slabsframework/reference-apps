@@ -364,7 +364,7 @@ async fn check_one_monitor(ctx: &AppCtx, monitor: &MonitorTarget) -> SlabResult<
                             "to": email,
                             "subject": format!("[Down] {title}"),
                             "headline": title,
-                            "body": format!("{body_md}\nPost an update or mark it resolved directly from the link below."),
+                            "body": format!("{body_md}\nPost an update or mark it resolved from the link below."),
                             "cta_label": "Post status update",
                             "cta_url": respond_url,
                             "footer_link_label": "View incident",
@@ -420,7 +420,7 @@ async fn check_one_monitor(ctx: &AppCtx, monitor: &MonitorTarget) -> SlabResult<
                 &monitor.id,
                 &monitor.name,
                 &format!(
-                    "{} responded normally ({code_note} in {latency_ms} ms).",
+                    "{} recovered with {code_note} in {latency_ms} ms.",
                     monitor.name
                 ),
                 &now,

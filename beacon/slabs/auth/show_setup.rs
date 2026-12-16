@@ -38,7 +38,7 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<Respons
                 section class="card" {
                     header class="space-y-1" {
                         h1 class="text-xl font-semibold tracking-[-0.025em]" { "Set up your status page" }
-                        p { "Name your status page and create the first team account. You will be signed in right away." }
+                        p { "Name your status page and create the first team account. Beacon signs you in right away." }
                     }
                     section {
                         form

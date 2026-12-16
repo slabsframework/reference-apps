@@ -56,7 +56,7 @@ async fn handle(
                             span class="text-xs text-muted-foreground" { "Quick email response" }
                         }
                         h1 class="text-xl font-semibold tracking-[-0.025em]" { (title) }
-                        p { "Post a human update directly to the status page without signing in." }
+                        p { "Post an update to the status page without signing in." }
                     }
                     section {
                         form

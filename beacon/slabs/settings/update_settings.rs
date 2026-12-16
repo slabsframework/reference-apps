@@ -44,7 +44,7 @@ async fn handle(
                 &headers,
                 jar,
                 crate::routes::settings::show_settings(),
-                &Flash::error("Enter a site name (2 to 80 characters) and a tagline."),
+                &Flash::error("Enter a site name between 2 and 80 characters and a tagline."),
             ));
         }
         return Err(err);

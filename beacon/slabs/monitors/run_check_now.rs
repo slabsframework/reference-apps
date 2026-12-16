@@ -185,7 +185,7 @@ async fn handle(
             &mut tx,
             &monitor.id,
             &monitor.name,
-            &format!("Manual check succeeded ({code_note} in {latency_ms} ms)."),
+            &format!("Manual check returned {code_note} in {latency_ms} ms."),
             &now,
         )
         .await?;
@@ -239,7 +239,7 @@ async fn handle(
         &headers,
         jar,
         &crate::routes::monitors::show_monitor(&monitor.id),
-        &Flash::info(format!("Checked {} ({latency_ms} ms).", monitor.name)),
+        &Flash::info(format!("Checked {} in {latency_ms} ms.", monitor.name)),
     ))
 }
 

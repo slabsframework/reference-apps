@@ -7,7 +7,7 @@ Beacon Probes is a single-tenant uptime monitor and public status page built on 
 ## What Beacon Probes does
 
 - **Public status page at the root.** `GET /` renders the cached live status page as Maud HTML or JSON via `HtmlOrJson`, with 60-check uptime strips, active incidents, scheduled maintenance windows, and a live check log over Server-Sent Events from `slabs/realtime/status_sse.rs`. `GET /dashboard` returns a permanent 308 redirect to `/`. Theme preferences persist in signed cookies across Light, Dark, and System modes. Discovery endpoints serve `/robots.txt`, `/sitemap.xml`, and `/llms.txt`.
-- **One-URL monitor onboarding and heartbeat pings.** Paste a URL to start monitoring. Beacon Probes derives the name from the host, matches any 2xx response by default, and runs the first HTTP check immediately through `ctx.http_client()` with SSRF protection against loopback, link-local, and private IP ranges. Every monitor also includes a private `/ping/{token}` URL for cron jobs and background workers. Optional monitor `Authorization` headers and ping tokens are encrypted at rest with purpose-bound AES-256-GCM.
+- **One-URL monitor onboarding and heartbeat pings.** Paste a URL to start monitoring. Beacon Probes derives the name from the host, matches any 2xx response by default, and runs the first HTTP check right away through `ctx.http_client()` with SSRF protection against loopback, link-local, and private IP ranges. Every monitor also includes a private `/ping/{token}` URL for cron jobs and background workers. Optional monitor `Authorization` headers and ping tokens are encrypted at rest with purpose-bound AES-256-GCM.
 - **Confirmation retries and scheduled maintenance.** When a 60-second check fails, Beacon Probes retries once after a short delay to filter transient blips before counting the failure. Two consecutive failures open an incident. Active maintenance windows display on the public status page and suppress automatic outage emails.
 - **Append-only incident timelines and inbox responses.** Incidents move through three states: down, degraded, and resolved. Every update appends a timestamped entry to `incident_updates` without overwriting prior notes. Outage emails include a signed `/incidents/{id}/respond` link so teammates can post an update from their inbox without signing in. Recovery emails report total downtime duration. Monitor sweeps, manual checks, heartbeat pings, and timeline updates share the transition rules in [`slabs/_incident_state.rs`](slabs/_incident_state.rs), verified by a Stateright model and live SQLite conformance tests in [`tests/formal_incident_lifecycle.rs`](tests/formal_incident_lifecycle.rs).
 - **Passwordless team setup.** On an empty database, `/setup` lets the first owner set the site name, add their name and email, and sign in without a password. Teammates join through a shareable `/join/{code}` link or an email invitation, and everyone signs in with a 6-digit email code. All teammates share equal access to monitors, incidents, maintenance windows, and settings.
@@ -59,7 +59,7 @@ Caddy terminates TLS on ports 80 and 443 and proxies traffic to Beacon Probes on
 
 ### Managed container hosts
 
-You can also deploy `beacon/` directly to any single-volume Docker host:
+You can also deploy `beacon/` to any single-volume Docker host:
 
 - **Fly.io.** Run these commands from inside `beacon/`:
   ```bash

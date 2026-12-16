@@ -36,7 +36,7 @@ pub struct Output {
 }
 
 fn resolve_inbound_secret(env: AppEnv) -> Option<String> {
-    if let Ok(secret) = std::env::var("SLABS_INBOUND_WEBHOOK_SECRET") {
+    if let Ok(secret) = std::env::var("FIZZY_INBOUND_WEBHOOK_SECRET") {
         let trimmed = secret.trim();
         if !trimmed.is_empty() {
             return Some(trimmed.to_string());
@@ -512,7 +512,7 @@ mod tests {
 
     #[test]
     fn requires_an_inbound_secret_outside_tests() {
-        if std::env::var("SLABS_INBOUND_WEBHOOK_SECRET").is_err() {
+        if std::env::var("FIZZY_INBOUND_WEBHOOK_SECRET").is_err() {
             assert!(resolve_inbound_secret(AppEnv::Staging).is_none());
             assert!(resolve_inbound_secret(AppEnv::Production).is_none());
             assert!(resolve_inbound_secret(AppEnv::Test).is_some());

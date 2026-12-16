@@ -79,6 +79,7 @@ async fn handle(
         step.content = trimmed.to_string();
     }
 
+    let now_str = ctx.clock.now_rfc3339();
     sqlx::query("UPDATE steps SET content = ?, completed = ? WHERE id = ? AND account_id = ?")
         .bind(&step.content)
         .bind(step.completed)
@@ -86,6 +87,16 @@ async fn handle(
         .bind(&step.account_id)
         .execute(&mut *tx)
         .await?;
+
+    sqlx::query(
+        "UPDATE cards SET last_active_at = ?, updated_at = ? WHERE id = ? AND account_id = ?",
+    )
+    .bind(&now_str)
+    .bind(&now_str)
+    .bind(&step.card_id)
+    .bind(&step.account_id)
+    .execute(&mut *tx)
+    .await?;
 
     tx.commit().await?;
     Ok((

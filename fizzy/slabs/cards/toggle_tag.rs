@@ -33,9 +33,16 @@ async fn handle(
     SlabJson(input): SlabJson<Input>,
 ) -> SlabResult<(StatusCode, Json<Output>)> {
     let principal = ctx.auth.require_write_auth(&jar, &headers).await?;
-    let title = input.title.trim().trim_start_matches('#').to_lowercase();
+    let title = input
+        .title
+        .trim()
+        .trim_start_matches('#')
+        .trim()
+        .to_lowercase();
     let mut v = Validate::new();
-    v.required("title", &title).max_len("title", &title, 64);
+    v.required("title", &title)
+        .max_len("title", &title, 64)
+        .check("title", !title.contains(','), "must not contain commas");
     v.finish()?;
 
     let mut tx = ctx.db.begin().await?;
@@ -174,11 +181,20 @@ mod tests {
             .await;
         assert_eq!(blank.status, StatusCode::UNPROCESSABLE_ENTITY);
 
+        let comma = app
+            .post_json_with_cookie(
+                &format!("/api/cards/{card_id}/tags"),
+                &cookie,
+                &json!({ "title": "bug, urgent" }),
+            )
+            .await;
+        assert_eq!(comma.status, StatusCode::UNPROCESSABLE_ENTITY);
+
         let added = app
             .post_json_with_cookie(
                 &format!("/api/cards/{card_id}/tags"),
                 &cookie,
-                &json!({ "title": " #BugFix " }),
+                &json!({ "title": " #  BugFix " }),
             )
             .await;
         assert_eq!(added.status, StatusCode::OK);

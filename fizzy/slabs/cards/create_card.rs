@@ -7,6 +7,9 @@ use axum_extra::extract::CookieJar;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use slabs::prelude::*;
+use time::{format_description::FormatItem, macros::format_description, Date};
+
+const DUE_ON_FORMAT: &[FormatItem<'static>] = format_description!("[year]-[month]-[day]");
 
 pub fn slab() -> SlabDef {
     SlabDef::post("/api/boards/{board_id}/cards", handle)
@@ -70,11 +73,24 @@ async fn handle(
     let principal = ctx.auth.require_write_auth(&jar, &headers).await?;
     let title = input.title.trim();
     let description = input.description.trim();
+    let due_on = input
+        .due_on
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned);
 
     let mut v = Validate::new();
     v.required("title", title)
         .max_len("title", title, 200)
         .max_len("description", description, 20_000);
+    if let Some(ref due) = due_on {
+        v.check(
+            "due_on",
+            due.len() == 10 && Date::parse(due, DUE_ON_FORMAT).is_ok(),
+            "must be a valid YYYY-MM-DD date",
+        );
+    }
     v.finish()?;
 
     let mut tx = ctx.db.begin().await?;
@@ -136,7 +152,7 @@ async fn handle(
     .bind(number)
     .bind(title)
     .bind(description)
-    .bind(&input.due_on)
+    .bind(&due_on)
     .bind(&now_str)
     .bind(&now_str)
     .bind(&now_str)
@@ -270,6 +286,15 @@ mod tests {
             )
             .await;
         assert_eq!(bad_col.status, StatusCode::UNPROCESSABLE_ENTITY);
+
+        let bad_due = app
+            .post_json_with_cookie(
+                &format!("/api/boards/{board_id}/cards"),
+                &cookie,
+                &json!({ "title": "Bad due", "due_on": "not-a-date" }),
+            )
+            .await;
+        assert_eq!(bad_due.status, StatusCode::UNPROCESSABLE_ENTITY);
 
         let bad_board = app
             .post_json_with_cookie(

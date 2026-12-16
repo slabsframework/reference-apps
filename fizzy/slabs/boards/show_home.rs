@@ -31,6 +31,38 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<Respons
         if let Some((board_id,)) = first_board {
             return Ok(Redirect::to(&crate::routes::boards::show_board(&board_id)).into_response());
         }
+
+        let (jar, flash) = htmx::take_flash(&ctx.auth, jar);
+        let icon_url = ctx.assets.url("icon.svg");
+        let empty_body = maud! {
+            section class="fz-panel-centered space-y-5 text-center" {
+                div class="mx-auto fz-brand-mark fz-brand-mark-lg" {
+                    img src=(icon_url) alt="" class="w-full h-full";
+                }
+                div class="space-y-1.5" {
+                    h1 class="fz-signin-title" { "No boards available" }
+                    p class="text-sm text-muted-foreground" {
+                        "Your account does not have access to any boards in this workspace yet."
+                    }
+                }
+                form method="post" action=(crate::routes::web::sign_out_form()) hx-post=(crate::routes::web::sign_out_form()) {
+                    button class="fz-btn w-full py-2.5" type="submit" {
+                        (icons::logout(""))
+                        span { "Sign out" }
+                    }
+                }
+            }
+        };
+        return Ok((
+            jar,
+            crate::discovered_slabs::_layout::auth(
+                &ctx,
+                "No boards · Fizzy",
+                flash.as_ref(),
+                empty_body,
+            ),
+        )
+            .into_response());
     }
 
     let (jar, flash) = htmx::take_flash(&ctx.auth, jar);
@@ -59,7 +91,7 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<Respons
             @if crate::is_demo_mode() {
                 div class="fz-demo-box space-y-3 text-center" {
                     p class="text-xs font-medium text-foreground" {
-                        "Explore this live instance with the locked read-only demo workspace — no email required."
+                        "Explore this live instance with the locked read-only demo workspace. No email required."
                     }
                     form method="post" action=(crate::routes::auth::demo_sign_in()) {
                         button class="fz-btn fz-btn-reversed w-full" type="submit" {
@@ -76,7 +108,8 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<Respons
                      action=(crate::routes::web::request_magic_link_form())
                      hx-post=(crate::routes::web::request_magic_link_form())
                      hx-target="#magic-status"
-                     hx-swap="innerHTML" {
+                     hx-swap="innerHTML"
+                     data-swap-errors="429" {
                     label class="block space-y-1.5" {
                         span class="sr-only" { "Email address" }
                         input class="fz-input"
@@ -89,7 +122,7 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<Respons
                     }
                     div class="flex justify-center" {
                         button class="fz-btn fz-btn-link w-full py-2.5 text-base" type="submit" {
-                            span { "Let’s go" }
+                            span { "Let's go" }
                             (icons::arrow_right(""))
                         }
                     }
@@ -112,7 +145,8 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<Respons
                      action=(crate::routes::web::consume_magic_link_form())
                      hx-post=(crate::routes::web::consume_magic_link_form())
                      hx-target="#consume-error"
-                     hx-swap="innerHTML" {
+                     hx-swap="innerHTML"
+                     data-swap-errors="401,403,429" {
                     input class="fz-input"
                           name="email"
                           type="email"
@@ -182,6 +216,8 @@ mod tests {
         assert!(html.contains(r#"<meta name="robots" content="noindex, follow">"#));
         assert!(!html.contains(r#"rel="canonical""#));
         assert!(html.contains(r#"rel="apple-touch-icon""#));
+        assert!(html.contains(r#"rel="manifest" href="/manifest.webmanifest""#));
+        assert!(html.contains(r#"data-swap-errors="401,403,429""#));
 
         app.post_json(
             "/api/auth/magic-link",
@@ -212,5 +248,18 @@ mod tests {
             authed.headers.get(header::LOCATION).unwrap(),
             &format!("/boards/{board_id}")
         );
+
+        // Signed-in user with zero accessible boards sees signed-in empty state instead of guest sign-in
+        sqlx::query("DELETE FROM boards WHERE id = ?")
+            .bind(&board_id)
+            .execute(app.ctx.db.writer())
+            .await
+            .unwrap();
+        let no_boards = app.get_with_cookie("/", &cookie).await;
+        assert_eq!(no_boards.status, StatusCode::OK);
+        let empty_html = no_boards.text();
+        assert!(empty_html.contains("No boards available"));
+        assert!(empty_html.contains("/web/sign-out"));
+        assert!(!empty_html.contains("Sign in to Fizzy"));
     }
 }

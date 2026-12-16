@@ -3,7 +3,8 @@ use axum_extra::extract::CookieJar;
 use slabs::prelude::*;
 
 use crate::discovered_slabs::_board_ui::{
-    column_color_class, fetch_card_summary, render_card_dialog, render_card_preview, ColInfo,
+    column_color_class, fetch_card_summary, render_card_dialog, render_card_preview,
+    render_column_counts_oob, ColInfo,
 };
 use crate::discovered_slabs::_card_state::{
     apply, load_accessible_card_in_tx, persist_transition_in_tx, CardCommand, PersistContext,
@@ -71,9 +72,12 @@ async fn handle(
         false,
         false,
     );
+    let counts_oob =
+        render_column_counts_oob(&ctx, &card.board_id, &card.account_id, &columns).await?;
     let oob = maud! {
         (htmx::oob_delete(&format!("card-{card_id}")))
         (htmx::oob(&target_col, "afterbegin", card_html))
+        (counts_oob)
     };
     if persisted {
         ctx.realtime.scoped(&card.board_id).publish_html(

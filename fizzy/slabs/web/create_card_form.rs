@@ -8,7 +8,9 @@ use serde::Deserialize;
 use serde_json::json;
 use slabs::prelude::*;
 
-use crate::discovered_slabs::_board_ui::{fetch_card_summary, render_card_preview, ColInfo};
+use crate::discovered_slabs::_board_ui::{
+    fetch_card_summary, render_card_preview, render_column_counts_oob, ColInfo,
+};
 
 pub fn slab() -> SlabDef {
     SlabDef::post("/web/boards/{board_id}/cards", handle)
@@ -55,12 +57,17 @@ async fn handle(
                 }
             },
         );
-        return Ok(htmx::form_error_response(&headers, partial, full_page));
+        return Ok(htmx::form_error_retarget(
+            &headers,
+            "#board-form-error",
+            partial,
+            full_page,
+        ));
     }
 
     let mut tx = ctx.db.begin().await?;
-    let board: Option<(String,)> = sqlx::query_as(
-        "SELECT b.account_id FROM boards b
+    let board: Option<(String, String)> = sqlx::query_as(
+        "SELECT b.account_id, b.name FROM boards b
          JOIN users u ON u.id = ?
          LEFT JOIN accesses a ON a.board_id = b.id AND a.user_id = u.id
          WHERE b.id = ? AND b.account_id = u.account_id AND (b.all_access = 1 OR a.id IS NOT NULL)",
@@ -70,7 +77,7 @@ async fn handle(
     .fetch_optional(&mut *tx)
     .await?;
 
-    let Some((account_id,)) = board else {
+    let Some((account_id, board_name)) = board else {
         return Err(SlabError::forbidden("board not found or no access"));
     };
 
@@ -114,6 +121,41 @@ async fn handle(
     .execute(&mut *tx)
     .await?;
 
+    ctx.jobs
+        .enqueue_in_tx(
+            &mut tx,
+            "notify_card_watchers",
+            json!({
+                "account_id": account_id,
+                "board_id": board_id,
+                "card_id": card_id,
+                "actor_id": session.user_id,
+                "action": "card_published",
+                "summary": format!("New card #{number} in {board_name}: {title}"),
+            }),
+        )
+        .await?;
+
+    ctx.scoped(&board_id)
+        .webhooks
+        .dispatch_in_tx(
+            &mut tx,
+            "card_published",
+            &json!({ "card_id": card_id, "number": number, "title": title }),
+        )
+        .await?;
+
+    ctx.audit
+        .record_in_tx(
+            &mut tx,
+            Some(&session.user_id),
+            "card.created",
+            "card",
+            &card_id,
+            &json!({ "board_id": board_id, "title": title }),
+        )
+        .await?;
+
     let columns: Vec<ColInfo> = sqlx::query_as(
         "SELECT id, name, color FROM columns WHERE board_id = ? AND account_id = ? ORDER BY position ASC, created_at ASC",
     )
@@ -134,13 +176,32 @@ async fn handle(
         false,
         false,
     );
+    let counts_oob = render_column_counts_oob(&ctx, &board_id, &account_id, &columns).await?;
 
-    let oob = htmx::oob("col-triage-cards", "afterbegin", card_html);
+    let oob = maud! {
+        (htmx::oob_delete(&format!("card-{card_id}")))
+        (htmx::oob("col-triage-cards", "afterbegin", card_html))
+        (counts_oob)
+    };
     ctx.realtime
         .scoped(&board_id)
         .publish_html("events", "board-oob", oob.clone().into_string());
 
-    Ok(oob.into_response())
+    if !htmx::is_htmx(&headers) {
+        return Ok(htmx::flash_redirect(
+            &ctx.auth,
+            &headers,
+            jar,
+            &crate::routes::boards::show_board(&board_id),
+            &Flash::success("Card added."),
+        ));
+    }
+
+    Ok(maud! {
+        div id="board-form-error" hx-swap-oob="innerHTML" {}
+        (oob)
+    }
+    .into_response())
 }
 
 #[cfg(test)]
@@ -197,6 +258,13 @@ mod tests {
             )
             .await;
         assert_eq!(empty.status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(
+            empty
+                .headers
+                .get("hx-retarget")
+                .and_then(|v| v.to_str().ok()),
+            Some("#board-form-error")
+        );
         assert!(empty.text().contains("data-field-error=\"title\""));
 
         let too_long = format!("title={}", "a".repeat(201));
@@ -216,8 +284,27 @@ mod tests {
             .await;
         assert_eq!(res.status, StatusCode::OK);
         let html = res.text();
+        assert!(html.contains(r#"hx-swap-oob="delete""#));
         assert!(html.contains(r##"hx-swap-oob="afterbegin:#col-triage-cards""##));
+        assert!(html.contains(r#"id="col-triage-count" hx-swap-oob="innerHTML">1<"#));
         assert!(html.contains("Ship &lt;b&gt;HTMX&lt;/b&gt;"));
         assert_eq!(rx.try_recv().unwrap().event, "board-oob");
+
+        // Full parity with API: records card.created audit entry and enqueues watcher notification
+        let audits = app.audit_entries(10).await;
+        assert!(audits.iter().any(|a| a.action == "card.created"));
+        let drained = app.drain_jobs().await;
+        assert_eq!(drained, 1);
+
+        // Non-HTMX plain form submission redirects back to the board with a flash cookie
+        let plain = app
+            .post_plain_form_with_cookie(
+                &format!("/web/boards/{board_id}/cards"),
+                &cookie,
+                "title=No+JS+Card",
+            )
+            .await;
+        assert_eq!(plain.status, StatusCode::SEE_OTHER);
+        assert!(plain.cookie("slabs_flash").is_some());
     }
 }

@@ -115,5 +115,19 @@ mod tests {
         assert!(html.contains("Inspect steps and notes"));
         assert!(html.contains("Check modal rendering"));
         assert!(html.contains("Visible dialog comment"));
+        assert!(html.contains(r#"data-close-dialog="card-dialog""#));
+        assert!(html.contains(r#"id="comment-form-error""#));
+        assert!(html.contains("Maybe?"));
+
+        // Closed card dialog hides stage selector pills so users must reopen first
+        app.post_empty_with_cookie(&format!("/api/cards/{card_id}/closure"), &cookie)
+            .await;
+        let closed_dialog = app
+            .get_with_cookie(&format!("/web/cards/{card_id}"), &cookie)
+            .await;
+        assert_eq!(closed_dialog.status, StatusCode::OK);
+        let closed_html = closed_dialog.text();
+        assert!(closed_html.contains("Reopen Card"));
+        assert!(!closed_html.contains("fz-card-stages"));
     }
 }

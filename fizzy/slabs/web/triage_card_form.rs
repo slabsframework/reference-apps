@@ -4,7 +4,7 @@ use serde::Deserialize;
 use slabs::prelude::*;
 
 use crate::discovered_slabs::_board_ui::{
-    column_color_class, fetch_card_summary, render_card_preview, ColInfo,
+    column_color_class, fetch_card_summary, render_card_preview, render_column_counts_oob, ColInfo,
 };
 use crate::discovered_slabs::_card_state::{
     apply, column_refs, load_accessible_card_in_tx, persist_transition_in_tx, CardCommand,
@@ -19,6 +19,7 @@ pub fn slab() -> SlabDef {
 
 #[derive(Debug, Deserialize)]
 pub struct Input {
+    #[serde(default)]
     pub column_id: String,
 }
 
@@ -35,22 +36,34 @@ async fn handle(
         return Err(SlabError::not_found("card not found"));
     };
 
-    let col: Option<(String, String)> = sqlx::query_as(
-        "SELECT name, color FROM columns WHERE id = ? AND board_id = ? AND account_id = ?",
-    )
-    .bind(&input.column_id)
-    .bind(&card.board_id)
-    .bind(&card.account_id)
-    .fetch_optional(&mut *tx)
-    .await?;
-
-    let (belongs_to_board, col_name, col_color) = match col {
-        Some((name, color)) => (true, Some(name), color),
-        None => (false, None, String::new()),
+    let target_col_id = {
+        let trimmed = input.column_id.trim();
+        if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed)
+        }
     };
 
-    let (current_col_ref, target_col_ref) =
-        column_refs(card.column_id.as_deref(), Some(input.column_id.as_str()));
+    let (belongs_to_board, col_name, col_color) = if let Some(col_id) = target_col_id {
+        let col: Option<(String, String)> = sqlx::query_as(
+            "SELECT name, color FROM columns WHERE id = ? AND board_id = ? AND account_id = ?",
+        )
+        .bind(col_id)
+        .bind(&card.board_id)
+        .bind(&card.account_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+
+        match col {
+            Some((name, color)) => (true, Some(name), Some(color)),
+            None => (false, None, None),
+        }
+    } else {
+        (true, None, None)
+    };
+
+    let (current_col_ref, target_col_ref) = column_refs(card.column_id.as_deref(), target_col_id);
     let transition = apply(
         card.snapshot_with_column(current_col_ref),
         CardCommand::Triage {
@@ -75,7 +88,7 @@ async fn handle(
         &PersistContext {
             card: &card,
             actor_id: Some(&session.user_id),
-            target_column_id: Some(input.column_id.as_str()),
+            target_column_id: target_col_id,
             target_column_name: col_name.as_deref(),
             now_str: &now_str,
         },
@@ -93,20 +106,27 @@ async fn handle(
     tx.commit().await?;
 
     let (summary, board_name, _) = fetch_card_summary(&ctx, &card_id).await?;
-    let color_cls = column_color_class(&col_color);
+    let (target_container, color_cls, in_maybe) = match (target_col_id, col_color.as_deref()) {
+        (Some(cid), Some(hex)) => (format!("col-{cid}-cards"), column_color_class(hex), false),
+        (Some(cid), None) => (format!("col-{cid}-cards"), "fz-color-default", false),
+        (None, _) => ("col-triage-cards".to_string(), "fz-color-maybe", true),
+    };
     let card_html = render_card_preview(
         &summary,
         &board_name,
         &columns,
         color_cls,
-        false,
+        in_maybe,
         false,
         false,
     );
+    let counts_oob =
+        render_column_counts_oob(&ctx, &card.board_id, &card.account_id, &columns).await?;
 
     let oob = maud! {
         (htmx::oob_delete(&format!("card-{card_id}")))
-        (htmx::oob(&format!("col-{}-cards", input.column_id), "afterbegin", card_html))
+        (htmx::oob(&target_container, "afterbegin", card_html))
+        (counts_oob)
     };
 
     if persisted {
@@ -218,5 +238,25 @@ mod tests {
                 .await
                 .unwrap();
         assert_eq!(stored_col.as_deref(), Some(col_id));
+
+        // Submitting empty column_id sends the card back to Maybe? (#col-triage-cards)
+        let back = app
+            .post_form_with_cookie(
+                &format!("/web/cards/{card_id}/triage"),
+                &cookie,
+                "column_id=",
+            )
+            .await;
+        assert_eq!(back.status, StatusCode::OK);
+        let back_html = back.text();
+        assert!(back_html.contains(r##"hx-swap-oob="afterbegin:#col-triage-cards""##));
+        assert!(back_html.contains(r#"id="col-triage-count" hx-swap-oob="innerHTML">1<"#));
+        let (cleared_col,): (Option<String>,) =
+            sqlx::query_as("SELECT column_id FROM cards WHERE id = ?")
+                .bind(card_id)
+                .fetch_one(app.ctx.db.reader())
+                .await
+                .unwrap();
+        assert!(cleared_col.is_none());
     }
 }

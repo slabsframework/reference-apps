@@ -126,17 +126,32 @@ async fn handle(
         }
     };
 
-    if let Some(board_id) = &params.board_id {
+    if let Some(board_id) = params
+        .board_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         qb.push(" AND c.board_id = ");
         qb.push_bind(board_id);
     }
 
-    if let Some(column_id) = &params.column_id {
+    if let Some(column_id) = params
+        .column_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         qb.push(" AND c.column_id = ");
         qb.push_bind(column_id);
     }
 
-    if let Some(assignee_id) = &params.assignee_id {
+    if let Some(assignee_id) = params
+        .assignee_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         if assignee_id == "unassigned" {
             qb.push(" AND NOT EXISTS (SELECT 1 FROM assignments asg WHERE asg.card_id = c.id)");
         } else {
@@ -146,30 +161,49 @@ async fn handle(
         }
     }
 
-    if let Some(tag) = &params.tag {
+    if let Some(tag) = params
+        .tag
+        .as_deref()
+        .map(|s| s.trim().trim_start_matches('#').trim())
+        .filter(|s| !s.is_empty())
+    {
         qb.push(
             " AND EXISTS (
                 SELECT 1 FROM taggings tg
                 JOIN tags t ON t.id = tg.tag_id
                 WHERE tg.card_id = c.id AND lower(t.title) = lower(",
         );
-        qb.push_bind(tag.trim());
+        qb.push_bind(tag);
         qb.push("))");
     }
 
-    if params.golden == Some(true) {
-        qb.push(" AND g.id IS NOT NULL");
+    match params.golden {
+        Some(true) => {
+            qb.push(" AND g.id IS NOT NULL");
+        }
+        Some(false) => {
+            qb.push(" AND g.id IS NULL");
+        }
+        None => {}
     }
 
-    if params.pinned == Some(true) {
-        qb.push(" AND p.id IS NOT NULL");
+    match params.pinned {
+        Some(true) => {
+            qb.push(" AND p.id IS NOT NULL");
+        }
+        Some(false) => {
+            qb.push(" AND p.id IS NULL");
+        }
+        None => {}
     }
 
-    if let Some(raw_q) = &params.q {
+    if let Some(raw_q) = params.q.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         if let Some(fts) = slabs::db::fts5_query(raw_q) {
             qb.push(" AND c.id IN (SELECT card_id FROM cards_fts WHERE cards_fts MATCH ");
             qb.push_bind(fts);
             qb.push(")");
+        } else {
+            return Ok(Json(Output { cards: Vec::new() }));
         }
     }
 
@@ -256,7 +290,7 @@ mod tests {
 
         let open: Value = app
             .get_with_cookie(
-                "/api/cards?state=open&tag=priority&golden=true&assignee_id=unassigned&q=quantum",
+                "/api/cards?state=open&tag=%23priority&golden=true&assignee_id=unassigned&q=quantum",
                 &cookie,
             )
             .await
@@ -264,6 +298,27 @@ mod tests {
         let open_cards = open["cards"].as_array().unwrap();
         assert_eq!(open_cards.len(), 1);
         assert_eq!(open_cards[0]["id"], c1_id);
+
+        // golden=false excludes golden cards
+        let non_golden: Value = app
+            .get_with_cookie("/api/cards?state=open&golden=false", &cookie)
+            .await
+            .json();
+        assert!(non_golden["cards"].as_array().unwrap().is_empty());
+
+        // punctuation-only q returns no matches instead of falling back to all cards
+        let punct: Value = app
+            .get_with_cookie("/api/cards?state=open&q=!!!", &cookie)
+            .await
+            .json();
+        assert!(punct["cards"].as_array().unwrap().is_empty());
+
+        // empty optional query parameters are ignored rather than matching empty strings
+        let empty_params: Value = app
+            .get_with_cookie("/api/cards?state=open&tag=&board_id=", &cookie)
+            .await
+            .json();
+        assert_eq!(empty_params["cards"].as_array().unwrap().len(), 1);
 
         let closed: Value = app
             .get_with_cookie("/api/cards?state=closed", &cookie)

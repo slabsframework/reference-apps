@@ -35,3 +35,22 @@ document.addEventListener("click", (event) => {
     }
   }
 });
+
+document.addEventListener("htmx:beforeSwap", (event) => {
+  const elt = event.detail && event.detail.elt;
+  const status = event.detail && event.detail.xhr && event.detail.xhr.status;
+  if (!elt || !status) return;
+  const swapAttr = elt.getAttribute && elt.getAttribute("data-swap-errors");
+  if (!swapAttr) return;
+  const allowed = swapAttr.split(",").map((s) => Number(s.trim()));
+  if (allowed.includes(status)) {
+    event.detail.shouldSwap = true;
+    event.detail.isError = false;
+  }
+});
+
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("/sw.js").catch(() => {});
+  });
+}

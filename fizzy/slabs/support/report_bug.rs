@@ -178,7 +178,7 @@ fn sanitize_referer_path(headers: &HeaderMap) -> Option<String> {
         .filter(|&c| !c.is_control())
         .take(256)
         .collect();
-    if clean.is_empty() {
+    if !clean.starts_with('/') || clean.starts_with("//") || clean.contains('\\') {
         None
     } else {
         Some(clean)
@@ -534,5 +534,36 @@ mod tests {
         assert!(super::verify_attachment_magic_bytes("text/plain", b"abc\0def").is_err());
         assert!(super::resolve_attachment_content_type(Some("video/mp4"), "clip.mp4").is_err());
         assert!(super::resolve_attachment_content_type(Some("video/webm"), "clip.webm").is_err());
+    }
+
+    #[test]
+    fn sanitize_referer_rejects_unsafe_schemes_and_protocol_relative_paths() {
+        let mut headers = axum::http::HeaderMap::new();
+        headers.insert(
+            header::REFERER,
+            "https://issues.example.com/boards/brd_1?tab=open"
+                .parse()
+                .unwrap(),
+        );
+        assert_eq!(
+            super::sanitize_referer_path(&headers).as_deref(),
+            Some("/boards/brd_1")
+        );
+
+        for unsafe_ref in [
+            "javascript:alert(1)",
+            "//evil.example/phish",
+            "https://issues.example.com//evil.example/phish",
+            "/\\evil.example",
+            "data:text/html,<script>alert(1)</script>",
+        ] {
+            let mut h = axum::http::HeaderMap::new();
+            h.insert(header::REFERER, unsafe_ref.parse().unwrap());
+            assert_eq!(
+                super::sanitize_referer_path(&h),
+                None,
+                "expected {unsafe_ref} to be rejected"
+            );
+        }
     }
 }

@@ -2,7 +2,9 @@ use axum::extract::{Path, State};
 use axum_extra::extract::CookieJar;
 use slabs::prelude::*;
 
-use crate::discovered_slabs::_board_ui::render_card_dialog;
+use crate::discovered_slabs::_board_ui::{
+    column_color_class, fetch_card_summary, render_card_dialog, render_card_preview, ColInfo,
+};
 
 pub fn slab() -> SlabDef {
     SlabDef::post("/web/cards/{card_id}/steps/{step_id}/toggle", handle)
@@ -18,8 +20,8 @@ async fn handle(
     let session = ctx.auth.require_session(&jar).await?;
 
     let mut tx = ctx.db.begin().await?;
-    let existing: Option<(String, bool)> = sqlx::query_as(
-        "SELECT s.account_id, s.completed FROM steps s
+    let existing: Option<(String, String, bool)> = sqlx::query_as(
+        "SELECT s.account_id, c.board_id, s.completed FROM steps s
          JOIN cards c ON c.id = s.card_id
          JOIN boards b ON b.id = c.board_id
          JOIN users u ON u.id = ?
@@ -32,19 +34,63 @@ async fn handle(
     .fetch_optional(&mut *tx)
     .await?;
 
-    let Some((account_id, completed)) = existing else {
+    let Some((account_id, board_id, completed)) = existing else {
         return Err(SlabError::not_found("step not found"));
     };
 
+    let now_str = ctx.clock.now_rfc3339();
     sqlx::query("UPDATE steps SET completed = ? WHERE id = ? AND account_id = ?")
         .bind(!completed)
         .bind(&step_id)
         .bind(&account_id)
         .execute(&mut *tx)
         .await?;
+
+    sqlx::query(
+        "UPDATE cards SET last_active_at = ?, updated_at = ? WHERE id = ? AND account_id = ?",
+    )
+    .bind(&now_str)
+    .bind(&now_str)
+    .bind(&card_id)
+    .bind(&account_id)
+    .execute(&mut *tx)
+    .await?;
+
+    let columns: Vec<ColInfo> = sqlx::query_as(
+        "SELECT id, name, color FROM columns WHERE board_id = ? AND account_id = ? ORDER BY position ASC, created_at ASC",
+    )
+    .bind(&board_id)
+    .bind(&account_id)
+    .fetch_all(&mut *tx)
+    .await?;
+
     tx.commit().await?;
 
-    render_card_dialog(&ctx, &card_id).await
+    let (summary, board_name, col_color) = fetch_card_summary(&ctx, &card_id).await?;
+    let in_maybe = summary.column_id.is_none() && !summary.is_closed && !summary.is_postponed;
+    let color_cls = col_color
+        .as_deref()
+        .map_or("fz-color-maybe", column_color_class);
+    let card_oob = render_card_preview(
+        &summary,
+        &board_name,
+        &columns,
+        color_cls,
+        in_maybe,
+        false,
+        true,
+    );
+    ctx.realtime.scoped(&board_id).publish_html(
+        "events",
+        "board-oob",
+        card_oob.clone().into_string(),
+    );
+
+    let dialog = render_card_dialog(&ctx, &card_id).await?;
+    Ok(maud! {
+        (dialog)
+        (card_oob)
+    })
 }
 
 #[cfg(test)]
@@ -117,6 +163,7 @@ mod tests {
             StatusCode::NOT_FOUND
         );
 
+        let mut rx = app.ctx.realtime.scoped(&board_id).subscribe("events");
         let done = app
             .post_form_with_cookie(
                 &format!("/web/cards/{card_id}/steps/{step_id}/toggle"),
@@ -128,6 +175,8 @@ mod tests {
         let done_html = done.text();
         assert!(done_html.contains("✅"));
         assert!(done_html.contains("line-through"));
+        assert!(done_html.contains("hx-swap-oob=\"outerHTML\""));
+        assert_eq!(rx.try_recv().unwrap().event, "board-oob");
 
         let undone = app
             .post_form_with_cookie(

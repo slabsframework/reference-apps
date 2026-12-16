@@ -32,7 +32,7 @@ pub fn demo_read_only_mode() -> ReadOnlyMode {
         .allow(Method::POST, "/web/demo-sign-in")
         .allow(Method::POST, "/web/sign-out")
         .allow(Method::DELETE, "/api/session")
-        .message("Read-only demo mode — mutations are disabled on this public preview.")
+        .message("Read-only demo mode. Mutations are disabled on this public preview.")
 }
 
 /// Returns `true` if `method` + `path` is permitted while running in locked read-only demo mode.

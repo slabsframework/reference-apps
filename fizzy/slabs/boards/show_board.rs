@@ -113,7 +113,7 @@ async fn handle(
     let body = maud! {
         div class="fz-canvas min-h-screen flex flex-col"
             x-data="{}"
-            "@keydown.window"="if ($event.key === 'c' && !['INPUT','TEXTAREA','SELECT'].includes($event.target.tagName)) { $event.preventDefault(); $refs.newCard.focus(); }"
+            "@keydown.window"="if ($event.key === 'c' && !$event.metaKey && !$event.ctrlKey && !$event.altKey && !['INPUT','TEXTAREA','SELECT'].includes($event.target.tagName) && !$event.target.isContentEditable && !document.querySelector('dialog[open]')) { $event.preventDefault(); $refs.newCard.focus(); }"
             hx-ext="sse"
             sse-connect=(crate::routes::boards::board_sse(&board_id)) {
             // Hidden SSE sink applies standard HTMX hx-swap-oob updates for live multi-user Kanban sync
@@ -210,7 +210,7 @@ async fn handle(
                      action=(crate::routes::web::create_card_form(&board_id))
                      hx-post=(crate::routes::web::create_card_form(&board_id))
                      hx-swap="none"
-                     "hx-on::after-request"="this.reset()" {
+                     "hx-on::after-request"="if (event.detail.successful) this.reset()" {
                     input class="fz-composer-input"
                           name="title"
                           placeholder="Add a card… (press c)"
@@ -222,6 +222,7 @@ async fn handle(
                     }
                 }
             }
+            div id="board-form-error" class="mx-auto max-w-[var(--main-width)] px-[var(--main-padding)] pb-2 text-center text-xs font-semibold text-destructive empty:hidden" role="alert" {}
 
             div id="fizzy-shortcuts-popover"
                 popover="auto"
@@ -327,5 +328,8 @@ mod tests {
         assert!(html.contains("Ship board SSR"));
         assert!(html.contains("Up Next"));
         assert!(html.contains(r#"id="card-dialog" class="fz-dialog" aria-label="Card details""#));
+        assert!(html.contains(r#"id="board-form-error""#));
+        assert!(html.contains("!$event.metaKey &amp;&amp; !$event.ctrlKey"));
+        assert!(html.contains(r#"rel="manifest" href="/manifest.webmanifest""#));
     }
 }

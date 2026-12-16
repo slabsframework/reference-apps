@@ -38,6 +38,32 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     diff == 0
 }
 
+fn auth_error_response(
+    ctx: &AppCtx,
+    headers: &HeaderMap,
+    status: StatusCode,
+    message: &str,
+) -> Response {
+    if htmx::is_htmx(headers) {
+        return (status, maud! { (message) }).into_response();
+    }
+    (
+        status,
+        crate::discovered_slabs::_layout::auth(
+            ctx,
+            "Sign in · Fizzy",
+            None,
+            maud! {
+                section class="fz-panel-centered space-y-4 text-center" {
+                    p class="text-sm font-semibold text-destructive" { (message) }
+                    a class="fz-btn" href=(crate::routes::boards::show_home()) { "Back to sign in" }
+                }
+            },
+        ),
+    )
+        .into_response()
+}
+
 async fn handle(
     State(ctx): State<AppCtx>,
     ClientIp(ip): ClientIp,
@@ -80,10 +106,22 @@ async fn handle(
         return Ok(htmx::form_error_response(&headers, partial, full_page));
     }
 
-    ctx.rate_limit
-        .check_in("magic_consume_ip", &ip.to_string(), 20, 300)?;
-    ctx.rate_limit
-        .check_in("magic_consume_email", &email, 10, 300)?;
+    if ctx
+        .rate_limit
+        .check_in("magic_consume_ip", &ip.to_string(), 20, 300)
+        .is_err()
+        || ctx
+            .rate_limit
+            .check_in("magic_consume_email", &email, 10, 300)
+            .is_err()
+    {
+        return Ok(auth_error_response(
+            &ctx,
+            &headers,
+            StatusCode::TOO_MANY_REQUESTS,
+            "Too many verification attempts. Wait a few minutes and try again.",
+        ));
+    }
 
     let user_exists: Option<(String,)> = sqlx::query_as("SELECT id FROM users WHERE email = ?")
         .bind(&email)
@@ -100,11 +138,12 @@ async fn handle(
         .consume_magic_link(&email, expected_purpose, code)
         .await?
     else {
-        return Ok((
+        return Ok(auth_error_response(
+            &ctx,
+            &headers,
             StatusCode::UNAUTHORIZED,
-            maud! { "Invalid or expired magic link code." },
-        )
-            .into_response());
+            "Invalid or expired magic link code.",
+        ));
     };
 
     let mut tx = ctx.db.begin().await?;
@@ -142,21 +181,23 @@ async fn handle(
         } else {
             let provided = input.join_code.as_deref().map(str::trim).unwrap_or("");
             if provided.is_empty() {
-                return Ok((
+                return Ok(auth_error_response(
+                    &ctx,
+                    &headers,
                     StatusCode::FORBIDDEN,
-                    maud! { "A valid workspace join code is required to join this workspace." },
-                )
-                    .into_response());
+                    "A valid workspace join code is required to join this workspace.",
+                ));
             }
             let matched = existing_accounts.into_iter().find(|(_, stored)| {
                 !stored.is_empty() && constant_time_eq(stored.as_bytes(), provided.as_bytes())
             });
             let Some((aid, _)) = matched else {
-                return Ok((
+                return Ok(auth_error_response(
+                    &ctx,
+                    &headers,
                     StatusCode::FORBIDDEN,
-                    maud! { "Invalid workspace join code." },
-                )
-                    .into_response());
+                    "Invalid workspace join code.",
+                ));
             };
             (aid, "member".to_string(), false)
         };
@@ -307,6 +348,19 @@ mod tests {
             )
             .await;
         assert_eq!(wrong_code.status, StatusCode::UNAUTHORIZED);
+        assert!(!wrong_code.text().contains("<!DOCTYPE html>"));
+
+        let wrong_code_plain = app
+            .post_plain_form(
+                "/web/magic-link/consume",
+                "email=web@example.com&code=ZZZZZZ",
+            )
+            .await;
+        assert_eq!(wrong_code_plain.status, StatusCode::UNAUTHORIZED);
+        assert!(wrong_code_plain.text().contains("<!DOCTYPE html>"));
+        assert!(wrong_code_plain
+            .text()
+            .contains("Invalid or expired magic link code."));
 
         app.post_form("/web/magic-link", "email=web@example.com")
             .await;

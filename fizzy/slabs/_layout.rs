@@ -97,6 +97,11 @@ fn render(
         .robots(robots)
         .icon(ctx.assets.url("icon.svg"))
         .apple_touch_icon(ctx.assets.url("icon-512.png"))
+        .head(maud! {
+            link rel="manifest" href=(crate::routes::pwa::manifest());
+            meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)";
+            meta name="theme-color" content="#0f1b24" media="(prefers-color-scheme: dark)";
+        })
         .stylesheets(&ctx.assets.stylesheet_urls())
         .scripts(&ctx.assets.behavior_urls())
         .render()

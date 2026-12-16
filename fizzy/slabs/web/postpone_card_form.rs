@@ -2,6 +2,9 @@ use axum::extract::{Path, State};
 use axum_extra::extract::CookieJar;
 use slabs::prelude::*;
 
+use crate::discovered_slabs::_board_ui::{
+    fetch_card_summary, render_card_preview, render_column_counts_oob, ColInfo,
+};
 use crate::discovered_slabs::_card_state::{
     apply, load_accessible_card_in_tx, persist_transition_in_tx, CardCommand, PersistContext,
 };
@@ -9,7 +12,9 @@ use crate::discovered_slabs::_card_state::{
 pub fn slab() -> SlabDef {
     SlabDef::post("/web/cards/{card_id}/not-now", handle)
         .name("web.postpone_card_form")
-        .summary("HTMX Transaction Script: move card to Not Now and broadcast hx-swap-oob delete over SSE")
+        .summary(
+            "HTMX Transaction Script: move card to Not Now and broadcast hx-swap-oob move over SSE",
+        )
 }
 
 async fn handle(
@@ -40,9 +45,35 @@ async fn handle(
         },
     )
     .await?;
+
+    let columns: Vec<ColInfo> = sqlx::query_as(
+        "SELECT id, name, color FROM columns WHERE board_id = ? AND account_id = ? ORDER BY position ASC, created_at ASC",
+    )
+    .bind(&card.board_id)
+    .bind(&card.account_id)
+    .fetch_all(&mut *tx)
+    .await?;
+
     tx.commit().await?;
 
-    let oob = htmx::oob_delete(&format!("card-{card_id}"));
+    let (summary, board_name, _) = fetch_card_summary(&ctx, &card_id).await?;
+    let card_html = render_card_preview(
+        &summary,
+        &board_name,
+        &columns,
+        "fz-color-complete",
+        false,
+        false,
+        false,
+    );
+    let counts_oob =
+        render_column_counts_oob(&ctx, &card.board_id, &card.account_id, &columns).await?;
+
+    let oob = maud! {
+        (htmx::oob_delete(&format!("card-{card_id}")))
+        (htmx::oob("col-not-now-cards", "afterbegin", card_html))
+        (counts_oob)
+    };
     if persisted {
         ctx.realtime.scoped(&card.board_id).publish_html(
             "events",
@@ -115,6 +146,8 @@ mod tests {
         let html = res.text();
         assert!(html.contains(&format!("id=\"card-{card_id}\"")));
         assert!(html.contains("hx-swap-oob=\"delete\""));
+        assert!(html.contains(r##"hx-swap-oob="afterbegin:#col-not-now-cards""##));
+        assert!(html.contains(r#"id="col-not-now-count" hx-swap-oob="innerHTML">1<"#));
         assert_eq!(rx.try_recv().unwrap().event, "board-oob");
 
         let (nn_count,): (i64,) =

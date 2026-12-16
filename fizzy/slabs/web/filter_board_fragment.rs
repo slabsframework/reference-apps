@@ -62,12 +62,13 @@ async fn handle(
     let tag_filter = params
         .tag
         .as_deref()
-        .map(str::trim)
+        .map(|s| s.trim().trim_start_matches('#').trim())
         .filter(|s| !s.is_empty());
-    let fts_filter = params.q.as_deref().and_then(slabs::db::fts5_query);
+    let raw_q = params.q.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    let fts_filter = raw_q.and_then(slabs::db::fts5_query);
 
     // Unfiltered active board -> render full 3-zone Fizzy stage (Not Now | Maybe? | Columns | Done)
-    if params.state == "open" && tag_filter.is_none() && fts_filter.is_none() {
+    if params.state == "open" && tag_filter.is_none() && raw_q.is_none() {
         let all_cards: Vec<CardSummary> = sqlx::query_as(
             "SELECT c.id, c.column_id, c.number, c.title,
                     cu.name AS creator_name,
@@ -186,6 +187,16 @@ async fn handle(
         qb.push("))");
     }
 
+    if raw_q.is_some() && fts_filter.is_none() {
+        return Ok(render_filtered_grid(
+            &board_name,
+            &columns,
+            &[],
+            heading,
+            container_id,
+        ));
+    }
+
     if let Some(q) = fts_filter {
         qb.push(" AND c.id IN (SELECT card_id FROM cards_fts WHERE cards_fts MATCH ");
         qb.push_bind(q);
@@ -293,6 +304,13 @@ mod tests {
             .await;
         assert_eq!(filtered.status, StatusCode::OK);
         assert!(filtered.text().contains("Tailwind &lt;script&gt;"));
+
+        // Punctuation-only query returns empty filtered grid rather than full board
+        let punct = app
+            .get_with_cookie(&format!("/web/boards/{board_id}/cards?q=!!!"), &cookie)
+            .await;
+        assert_eq!(punct.status, StatusCode::OK);
+        assert!(punct.text().contains("No matching cards found."));
     }
 
     #[tokio::test]

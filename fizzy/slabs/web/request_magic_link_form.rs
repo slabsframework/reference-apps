@@ -1,6 +1,6 @@
 use axum::{
     extract::State,
-    http::HeaderMap,
+    http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
 };
 use serde::Deserialize;
@@ -49,9 +49,39 @@ async fn handle(
         return Ok(htmx::form_error_response(&headers, partial, full_page));
     }
 
-    ctx.rate_limit
-        .check_in("magic_req_ip", &ip.to_string(), 20, 60)?;
-    ctx.rate_limit.check_in("magic_req_email", &email, 5, 60)?;
+    if ctx
+        .rate_limit
+        .check_in("magic_req_ip", &ip.to_string(), 20, 60)
+        .is_err()
+        || ctx
+            .rate_limit
+            .check_in("magic_req_email", &email, 5, 60)
+            .is_err()
+    {
+        let msg = "Too many sign-in code requests. Wait a minute and try again.";
+        if htmx::is_htmx(&headers) {
+            return Ok((
+                StatusCode::TOO_MANY_REQUESTS,
+                maud! { span class="text-destructive font-semibold" { (msg) } },
+            )
+                .into_response());
+        }
+        return Ok((
+            StatusCode::TOO_MANY_REQUESTS,
+            crate::discovered_slabs::_layout::auth(
+                &ctx,
+                "Sign in · Fizzy",
+                None,
+                maud! {
+                    section class="fz-panel-centered space-y-4 text-center" {
+                        p class="text-sm font-semibold text-destructive" { (msg) }
+                        a class="fz-btn" href=(crate::routes::boards::show_home()) { "Back to sign in" }
+                    }
+                },
+            ),
+        )
+            .into_response());
+    }
 
     let existing: Option<(String,)> = sqlx::query_as("SELECT id FROM users WHERE email = ?")
         .bind(&email)
@@ -89,7 +119,10 @@ async fn handle(
                 from: ctx.mail.default_from().to_string(),
                 to: issued.email.clone(),
                 subject: format!("Your Fizzy sign-in code: {}", issued.code),
-                text_body: format!("Enter this 6-digit code to sign in: {}", issued.code),
+                text_body: format!(
+                    "Enter this 6-digit code to sign in to Fizzy:\n\n  {}\n\nExpires at {}.",
+                    issued.code, issued.expires_at
+                ),
                 html_body: Some(html_doc.into_string()),
             },
             None,
@@ -97,14 +130,30 @@ async fn handle(
         )
         .await?;
 
-    Ok(maud! {
+    let status_markup = maud! {
         "If that email is valid, a sign-in code has been sent."
         @if ctx.config.env.is_dev_or_test() {
             " Check "
             a class="underline" href="/_slabs/mail" target="_blank" { "/_slabs/mail" }
             "."
         }
+    };
+
+    if htmx::is_htmx(&headers) {
+        return Ok(status_markup.into_response());
     }
+
+    Ok(crate::discovered_slabs::_layout::auth(
+        &ctx,
+        "Check your email · Fizzy",
+        None,
+        maud! {
+            section class="fz-panel-centered space-y-4 text-center" {
+                p class="text-sm text-foreground" { (status_markup) }
+                a class="fz-btn" href=(crate::routes::boards::show_home()) { "Back to sign in" }
+            }
+        },
+    )
     .into_response())
 }
 
@@ -150,5 +199,12 @@ mod tests {
             .expect("magic link email should include html_body");
         assert!(html.contains("<!DOCTYPE html>"));
         assert!(html.contains(code));
+
+        let good_plain = app
+            .post_plain_form("/web/magic-link", "email=plain%40example.com")
+            .await;
+        assert_eq!(good_plain.status, StatusCode::OK);
+        assert!(good_plain.text().contains("<!DOCTYPE html>"));
+        assert!(good_plain.text().contains("Back to sign in"));
     }
 }

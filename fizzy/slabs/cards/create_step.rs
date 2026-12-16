@@ -67,16 +67,28 @@ async fn handle(
     .fetch_one(&mut *tx)
     .await?;
 
+    let now_str = ctx.clock.now_rfc3339();
     let step_id = id::new("stp");
     sqlx::query(
-        "INSERT INTO steps (id, account_id, card_id, content, completed, position)
-         VALUES (?, ?, ?, ?, 0, ?)",
+        "INSERT INTO steps (id, account_id, card_id, content, completed, position, created_at)
+         VALUES (?, ?, ?, ?, 0, ?, ?)",
     )
     .bind(&step_id)
     .bind(&account_id)
     .bind(&card_id)
     .bind(content)
     .bind(position)
+    .bind(&now_str)
+    .execute(&mut *tx)
+    .await?;
+
+    sqlx::query(
+        "UPDATE cards SET last_active_at = ?, updated_at = ? WHERE id = ? AND account_id = ?",
+    )
+    .bind(&now_str)
+    .bind(&now_str)
+    .bind(&card_id)
+    .bind(&account_id)
     .execute(&mut *tx)
     .await?;
 

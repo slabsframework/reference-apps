@@ -360,15 +360,15 @@ pub fn render_board_columns_stage(
         div class="fz-card-columns" {
             // Left zone: Not Now collapsible column
             div class="fz-card-columns__left" {
-                section class=(format!("fz-column fz-column--not-now {}", count_fill_class(not_now_count)))
+                section class=(format!("fz-column fz-column--not-now is-collapsed {}", count_fill_class(not_now_count)))
                         x-data="{ expanded: false }"
-                        ":class"="expanded ? 'is-expanded' : 'is-collapsed'" {
+                        ":class"="{ 'is-expanded': expanded, 'is-collapsed': !expanded }" {
                     header class="fz-col-header" {
                         button type="button"
                                class="fz-col-expander"
                                "@click"="expanded = !expanded"
                                ":aria-expanded"="expanded.toString()" {
-                            span class="fz-col-expander-count" { (not_now_count) }
+                            span id="col-not-now-count" class="fz-col-expander-count" { (not_now_count) }
                             span class="fz-col-expander-title" {
                                 span { "Not Now" }
                                 (icons::collapse("fz-col-collapse-icon"))
@@ -376,27 +376,24 @@ pub fn render_board_columns_stage(
                         }
                     }
                     div id="col-not-now-cards" class="fz-col-body" {
-                        @if not_now_cards.is_empty() {
-                            div class="fz-col-empty" { "Nothing parked in Not Now." }
-                        } @else {
-                            @for c in not_now_cards {
-                                (render_card_preview(c, board_name, columns, "fz-color-complete", false, false, false))
-                            }
+                        @for c in not_now_cards {
+                            (render_card_preview(c, board_name, columns, "fz-color-complete", false, false, false))
                         }
+                        div class="fz-col-empty" { "Nothing parked in Not Now." }
                     }
                 }
             }
 
             // Center zone: Maybe? (Untriaged stream + quick-add tool card)
-            section class=(format!("fz-column fz-column--maybe {}", count_fill_class(triage_count)))
+            section class=(format!("fz-column fz-column--maybe is-expanded {}", count_fill_class(triage_count)))
                     x-data="{ expanded: true }"
-                    ":class"="expanded ? 'is-expanded' : 'is-collapsed'" {
+                    ":class"="{ 'is-expanded': expanded, 'is-collapsed': !expanded }" {
                 header class="fz-col-header" {
                     button type="button"
                            class="fz-col-expander"
                            "@click"="expanded = !expanded"
                            ":aria-expanded"="expanded.toString()" {
-                        span class="fz-col-expander-count" { (triage_count) }
+                        span id="col-triage-count" class="fz-col-expander-count" { (triage_count) }
                         span class="fz-col-expander-title" {
                             span class="fz-col-dot" aria-hidden="true" {}
                             span { "Maybe?" }
@@ -410,7 +407,7 @@ pub fn render_board_columns_stage(
                          action=(crate::routes::web::create_card_form(board_id))
                          hx-post=(crate::routes::web::create_card_form(board_id))
                          hx-swap="none"
-                         "hx-on::after-request"="this.reset()" {
+                         "hx-on::after-request"="if (event.detail.successful) this.reset()" {
                         input class="fz-board-tools-input"
                               name="title"
                               placeholder="Add a card to Maybe?…"
@@ -422,13 +419,10 @@ pub fn render_board_columns_stage(
                     }
                 }
                 div id="col-triage-cards" class="fz-col-body" {
-                    @if triage_cards.is_empty() {
-                        div class="fz-col-empty" { "Ideas land here first." }
-                    } @else {
-                        @for c in &triage_cards {
-                            (render_card_preview(c, board_name, columns, "fz-color-maybe", true, false, false))
-                        }
+                    @for c in &triage_cards {
+                        (render_card_preview(c, board_name, columns, "fz-color-maybe", true, false, false))
                     }
+                    div class="fz-col-empty" { "Ideas land here first." }
                 }
             }
 
@@ -441,15 +435,15 @@ pub fn render_board_columns_stage(
                         .filter(|c| c.column_id.as_deref() == Some(col.id.as_str()))
                         .collect();
                     @let col_count = col_cards.len();
-                    section class=(format!("fz-column {color_cls} {}", count_fill_class(col_count)))
+                    section class=(format!("fz-column {color_cls} is-expanded {}", count_fill_class(col_count)))
                             x-data="{ expanded: true }"
-                            ":class"="expanded ? 'is-expanded' : 'is-collapsed'" {
+                            ":class"="{ 'is-expanded': expanded, 'is-collapsed': !expanded }" {
                         header class="fz-col-header" {
                             button type="button"
                                    class="fz-col-expander"
                                    "@click"="expanded = !expanded"
                                    ":aria-expanded"="expanded.toString()" {
-                                span class="fz-col-expander-count" { (col_count) }
+                                span id=(format!("col-{}-count", col.id)) class="fz-col-expander-count" { (col_count) }
                                 span class="fz-col-expander-title" {
                                     span class="fz-col-dot" aria-hidden="true" {}
                                     span { (col.name) }
@@ -458,27 +452,24 @@ pub fn render_board_columns_stage(
                             }
                         }
                         div id=(format!("col-{}-cards", col.id)) class="fz-col-body" {
-                            @if col_cards.is_empty() {
-                                div class="fz-col-empty" { "No cards in " (col.name) "." }
-                            } @else {
-                                @for c in &col_cards {
-                                    (render_card_preview(c, board_name, columns, color_cls, false, false, false))
-                                }
+                            @for c in &col_cards {
+                                (render_card_preview(c, board_name, columns, color_cls, false, false, false))
                             }
+                            div class="fz-col-empty" { "No cards in " (col.name) "." }
                         }
                     }
                 }
 
                 // Done collapsible vertical pill
-                section class=(format!("fz-column fz-column--done {}", count_fill_class(closed_count)))
+                section class=(format!("fz-column fz-column--done is-collapsed {}", count_fill_class(closed_count)))
                         x-data="{ expanded: false }"
-                        ":class"="expanded ? 'is-expanded' : 'is-collapsed'" {
+                        ":class"="{ 'is-expanded': expanded, 'is-collapsed': !expanded }" {
                     header class="fz-col-header" {
                         button type="button"
                                class="fz-col-expander"
                                "@click"="expanded = !expanded"
                                ":aria-expanded"="expanded.toString()" {
-                            span class="fz-col-expander-count" { (closed_count) }
+                            span id="col-done-count" class="fz-col-expander-count" { (closed_count) }
                             span class="fz-col-expander-title" {
                                 span { "Done" }
                                 (icons::collapse("fz-col-collapse-icon"))
@@ -486,13 +477,10 @@ pub fn render_board_columns_stage(
                         }
                     }
                     div id="col-done-cards" class="fz-col-body" {
-                        @if closed_cards.is_empty() {
-                            div class="fz-col-empty" { "Completed cards gather here." }
-                        } @else {
-                            @for c in closed_cards {
-                                (render_card_preview(c, board_name, columns, "fz-color-complete", false, false, false))
-                            }
+                        @for c in closed_cards {
+                            (render_card_preview(c, board_name, columns, "fz-color-complete", false, false, false))
                         }
+                        div class="fz-col-empty" { "Completed cards gather here." }
                     }
                 }
             }
@@ -569,6 +557,56 @@ struct CommentRow {
     author_name: Option<String>,
     body: String,
     created_at: String,
+}
+
+/// Render OOB innerHTML updates for every column count badge on a board.
+pub async fn render_column_counts_oob(
+    ctx: &AppCtx,
+    board_id: &str,
+    account_id: &str,
+    columns: &[ColInfo],
+) -> SlabResult<Markup> {
+    let rows: Vec<(Option<String>, bool, bool)> = sqlx::query_as(
+        "SELECT c.column_id,
+                (cl.id IS NOT NULL) AS is_closed,
+                (nn.id IS NOT NULL) AS is_postponed
+         FROM cards c
+         LEFT JOIN closures cl ON cl.card_id = c.id
+         LEFT JOIN card_not_nows nn ON nn.card_id = c.id
+         WHERE c.board_id = ? AND c.account_id = ? AND c.status = 'published'",
+    )
+    .bind(board_id)
+    .bind(account_id)
+    .fetch_all(ctx.db.reader())
+    .await?;
+
+    let mut triage_count: usize = 0;
+    let mut not_now_count: usize = 0;
+    let mut done_count: usize = 0;
+    let mut col_counts: Vec<(&str, usize)> = columns.iter().map(|c| (c.id.as_str(), 0)).collect();
+
+    for (column_id, is_closed, is_postponed) in &rows {
+        if *is_closed {
+            done_count += 1;
+        } else if *is_postponed {
+            not_now_count += 1;
+        } else if let Some(cid) = column_id.as_deref() {
+            if let Some((_, count)) = col_counts.iter_mut().find(|(id, _)| *id == cid) {
+                *count += 1;
+            }
+        } else {
+            triage_count += 1;
+        }
+    }
+
+    Ok(maud! {
+        span id="col-not-now-count" hx-swap-oob="innerHTML" { (not_now_count) }
+        span id="col-triage-count" hx-swap-oob="innerHTML" { (triage_count) }
+        @for (cid, count) in &col_counts {
+            span id=(format!("col-{cid}-count")) hx-swap-oob="innerHTML" { (count) }
+        }
+        span id="col-done-count" hx-swap-oob="innerHTML" { (done_count) }
+    })
 }
 
 /// Fetch and render a single card summary by ID (for OOB card fragments after mutations).
@@ -753,11 +791,15 @@ pub async fn render_card_dialog(ctx: &AppCtx, card_id: &str) -> SlabResult<Marku
                 div class="fz-perma-actions" {
                     @if !card.is_closed && !card.is_postponed {
                         button type="button"
-                               class="fz-btn text-xs"
-                               ":class"="golden ? 'fz-action-pill-gold-active' : ''"
-                               "@click"="golden = !golden"
+                               class=(if card.is_golden {
+                                   "fz-btn text-xs fz-action-pill-gold-active"
+                               } else {
+                                   "fz-btn text-xs"
+                               })
+                               ":class"="{ 'fz-action-pill-gold-active': golden }"
                                hx-post=(crate::routes::web::toggle_gold_form(&card.id))
-                               hx-swap="none" {
+                               hx-swap="none"
+                               "hx-on::after-request"="if (event.detail.successful) golden = !golden" {
                             (icons::golden_ticket(""))
                             span x-text="golden ? 'Golden Ticket' : 'Make Golden'" {
                                 (if card.is_golden { "Golden Ticket" } else { "Make Golden" })
@@ -767,7 +809,7 @@ pub async fn render_card_dialog(ctx: &AppCtx, card_id: &str) -> SlabResult<Marku
                                class="fz-btn text-xs"
                                hx-post=(crate::routes::web::postpone_card_form(&card.id))
                                hx-swap="none"
-                               data-close-dialog="card-dialog" {
+                               "hx-on::after-request"="if (event.detail.successful) document.getElementById('card-dialog')?.close()" {
                             (icons::history(""))
                             span { "Not Now" }
                         }
@@ -775,7 +817,7 @@ pub async fn render_card_dialog(ctx: &AppCtx, card_id: &str) -> SlabResult<Marku
                                class="fz-btn fz-btn-positive text-xs"
                                hx-post=(crate::routes::web::close_card_form(&card.id))
                                hx-swap="none"
-                               data-close-dialog="card-dialog" {
+                               "hx-on::after-request"="if (event.detail.successful) document.getElementById('card-dialog')?.close()" {
                             (icons::check_circle(""))
                             span { "Done" }
                         }
@@ -793,6 +835,7 @@ pub async fn render_card_dialog(ctx: &AppCtx, card_id: &str) -> SlabResult<Marku
                 form method="dialog" {
                     button type="submit"
                            class="fz-btn fz-btn-circle"
+                           data-close-dialog="card-dialog"
                            aria-label="Close dialog" {
                         (icons::close(""))
                     }
@@ -806,7 +849,7 @@ pub async fn render_card_dialog(ctx: &AppCtx, card_id: &str) -> SlabResult<Marku
                 } else {
                     format!("fz-card fz-perma-card {color_cls}")
                 })
-                        ":class"="golden ? 'fz-card-golden border-yellow-500/70' : ''" {
+                        ":class"="{ 'fz-card-golden': golden, 'border-yellow-500/70': golden }" {
                     header class="fz-card-header" {
                         div class="fz-card-board" {
                             span class="fz-card-id" { "No. " (card.number) }
@@ -883,10 +926,23 @@ pub async fn render_card_dialog(ctx: &AppCtx, card_id: &str) -> SlabResult<Marku
                             }
                         }
 
-                        // Right-hand column stage selector pills
-                        @if !columns.is_empty() {
+                        // Right-hand column stage selector pills (active cards only)
+                        @if !card.is_closed && !card.is_postponed && !columns.is_empty() {
                             aside class="fz-card-stages" aria-label="Column stage" {
                                 span class="fz-stage-label" { "Stage" }
+                                button type="button"
+                                       class=(if card.column_id.is_none() {
+                                           "fz-stage-pill fz-stage-pill-current"
+                                       } else {
+                                           "fz-stage-pill"
+                                       })
+                                       ":class"="{ 'fz-stage-pill-current': activeCol === '' }"
+                                       hx-post=(crate::routes::web::triage_card_form(&card.id))
+                                       hx-vals=(json!({ "column_id": "" }).to_string())
+                                       hx-swap="none"
+                                       "hx-on::after-request"="if (event.detail.successful) activeCol = ''" {
+                                    span { "Maybe?" }
+                                }
                                 @for col in &columns {
                                     @let is_current = card.column_id.as_deref() == Some(col.id.as_str());
                                     @let col_id_js = json!(col.id).to_string();
@@ -896,11 +952,11 @@ pub async fn render_card_dialog(ctx: &AppCtx, card_id: &str) -> SlabResult<Marku
                                            } else {
                                                "fz-stage-pill"
                                            })
-                                           ":class"=(format!("activeCol === {col_id_js} ? 'fz-stage-pill-current' : ''"))
-                                           "@click"=(format!("activeCol = {col_id_js}"))
+                                           ":class"=(format!("{{ 'fz-stage-pill-current': activeCol === {col_id_js} }}"))
                                            hx-post=(crate::routes::web::triage_card_form(&card.id))
                                            hx-vals=(json!({ "column_id": col.id }).to_string())
-                                           hx-swap="none" {
+                                           hx-swap="none"
+                                           "hx-on::after-request"=(format!("if (event.detail.successful) activeCol = {col_id_js}")) {
                                         span { (col.name) }
                                     }
                                 }
@@ -977,13 +1033,14 @@ pub async fn render_card_dialog(ctx: &AppCtx, card_id: &str) -> SlabResult<Marku
                      hx-post=(crate::routes::web::create_comment_form(&card.id))
                      hx-target="#card-dialog-body"
                      hx-swap="morph:innerHTML"
-                     "hx-on::after-request"="this.reset()" {
+                     "hx-on::after-request"="if (event.detail.successful) this.reset()" {
                     input class="fz-pill-input flex-1"
                           name="body"
                           placeholder="Write a comment…"
                           required;
                     button class="fz-btn fz-btn-link" type="submit" { "Post" }
                 }
+                div id="comment-form-error" class="text-xs font-semibold text-destructive empty:hidden" role="alert" {}
             }
         }
     })

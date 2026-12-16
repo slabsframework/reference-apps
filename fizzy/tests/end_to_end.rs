@@ -281,7 +281,7 @@ async fn fizzy_full_workflow_magic_link_bearer_filters_webhooks_and_entropy() {
     assert_eq!(audit_entries[0]["target_id"], card1_id);
 
     // 14. Inbound webhook timestamp-bound HMAC verification, timestamp window, and replay idempotency
-    let inbound_secret = std::env::var("SLABS_INBOUND_WEBHOOK_SECRET")
+    let inbound_secret = std::env::var("FIZZY_INBOUND_WEBHOOK_SECRET")
         .ok()
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| "whsec_fizzy_test_inbound_secret".to_string());

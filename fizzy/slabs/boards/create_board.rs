@@ -46,6 +46,13 @@ async fn handle(
     let name = input.name.trim();
     let mut v = Validate::new();
     v.required("name", name).max_len("name", name, 100);
+    if let Some(days) = input.auto_postpone_days {
+        v.check(
+            "auto_postpone_days",
+            (1..=3650).contains(&days),
+            "must be between 1 and 3650 days",
+        );
+    }
     v.finish()?;
 
     let mut tx = ctx.db.begin().await?;
@@ -147,6 +154,17 @@ mod tests {
             .post_json_with_cookie("/api/boards", &cookie, &json!({ "name": "   " }))
             .await;
         assert_eq!(blank.status, StatusCode::UNPROCESSABLE_ENTITY);
+
+        for invalid_days in [0, -7, 4000] {
+            let bad_days = app
+                .post_json_with_cookie(
+                    "/api/boards",
+                    &cookie,
+                    &json!({ "name": "Bad Window", "auto_postpone_days": invalid_days }),
+                )
+                .await;
+            assert_eq!(bad_days.status, StatusCode::UNPROCESSABLE_ENTITY);
+        }
 
         let created = app
             .post_json_with_cookie(

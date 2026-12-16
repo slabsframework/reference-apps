@@ -5,15 +5,18 @@ use axum::{
 };
 use axum_extra::extract::CookieJar;
 use serde::Deserialize;
+use serde_json::json;
 use slabs::prelude::*;
 
-use crate::discovered_slabs::_board_ui::render_card_dialog;
+use crate::discovered_slabs::_board_ui::{
+    column_color_class, fetch_card_summary, render_card_dialog, render_card_preview, ColInfo,
+};
 
 pub fn slab() -> SlabDef {
     SlabDef::post("/web/cards/{card_id}/comments", handle)
         .name("web.create_comment_form")
         .summary(
-            "HTMX modal Transaction Script: add comment and morph-refresh the Card Detail <dialog>",
+            "HTMX modal Transaction Script: add comment, record event & webhook, notify watchers, and morph-refresh the Card Detail <dialog>",
         )
 }
 
@@ -34,8 +37,8 @@ async fn handle(
     let body = input.body.trim();
 
     let mut tx = ctx.db.begin().await?;
-    let card: Option<(String,)> = sqlx::query_as(
-        "SELECT c.account_id FROM cards c
+    let card: Option<(String, String, i64, String)> = sqlx::query_as(
+        "SELECT c.account_id, c.board_id, c.number, c.title FROM cards c
          JOIN boards b ON b.id = c.board_id
          JOIN users u ON u.id = ?
          LEFT JOIN accesses a ON a.board_id = b.id AND a.user_id = u.id
@@ -46,7 +49,7 @@ async fn handle(
     .fetch_optional(&mut *tx)
     .await?;
 
-    let Some((account_id,)) = card else {
+    let Some((account_id, board_id, number, title)) = card else {
         return Err(SlabError::not_found("card not found"));
     };
 
@@ -69,20 +72,26 @@ async fn handle(
                     section class="fz-panel-centered space-y-4 text-center" {
                         (error_summary(v.errors()))
                         (field_error(v.errors(), "body"))
-                        a class="fz-btn" href=(crate::routes::boards::show_home()) { "Back to Fizzy" }
+                        a class="fz-btn" href=(crate::routes::boards::show_board(&board_id)) { "Back to board" }
                     }
                 }
             },
         );
-        return Ok(htmx::form_error_response(&headers, partial, full_page));
+        return Ok(htmx::form_error_retarget(
+            &headers,
+            "#comment-form-error",
+            partial,
+            full_page,
+        ));
     }
 
     let now_str = ctx.clock.now_rfc3339();
+    let comment_id = id::new("cmt");
     sqlx::query(
         "INSERT INTO comments (id, account_id, card_id, creator_id, body, is_system, created_at)
          VALUES (?, ?, ?, ?, ?, 0, ?)",
     )
-    .bind(id::new("cmt"))
+    .bind(&comment_id)
     .bind(&account_id)
     .bind(&card_id)
     .bind(&session.user_id)
@@ -100,10 +109,92 @@ async fn handle(
     .bind(&account_id)
     .execute(&mut *tx)
     .await?;
+
+    sqlx::query(
+        "INSERT INTO events (id, account_id, board_id, card_id, creator_id, action, particulars_json, created_at)
+         VALUES (?, ?, ?, ?, ?, 'comment_created', ?, ?)",
+    )
+    .bind(id::new("evt"))
+    .bind(&account_id)
+    .bind(&board_id)
+    .bind(&card_id)
+    .bind(&session.user_id)
+    .bind(json!({ "comment_id": comment_id }).to_string())
+    .bind(&now_str)
+    .execute(&mut *tx)
+    .await?;
+
+    ctx.jobs
+        .enqueue_in_tx(
+            &mut tx,
+            "notify_card_watchers",
+            json!({
+                "account_id": account_id,
+                "board_id": board_id,
+                "card_id": card_id,
+                "actor_id": session.user_id,
+                "action": "comment_created",
+                "summary": format!("New comment on #{number} ({title})"),
+            }),
+        )
+        .await?;
+
+    ctx.scoped(&board_id)
+        .webhooks
+        .dispatch_in_tx(
+            &mut tx,
+            "comment_created",
+            &json!({ "card_id": card_id, "comment_id": comment_id, "number": number, "body": body }),
+        )
+        .await?;
+
+    let columns: Vec<ColInfo> = sqlx::query_as(
+        "SELECT id, name, color FROM columns WHERE board_id = ? AND account_id = ? ORDER BY position ASC, created_at ASC",
+    )
+    .bind(&board_id)
+    .bind(&account_id)
+    .fetch_all(&mut *tx)
+    .await?;
+
     tx.commit().await?;
 
-    // Re-render authoritative card modal; Idiomorph morphs only the newly appended comment!
-    Ok(render_card_dialog(&ctx, &card_id).await?.into_response())
+    let (summary, board_name, col_color) = fetch_card_summary(&ctx, &card_id).await?;
+    let in_maybe = summary.column_id.is_none() && !summary.is_closed && !summary.is_postponed;
+    let color_cls = col_color
+        .as_deref()
+        .map_or("fz-color-maybe", column_color_class);
+    let card_oob = render_card_preview(
+        &summary,
+        &board_name,
+        &columns,
+        color_cls,
+        in_maybe,
+        false,
+        true,
+    );
+    ctx.realtime.scoped(&board_id).publish_html(
+        "events",
+        "board-oob",
+        card_oob.clone().into_string(),
+    );
+
+    if !htmx::is_htmx(&headers) {
+        return Ok(htmx::flash_redirect(
+            &ctx.auth,
+            &headers,
+            jar,
+            &crate::routes::boards::show_board(&board_id),
+            &Flash::success("Comment added."),
+        ));
+    }
+
+    // Re-render authoritative card modal + OOB update the card's comment counter on the board
+    let dialog = render_card_dialog(&ctx, &card_id).await?;
+    Ok(maud! {
+        (dialog)
+        (card_oob)
+    }
+    .into_response())
 }
 
 #[cfg(test)]
@@ -199,7 +290,7 @@ mod tests {
         assert_eq!(idor.status, StatusCode::NOT_FOUND);
         assert!(!idor.text().contains("Top Secret Acquisition"));
 
-        // Owner posting an empty comment receives 422 with structured field_error markup
+        // Owner posting an empty comment receives 422 retargeted to #comment-form-error
         let empty = app
             .post_form_with_cookie(
                 &format!("/web/cards/{priv_card_id}/comments"),
@@ -208,6 +299,37 @@ mod tests {
             )
             .await;
         assert_eq!(empty.status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(
+            empty
+                .headers
+                .get("hx-retarget")
+                .and_then(|v| v.to_str().ok()),
+            Some("#comment-form-error")
+        );
         assert!(empty.text().contains("data-field-error=\"body\""));
+
+        // Owner posting a valid comment records an event, enqueues watcher job, and broadcasts OOB card preview
+        let mut rx = app.ctx.realtime.scoped(priv_board_id).subscribe("events");
+        let posted = app
+            .post_form_with_cookie(
+                &format!("/web/cards/{priv_card_id}/comments"),
+                &owner_cookie,
+                "body=Shipped+via+dialog",
+            )
+            .await;
+        assert_eq!(posted.status, StatusCode::OK);
+        let html = posted.text();
+        assert!(html.contains("Shipped via dialog"));
+        assert!(html.contains("hx-swap-oob=\"outerHTML\""));
+        assert_eq!(rx.try_recv().unwrap().event, "board-oob");
+
+        let (evt_count,): (i64,) = sqlx::query_as(
+            "SELECT COUNT(*) FROM events WHERE card_id = ? AND action = 'comment_created'",
+        )
+        .bind(priv_card_id)
+        .fetch_one(app.ctx.db.reader())
+        .await
+        .unwrap();
+        assert_eq!(evt_count, 1);
     }
 }

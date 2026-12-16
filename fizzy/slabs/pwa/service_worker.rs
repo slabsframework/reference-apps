@@ -51,11 +51,15 @@ self.addEventListener("fetch", (event) => {
     event.respondWith(
       caches.open(CACHE_NAME).then((cache) =>
         cache.match(req).then((cached) => {
-          const network = fetch(req).then((res) => {
+          const revalidate = fetch(req).then((res) => {
             if (res.ok) cache.put(req, res.clone());
             return res;
           });
-          return cached || network;
+          if (cached) {
+            event.waitUntil(revalidate.catch(() => {}));
+            return cached;
+          }
+          return revalidate;
         })
       )
     );
@@ -65,10 +69,13 @@ self.addEventListener("fetch", (event) => {
   if (req.mode === "navigate") {
     event.respondWith(
       fetch(req).catch(() =>
-        new Response("<h1>Offline</h1><p>Reconnect to continue using Fizzy.</p>", {
-          status: 503,
-          headers: { "Content-Type": "text/html; charset=utf-8" },
-        })
+        new Response(
+          "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Offline · Fizzy</title><style>body{font-family:system-ui,sans-serif;max-width:32rem;margin:4rem auto;padding:0 1.25rem;line-height:1.5}</style></head><body><h1>Offline</h1><p>Reconnect to continue using Fizzy.</p></body></html>",
+          {
+            status: 503,
+            headers: { "Content-Type": "text/html; charset=utf-8" },
+          }
+        )
       )
     );
   }

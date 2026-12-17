@@ -1,8 +1,19 @@
-# Beacon Probes homepage
+# Beacon Probes website
 
-Open [beacon/index.html](beacon/index.html) in a browser. The page uses local assets and needs no build step. Its status example uses sample data. The live status and sign-in links open the Fly app.
+The homepage uses sample data for the checkout outage. The live status and sign-in links open the Fly app.
 
-[Publish Beacon homepage](../.github/workflows/beacon-site.yml) uploads only `sites/beacon/` to GitHub Pages when that directory or its workflow changes on `main`. Run the workflow manually on `main` to republish. Keep this guide outside the published directory.
+To build both pages, run these commands at the repository root with Node.js 20 or later.
+
+```sh
+npm ci --prefix sites --ignore-scripts
+output=$(mktemp -d)
+node sites/build.mjs "$output"
+python3 -m http.server 8000 --bind 127.0.0.1 --directory "$output"
+```
+
+Open [the homepage](http://127.0.0.1:8000/) or [the setup guide](http://127.0.0.1:8000/deploy/). Edit [DEPLOY.md](../beacon/DEPLOY.md) to update the guide. The build copies the static files in `sites/beacon/` and renders the guide as `deploy/index.html`. The Beacon app ships separately.
+
+[Publish Beacon homepage](../.github/workflows/beacon-site.yml) publishes that output to GitHub Pages when `sites/`, `beacon/DEPLOY.md` or the workflow changes on `main`. You can also run the workflow manually on `main`.
 
 ## Domain setup
 

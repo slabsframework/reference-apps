@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 440" preserveAspectRatio="none">
+  <defs>
+    <path id="coast" d="M-20 323C92 353 86 254 65 208S30 129 109 115 149 67 201 57 279 12 256-30"/>
+    <g id="soundings" fill="none" stroke="#98e1ec" stroke-width="1.4">
+      <use href="#coast" opacity=".32"/>
+      <use href="#coast" transform="scale(.89 .95)" opacity=".22"/>
+      <use href="#coast" transform="scale(.75 .9)" opacity=".18"/>
+      <use href="#coast" transform="scale(.63 .83)" opacity=".15"/>
+      <use href="#coast" transform="scale(.5 .74)" opacity=".14"/>
+      <use href="#coast" transform="scale(1.11 1.06)" opacity=".18"/>
+      <use href="#coast" transform="scale(1.23 1.13)" opacity=".12"/>
+      <use href="#coast" transform="scale(1.35 1.22)" opacity=".08"/>
+    </g>
+  </defs>
+  <use href="#soundings"/>
+  <use href="#soundings" transform="translate(1200 440) rotate(180)"/>
+</svg>

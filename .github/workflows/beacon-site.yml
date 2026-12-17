@@ -4,7 +4,8 @@ on:
   push:
     branches: [main]
     paths:
-      - sites/beacon/**
+      - sites/**
+      - beacon/DEPLOY.md
       - .github/workflows/beacon-site.yml
   workflow_dispatch:
 
@@ -24,10 +25,19 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          sparse-checkout: sites/beacon
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /sites/
+            /beacon/DEPLOY.md
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: npm ci --prefix sites --ignore-scripts
+      - run: node sites/build.mjs _site
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
-          path: sites/beacon
+          path: _site
 
   publish:
     # The Pages artifact becomes visible to deploy-pages after the upload job finishes.

@@ -6,68 +6,67 @@
 <meta name="robots" content="noindex, nofollow">
 <title>Access restricted · Beacon Probes</title>
 <style>
+/* Slabs uses the first 12 hex digits of the font's SHA-256 in its URL. */
+@font-face {
+  font-family: Fraunces;
+  src: url("/assets/86681791d0e7/fraunces.woff2") format("woff2");
+  font-weight: 800;
+  font-display: swap;
+}
 :root {
   color-scheme: light dark;
-  --bc-page-bg: #fafafa;
-  --bc-surface: #ffffff;
-  --bc-surface-subtle: #f4f4f5;
-  --bc-ink: #0f172a;
-  --bc-muted: #52525b;
-  --bc-hairline: rgba(15, 23, 42, 0.09);
-  --bc-hairline-strong: rgba(15, 23, 42, 0.16);
-  --bc-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 8px 24px -12px rgba(15, 23, 42, 0.12);
-  --bc-primary: #0f172a;
-  --bc-primary-fg: #ffffff;
-  --bc-accent: #10b981;
-  --bc-pill-bg: rgba(245, 158, 11, 0.1);
-  --bc-pill-border: rgba(245, 158, 11, 0.26);
-  --bc-pill-ink: #b45309;
-  --bc-dot: #f59e0b;
-  --bc-glow: rgba(245, 158, 11, 0.1);
+  --bc-page-bg: #fffdfa;
+  --bc-sky: #cdebf5;
+  --bc-surface: #fff;
+  --bc-ink: #0b2942;
+  --bc-muted: #485d6b;
+  --bc-hairline: #d9deda;
+  --bc-shadow: 0 12px 36px -12px #0b294225, 0 3px 6px #0b294208;
+  --bc-hover: #174a68;
+  --bc-accent: #1666b3;
+  --bc-pill-bg: rgba(233, 149, 33, 0.1);
+  --bc-pill-border: rgba(233, 149, 33, 0.26);
+  --bc-pill-ink: #92400e;
+  --bc-dot: #e99521;
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --bc-page-bg: #090b10;
-    --bc-surface: #10131a;
-    --bc-surface-subtle: #161a24;
-    --bc-ink: #f4f4f5;
-    --bc-muted: #a1a1aa;
-    --bc-hairline: rgba(255, 255, 255, 0.085);
-    --bc-hairline-strong: rgba(255, 255, 255, 0.16);
-    --bc-shadow: 0 1px 2px rgba(0, 0, 0, 0.32), 0 14px 36px -14px rgba(0, 0, 0, 0.6);
-    --bc-primary: #f4f4f5;
-    --bc-primary-fg: #090b10;
-    --bc-accent: #34d399;
-    --bc-pill-bg: rgba(245, 158, 11, 0.14);
-    --bc-pill-border: rgba(245, 158, 11, 0.3);
+    --bc-page-bg: #071b2d;
+    --bc-sky: #133a54;
+    --bc-surface: #0b2942;
+    --bc-ink: #f3faff;
+    --bc-muted: #b5ccda;
+    --bc-hairline: #315168;
+    --bc-shadow: 0 12px 36px -12px #0007;
+    --bc-hover: #cdebf5;
+    --bc-accent: #8dd3ff;
+    --bc-pill-bg: rgba(233, 149, 33, 0.14);
+    --bc-pill-border: rgba(233, 149, 33, 0.3);
     --bc-pill-ink: #fcd34d;
     --bc-dot: #fbbf24;
-    --bc-glow: rgba(245, 158, 11, 0.12);
   }
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; min-height: 100%; }
 body {
-  background: var(--bc-page-bg);
+  background: linear-gradient(var(--bc-sky), var(--bc-page-bg) 65%);
   color: var(--bc-ink);
-  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  font-size: 0.9375rem;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   line-height: 1.55;
   display: grid;
   place-items: center;
   min-height: 100dvh;
-  padding: 1.5rem;
+  padding: 1rem;
   -webkit-font-smoothing: antialiased;
 }
 main {
   width: 100%;
   max-width: 31rem;
-  border-radius: 1rem;
+  border-radius: 1.25rem;
   border: 1px solid var(--bc-hairline);
   background-color: var(--bc-surface);
-  background-image: radial-gradient(480px circle at 50% -20%, var(--bc-glow), transparent 65%);
   box-shadow: var(--bc-shadow);
-  padding: 2rem;
+  padding: clamp(1.25rem, 5vw, 2.25rem);
 }
 .brand {
   display: inline-flex;
@@ -75,14 +74,15 @@ main {
   gap: 0.625rem;
   text-decoration: none;
   color: var(--bc-ink);
-  font-weight: 600;
-  font-size: 0.9375rem;
-  letter-spacing: -0.015em;
+  font-weight: 800;
+  font-size: 1.15rem;
+  letter-spacing: -0.045em;
 }
 .brand svg { width: 1.75rem; height: 1.75rem; border-radius: 0.45rem; flex-shrink: 0; }
 .meta-row {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   justify-content: space-between;
   gap: 0.75rem;
   margin-bottom: 1.75rem;
@@ -117,10 +117,9 @@ main {
 }
 h1 {
   margin: 0.4rem 0 0;
-  font-size: 1.5rem;
-  font-weight: 650;
-  letter-spacing: -0.03em;
-  line-height: 1.2;
+  font: 800 clamp(1.75rem, 6vw, 2.3rem)/1.08 Fraunces, Georgia, serif;
+  letter-spacing: -0.035em;
+  text-wrap: balance;
 }
 .message {
   margin: 0.75rem 0 0;
@@ -139,26 +138,26 @@ h1 {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  height: 2.35rem;
-  padding: 0 1rem;
-  border-radius: 0.5rem;
-  font-size: 0.8125rem;
-  font-weight: 500;
+  min-height: 2.75rem;
+  padding: 0.5rem 1.25rem;
+  border-radius: 2rem;
+  font-size: 0.9375rem;
+  font-weight: 650;
   text-decoration: none;
   border: 1px solid transparent;
-  transition: opacity 140ms ease, background-color 140ms ease;
+  transition: color 140ms ease, background-color 140ms ease;
 }
 .btn-primary {
-  background: var(--bc-primary);
-  color: var(--bc-primary-fg);
+  background: var(--bc-ink);
+  color: var(--bc-surface);
 }
-.btn-primary:hover { opacity: 0.9; }
+.btn-primary:hover { background: var(--bc-hover); }
 .btn-outline {
   background: var(--bc-surface);
   color: var(--bc-ink);
-  border-color: var(--bc-hairline-strong);
+  border-color: var(--bc-ink);
 }
-.btn-outline:hover { background: var(--bc-surface-subtle); }
+.btn-outline:hover { background: var(--bc-ink); color: var(--bc-surface); }
 a:focus-visible {
   outline: 2px solid var(--bc-accent);
   outline-offset: 2px;
@@ -169,16 +168,14 @@ a:focus-visible {
 <main>
   <div class="meta-row">
     <a class="brand" href="/">
-      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 112 112" fill="none" aria-hidden="true">
-        <rect width="112" height="112" rx="26" fill="#0b1120"/>
-        <rect x="2" y="2" width="108" height="108" rx="24" stroke="#34d399" stroke-opacity="0.22" stroke-width="2"/>
-        <g stroke="#34d399" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M71.5 40.5a22 22 0 0 1 0 31"/>
-          <path d="M40.5 71.5a22 22 0 0 1 0-31"/>
-          <path d="M82.8 29.2a38 38 0 0 1 0 53.6" stroke-opacity="0.5"/>
-          <path d="M29.2 82.8a38 38 0 0 1 0-53.6" stroke-opacity="0.5"/>
-        </g>
-        <circle cx="56" cy="56" r="9.5" fill="#34d399"/>
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" aria-hidden="true">
+        <rect width="64" height="64" rx="14" fill="#0b2942"/>
+        <path fill="#ffd168" d="M5 16l16 5v4L5 30zm54 0-16 5v4l16 5z"/>
+        <path fill="#ff533d" d="M20 16 32 6l12 10z"/>
+        <path fill="#ffdd80" d="M25 19h14v8H25z"/>
+        <path fill="#fff9e9" d="M20 30h24v4h-3l4 22H19l4-22h-3z"/>
+        <path fill="#ff533d" d="M22.3 38h19.4l1.45 8h-22.3z"/>
+        <path fill="#0b2942" d="M29 56v-4a3 3 0 0 1 6 0v4z"/>
       </svg>
       <span>Beacon Probes</span>
     </a>

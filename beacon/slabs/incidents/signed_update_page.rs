@@ -5,9 +5,7 @@ use axum::{
 use axum_extra::extract::CookieJar;
 use slabs::prelude::*;
 
-use crate::discovered_slabs::_layout::{
-    load_brand, resolve_theme, shell_themed, status_badge, ShellNav,
-};
+use crate::discovered_slabs::_layout::{load_brand, shell, status_badge, ShellNav};
 
 pub fn slab() -> SlabDef {
     SlabDef::get("/incidents/{incident_id}/respond", handle)
@@ -37,14 +35,12 @@ async fn handle(
             .ok_or_else(|| SlabError::not_found("Incident not found."))?;
 
     let (jar, flash) = htmx::take_flash(&ctx.auth, jar);
-    let theme = resolve_theme(&ctx, &jar);
     let brand = load_brand(&ctx).await;
 
-    let page = shell_themed(
+    let page = shell(
         &ctx,
         &brand,
         &ShellNav::new(None, &raw_uri).section("Incidents"),
-        theme,
         "Post incident update",
         flash.as_ref(),
         maud! {

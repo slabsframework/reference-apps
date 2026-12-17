@@ -112,10 +112,6 @@ const pageSnapshot = extract((state) => {
     ? (liveBadgeLabelEl as HTMLElement).innerText || ""
     : null;
 
-  const themeForm = doc.querySelector('form[action="/prefs"][aria-label="Theme preference"]');
-  const themeToggle = doc.querySelector("#theme-toggle");
-  const themePref = themeToggle ? themeToggle.getAttribute("data-theme-pref") : null;
-
   const adminSelectors = [
     'a[href="/settings"]',
     'a[href="/monitors"]',
@@ -185,8 +181,7 @@ const pageSnapshot = extract((state) => {
     hasTerminalWaiting,
     liveBadgeText,
     liveBadgeLabel,
-    hasThemeForm: Boolean(themeForm),
-    themePref,
+    hasThemeControl: Boolean(doc.querySelector('#theme-toggle, form[action="/prefs"]')),
     hasIncidentFilter: Boolean(doc.querySelector('nav[aria-label="Filter incidents"]')),
     hasLoginForm: Boolean(doc.querySelector('form[action="/auth/code"]')),
     hasSetupForm: Boolean(doc.querySelector('form[action="/setup"]')),
@@ -237,7 +232,6 @@ const keyControls = extract((state): ClickTarget[] => {
     'header nav[aria-label="Primary"] a[href="/"]',
     'header nav[aria-label="Primary"] a[href="/incidents"]',
     'header nav[aria-label="Primary"] a[href="/login"]',
-    "#theme-toggle",
     "details[data-service-card] > summary",
     "#probe-terminal [data-terminal-pause]",
     "#probe-terminal [data-terminal-clear]",
@@ -373,24 +367,10 @@ export const publicPagesPreserveCoreShell = always(() => {
   return true;
 });
 
-// 4. Theme toggle (`#theme-toggle` cycling `system` / `light` / `dark`) always
-// results in a valid `data-theme` / `dark` class state without breaking layout.
+// 4. The shell follows the system color scheme on every page.
 export const validThemeAndLayout = always(() => {
   const s = pageSnapshot.current;
-  if (!s.hasThemeForm || !s.themePref) {
-    return false;
-  }
-
-  const activeTheme = s.themePref;
-  let themeStateValid = false;
-  if (activeTheme === "system") {
-    themeStateValid = s.dataTheme === "system" && !s.hasDarkClass;
-  } else if (activeTheme === "dark") {
-    themeStateValid = s.dataTheme === null && s.hasDarkClass;
-  } else if (activeTheme === "light") {
-    themeStateValid = s.dataTheme === null && !s.hasDarkClass;
-  }
-
+  const themeStateValid = s.dataTheme === "system" && !s.hasDarkClass && !s.hasThemeControl;
   const layoutIntact =
     s.mainVisible &&
     s.navVisible &&

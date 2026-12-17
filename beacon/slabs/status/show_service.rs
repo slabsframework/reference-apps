@@ -7,7 +7,7 @@ use super::_helpers::{
     load_daily_uptime_series, load_or_build_snapshot, render_daily_uptime_strip,
 };
 use crate::discovered_slabs::_layout::{
-    format_timestamp, load_brand, resolve_theme, shell_themed, status_badge, ShellNav,
+    format_timestamp, load_brand, shell, status_badge, ShellNav,
 };
 use crate::discovered_slabs::_limits::ProbeType;
 
@@ -56,7 +56,6 @@ async fn handle(
 ) -> SlabResult<(CookieJar, Markup)> {
     let session = ctx.auth.optional_session(&jar).await?;
     let (jar, flash) = htmx::take_flash(&ctx.auth, jar);
-    let theme = resolve_theme(&ctx, &jar);
     let brand = load_brand(&ctx).await;
 
     let service: ServiceRow = sqlx::query_as(
@@ -267,7 +266,7 @@ async fn handle(
         }
     };
 
-    let page = shell_themed(
+    let page = shell(
         &ctx,
         &brand,
         &ShellNav::new(
@@ -275,7 +274,6 @@ async fn handle(
             &crate::routes::status::show_service(&service.slug),
         )
         .section("Status"),
-        theme,
         &service.name,
         flash.as_ref(),
         body,

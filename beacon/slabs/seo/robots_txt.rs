@@ -33,7 +33,6 @@ const DISALLOWED_PATHS: &[&str] = &[
     "/stream/",
     "/support/",
     "/webhooks/",
-    "/prefs",
     "/_slabs/",
 ];
 

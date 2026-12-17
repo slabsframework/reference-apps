@@ -12,7 +12,7 @@ use super::_helpers::{
 };
 use super::_probes::ProbeType;
 use crate::discovered_slabs::_layout::{
-    format_timestamp, load_brand, resolve_theme, shell_themed, status_badge, ShellNav,
+    format_timestamp, load_brand, shell, status_badge, ShellNav,
 };
 
 pub fn slab() -> SlabDef {
@@ -54,7 +54,6 @@ async fn handle(
 ) -> SlabResult<Response> {
     let session = ctx.auth.require_session(&jar).await?;
     let (jar, flash) = htmx::take_flash(&ctx.auth, jar);
-    let theme = resolve_theme(&ctx, &jar);
     let brand = load_brand(&ctx).await;
 
     // slabs:allow-unscoped: single-tenant flat team where all teammates view monitors
@@ -168,7 +167,7 @@ async fn handle(
                         }
                     }
                 }
-                div class="flex flex-wrap items-center gap-2 shrink-0" {
+                div class="flex flex-wrap items-center gap-2 shrink-0 max-w-full" {
                     a href=(crate::routes::status::show_service(&monitor.slug)) class="btn-outline btn-sm" {
                         "Public history"
                     }
@@ -238,7 +237,7 @@ async fn handle(
         }
     };
 
-    let page = shell_themed(
+    let page = shell(
         &ctx,
         &brand,
         &ShellNav::new(
@@ -246,7 +245,6 @@ async fn handle(
             &crate::routes::monitors::show_monitor(&monitor.id),
         )
         .section("Monitors"),
-        theme,
         &monitor.name,
         flash.as_ref(),
         body,

@@ -10,7 +10,7 @@ use serde::Serialize;
 use serde_json::json;
 use slabs::prelude::*;
 
-use crate::discovered_slabs::_layout::{load_brand, resolve_theme, shell_themed, ShellNav};
+use crate::discovered_slabs::_layout::{load_brand, shell, ShellNav};
 use crate::discovered_slabs::_limits::max_bug_storage_bytes;
 
 use super::_helpers::{
@@ -407,15 +407,13 @@ async fn handle(
         return Ok((StatusCode::CREATED, confirmation).into_response());
     }
 
-    let theme = resolve_theme(&ctx, &jar);
     let brand = load_brand(&ctx).await;
     Ok((
         StatusCode::CREATED,
-        shell_themed(
+        shell(
             &ctx,
             &brand,
             &ShellNav::new(Some(&session), return_href),
-            theme,
             "Bug report submitted",
             None,
             confirmation,
@@ -528,7 +526,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn browser_submission_renders_inside_themed_beacon_shell() {
+    async fn browser_submission_ignores_legacy_theme_cookie() {
         let app = crate::test_app().await;
         let (_session, cookie) = app
             .ctx
@@ -539,11 +537,7 @@ mod tests {
         let theme_cookie = app
             .ctx
             .auth
-            .sign_cookie(
-                crate::discovered_slabs::_layout::THEME_COOKIE_NAME,
-                "dark",
-                std::time::Duration::from_secs(3600),
-            )
+            .sign_cookie("slabs_theme", "dark", std::time::Duration::from_secs(3600))
             .unwrap()
             .to_string();
         let theme_pair = theme_cookie.split(';').next().unwrap();
@@ -571,7 +565,8 @@ mod tests {
         assert_eq!(res.status, StatusCode::CREATED);
         let html = res.text();
         assert!(html.contains("class=\"bc-header\""));
-        assert!(html.contains("class=\"dark\""));
+        assert!(html.contains("data-theme=\"system\""));
+        assert!(!html.contains("class=\"dark\""));
         assert!(html.contains("Bug report submitted"));
     }
 

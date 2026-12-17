@@ -1,4 +1,3 @@
-use axum_extra::extract::CookieJar;
 use slabs::prelude::*;
 use time::{
     format_description::{well_known::Rfc3339, FormatItem},
@@ -13,23 +12,6 @@ const DISPLAY_TIMESTAMP_FORMAT: &[FormatItem<'static>] =
     format_description!("[month repr:short] [day padding:none], [year] · [hour]:[minute] UTC");
 const SHORT_TIMESTAMP_FORMAT: &[FormatItem<'static>] =
     format_description!("[month repr:short] [day padding:none], [hour]:[minute] UTC");
-
-pub const THEME_COOKIE_NAME: &str = "slabs_theme";
-const THEME_COOKIE_TTL: std::time::Duration = std::time::Duration::from_secs(60 * 60 * 24 * 365);
-
-pub fn resolve_theme(ctx: &AppCtx, jar: &CookieJar) -> Theme {
-    ctx.auth
-        .verify_cookie(jar, THEME_COOKIE_NAME)
-        .map(|value| Theme::parse_theme(&value))
-        .unwrap_or(ctx.config.default_theme)
-}
-
-pub fn set_theme_cookie(ctx: &AppCtx, jar: CookieJar, theme: Theme) -> SlabResult<CookieJar> {
-    let cookie = ctx
-        .auth
-        .sign_cookie(THEME_COOKIE_NAME, theme.as_str(), THEME_COOKIE_TTL)?;
-    Ok(jar.add(cookie))
-}
 
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct Brand {
@@ -287,11 +269,10 @@ impl<'a> ShellNav<'a> {
     }
 }
 
-pub fn shell_themed(
+pub fn shell(
     ctx: &AppCtx,
     brand: &Brand,
     nav: &ShellNav<'_>,
-    theme: Theme,
     title: &str,
     flash: Option<&Flash>,
     body: Markup,
@@ -302,14 +283,13 @@ pub fn shell_themed(
         format!("{title} · {}", brand.site_name)
     };
     let seo = PageSeo::private_default(page_title, brand.tagline.clone(), brand.site_name.clone());
-    shell_themed_with_seo(ctx, brand, &nav.section(title), theme, &seo, flash, body)
+    shell_with_seo(ctx, brand, &nav.section(title), &seo, flash, body)
 }
 
-pub fn shell_themed_with_seo(
+pub fn shell_with_seo(
     ctx: &AppCtx,
     brand: &Brand,
     nav: &ShellNav<'_>,
-    theme: Theme,
     seo: &PageSeo,
     flash: Option<&Flash>,
     body: Markup,
@@ -326,12 +306,6 @@ pub fn shell_themed_with_seo(
         }
     };
 
-    let (theme_pref, next_theme, theme_label) = match theme {
-        Theme::Light => ("light", "dark", "Switch theme to dark"),
-        Theme::Dark => ("dark", "system", "Switch theme to system"),
-        Theme::System => ("system", "light", "Switch theme to light"),
-    };
-
     let page = html::Page::new(
         page_title,
         maud! {
@@ -345,7 +319,7 @@ pub fn shell_themed_with_seo(
                             } @else {
                                 img src=(ctx.assets.url("icon.svg")) alt="" width="32" height="32" class="h-8 w-8 shrink-0";
                             }
-                            span class="bc-brand-name text-[0.95rem] font-semibold tracking-[-0.02em] truncate" translate="no" { (brand.site_name) }
+                            span class="bc-brand-name truncate" translate="no" { (brand.site_name) }
                         }
 
                         div class="bc-nav-links" {
@@ -376,39 +350,6 @@ pub fn shell_themed_with_seo(
                         span class="bc-nav-sep" aria-hidden="true" {}
 
                         div class="bc-nav-actions" {
-                            form method="post" action=(crate::routes::status::set_prefs()) class="inline-flex" aria-label="Theme preference" {
-                                button
-                                    id="theme-toggle"
-                                    type="submit"
-                                    name="theme"
-                                    value=(next_theme)
-                                    class="theme-toggle"
-                                    data-theme-pref=(theme_pref)
-                                    aria-label=(theme_label)
-                                    title=(theme_label)
-                                {
-                                    svg class="icon-system" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" {
-                                        rect x="2" y="3" width="20" height="14" rx="2.5" {}
-                                        line x1="2.5" y1="13.5" x2="21.5" y2="13.5" {}
-                                        path d="M9.5 17L8 21h8l-1.5-4" {}
-                                    }
-                                    svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" {
-                                        circle cx="12" cy="12" r="4" {}
-                                        path d="M12 2v2" {}
-                                        path d="M12 20v2" {}
-                                        path d="m4.93 4.93 1.41 1.41" {}
-                                        path d="m17.66 17.66 1.41 1.41" {}
-                                        path d="M2 12h2" {}
-                                        path d="M20 12h2" {}
-                                        path d="m6.34 17.66-1.41 1.41" {}
-                                        path d="m19.07 4.93-1.41 1.41" {}
-                                    }
-                                    svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" {
-                                        path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" {}
-                                    }
-                                }
-                            }
-
                             @if let Some(ses) = session {
                                 form method="post" action=(crate::routes::auth::logout()) class="inline-flex" {
                                     input type="hidden" name="csrf_token" value=(html::action_token(&ctx.auth, &ses.id, &axum::http::Method::POST, crate::routes::auth::logout()));
@@ -430,9 +371,9 @@ pub fn shell_themed_with_seo(
                 footer class="bc-footer" {
                     div class="bc-footer-inner mx-auto w-full max-w-4xl px-4 sm:px-6 text-xs text-muted-foreground" {
                         div class="bc-footer-brand" {
-                            div class="bc-footer-brand-row" {
-                                span class="beacon-dot beacon-dot-up" aria-hidden="true" {}
-                                span class="bc-footer-site" { (brand.site_name) }
+                            a href="https://beaconprobes.com/" target="_blank" rel="noopener noreferrer" class="bc-footer-site" {
+                                img src=(ctx.assets.url("icon.svg")) alt="" width="22" height="22";
+                                "Beacon Probes"
                             }
                             span class="bc-footer-sep" aria-hidden="true" { "·" }
                             p class="bc-footer-tagline" { (brand.tagline) }
@@ -441,13 +382,13 @@ pub fn shell_themed_with_seo(
                             nav aria-label="Footer" class="bc-footer-nav" {
                                 a href=(crate::routes::status::show_status()) class="bc-footer-link" { "Status" }
                                 a href=(crate::routes::incidents::list_incidents()) class="bc-footer-link" { "Incidents" }
-                                a href=(crate::routes::status::feed_rss()) class="bc-footer-link" { "RSS" }
+                                a href=(crate::routes::status::feed_rss()) target="_blank" rel="noopener noreferrer" class="bc-footer-link" { "RSS" }
                                 a
                                     href=(BEACON_REPO_URL)
                                     target="_blank"
                                     rel="noopener noreferrer"
                                     class="bc-footer-link"
-                                { "GitHub" }
+                                { "Source code" }
                             }
                             @if session.is_some() {
                                 (bug_report_widget("slabs/_layout.rs"))
@@ -458,7 +399,7 @@ pub fn shell_themed_with_seo(
             }
         },
     )
-    .theme(theme)
+    .theme(Theme::System)
     .description(seo.description.clone())
     .with_idiomorph(false)
     .stylesheets(ctx.assets.stylesheet_urls_slice())
@@ -833,6 +774,64 @@ pub fn bug_report_form(source_file: &str) -> Markup {
                 button type="button" class="btn-outline btn-sm" data-bug-close="" { "Cancel" }
                 button type="submit" class="btn btn-sm" data-bug-submit="" { "Send report" }
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[tokio::test]
+    async fn footer_links_to_beacon_even_with_a_custom_site_name() {
+        let app = crate::empty_test_app().await;
+        app.post_plain_form(
+            "/setup",
+            "site_name=Acme+Status&name=Alex&email=alex@example.test",
+        )
+        .await
+        .assert_redirect("/");
+
+        let html = app.get("/").await.assert_ok().text();
+        let (header, footer) = html.split_once("<footer").unwrap();
+        assert!(header.contains("Acme Status"));
+        assert!(!footer.contains("Acme Status"));
+        for (href, label) in [
+            ("https://beaconprobes.com/", "Beacon Probes"),
+            (crate::routes::status::feed_rss(), "RSS"),
+            (super::BEACON_REPO_URL, "Source code"),
+        ] {
+            let link = footer
+                .split("<a ")
+                .filter_map(|a| a.split_once("</a>"))
+                .find(|(a, _)| a.ends_with(label))
+                .unwrap()
+                .0;
+            if label == "Beacon Probes" {
+                assert!(link.contains(&app.ctx.assets.url("icon.svg")));
+            }
+            assert!(link.contains(&format!(r#"href="{href}""#)));
+            assert!(link.contains(r#"target="_blank""#));
+            assert!(link.contains(r#"rel="noopener noreferrer""#));
+        }
+    }
+
+    #[tokio::test]
+    async fn styles_reference_current_homepage_assets() {
+        let app = crate::test_app().await;
+        let css = include_str!("../assets/input.css");
+        for asset in ["fraunces.woff2", "coast.webp"] {
+            let url = app.ctx.assets.url(asset);
+            assert!(css.contains(&url), "Update the CSS asset URL to {url}");
+            app.get(&url).await.assert_ok();
+        }
+
+        let font = app.ctx.assets.url("fraunces.woff2");
+        for page in [
+            include_str!("../public/403.html"),
+            include_str!("../public/404.html"),
+            include_str!("../public/422.html"),
+            include_str!("../public/500.html"),
+        ] {
+            assert!(page.contains(&font), "Update the error page font to {font}");
         }
     }
 }

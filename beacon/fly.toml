@@ -31,7 +31,6 @@ kill_timeout = "20s"
   DATABASE_URL = "sqlite:///data/beacon.db?mode=rwc"
   SLABS_STORAGE_DIR = "/data/storage"
   SLABS_LOG_FORMAT = "json"
-  SLABS_THEME = "system"
   SLABS_WEBHOOKS_LIVE = "true"
   SLABS_PUBLIC_URL = "https://status.beaconprobes.com"
 

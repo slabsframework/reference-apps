@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Beacon is a standalone Slabs application (uptime monitor and public status page with Light/Dark/System theming, live SSE probe updates, SSRF-safe HTTP checks, encrypted secrets, signed webhooks, WebSocket incident war rooms, and scheduled checks). Follow these rules when adding or changing endpoints, jobs, migrations, or templates.
+Beacon is a standalone Slabs application (uptime monitor and public status page with system light and dark themes, live SSE probe updates, SSRF-safe HTTP checks, encrypted secrets, signed webhooks, WebSocket incident war rooms, and scheduled checks). Follow these rules when adding or changing endpoints, jobs, migrations, or templates.
 
 ## Core rules
 

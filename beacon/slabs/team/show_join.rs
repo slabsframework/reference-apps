@@ -5,7 +5,7 @@ use axum::{
 use axum_extra::extract::CookieJar;
 use slabs::prelude::*;
 
-use crate::discovered_slabs::_layout::{load_brand, resolve_theme, shell_themed, ShellNav};
+use crate::discovered_slabs::_layout::{load_brand, shell, ShellNav};
 
 pub fn slab() -> SlabDef {
     SlabDef::get("/join/{code}", handle)
@@ -40,13 +40,11 @@ async fn handle(
     }
 
     let (jar, flash) = htmx::take_flash(&ctx.auth, jar);
-    let theme = resolve_theme(&ctx, &jar);
 
-    let page = shell_themed(
+    let page = shell(
         &ctx,
         &brand,
         &ShellNav::new(None, &crate::routes::team::show_join(&code)).section("Join"),
-        theme,
         &format!("Join {}", brand.site_name),
         flash.as_ref(),
         maud! {

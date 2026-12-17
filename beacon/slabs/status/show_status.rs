@@ -13,8 +13,8 @@ use super::_helpers::{
 };
 use crate::discovered_slabs::_layout::{
     format_timestamp, icon_alert_triangle, icon_check, icon_chevron_down, icon_close,
-    icon_info_circle, load_brand, render_probe_terminal, render_subscribe_cta, resolve_theme,
-    shell_themed_with_seo, status_badge, SeedProbe, ShellNav,
+    icon_info_circle, load_brand, render_probe_terminal, render_subscribe_cta, shell_with_seo,
+    status_badge, SeedProbe, ShellNav,
 };
 use crate::discovered_slabs::_limits::ProbeType;
 use crate::discovered_slabs::_seo::{build_dashboard_seo, DashboardSeoInput};
@@ -160,7 +160,6 @@ async fn handle(
 ) -> SlabResult<(CookieJar, HtmlOrJson<StatusSnapshot>)> {
     let session = ctx.auth.optional_session(&jar).await?;
     let (jar, flash) = htmx::take_flash(&ctx.auth, jar);
-    let theme = resolve_theme(&ctx, &jar);
     let brand = load_brand(&ctx).await;
     let snapshot = load_or_build_snapshot(&ctx).await?;
     let stats = summarize_snapshot(&snapshot);
@@ -208,11 +207,10 @@ async fn handle(
     let body = HtmlOrJson::negotiate(
         &headers,
         || {
-            shell_themed_with_seo(
+            shell_with_seo(
                 &ctx,
                 &brand,
                 &nav,
-                theme,
                 &seo,
                 flash.as_ref(),
                 maud! {

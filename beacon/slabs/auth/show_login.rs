@@ -8,9 +8,7 @@ use serde::Deserialize;
 use slabs::prelude::*;
 
 use super::_helpers::LOGIN_EMAIL_COOKIE;
-use crate::discovered_slabs::_layout::{
-    load_brand, resolve_theme, shell_themed_with_seo, ShellNav,
-};
+use crate::discovered_slabs::_layout::{load_brand, shell_with_seo, ShellNav};
 use crate::discovered_slabs::_seo::build_login_seo;
 
 pub fn slab() -> SlabDef {
@@ -51,15 +49,13 @@ async fn handle(
 
     let pending_email = ctx.auth.verify_cookie(&jar, LOGIN_EMAIL_COOKIE);
     let (jar, flash) = htmx::take_flash(&ctx.auth, jar);
-    let theme = resolve_theme(&ctx, &jar);
     let brand = load_brand(&ctx).await;
     let seo = build_login_seo(&ctx, &headers, &brand.site_name);
 
-    let page = shell_themed_with_seo(
+    let page = shell_with_seo(
         &ctx,
         &brand,
         &ShellNav::new(None, crate::routes::auth::show_login()).section("Sign in"),
-        theme,
         &seo,
         flash.as_ref(),
         maud! {

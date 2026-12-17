@@ -7,8 +7,7 @@ use std::collections::HashMap;
 
 use super::_suggestions::{load_opening_update_suggestions, load_title_suggestions};
 use crate::discovered_slabs::_layout::{
-    format_timestamp, icon_minus, icon_plus, load_brand, resolve_theme, shell_themed_with_seo,
-    status_badge, ShellNav,
+    format_timestamp, icon_minus, icon_plus, load_brand, shell_with_seo, status_badge, ShellNav,
 };
 use crate::discovered_slabs::_seo::build_incidents_seo;
 
@@ -167,7 +166,6 @@ async fn handle(
     };
 
     let brand = load_brand(&ctx).await;
-    let theme = resolve_theme(&ctx, &jar);
     let seo = build_incidents_seo(&ctx, &headers, &brand.site_name, ongoing_only);
 
     let payload = IncidentsPayload {
@@ -453,12 +451,11 @@ async fn handle(
                 }
             };
 
-            shell_themed_with_seo(
+            shell_with_seo(
                 &ctx,
                 &brand,
                 &ShellNav::new(session.as_ref(), crate::routes::incidents::list_incidents())
                     .section("Incidents"),
-                theme,
                 &seo,
                 flash.as_ref(),
                 body,

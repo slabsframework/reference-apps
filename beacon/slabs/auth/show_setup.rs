@@ -5,7 +5,7 @@ use axum::{
 use axum_extra::extract::CookieJar;
 use slabs::prelude::*;
 
-use crate::discovered_slabs::_layout::{load_brand, resolve_theme, shell_themed, ShellNav};
+use crate::discovered_slabs::_layout::{load_brand, shell, ShellNav};
 
 pub fn slab() -> SlabDef {
     SlabDef::get("/setup", handle)
@@ -23,14 +23,12 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<Respons
     }
 
     let (jar, flash) = htmx::take_flash(&ctx.auth, jar);
-    let theme = resolve_theme(&ctx, &jar);
     let brand = load_brand(&ctx).await;
 
-    let page = shell_themed(
+    let page = shell(
         &ctx,
         &brand,
         &ShellNav::new(None, crate::routes::auth::show_setup()).section("Setup"),
-        theme,
         "Set up your status page",
         flash.as_ref(),
         maud! {

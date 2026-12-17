@@ -22,8 +22,6 @@ services:
         value: "true"
       - key: SLABS_LOG_FORMAT
         value: json
-      - key: SLABS_THEME
-        value: system
       - key: SLABS_WEBHOOKS_LIVE
         value: "true"
       - key: DATABASE_URL

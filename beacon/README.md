@@ -1,3 +1,9 @@
+<p align="left">
+  <a href="https://beaconprobes.com/">
+    <img src="assets/icon.svg" alt="Beacon Probes" width="64" height="64" />
+  </a>
+</p>
+
 # Beacon Probes
 
 Beacon Probes is a single-tenant uptime monitor and public status page built on [Slabs v0.22.1](https://github.com/slabsframework/slabs/releases/tag/v0.22.1). Every HTTP route lives in a self-contained slab under [`slabs/`](slabs/) with raw SQL, explicit SQLite transactions, and co-located tests.

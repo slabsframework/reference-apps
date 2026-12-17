@@ -1,0 +1,8 @@
+{
+  "name": "beacon-website",
+  "private": true,
+  "engines": { "node": ">=20" },
+  "dependencies": {
+    "marked": "18.4.2"
+  }
+}

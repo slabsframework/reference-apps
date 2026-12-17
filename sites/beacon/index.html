@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Beacon Probes | Self-hosted uptime monitoring and status pages</title>
-  <meta name="description" content="Monitor your services every minute, send outage alerts, and publish a status page on your own domain. Beacon Probes is free, open source, and self-hosted.">
+  <meta name="description" content="Beacon Probes checks your site every minute and emails you when it goes down. Run it on your own server and publish a status page for your customers.">
   <link rel="canonical" href="https://beaconprobes.com/">
   <link rel="icon" href="favicon.ico" sizes="16x16 32x32 48x48 64x64">
   <link rel="icon" href="icon.svg?v=2" type="image/svg+xml" sizes="any">
@@ -21,72 +21,113 @@
     <nav class="wrap" aria-label="Main">
       <a class="brand" href="./"><img src="icon.svg?v=2" alt="" width="38" height="38">Beacon Probes</a>
       <a class="section-link" href="#how">How it works</a>
-      <a class="section-link" href="#hosting">Self-hosting</a>
-      <a class="source" aria-label="GitHub" href="https://github.com/slabsframework/reference-apps/tree/main/beacon">
-        <svg width="21" height="21" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="M12 .5a12 12 0 0 0-3.8 23.4c.6.1.82-.26.82-.58v-2.23c-3.34.73-4.04-1.42-4.04-1.42-.54-1.39-1.33-1.76-1.33-1.76-1.09-.75.08-.73.08-.73 1.21.08 1.84 1.24 1.84 1.24 1.07 1.84 2.81 1.31 3.49 1 .11-.78.42-1.31.76-1.61-2.67-.3-5.47-1.33-5.47-5.93 0-1.31.47-2.38 1.24-3.22-.12-.3-.54-1.53.12-3.18 0 0 1.01-.32 3.3 1.23a11.5 11.5 0 0 1 6 0c2.29-1.55 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18a4.64 4.64 0 0 1 1.24 3.22c0 4.61-2.81 5.62-5.48 5.92.43.37.81 1.1.81 2.22v3.3c0 .32.22.69.83.58A12 12 0 0 0 12 .5Z"/></svg>
-        <span>GitHub</span>
-      </a>
+      <a class="section-link" href="#questions">Questions</a>
+      <a class="section-link" href="/deploy/">Setup guide</a>
       <a class="sign-in" href="https://status.beaconprobes.com/login">Sign in</a>
     </nav>
     <div class="hero wrap">
       <h1>Know when your<br>site goes down.</h1>
-      <p>Beacon Probes checks your services every minute, alerts your team when something breaks, and keeps your public status page up to date.</p>
+      <p>Run Beacon Probes on your own server. It checks your site every minute. If your site goes down, Beacon emails your team and updates your public status page.</p>
       <div class="actions">
-        <a class="button" href="#hosting">Host it yourself</a>
-        <a class="live" href="https://status.beaconprobes.com/">View live status page
+        <a class="button" href="/deploy/">Set up Beacon</a>
+        <a class="live" href="https://status.beaconprobes.com/">See a live status page
           <svg width="19" height="19" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 16 16 4M4 4h12v12"/></svg>
         </a>
       </div>
     </div>
   </header>
   <main>
-    <section id="how" class="wrap tour">
+    <section id="how" class="wrap tour" aria-labelledby="tour-title">
       <div>
-        <h2>How it works</h2>
-        <details name="tour" open>
-          <summary>Check your services</summary>
-          <p>Paste a URL to run the first check. Beacon also checks mail servers and MCP servers. Give a cron job a private URL to call each time it runs.</p>
-        </details>
-        <details name="tour">
-          <summary>Report an outage</summary>
-          <p>Beacon retries a failed check. If the retry fails too, it opens an incident and emails subscribers. Your team can post updates straight from the alert email.</p>
-        </details>
-        <details name="tour">
-          <summary>Confirm recovery</summary>
-          <p>After five minutes of passing checks, Beacon closes the incident and emails subscribers the total downtime. Anyone can review the last 30 days on your status page.</p>
-        </details>
+        <h2 id="tour-title">"Is it just me?"</h2>
+        <p>Your customer clicks "Pay" and nothing happens. Should they try again? Here's what they see on your status page.</p>
+        <fieldset>
+          <legend>Follow a checkout outage</legend>
+          <label>
+            <input type="radio" name="moment" value="down" checked>
+            <span><b>9:12 am</b> Checkout stops working</span>
+          </label>
+          <label>
+            <input type="radio" name="moment" value="update">
+            <span><b>9:16 am</b> Your team posts an update</span>
+          </label>
+          <label>
+            <input type="radio" name="moment" value="up">
+            <span><b>9:24 am</b> Checkout works again</span>
+          </label>
+        </fieldset>
       </div>
-      <figure aria-label="Example status page">
+      <figure>
         <figcaption>Example status page</figcaption>
-        <div class="status">
-          <strong class="healthy">All systems operational</strong>
+        <div class="status" aria-live="polite">
           <strong class="outage">Service outage</strong>
+          <strong class="resolved">All systems operational</strong>
           <div class="service">Website <span>Operational</span></div>
           <div class="bars"></div>
-          <div class="service">Checkout API <span class="healthy">Operational</span><span class="outage">Down</span></div>
+          <div class="service">Checkout <span class="outage">Down</span><span class="resolved">Operational</span></div>
           <div class="bars checkout"></div>
           <div class="service">Email <span>Operational</span></div>
           <div class="bars"></div>
           <div class="axis">30 days ago <span>Today</span></div>
-          <p class="outage">The checkout API stopped responding at 9:12 am.</p>
-          <p class="resolved">The checkout API recovered at 9:24 am.</p>
+          <div class="note">
+            <p class="down"><b>9:12 am</b> Checkout stopped responding. The website and email still work.</p>
+            <p class="update"><b>9:16 am</b> We found a problem with our payment server. Your cart is safe. Please wait to place your order.</p>
+            <p class="resolved"><b>9:24 am</b> You can place orders again. Checkout was down for 12 minutes.</p>
+          </div>
         </div>
       </figure>
     </section>
+
+    <section id="source" class="wrap source">
+      <h2>Beacon Probes is open source.</h2>
+      <p>Run Beacon on your own server. Want it to check a service we missed? The <a href="https://github.com/slabsframework/reference-apps/blob/main/beacon/LICENSE">MIT license</a> lets you change the code and share your version. If you add a check, we'd love to see your <a href="https://github.com/slabsframework/reference-apps/compare">pull request</a>.</p>
+      <a class="button" href="https://github.com/slabsframework/reference-apps/tree/main/beacon">
+        <svg width="21" height="21" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="M12 .5a12 12 0 0 0-3.8 23.4c.6.1.82-.26.82-.58v-2.23c-3.34.73-4.04-1.42-4.04-1.42-.54-1.39-1.33-1.76-1.33-1.76-1.09-.75.08-.73.08-.73 1.21.08 1.84 1.24 1.84 1.24 1.07 1.84 2.81 1.31 3.49 1 .11-.78.42-1.31.76-1.61-2.67-.3-5.47-1.33-5.47-5.93 0-1.31.47-2.38 1.24-3.22-.12-.3-.54-1.53.12-3.18 0 0 1.01-.32 3.3 1.23a11.5 11.5 0 0 1 6 0c2.29-1.55 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18a4.64 4.64 0 0 1 1.24 3.22c0 4.61-2.81 5.62-5.48 5.92.43.37.81 1.1.81 2.22v3.3c0 .32.22.69.83.58A12 12 0 0 0 12 .5Z"/></svg>
+        View source
+      </a>
+    </section>
+
+    <section id="questions" class="wrap questions">
+      <h2>Common questions</h2>
+      <details>
+        <summary>What does Beacon cost?</summary>
+        <p>Beacon Probes is free. You cover the cost of hosting and email delivery.</p>
+      </details>
+      <details>
+        <summary>Should I run Beacon on the same server as my site?</summary>
+        <p>Use a separate server. If both go down together, Beacon can't send an alert and your customers can't reach the status page.</p>
+      </details>
+      <details>
+        <summary>What can I monitor?</summary>
+        <p>Beacon checks websites, APIs, SMTP mail servers and MCP servers. You can also give a scheduled job a private URL to call when it finishes.</p>
+      </details>
+      <details>
+        <summary>Will a single failed check wake me up?</summary>
+        <p>No. Beacon retries a failed check. It opens an incident after two failed checks in a row and closes it after five minutes of successful checks.</p>
+      </details>
+      <details>
+        <summary>How do customers get updates?</summary>
+        <p>Anyone can visit your status page, see 30 days of uptime, and read your team's updates. Customers can subscribe by email or follow the RSS feed without an account.</p>
+      </details>
+      <details>
+        <summary>What if we plan to take a service offline?</summary>
+        <p>Schedule maintenance for that service. Beacon posts the window on your status page and pauses alerts for the work. It keeps checking your other services.</p>
+      </details>
+    </section>
+
     <section id="hosting">
       <div class="wrap">
-        <h2>Run Beacon on your server.</h2>
-        <p>Beacon Probes is free and open source. You pay for hosting and email delivery. One server runs the app and stores your checks in a SQLite file.</p>
-        <a class="button" href="https://github.com/slabsframework/reference-apps/blob/main/beacon/DEPLOY.md">Read the setup guide</a>
-        <p class="hosts">Docker Compose, Fly.io, Railway or Render</p>
+        <h2>Set up your own status page.</h2>
+        <p>Choose Docker Compose, Fly.io, Railway or Render. The guide walks you through setup and your first check.</p>
+        <a class="button" href="/deploy/">Read the setup guide</a>
       </div>
     </section>
   </main>
   <footer class="wrap">
     <a class="brand" href="./"><img src="icon.svg?v=2" alt="" width="28" height="28">Beacon Probes</a>
     <a href="https://slabsframework.github.io/slabs/">Built with Slabs</a>
-    <a href="https://github.com/slabsframework/reference-apps/tree/main/beacon">Source code</a>
-    <a href="https://github.com/slabsframework/reference-apps/blob/main/beacon/LICENSE">MIT license</a>
+    <a href="/deploy/">Setup guide</a>
+    <a href="https://status.beaconprobes.com/">Live status</a>
   </footer>
 </body>
 </html>

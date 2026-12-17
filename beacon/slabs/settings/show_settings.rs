@@ -99,8 +99,8 @@ async fn handle(
     let body = maud! {
         div class="space-y-7" {
             header class="space-y-1" {
-                h1 class="text-2xl font-semibold tracking-[-0.025em]" { "Settings" }
-                p class="text-sm text-muted-foreground" {
+                h1 { "Settings" }
+                p class="text-muted-foreground" {
                     "Change your status page name, invite teammates, and manage alert webhooks."
                 }
             }
@@ -108,7 +108,7 @@ async fn handle(
             div class="grid gap-5 md:grid-cols-2" {
                 article class="card min-w-0" {
                     header {
-                        h2 class="text-base font-semibold tracking-[-0.015em]" { "Status page branding" }
+                        h2 { "Status page branding" }
                         p { "Set the name and tagline shown at the top of your status page." }
                     }
                     section {
@@ -147,7 +147,7 @@ async fn handle(
 
                 article class="card min-w-0" {
                     header {
-                        h2 class="text-base font-semibold tracking-[-0.015em]" { "Brand logo" }
+                        h2 { "Brand logo" }
                         p { "Upload a PNG, JPEG, WebP, or GIF image. It resizes to a 128x128 PNG." }
                     }
                     section class="space-y-4" {
@@ -190,7 +190,7 @@ async fn handle(
 
             article id="team-card" class="card min-w-0" {
                 header {
-                    h2 class="text-base font-semibold tracking-[-0.015em]" { "Team" }
+                    h2 { "Team" }
                     p { "Everyone on the team can add monitors, post incident updates, and change settings." }
                 }
                 section class="space-y-5" {
@@ -271,7 +271,7 @@ async fn handle(
 
             article id="webhooks-card" class="card min-w-0" {
                 header {
-                    h2 class="text-base font-semibold tracking-[-0.015em]" { "Outgoing webhooks" }
+                    h2 { "Outgoing webhooks" }
                     p { "Send signed outage alerts to Slack, PagerDuty, or your own HTTPS URL." }
                 }
                 section class="space-y-5" {
@@ -346,7 +346,7 @@ async fn handle(
 
             article id="subscribers-card" class="card min-w-0" {
                 header {
-                    h2 class="text-base font-semibold tracking-[-0.015em]" { "Email subscribers" }
+                    h2 { "Email subscribers" }
                     p { "People who signed up on your status page for outage and recovery emails." }
                 }
                 section {
@@ -378,7 +378,7 @@ async fn handle(
 
             article id="profile-card" class="card min-w-0" {
                 header {
-                    h2 class="text-base font-semibold tracking-[-0.015em]" { "Your profile" }
+                    h2 { "Your profile" }
                 }
                 section {
                     form

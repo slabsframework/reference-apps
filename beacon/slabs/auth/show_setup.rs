@@ -35,7 +35,7 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<Respons
             div class="mx-auto w-full max-w-md py-6 sm:py-10" {
                 section class="card" {
                     header class="space-y-1" {
-                        h1 class="text-xl font-semibold tracking-[-0.025em]" { "Set up your status page" }
+                        h1 { "Set up your status page" }
                         p { "Name your status page and create the first team account. Beacon signs you in right away." }
                     }
                     section {

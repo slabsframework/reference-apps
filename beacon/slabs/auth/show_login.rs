@@ -63,7 +63,7 @@ async fn handle(
                 section class="card" {
                     @if let Some(ref email) = pending_email {
                         header class="space-y-1" {
-                            h1 class="text-xl font-semibold tracking-[-0.025em]" { "Enter your sign-in code" }
+                            h1 { "Enter your sign-in code" }
                             p {
                                 "If "
                                 strong class="font-medium text-foreground break-all" { (email) }
@@ -114,7 +114,7 @@ async fn handle(
                         }
                     } @else {
                         header class="space-y-1" {
-                            h1 class="text-xl font-semibold tracking-[-0.025em]" { "Sign in" }
+                            h1 { "Sign in" }
                             p { "Enter your team email to get a 6-digit sign-in code." }
                         }
                         section {

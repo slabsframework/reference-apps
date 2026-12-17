@@ -228,10 +228,10 @@ async fn handle(
                                     }
                                 }
                                 div class="space-y-0.5 min-w-0" {
-                                    h1 class="text-xl sm:text-2xl font-semibold tracking-[-0.025em] text-foreground" {
+                                    h1 class="text-foreground" {
                                         (snapshot.overall_label)
                                     }
-                                    p class="text-sm text-muted-foreground" { (brand.tagline) }
+                                    p class="text-muted-foreground" { (brand.tagline) }
                                 }
                             }
                             @if session.is_none() {
@@ -272,7 +272,7 @@ async fn handle(
                     @if !snapshot.active_incidents.is_empty() {
                         section id="ongoing-incidents" class="space-y-3" {
                             div class="flex flex-wrap items-center justify-between gap-3" {
-                                h2 class="text-base font-semibold tracking-[-0.015em]" { "Ongoing incidents" }
+                                h2 { "Ongoing incidents" }
                                 span class="text-xs font-mono text-muted-foreground" {
                                     (snapshot.active_incidents.len())
                                     @if snapshot.active_incidents.len() == 1 { " incident" } @else { " incidents" }
@@ -314,7 +314,7 @@ async fn handle(
 
                     @if !snapshot.active_maintenances.is_empty() {
                         section id="scheduled-maintenance" class="space-y-3" {
-                            h2 class="text-base font-semibold tracking-[-0.015em]" { "Scheduled maintenance" }
+                            h2 { "Scheduled maintenance" }
                             div class="bc-panel bc-service-list" {
                                 @for m in &snapshot.active_maintenances {
                                     article class="bc-service-row space-y-1.5" {
@@ -343,7 +343,7 @@ async fn handle(
 
                     section id="live-status" class="space-y-3" {
                         div class="flex flex-wrap items-center justify-between gap-3" {
-                            h2 class="text-base font-semibold tracking-[-0.015em]" { "Monitored services" }
+                            h2 { "Monitored services" }
                             span class="text-xs font-mono text-muted-foreground" {
                                 (snapshot.monitors.len())
                                 @if snapshot.monitors.len() == 1 { " service" } @else { " services" }

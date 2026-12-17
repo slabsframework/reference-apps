@@ -631,7 +631,7 @@ pub fn render_subscribe_cta() -> Markup {
     maud! {
         section id="subscribe" class="bc-cta-band" {
             div class="space-y-1.5 max-w-md" {
-                h2 class="text-base font-semibold tracking-[-0.015em] text-foreground" {
+                h2 class="text-foreground" {
                     "Get outage emails"
                 }
                 p class="text-xs leading-relaxed text-muted-foreground" {

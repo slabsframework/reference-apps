@@ -98,7 +98,7 @@ async fn handle(
             header {
                 div class="flex flex-wrap items-center justify-between gap-3" {
                     div class="space-y-0.5" {
-                        h2 class="text-base font-semibold tracking-[-0.015em]" { "Latency history" }
+                        h2 { "Latency history" }
                         p { (bounds.format_range_summary()) }
                     }
                     nav aria-label="Time window" class="bc-filter-group" {
@@ -143,7 +143,7 @@ async fn handle(
             header class="flex flex-wrap items-start justify-between gap-4" {
                 div class="space-y-1.5 min-w-0" {
                     div class="flex flex-wrap items-center gap-2.5" {
-                        h1 class="text-2xl font-semibold tracking-[-0.025em] truncate" { (monitor.name) }
+                        h1 class="truncate" { (monitor.name) }
                         span id="monitor-current-status" { (status_badge(&monitor.status)) }
                         @if probe_kind != ProbeType::Http {
                             span class="badge-outline font-mono" { (probe_kind.badge_label()) }
@@ -184,7 +184,7 @@ async fn handle(
                 article class="card min-w-0" {
                     header class="flex flex-wrap items-start justify-between gap-3" {
                         div class="space-y-1 min-w-0" {
-                            h2 class="text-base font-semibold tracking-[-0.015em]" { "Cron and background job ping" }
+                            h2 { "Cron and background job ping" }
                             p { "Call this private URL at the end of a scheduled job to mark this monitor up." }
                         }
                         button
@@ -204,7 +204,7 @@ async fn handle(
 
             article class="card min-w-0" {
                 header {
-                    h2 class="text-base font-semibold tracking-[-0.015em]" { "Recent checks" }
+                    h2 { "Recent checks" }
                     @if has_folded_runs {
                         p { "Beacon groups repeated healthy checks. Select a group to view each check." }
                     }

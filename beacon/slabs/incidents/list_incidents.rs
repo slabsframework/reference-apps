@@ -180,8 +180,8 @@ async fn handle(
                 div class="space-y-7" {
                     header class="flex flex-wrap items-end justify-between gap-4" {
                         div class="space-y-1" {
-                            h1 class="text-2xl font-semibold tracking-[-0.025em]" { "Incidents" }
-                            p class="text-sm text-muted-foreground" {
+                            h1 { "Incidents" }
+                            p class="text-muted-foreground" {
                                 "Outages and planned maintenance for " (brand.site_name) "."
                             }
                         }
@@ -347,7 +347,7 @@ async fn handle(
 
                         @if !maintenances.is_empty() {
                             section class="space-y-3" {
-                                h2 class="text-base font-semibold tracking-[-0.015em]" { "Active and upcoming maintenance" }
+                                h2 { "Active and upcoming maintenance" }
                                 div class="bc-panel bc-service-list" {
                                     @for m in &maintenances {
                                         @let del_url = crate::routes::maintenance::delete_maintenance(&m.id);

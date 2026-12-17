@@ -169,8 +169,8 @@ async fn handle(
                                 span class="text-xs text-muted-foreground" { "· Duration: " (dur) }
                             }
                         }
-                        h1 class="text-2xl font-semibold tracking-[-0.025em]" { (incident.title) }
-                        p class="text-xs text-muted-foreground" {
+                        h1 { (incident.title) }
+                        p class="text-muted-foreground" {
                             "Opened " (format_timestamp(&incident.created_at))
                             @if let Some(ref res) = incident.resolved_at {
                                 " · Resolved " (format_timestamp(res))
@@ -255,7 +255,7 @@ async fn handle(
                         } @else {
                             article class="card min-w-0" {
                                 header {
-                                    h2 class="text-base font-semibold tracking-[-0.015em]" { "Post an update" }
+                                    h2 { "Post an update" }
                                     p { "Adds a timestamped entry below previous updates." }
                                 }
                                 section { (update_form) }

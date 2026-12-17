@@ -48,7 +48,7 @@ async fn handle(
         div class="mx-auto max-w-lg" {
             section class="card" {
                 header {
-                    h1 class="text-xl font-semibold tracking-[-0.025em]" {
+                    h1 {
                         @if existing.is_some() {
                             "Unsubscribe from status emails"
                         } @else {

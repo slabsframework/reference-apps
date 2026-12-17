@@ -123,6 +123,7 @@ table th {
   outline-offset: 2px;
 }
 
+@layer components {
 /* Keep the display face out of user-authored Markdown and data rows. */
 #main-content h1:not(.prose *),
 #main-content h2:not(.prose *) {
@@ -146,7 +147,6 @@ table th {
   line-height: 1.55;
 }
 
-@layer components {
 .font-mono {
   font-variant-numeric: tabular-nums;
 }

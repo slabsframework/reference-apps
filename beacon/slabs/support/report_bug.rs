@@ -388,7 +388,7 @@ async fn handle(
     let confirmation = maud! {
         section class="card max-w-xl mx-auto" {
             header {
-                h1 class="text-xl sm:text-2xl font-semibold tracking-[-0.025em]" { "Bug report submitted" }
+                h1 { "Bug report submitted" }
                 p { "Beacon recorded your report in the issue log." }
             }
             section class="space-y-4 text-sm" {

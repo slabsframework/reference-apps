@@ -138,7 +138,7 @@ async fn handle(
             header class="flex flex-wrap items-start justify-between gap-4" {
                 div class="space-y-1.5 min-w-0" {
                     div class="flex flex-wrap items-center gap-2.5" {
-                        h1 class="text-2xl font-semibold tracking-[-0.025em] truncate" { (service.name) }
+                        h1 class="truncate" { (service.name) }
                         (status_badge(effective_status))
                         @if probe_kind != ProbeType::Http {
                             span class="badge-outline font-mono" { (probe_kind.badge_label()) }
@@ -172,7 +172,7 @@ async fn handle(
 
             section class="card" {
                 header {
-                    h2 class="text-base font-semibold tracking-[-0.015em]" { "30-day uptime" }
+                    h2 { "30-day uptime" }
                 }
                 section {
                     (render_daily_uptime_strip(&daily_uptimes, &today_iso))
@@ -181,7 +181,7 @@ async fn handle(
 
             @if !active_incidents.is_empty() {
                 section class="space-y-3" {
-                    h2 class="text-base font-semibold tracking-[-0.015em]" { "Active incidents" }
+                    h2 { "Active incidents" }
                     div class="bc-panel bc-service-list" {
                         @for inc in &active_incidents {
                             article class="bc-service-row bc-incident-row-ongoing space-y-2" data-incident-status=(inc.status) {
@@ -211,7 +211,7 @@ async fn handle(
             }
 
             section class="space-y-3" {
-                h2 class="text-base font-semibold tracking-[-0.015em]" { "Past incidents" }
+                h2 { "Past incidents" }
                 @if past_incidents.is_empty() {
                     div class="bc-panel px-6 py-10 text-center text-sm text-muted-foreground" {
                         p { "No past incidents recorded for " (service.name) "." }

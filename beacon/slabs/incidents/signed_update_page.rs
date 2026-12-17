@@ -51,7 +51,7 @@ async fn handle(
                             (status_badge(&status))
                             span class="text-xs text-muted-foreground" { "Quick email response" }
                         }
-                        h1 class="text-xl font-semibold tracking-[-0.025em]" { (title) }
+                        h1 { (title) }
                         p { "Post an update to the status page without signing in." }
                     }
                     section {

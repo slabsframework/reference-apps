@@ -51,7 +51,7 @@ async fn handle(
             div class="mx-auto w-full max-w-md py-6 sm:py-10" {
                 section class="card" {
                     header class="space-y-1" {
-                        h1 class="text-xl font-semibold tracking-[-0.025em]" { "Join " (brand.site_name) }
+                        h1 { "Join " (brand.site_name) }
                         p { "Enter your name and email address to join the team and manage monitors and incidents." }
                     }
                     section {

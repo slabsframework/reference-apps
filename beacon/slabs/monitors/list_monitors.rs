@@ -44,8 +44,8 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
     let body = maud! {
         div class="space-y-7" {
             header class="space-y-1" {
-                h1 class="text-2xl font-semibold tracking-[-0.025em]" { "Monitors" }
-                p class="text-sm text-muted-foreground" {
+                h1 { "Monitors" }
+                p class="text-muted-foreground" {
                     "Add any URL to check every 60 seconds. Failed checks retry once before opening an outage."
                 }
             }

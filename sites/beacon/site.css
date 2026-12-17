@@ -16,6 +16,12 @@
   background: var(--paper);
 }
 
+@media (prefers-reduced-motion: no-preference) {
+  html { scroll-behavior: smooth; }
+  .back-to-top svg { transition: transform .18s ease; }
+  .back-to-top:hover svg { transform: translateY(-2px); }
+}
+
 * { box-sizing: border-box; }
 body, h1, h2, p, figure { margin: 0; }
 .wrap { width: min(85%, 75rem); margin-inline: auto; }
@@ -31,7 +37,7 @@ h1 { font-size: clamp(3.1rem, 5.95vw, 5.6rem); line-height: .99; }
   flex-direction: column;
 }
 
-nav.wrap, footer.wrap, .brand, .actions, .live, .button {
+nav.wrap, footer.wrap, .brand, .actions, .live, .button, .back-to-top {
   display: flex;
   align-items: center;
   gap: .5rem;
@@ -39,9 +45,11 @@ nav.wrap, footer.wrap, .brand, .actions, .live, .button {
 }
 nav.wrap, footer.wrap { gap: clamp(1.25rem, 3vw, 3rem); padding-block: 1.75rem; }
 .brand { margin-right: auto; font-size: 1.55rem; letter-spacing: -.045em; font-weight: 800; gap: .7rem; }
-.sign-in, .button { border: 1.5px solid var(--ink); border-radius: 2rem; padding: .5rem 1.35rem; }
-.sign-in:hover, .button { background: var(--ink); color: white; }
-.sign-in:hover, .button:hover, .brand:hover { text-decoration: none; }
+.live-example, .button { border: 1.5px solid var(--ink); border-radius: 2rem; padding: .5rem 1.35rem; }
+.live-example { white-space: nowrap; }
+.live-example:hover, .button { background: var(--ink); color: white; }
+.live-example:hover, .button:hover, .brand:hover { text-decoration: none; }
+.back-to-top { gap: .3rem; white-space: nowrap; }
 .hero { margin-block: auto; padding-block: 2rem max(8vw, 6.5rem); }
 .hero p, #hosting p { font-size: clamp(1.15rem, 1.55vw, 1.4rem); letter-spacing: -.015em; }
 .hero p { max-width: min(26em, 55%); margin: 1.5rem 0 2rem; }
@@ -171,7 +179,7 @@ footer .brand { font-size: 1.15rem; }
   nav.wrap { padding-block: 1.25rem; gap: 1rem; }
   .brand { font-size: 1.22rem; gap: .45rem; }
   nav.wrap img { width: 31px; height: 31px; }
-  .sign-in { padding: .4rem 1rem; font-size: .94rem; }
+  .live-example { padding: .4rem 1rem; font-size: .94rem; }
   .coast {
     background-image: linear-gradient(var(--sky), transparent 16%), url("coast.webp");
     background-size: 100% clamp(16rem, 60vw, 24rem), auto clamp(16rem, 60vw, 24rem);

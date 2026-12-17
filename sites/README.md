@@ -1,6 +1,6 @@
 # Beacon Probes website
 
-The homepage uses sample data for the checkout outage. The live status and sign-in links open the Fly app.
+The homepage uses sample data for the checkout outage. The live example and status page links open the Fly app.
 
 To build both pages, run these commands at the repository root with Node.js 20 or later.
 

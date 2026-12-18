@@ -53,6 +53,9 @@ nav.wrap, footer.wrap { gap: clamp(1.25rem, 3vw, 3rem); padding-block: 1.75rem; 
 .hero { margin-block: auto; padding-block: 2rem max(8vw, 6.5rem); }
 .hero p, #hosting p { font-size: clamp(1.15rem, 1.55vw, 1.4rem); letter-spacing: -.015em; }
 .hero p { max-width: min(26em, 55%); margin: 1.5rem 0 2rem; }
+.hero p a { text-decoration: underline; font-weight: 650; }
+.not-found { display: flex; flex-direction: column; min-height: 100vh; min-height: 100dvh; }
+.not-found .coast { flex: 1; }
 .actions { gap: 1.8rem; flex-wrap: wrap; font-size: 1.075rem; }
 .button { display: inline-flex; padding: .85rem 1.65rem; }
 .button:hover { background: #174a68; }

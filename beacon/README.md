@@ -9,7 +9,7 @@
 Beacon Probes is a single-tenant uptime monitor and public status page built on [Slabs v0.22.1](https://github.com/slabsframework/slabs/releases/tag/v0.22.1). Every HTTP route lives in a self-contained slab under [`slabs/`](slabs/) with raw SQL, explicit SQLite transactions, and co-located tests.
 
 - **Project homepage.** [beaconprobes.com](https://beaconprobes.com/)
-- **Live status page.** [beaconprobes.com](https://beaconprobes.com/)
+- **Live status page.** [beaconprobes.app](https://beaconprobes.app/)
 - **Production deployment guide.** [DEPLOY.md](DEPLOY.md)
 - **Source and contributions.** Development happens in [`slabsframework/reference-apps`](https://github.com/slabsframework/reference-apps/tree/main/beacon). Open issues and pull requests there.
 

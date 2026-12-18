@@ -2,6 +2,9 @@
 
 Campfire rebuilds the Ruby on Rails group chat app [`basecamp/once-campfire`](https://github.com/basecamp/once-campfire) with [Slabs v0.22.1](https://github.com/slabsframework/slabs/releases/tag/v0.22.1). Every HTTP route lives in a self-contained slab under [`slabs/`](slabs/) with raw SQL, explicit SQLite transactions, and co-located tests.
 
+- **Live read-only demo.** [slabs-campfire.fly.dev](https://slabs-campfire.fly.dev/) runs a locked example account with `DEMO_MODE=true`. Clone this repository to run a writable instance.
+- **Source and contributions.** Development happens in [`slabsframework/reference-apps`](https://github.com/slabsframework/reference-apps/tree/main/campfire). Open issues and pull requests there.
+
 ## Key features
 
 - **First-run setup and accounts.** Members create accounts with join codes, sign up and sign in with email and password, and authenticate with cookie sessions. Campfire records transactional audit events in `slabs_audit_log` and sends HTML welcome emails with `email_layout` from `send_welcome_email`.

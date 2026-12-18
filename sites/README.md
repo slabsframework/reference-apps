@@ -1,6 +1,6 @@
 # Beacon Probes website
 
-The homepage uses sample data for the checkout outage. The live example and status page links open the Fly app.
+The homepage uses sample data for the checkout outage. The live example and status page links open the Fly app at `beaconprobes.app`.
 
 To build both pages, run these commands at the repository root with Node.js 20 or later.
 
@@ -17,10 +17,14 @@ Open [the homepage](http://127.0.0.1:8000/) or [the setup guide](http://127.0.0.
 
 ## Domain setup
 
-1. Attach `status.beaconprobes.com` to `slabs-beacon` with [Fly certificates](https://fly.io/docs/networking/custom-domain/). Add the DNS records Fly reports for `status`. Keep the apex on Fly until HTTPS works on the subdomain.
-2. Check `https://status.beaconprobes.com/health/ready`, the public status page and `/login`. Deploy the app with `SLABS_PUBLIC_URL=https://status.beaconprobes.com`. Check the host in `/sitemap.xml` before moving the apex.
-3. Move heartbeat senders, JSON clients, RSS readers, status streams and health checks to the app host. Pages cannot forward POSTs or serve the old API. [404.html](beacon/404.html) forwards known browser routes and preserves signed query strings for old email links. Users sign in again on the new host. [sw.js](beacon/sw.js) retires the old app worker at the apex.
-4. Choose GitHub Actions in [Pages settings](https://github.com/slabsframework/reference-apps/settings/pages). Check the published page before assigning `beaconprobes.com` there. GitHub ignores a CNAME file for Actions deployments.
-5. Replace the apex web records with [GitHub Pages A and AAAA records](https://docs.github.com/en/pages/configuring-a-custom-domain-for-your-github-pages-site/managing-a-custom-domain-for-your-github-pages-site#configuring-an-apex-domain). Keep mail, verification and subdomain records intact. Enable HTTPS enforcement once GitHub issues the certificate.
+GitHub Pages serves the homepage ([`beacon/`](beacon/)) at `beaconprobes.com`. Fly.io serves the app ([`../beacon/`](../beacon/)) at `beaconprobes.app`.
 
-To roll back the website, restore the previous apex web records while the apex certificate on Fly remains valid. Keep the app subdomain active for links already sent.
+[DEPLOY.md](../beacon/DEPLOY.md) tells operators to keep the status page apart from the product's DNS, registrar account and renewal. Our hosted instance breaks that rule on purpose. `beaconprobes.app` is a separate domain, but it uses the same Cloudflare account as `beaconprobes.com`. If that Cloudflare account or its DNS fails, the website and the status page go down together. We accept that because the status page reports on the monitored services, not on `beaconprobes.com`. Moving `beaconprobes.app` to another DNS provider would remove the shared failure.
+
+1. Attach `beaconprobes.app` to `slabs-beacon` with [Fly certificates](https://fly.io/docs/networking/custom-domain/). Point its `A` and `AAAA` records at the addresses `fly certs show beaconprobes.app --app slabs-beacon` prints, as DNS only. Wait until the certificate shows `Issued`.
+2. Check `https://beaconprobes.app/health/ready`, the public status page and `/login`. Deploy the app with `SLABS_PUBLIC_URL=https://beaconprobes.app`. Check the host in `/sitemap.xml`.
+3. Move heartbeat senders, JSON clients, RSS readers, status streams and health checks to `beaconprobes.app`. Users sign in again on the new host.
+4. In Cloudflare, proxy `status.beaconprobes.com` and add a redirect rule. It sends every request to `https://beaconprobes.app` with the same path and query string, using status 308. A 308 keeps `POST` requests, so heartbeat pings sent to the old host still arrive. Remove `status.beaconprobes.com` from the Fly certificates once the rule works.
+5. In Cloudflare, add a redirect rule for `beaconprobes.com/status` and paths below it. It sends them to `https://beaconprobes.app` with status 308. The rule runs only when the `beaconprobes.com` record is proxied. Set SSL to Full (strict) before you proxy it. [404.html](beacon/404.html) sends `/status` and old app routes to `beaconprobes.app` in the browser when that record is not proxied.
+
+To roll back, set `SLABS_PUBLIC_URL` back to `https://status.beaconprobes.com`, turn off both redirect rules and return `status.beaconprobes.com` to DNS only with its Fly certificate.

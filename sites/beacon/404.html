@@ -9,9 +9,14 @@
   <script>
     // Keep bookmarks, invitations and signed email links sent before the move.
     const { hostname, pathname, search, hash } = location;
-    if (hostname === "beaconprobes.com" &&
-        /^\/(dashboard|go|incidents|join|login|monitors|services|settings|subscribe)(\/|$)/.test(pathname)) {
-      location.replace("https://status.beaconprobes.com" + pathname + search + hash);
+    // Cloudflare answers /status with a 308 when the apex is proxied. This covers it otherwise.
+    if (hostname === "beaconprobes.com") {
+      const status = pathname.match(/^\/status(\/.*)?$/);
+      if (status) {
+        location.replace("https://beaconprobes.app" + (status[1] || "/") + search + hash);
+      } else if (/^\/(dashboard|go|incidents|join|login|monitors|services|settings|subscribe)(\/|$)/.test(pathname)) {
+        location.replace("https://beaconprobes.app" + pathname + search + hash);
+      }
     }
   </script>
   <style>
@@ -21,7 +26,7 @@
 </head>
 <body>
   <h1>We couldn't find that page.</h1>
-  <p>Beacon Probes moved to <a href="https://status.beaconprobes.com/">status.beaconprobes.com</a>.</p>
+  <p>Beacon Probes moved to <a href="https://beaconprobes.app/">beaconprobes.app</a>.</p>
   <p><a href="https://beaconprobes.com/">Visit the homepage</a></p>
 </body>
 </html>

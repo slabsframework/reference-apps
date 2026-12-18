@@ -32,7 +32,7 @@ kill_timeout = "20s"
   SLABS_STORAGE_DIR = "/data/storage"
   SLABS_LOG_FORMAT = "json"
   SLABS_WEBHOOKS_LIVE = "true"
-  SLABS_PUBLIC_URL = "https://status.beaconprobes.com"
+  SLABS_PUBLIC_URL = "https://beaconprobes.app"
 
 [[mounts]]
   source = "slabs_beacon_data"

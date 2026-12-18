@@ -1512,6 +1512,30 @@ pub fn monitor_name_form(monitor_id: &str, value: &str, error: Option<&str>) -> 
     }
 }
 
+/// Render the drag handle that reorders a monitor row. `sortable-list.js` makes it work with a
+/// pointer (drag) or the keyboard (Up and Down arrow keys).
+pub fn sort_handle(name: &str) -> Markup {
+    maud! {
+        button
+            type="button"
+            class="bc-sort-handle"
+            data-sortable-handle
+            aria-label=(format!("Reorder {name}"))
+            aria-describedby="sort-handle-hint"
+            title="Drag to reorder"
+        {
+            svg viewBox="0 0 24 24" fill="currentColor" class="size-4" aria-hidden="true" {
+                circle cx="9" cy="6" r="1.6" {}
+                circle cx="15" cy="6" r="1.6" {}
+                circle cx="9" cy="12" r="1.6" {}
+                circle cx="15" cy="12" r="1.6" {}
+                circle cx="9" cy="18" r="1.6" {}
+                circle cx="15" cy="18" r="1.6" {}
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

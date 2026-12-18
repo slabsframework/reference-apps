@@ -3,7 +3,7 @@ use axum::http::Method;
 use axum_extra::extract::CookieJar;
 use slabs::prelude::*;
 
-use super::_helpers::{format_expected_status, paused_badge, toggle_monitor_form};
+use super::_helpers::{format_expected_status, paused_badge, sort_handle, toggle_monitor_form};
 use super::_probes::ProbeType;
 use crate::discovered_slabs::_layout::{load_brand, shell, status_badge, ShellNav};
 
@@ -116,14 +116,24 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
                     p { "Paste a URL above to start checking it every 60 seconds." }
                 }
             } @else {
-                div class="bc-panel bc-service-list" {
+                p id="sort-handle-hint" class="sr-only" { "Press the Up or Down arrow key to move this monitor." }
+                p id="monitor-order-status" class="sr-only" aria-live="polite" {}
+                div class="bc-panel bc-service-list" data-sortable-list data-sortable-status="monitor-order-status" {
                     @for m in &monitors {
                         @let delete_url = crate::routes::monitors::delete_monitor(&m.id);
                         @let delete_headers = htmx::action_token_headers(&ctx.auth, &session.id, &Method::DELETE, &delete_url);
                         @let probe_kind = ProbeType::parse(&m.probe_type);
-                        article id=(format!("monitor-row-{}", m.id)) class="bc-service-row flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4" {
+                        article
+                            id=(format!("monitor-row-{}", m.id))
+                            class="bc-service-row flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4"
+                            data-sortable-item
+                            data-sortable-id=(m.id)
+                            data-sortable-name=(m.name)
+                            data-sortable-url=(crate::routes::monitors::reorder_monitor(&m.id))
+                        {
                             div class="min-w-0 flex-1 space-y-1" {
                                 div class="flex flex-wrap items-center gap-2" {
+                                    (sort_handle(&m.name))
                                     (status_badge(&m.status))
                                     a href=(crate::routes::monitors::show_monitor(&m.id)) class="font-semibold text-foreground hover:underline truncate" {
                                         (m.name)
@@ -200,5 +210,28 @@ mod tests {
             .assert_ok()
             .assert_contains("Start monitoring")
             .assert_contains("quick-monitor-url");
+    }
+
+    #[tokio::test]
+    async fn renders_drag_handles_with_reorder_urls() {
+        let app = crate::test_app().await;
+        let cookie = app.acting_as("usr_1", "member").await;
+        let now = app.ctx.clock.now_rfc3339();
+        sqlx::query(
+            "INSERT INTO monitors (id, name, slug, url, method, expected_status, interval_secs, \
+             position, status, enabled, created_by, created_at, updated_at) \
+             VALUES ('mon_a', 'Core API', 'core-api', 'https://api.example.com', 'GET', 0, 60, 100.0, 'up', 1, 'usr_1', ?, ?)",
+        )
+        .bind(&now)
+        .bind(&now)
+        .execute(app.ctx.db.writer())
+        .await
+        .unwrap();
+
+        app.get_with_cookie("/monitors", &cookie)
+            .await
+            .assert_ok()
+            .assert_contains("data-sortable-url=\"/monitors/mon_a/position\"")
+            .assert_contains("aria-label=\"Reorder Core API\"");
     }
 }

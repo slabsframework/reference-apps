@@ -2405,3 +2405,47 @@ details.bc-disclosure[open] .bc-disclosure-close {
   font: 800 clamp(1.9rem, 4vw, 2.6rem)/1.12 var(--bc-display);
   letter-spacing: -0.035em;
 }
+
+/* Drag handle for reordering monitors. sortable-list.js adds .is-sorting while a row moves. */
+.bc-service-row[data-sortable-item] {
+  position: relative;
+}
+.bc-sort-handle {
+  position: absolute;
+  left: 0.15rem;
+  top: 50%;
+  translate: 0 -50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.25rem;
+  height: 2.25rem;
+  border-radius: 0.4rem;
+  color: var(--muted-foreground);
+  cursor: grab;
+  touch-action: none;
+  transition: color 120ms ease, background-color 120ms ease;
+}
+.bc-sort-handle:hover,
+.bc-sort-handle:focus-visible {
+  color: var(--foreground);
+  background-color: color-mix(in oklab, var(--bc-surface-subtle) 80%, transparent);
+}
+[data-sortable-list].is-sorting {
+  cursor: grabbing;
+  user-select: none;
+}
+[data-sortable-list].is-sorting .bc-sort-handle {
+  cursor: grabbing;
+}
+.bc-service-row.is-sorting {
+  position: relative;
+  z-index: 1;
+  background-color: var(--bc-surface-subtle);
+  box-shadow: 0 10px 28px -12px rgb(0 0 0 / 0.45);
+}
+@media (max-width: 640px) {
+  .bc-service-row[data-sortable-item] {
+    padding-left: 1.6rem;
+  }
+}

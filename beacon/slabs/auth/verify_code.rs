@@ -4,7 +4,7 @@ use serde::Deserialize;
 use serde_json::json;
 use slabs::prelude::*;
 
-use super::_helpers::LOGIN_EMAIL_COOKIE;
+use super::_helpers::{rate_limited, LOGIN_EMAIL_COOKIE};
 
 const LOGIN_PURPOSE: &str = "login";
 
@@ -44,7 +44,9 @@ async fn handle(
     jar: CookieJar,
     SlabForm(input): SlabForm<VerifyCodeInput>,
 ) -> SlabResult<Response> {
-    ctx.rate_limit.check_in("login_verify_ip", &ip, 20, 300)?;
+    if let Err(err) = ctx.rate_limit.check_in("login_verify_ip", &ip, 20, 300) {
+        return rate_limited(&ctx, &headers, jar, err, "sign-in attempts");
+    }
 
     let email = ctx
         .auth

@@ -10,7 +10,7 @@ use serde_json::json;
 use slabs::prelude::*;
 use std::time::Duration;
 
-use super::_helpers::LOGIN_EMAIL_COOKIE;
+use super::_helpers::{rate_limited, LOGIN_EMAIL_COOKIE};
 use crate::discovered_slabs::_layout::load_brand;
 
 const LOGIN_PURPOSE: &str = "login";
@@ -53,9 +53,13 @@ async fn handle(
         return Err(err);
     }
 
-    ctx.rate_limit.check_in("login_code_ip", &ip, 10, 300)?;
-    ctx.rate_limit
-        .check_in("login_code_email", &email, 3, 900)?;
+    if let Err(err) = ctx
+        .rate_limit
+        .check_in("login_code_ip", &ip, 10, 300)
+        .and_then(|_| ctx.rate_limit.check_in("login_code_email", &email, 3, 900))
+    {
+        return rate_limited(&ctx, &headers, jar, err, "code requests");
+    }
 
     let existing_user: Option<(String,)> = sqlx::query_as("SELECT id FROM users WHERE email = ?")
         .bind(&email)
@@ -148,5 +152,41 @@ mod tests {
             .as_str()
             .unwrap()
             .starts_with(&format!("{code} is your ")));
+    }
+
+    #[tokio::test]
+    async fn flashes_rate_limit_to_browsers_and_keeps_429_for_api_clients() {
+        use axum::{
+            body::Body,
+            http::{header, Method, Request, StatusCode},
+        };
+
+        let app = crate::test_app().await;
+        let post = |accept: &'static str| {
+            Request::builder()
+                .method(Method::POST)
+                .uri("/auth/code")
+                .header(header::ACCEPT, accept)
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from("email=usr_1@example.test"))
+                .unwrap()
+        };
+
+        for _ in 0..3 {
+            app.request(post("text/html"))
+                .await
+                .assert_redirect("/login");
+        }
+
+        let limited = app.request(post("text/html")).await;
+        limited.assert_redirect("/login");
+        app.get_with_cookie("/login", &limited.cookies())
+            .await
+            .assert_ok()
+            .assert_contains("Too many code requests. Wait 15 minutes, then try again.");
+
+        app.request(post("application/json"))
+            .await
+            .assert_status(StatusCode::TOO_MANY_REQUESTS);
     }
 }

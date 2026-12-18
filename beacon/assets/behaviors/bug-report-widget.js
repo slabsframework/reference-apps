@@ -1,7 +1,34 @@
 // Floating bottom-right bug-report widget behavior:
 // Opens an anchored dialog right above the widget button, submits multipart bug
 // reports asynchronously, and closes on successful submit, Escape, or the close (X) button.
+// While the button floats, it rides just above the footer once the footer scrolls into view.
 (() => {
+  function dockAboveFooter(widget) {
+    const footer = widget.closest("footer");
+    if (!footer) return;
+    let frame = 0;
+
+    function update() {
+      frame = 0;
+      if (getComputedStyle(widget).position !== "fixed") {
+        widget.style.removeProperty("--bc-bug-footer-overlap");
+        return;
+      }
+      const overlap = Math.max(0, window.innerHeight - footer.getBoundingClientRect().top);
+      widget.style.setProperty("--bc-bug-footer-overlap", `${Math.round(overlap)}px`);
+    }
+
+    function schedule() {
+      if (!frame) frame = requestAnimationFrame(update);
+    }
+
+    window.addEventListener("scroll", schedule, { passive: true });
+    window.addEventListener("resize", schedule);
+    // Content that grows or shrinks (expanded cards, HTMX swaps) moves the footer without scrolling.
+    if ("ResizeObserver" in window) new ResizeObserver(schedule).observe(document.body);
+    update();
+  }
+
   function initBugWidget(widget) {
     if (!widget || widget.dataset.bugWidgetBound === "true") return;
     widget.dataset.bugWidgetBound = "true";
@@ -17,6 +44,8 @@
     const submitBtn = form ? form.querySelector('button[type="submit"]') : null;
 
     if (!trigger || !dialog) return;
+
+    dockAboveFooter(widget);
 
     function clearError() {
       if (errorBox) {

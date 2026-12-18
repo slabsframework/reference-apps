@@ -714,7 +714,7 @@ pub fn bug_report_widget(source_file: &str) -> Markup {
                 data-bug-trigger=""
             {
                 (icon_bug("h-4 w-4"))
-                span { "Report a bug" }
+                span class="bc-bug-label" { "Report a bug" }
             }
         }
     }

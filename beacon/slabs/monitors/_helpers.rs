@@ -1438,6 +1438,80 @@ pub async fn resolve_open_incidents_in_tx(
     Ok(resolved_count)
 }
 
+/// Render the monitor name as the page heading. Clicking it swaps in the rename form.
+pub fn monitor_name_heading(monitor_id: &str, name: &str) -> Markup {
+    let edit_href = format!(
+        "{}?rename=1",
+        crate::routes::monitors::show_monitor(monitor_id)
+    );
+    maud! {
+        h1 id="monitor-name" class="truncate" {
+            a
+                href=(edit_href)
+                hx-get=(edit_href)
+                hx-select="#monitor-name"
+                hx-target="#monitor-name"
+                hx-swap="outerHTML"
+                class="bc-rename-link"
+                title="Rename"
+            { (name) }
+        }
+    }
+}
+
+/// Render the inline rename form that replaces the monitor heading.
+///
+/// Enter saves. Escape or Cancel swaps the heading back in without saving.
+pub fn monitor_name_form(monitor_id: &str, value: &str, error: Option<&str>) -> Markup {
+    let show_href = crate::routes::monitors::show_monitor(monitor_id);
+    let action = crate::routes::monitors::rename_monitor(monitor_id);
+    maud! {
+        form
+            id="monitor-name"
+            method="post"
+            action=(action)
+            hx-post=(action)
+            hx-target="this"
+            hx-swap="outerHTML"
+            class="bc-rename-form"
+        {
+            label for="monitor-name-input" class="sr-only" { "Monitor name" }
+            input
+                id="monitor-name-input"
+                type="text"
+                name="name"
+                value=(value)
+                required
+                maxlength="80"
+                autocomplete="off"
+                autofocus
+                aria-invalid=[error.map(|_| "true")]
+                aria-describedby=[error.map(|_| "monitor-name-error")]
+                hx-get=(show_href)
+                hx-trigger="keydown[key=='Escape']"
+                hx-params="none"
+                hx-select="#monitor-name"
+                hx-target="#monitor-name"
+                hx-swap="outerHTML"
+                class="input bc-rename-input";
+            div class="flex items-center gap-2" {
+                button type="submit" class="btn btn-sm" { "Save" }
+                a
+                    href=(show_href)
+                    hx-get=(show_href)
+                    hx-select="#monitor-name"
+                    hx-target="#monitor-name"
+                    hx-swap="outerHTML"
+                    class="btn-outline btn-sm"
+                { "Cancel" }
+            }
+            @if let Some(message) = error {
+                p id="monitor-name-error" class="text-sm text-destructive basis-full" role="alert" { (message) }
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

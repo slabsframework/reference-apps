@@ -2375,3 +2375,33 @@ details.bc-disclosure[open] .bc-disclosure-close {
   border-color: var(--muted-foreground);
 }
 }
+
+/* Click the monitor name to rename it in place. Unlayered so it beats Basecoat .input sizing. */
+.bc-rename-link {
+  color: inherit;
+  text-decoration: underline dotted transparent;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 0.18em;
+  cursor: text;
+  transition: text-decoration-color 150ms ease;
+}
+.bc-rename-link:hover,
+.bc-rename-link:focus-visible {
+  text-decoration-color: var(--muted-foreground);
+}
+
+.bc-rename-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+  width: 100%;
+}
+#main-content .bc-rename-input {
+  flex: 1 1 18rem;
+  min-width: 0;
+  height: auto;
+  padding: 0.15rem 0.5rem;
+  font: 800 clamp(1.9rem, 4vw, 2.6rem)/1.12 var(--bc-display);
+  letter-spacing: -0.035em;
+}

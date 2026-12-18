@@ -7,8 +7,9 @@ use slabs::prelude::*;
 
 use super::_helpers::{
     build_monitor_href, fold_check_rows, format_expected_status, load_latency_buckets,
-    paused_badge, render_check_log_item, render_latency_chart, render_run_check_button,
-    toggle_monitor_form, CheckLogEntry, CheckLogItem, TimeWindow, TimeWindowBounds,
+    monitor_name_form, monitor_name_heading, paused_badge, render_check_log_item,
+    render_latency_chart, render_run_check_button, toggle_monitor_form, CheckLogEntry,
+    CheckLogItem, TimeWindow, TimeWindowBounds,
 };
 use super::_probes::ProbeType;
 use crate::discovered_slabs::_layout::{
@@ -25,6 +26,7 @@ pub fn slab() -> SlabDef {
 struct ShowMonitorQuery {
     window: Option<String>,
     to: Option<i64>,
+    rename: Option<u8>,
 }
 
 #[derive(Debug, sqlx::FromRow)]
@@ -124,7 +126,12 @@ async fn handle(
         }
     };
 
-    if htmx::is_htmx(&headers) {
+    // The time window tabs and chart arrows swap only the history card. Other HTMX requests,
+    // such as rename and cancel, take the full page and select the fragment they need.
+    let targets_history = headers
+        .get("hx-target")
+        .is_some_and(|target| target == "monitor-history-card");
+    if htmx::is_htmx(&headers) && targets_history {
         return Ok((jar, history_card).into_response());
     }
 
@@ -143,7 +150,11 @@ async fn handle(
             header class="flex flex-wrap items-start justify-between gap-4" {
                 div class="space-y-1.5 min-w-0" {
                     div class="flex flex-wrap items-center gap-2.5" {
-                        h1 class="truncate" { (monitor.name) }
+                        @if query.rename.is_some() {
+                            (monitor_name_form(&monitor.id, &monitor.name, None))
+                        } @else {
+                            (monitor_name_heading(&monitor.id, &monitor.name))
+                        }
                         span id="monitor-current-status" { (status_badge(&monitor.status)) }
                         @if probe_kind != ProbeType::Http {
                             span class="badge-outline font-mono" { (probe_kind.badge_label()) }
@@ -285,6 +296,12 @@ mod tests {
             .assert_contains(&format!(
                 "curl -fsS -X POST http://127.0.0.1:3000/ping/{token}"
             ));
+
+        app.get_with_cookie(&format!("/monitors/{mon_id}?rename=1"), &cookie)
+            .await
+            .assert_ok()
+            .assert_contains(&format!("action=\"/monitors/{mon_id}/name\""))
+            .assert_contains("value=\"Core API\"");
     }
 
     #[tokio::test]

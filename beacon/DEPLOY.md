@@ -8,7 +8,7 @@ Run one active instance per `/data` volume because SQLite accepts one writer at 
 
 You need:
 
-1. A domain or subdomain you control, such as `status.example.com`.
+1. A domain you control that is separate from your product's domain. If your product runs on `example.com`, serve Beacon Probes from a domain such as `example-status.com`. Avoid a subdomain like `status.example.com`, because it shares DNS, the registrar account and the domain renewal with the product. If any of those fails, the status page goes down with the product it reports on.
 2. A container host that mounts a persistent volume at `/data`, such as Fly.io, a Linux VPS with Docker, Railway, or Render.
 3. An outbound email provider, either [Resend](https://resend.com) or an SMTP server, to send 6-digit login codes, team invites, and outage emails.
 4. Optional S3-compatible object storage, such as Cloudflare R2, Tigris, AWS S3, or Backblaze B2, for SQLite replication with Litestream.
@@ -33,7 +33,7 @@ app = "my-beacon"
 primary_region = "iad"
 
 [env]
-  SLABS_PUBLIC_URL = "https://status.example.com"
+  SLABS_PUBLIC_URL = "https://example-status.com"
 
 [[mounts]]
   source = "my_beacon_data"
@@ -68,15 +68,15 @@ fly deploy --app my-beacon --ha=false
 6. Attach your custom domain and provision TLS.
 
 ```bash
-fly certs add status.example.com --app my-beacon
+fly certs add example-status.com --app my-beacon
 ```
 
-Add the `A` and `AAAA` DNS records printed by `fly certs show status.example.com --app my-beacon` at your DNS provider.
+Add the `A` and `AAAA` DNS records printed by `fly certs show example-status.com --app my-beacon` at your DNS provider.
 
 7. Confirm the server responds with `200 OK`.
 
 ```bash
-curl -fsS https://status.example.com/health/ready
+curl -fsS https://example-status.com/health/ready
 ```
 
 ### Linux VPS with Docker Compose and Caddy
@@ -96,7 +96,7 @@ cp .env.example .env
 ```dotenv
 SLABS_SECRET_KEY=<output of openssl rand -hex 32>
 SLABS_METRICS_TOKEN=<output of openssl rand -hex 32>
-SLABS_PUBLIC_URL=https://status.example.com
+SLABS_PUBLIC_URL=https://example-status.com
 SLABS_MAIL_FROM=Status <status@example.com>
 SLABS_RESEND_API_KEY=re_your_api_key
 ```
@@ -104,7 +104,7 @@ SLABS_RESEND_API_KEY=re_your_api_key
 5. Start Caddy and Beacon Probes.
 
 ```bash
-export BEACON_DOMAIN=status.example.com
+export BEACON_DOMAIN=example-status.com
 docker compose -f deploy/docker-compose.yml up -d --build
 ```
 
@@ -114,7 +114,7 @@ To upgrade later, pull the latest commits and rebuild.
 
 ```bash
 git pull
-BEACON_DOMAIN=status.example.com docker compose -f deploy/docker-compose.yml up -d --build
+BEACON_DOMAIN=example-status.com docker compose -f deploy/docker-compose.yml up -d --build
 ```
 
 ### Railway
@@ -160,7 +160,7 @@ After delivery reports show passing checks, tighten `p=none` to `p=quarantine` o
 
 ### Verify email delivery
 
-Open `https://status.example.com/login`, enter your email address, and request a 6-digit sign-in code. Confirm the email arrives in your inbox and passes SPF, DKIM, and DMARC in the message headers.
+Open `https://example-status.com/login`, enter your email address, and request a 6-digit sign-in code. Confirm the email arrives in your inbox and passes SPF, DKIM, and DMARC in the message headers.
 
 ## 3. Enable SQLite backups with Litestream
 
@@ -182,7 +182,7 @@ Litestream backs up `/data/beacon.db`. Uploaded files under `/data/storage`, inc
 
 ## 4. Complete first-time setup
 
-1. Open `https://status.example.com/setup`. This route works only while the `users` table is empty.
+1. Open `https://example-status.com/setup`. This route works only while the `users` table is empty.
 2. Enter your status page name, your name, and your email address, then submit. Beacon Probes creates your account, signs you in, and closes `/setup`.
 3. Open `/monitors` and add your first service.
    - **HTTP monitors.** Paste a URL such as `https://api.example.com/health`. Beacon Probes derives the name from the host, expects any `2xx` status by default, and runs the first check right away.

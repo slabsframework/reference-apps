@@ -58,11 +58,11 @@ cp .env.example .env
 ```
 
 4. Generate a 32-byte signing key with `openssl rand -hex 32` and set it as `SLABS_SECRET_KEY` in `.env`.
-5. Set `SLABS_PUBLIC_URL` in `.env` to your public HTTPS origin, such as `https://status.example.com`, and configure `SLABS_MAIL_FROM` with `SLABS_RESEND_API_KEY` or `SLABS_SMTP_URL`.
+5. Set `SLABS_PUBLIC_URL` in `.env` to your public HTTPS origin on a domain separate from your product, such as `https://example-status.com`, and configure `SLABS_MAIL_FROM` with `SLABS_RESEND_API_KEY` or `SLABS_SMTP_URL`.
 6. Export your domain for Caddy and start both containers:
 
 ```bash
-export BEACON_DOMAIN=status.example.com
+export BEACON_DOMAIN=example-status.com
 docker compose -f deploy/docker-compose.yml up -d --build
 ```
 

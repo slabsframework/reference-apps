@@ -1,4 +1,4 @@
-{$BEACON_DOMAIN:status.example.com} {
+{$BEACON_DOMAIN:example-status.com} {
 	encode zstd gzip
 
 	reverse_proxy beacon:3000 {

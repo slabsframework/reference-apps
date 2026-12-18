@@ -28,7 +28,7 @@ services:
         value: sqlite:///data/beacon.db?mode=rwc
       - key: SLABS_STORAGE_DIR
         value: /data/storage
-      # Public origin, such as https://status.example.com. Set it in the Render dashboard.
+      # Public origin, such as https://example-status.com. Set it in the Render dashboard.
       # Without it, links in emails, sitemaps, and canonical tags take their host from each request.
       - key: SLABS_PUBLIC_URL
         sync: false

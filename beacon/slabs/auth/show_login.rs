@@ -88,6 +88,7 @@ async fn handle(
                                         required
                                         autofocus
                                         maxlength="12"
+                                        data-autosubmit-length="6"
                                         placeholder="123456"
                                         class="input w-full text-lg text-center tracking-[0.35em] font-mono";
                                 }

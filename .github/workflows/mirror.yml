@@ -1,0 +1,94 @@
+name: Mirror standalone repos
+
+on:
+  # Mirror after CI passes on main so standalone repos never receive broken commits.
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      app:
+        description: "Application to mirror"
+        required: true
+        default: "all"
+        type: choice
+        options:
+          - all
+          - beacon
+          - campfire
+          - fizzy
+          - writebook
+      dry_run:
+        description: "Compute splits and check remotes without pushing"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  resolve:
+    name: Resolve commit and target apps
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.conclusion == 'success')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      sha: ${{ steps.plan.outputs.sha }}
+      apps: ${{ steps.plan.outputs.apps }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: plan
+        name: Select target commit and app matrix
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          WORKFLOW_RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+          INPUT_APP: ${{ inputs.app }}
+        run: |
+          if [ "$EVENT_NAME" = "workflow_run" ]; then
+            sha="$WORKFLOW_RUN_SHA"
+            apps='["beacon","campfire","fizzy","writebook"]'
+          else
+            sha="$(git rev-parse HEAD)"
+            if [ "${INPUT_APP:-all}" = "all" ]; then
+              apps='["beacon","campfire","fizzy","writebook"]'
+            else
+              apps="$(jq -cn --arg app "$INPUT_APP" '[$app]')"
+            fi
+          fi
+          echo "sha=$sha" >>"$GITHUB_OUTPUT"
+          echo "apps=$apps" >>"$GITHUB_OUTPUT"
+
+  mirror:
+    name: Mirror ${{ matrix.app }}
+    needs: resolve
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        app: ${{ fromJSON(needs.resolve.outputs.apps) }}
+    concurrency:
+      group: mirror-${{ matrix.app }}
+      cancel-in-progress: false
+    steps:
+      # Full history is required so `git subtree split` computes deterministic
+      # commit hashes and pushes fast-forward updates to each mirror.
+      # `persist-credentials: false` prevents checkout's GITHUB_TOKEN header
+      # from colliding with MIRROR_TOKEN on push.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Sync ${{ matrix.app }} to standalone mirror
+        env:
+          MIRROR_TOKEN: ${{ secrets.MIRROR_TOKEN }}
+          DRY_RUN: ${{ inputs.dry_run || false }}
+        run: .github/scripts/sync-mirror.sh "${{ matrix.app }}" "${{ needs.resolve.outputs.sha }}"

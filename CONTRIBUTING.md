@@ -1,6 +1,6 @@
 # Contributing to Slabs Reference Apps
 
-Each application in this repository is a standalone Slabs project inside its own directory (`beacon/`, `campfire/`, `fizzy/`, `writebook/`). Keep the repository root minimal and place every dependency, migration, skill, and deploy file inside the app that owns it.
+Each application in this repository is a standalone Slabs project inside its own directory (`beacon/`, `campfire/`, `fizzy/`, `writebook/`). Keep the repository root minimal and place every dependency, migration, skill, and deploy file inside the app that owns it. GitHub Actions mirrors each app directory to its standalone read-only repository under `slabsframework` after CI passes on `main`.
 
 ## What makes a good reference app
 

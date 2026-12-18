@@ -76,6 +76,17 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
+# Chrome's first launch on a fresh CI runner can take longer than the whole
+# Bombadil time limit, which then ends after 0 states. Launch it once while the
+# app boots so that cold start happens off the clock and adds no wall time.
+WARMUP_PID=""
+CHROME_BIN="${CHROME_BIN:-$(command -v google-chrome || command -v google-chrome-stable || command -v chromium || command -v chromium-browser || true)}"
+if [[ -n "$CHROME_BIN" ]]; then
+  "$CHROME_BIN" --headless=new --disable-gpu --no-first-run --no-default-browser-check \
+    --user-data-dir="$TMP_DIR/chrome-warmup" --dump-dom about:blank >/dev/null 2>&1 &
+  WARMUP_PID=$!
+fi
+
 echo "[bombadil] starting ephemeral Campfire (DEMO_MODE=true) on ${ORIGIN}..."
 if [[ -n "$SLABS_CMD" ]]; then
   (
@@ -131,6 +142,18 @@ if [[ "$READY" -ne 1 ]]; then
   echo "error: timed out waiting for ${ORIGIN}/health/ready" >&2
   cat "$SERVER_LOG" >&2
   exit 1
+fi
+
+if [[ -n "$WARMUP_PID" ]]; then
+  WARMUP_START=$SECONDS
+  # Bounded, so a hung warm-up cannot stall CI; Bombadil launches its own Chrome either way.
+  for _ in $(seq 1 120); do
+    kill -0 "$WARMUP_PID" 2>/dev/null || break
+    sleep 0.25
+  done
+  kill "$WARMUP_PID" 2>/dev/null || true
+  wait "$WARMUP_PID" 2>/dev/null || true
+  echo "[bombadil] Chrome warm-up finished ($((SECONDS - WARMUP_START))s spent waiting after app boot)"
 fi
 
 echo "[bombadil] running $("$BOMBADIL_BIN" --version) against ${ORIGIN} (time-limit=${TIME_LIMIT}, spec=${SPEC_FILE#$ROOT_DIR/})"

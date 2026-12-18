@@ -6,7 +6,7 @@ use time::{
 };
 
 use crate::discovered_slabs::_limits::ProbeType;
-use crate::discovered_slabs::_seo::{seo_head_tags, PageSeo, BEACON_REPO_URL};
+use crate::discovered_slabs::_seo::{seo_head_tags, PageSeo, BEACON_REPO_URL, SLABS_HOMEPAGE_URL};
 
 const DISPLAY_TIMESTAMP_FORMAT: &[FormatItem<'static>] =
     format_description!("[month repr:short] [day padding:none], [year] · [hour]:[minute] UTC");
@@ -380,9 +380,12 @@ pub fn shell_with_seo(
                         }
                         div class="bc-footer-meta" {
                             nav aria-label="Footer" class="bc-footer-nav" {
-                                a href=(crate::routes::status::show_status()) class="bc-footer-link" { "Status" }
-                                a href=(crate::routes::incidents::list_incidents()) class="bc-footer-link" { "Incidents" }
-                                a href=(crate::routes::status::feed_rss()) target="_blank" rel="noopener noreferrer" class="bc-footer-link" { "RSS" }
+                                a
+                                    href=(SLABS_HOMEPAGE_URL)
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    class="bc-footer-link"
+                                { "Built with Slabs" }
                                 a
                                     href=(BEACON_REPO_URL)
                                     target="_blank"
@@ -794,9 +797,13 @@ mod tests {
         let (header, footer) = html.split_once("<footer").unwrap();
         assert!(header.contains("Acme Status"));
         assert!(!footer.contains("Acme Status"));
+        for removed in [">Status<", ">Incidents<", ">RSS<"] {
+            assert!(!footer.contains(removed), "footer still links {removed}");
+        }
+        assert_eq!(footer.matches("<a ").count(), 3);
         for (href, label) in [
             ("https://beaconprobes.com/", "Beacon Probes"),
-            (crate::routes::status::feed_rss(), "RSS"),
+            (super::SLABS_HOMEPAGE_URL, "Built with Slabs"),
             (super::BEACON_REPO_URL, "Source code"),
         ] {
             let link = footer

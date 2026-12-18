@@ -16,21 +16,15 @@ pub fn rate_limited(
     what: &str,
 ) -> SlabResult<Response> {
     match err {
-        SlabError::TooManyRequests {
-            retry_after_secs, ..
-        } if htmx::wants_html(headers) => {
-            let minutes = retry_after_secs.div_ceil(60).max(1);
-            let unit = if minutes == 1 { "minute" } else { "minutes" };
-            Ok(htmx::flash_redirect(
-                &ctx.auth,
-                headers,
-                jar,
-                crate::routes::auth::show_login(),
-                &Flash::error(format!(
-                    "Too many {what}. Wait {minutes} {unit}, then try again."
-                )),
-            ))
-        }
+        SlabError::TooManyRequests { .. } if htmx::wants_html(headers) => Ok(htmx::flash_redirect(
+            &ctx.auth,
+            headers,
+            jar,
+            crate::routes::auth::show_login(),
+            &Flash::error(format!(
+                "Too many {what}. Wait a few minutes, then try again."
+            )),
+        )),
         err => Err(err),
     }
 }

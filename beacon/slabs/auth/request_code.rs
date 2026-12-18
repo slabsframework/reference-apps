@@ -183,7 +183,7 @@ mod tests {
         app.get_with_cookie("/login", &limited.cookies())
             .await
             .assert_ok()
-            .assert_contains("Too many code requests. Wait 15 minutes, then try again.");
+            .assert_contains("Too many code requests. Wait a few minutes, then try again.");
 
         app.request(post("application/json"))
             .await

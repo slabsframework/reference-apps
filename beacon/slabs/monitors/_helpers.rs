@@ -1514,6 +1514,157 @@ pub fn monitor_name_form(monitor_id: &str, value: &str, error: Option<&str>) -> 
 
 /// Render the drag handle that reorders a monitor row. `sortable-list.js` makes it work with a
 /// pointer (drag) or the keyboard (Up and Down arrow keys).
+/// Days of history Beacon can see: failed checks and daily uptime rows last 30 days.
+const STATUS_HISTORY_DAYS: i64 = 30;
+
+/// What the monitor page says first: the current state, how long it has held, and
+/// 30-day uptime.
+#[derive(Debug, Clone)]
+pub struct StatusSummary {
+    status: String,
+    enabled: bool,
+    /// When the current state began, as RFC 3339.
+    since: Option<String>,
+    /// Up with no failure inside the 30 days Beacon keeps failed checks.
+    beyond_history: bool,
+    elapsed_secs: i64,
+    uptime_pct: Option<String>,
+}
+
+/// Work out how long a monitor has held its current state. Passing checks are pruned
+/// after 24 hours, so an up streak is measured from the last failed check, which Beacon
+/// keeps for 30 days. A failing streak is measured from its first failed check.
+pub async fn load_status_summary(
+    reader: &sqlx::SqlitePool,
+    monitor_id: &str,
+    status: &str,
+    enabled: bool,
+    created_at: &str,
+    now: OffsetDateTime,
+) -> SlabResult<StatusSummary> {
+    let history_start = now - Duration::days(STATUS_HISTORY_DAYS);
+    let (since, beyond_history) = match status {
+        "up" => {
+            let (last_failure,): (Option<String>,) = sqlx::query_as(
+                "SELECT MAX(checked_at) FROM check_results WHERE monitor_id = ? AND status != 'up'",
+            )
+            .bind(monitor_id)
+            .fetch_one(reader)
+            .await?;
+            match last_failure {
+                Some(at) => (Some(at), false),
+                None => {
+                    let created = OffsetDateTime::parse(created_at, &Rfc3339).ok();
+                    if created.is_some_and(|c| c < history_start) {
+                        (None, true)
+                    } else {
+                        (Some(created_at.to_string()), false)
+                    }
+                }
+            }
+        }
+        "down" | "degraded" => {
+            let (first_failure,): (Option<String>,) = sqlx::query_as(
+                "SELECT MIN(checked_at) FROM check_results \
+                 WHERE monitor_id = ? AND id > COALESCE( \
+                     (SELECT MAX(id) FROM check_results WHERE monitor_id = ? AND status != ?), '')",
+            )
+            .bind(monitor_id)
+            .bind(monitor_id)
+            .bind(status)
+            .fetch_one(reader)
+            .await?;
+            (first_failure, false)
+        }
+        _ => (None, false),
+    };
+
+    let elapsed_secs = since
+        .as_deref()
+        .and_then(|at| OffsetDateTime::parse(at, &Rfc3339).ok())
+        .map_or(0, |at| (now - at).whole_seconds().max(0));
+
+    let start_day = fmt_utc(
+        now - Duration::days(STATUS_HISTORY_DAYS - 1),
+        format_description!("[year]-[month]-[day]"),
+    );
+    let (up, total): (i64, i64) = sqlx::query_as(
+        "SELECT COALESCE(SUM(up_checks), 0), COALESCE(SUM(total_checks), 0) \
+         FROM daily_uptimes WHERE monitor_id = ? AND day >= ?",
+    )
+    .bind(monitor_id)
+    .bind(&start_day)
+    .fetch_one(reader)
+    .await?;
+    let uptime_pct = match (up, total) {
+        (_, t) if t <= 0 => None,
+        (u, t) if u >= t => Some("100%".to_string()),
+        (u, t) => Some(format!("{:.2}%", (u as f64 / t as f64) * 100.0)),
+    };
+
+    Ok(StatusSummary {
+        status: status.to_string(),
+        enabled,
+        since,
+        beyond_history,
+        elapsed_secs,
+        uptime_pct,
+    })
+}
+
+/// "3 minutes", "5 hours", "14 days": the rough length of a streak.
+#[must_use]
+pub fn format_span(secs: i64) -> String {
+    let plural = |n: i64, unit: &str| {
+        if n == 1 {
+            format!("1 {unit}")
+        } else {
+            format!("{n} {unit}s")
+        }
+    };
+    match secs {
+        s if s < 60 => "less than a minute".to_string(),
+        s if s < 3_600 => plural(s / 60, "minute"),
+        s if s < 172_800 => plural(s / 3_600, "hour"),
+        s => plural(s / 86_400, "day"),
+    }
+}
+
+pub fn render_status_summary(summary: &StatusSummary, oob: bool) -> Markup {
+    let span = format_span(summary.elapsed_secs);
+    let state = match summary.status.as_str() {
+        "down" => "Down",
+        "degraded" => "Degraded",
+        _ => "Up",
+    };
+    maud! {
+        p
+            id="monitor-status-summary"
+            class="text-base font-medium text-foreground"
+            hx-swap-oob=[if oob { Some("outerHTML") } else { None }]
+        {
+            @if !summary.enabled {
+                "Paused. Beacon is not checking this monitor."
+            } @else if summary.beyond_history {
+                "Up for more than 30 days"
+            } @else if let Some(ref since) = summary.since {
+                @if summary.status == "up" {
+                    "Up for " (span)
+                } @else {
+                    (state) " since " (format_timestamp(since)) ", " (span) " ago"
+                }
+            } @else {
+                "Waiting for the first check"
+            }
+            @if summary.enabled {
+                @if let Some(ref pct) = summary.uptime_pct {
+                    span class="text-muted-foreground font-normal" { " · " (pct) " uptime over 30 days" }
+                }
+            }
+        }
+    }
+}
+
 pub fn sort_handle(name: &str) -> Markup {
     maud! {
         button
@@ -1539,6 +1690,16 @@ pub fn sort_handle(name: &str) -> Markup {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn format_span_rounds_down_to_the_largest_unit() {
+        assert_eq!(format_span(30), "less than a minute");
+        assert_eq!(format_span(60), "1 minute");
+        assert_eq!(format_span(720), "12 minutes");
+        assert_eq!(format_span(3 * 3_600), "3 hours");
+        assert_eq!(format_span(47 * 3_600), "47 hours");
+        assert_eq!(format_span(14 * 86_400), "14 days");
+    }
 
     #[test]
     fn parse_monitor_auth_header_restricts_header_names_and_length() {

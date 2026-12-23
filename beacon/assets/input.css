@@ -2062,12 +2062,29 @@ details.bc-disclosure[open] .bc-disclosure-close {
   letter-spacing: -0.035em;
 }
 
+/* The monitor name link covers its whole row. The drag handle and Pause sit above it. */
+@layer components {
+  .bc-service-row:has(.bc-row-link) {
+    position: relative;
+  }
+  .bc-row-link::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+  }
+  .bc-row-controls {
+    position: relative;
+    z-index: 1;
+  }
+}
+
 /* Drag handle for reordering monitors. sortable-list.js adds .is-sorting while a row moves. */
 .bc-service-row[data-sortable-item] {
   position: relative;
 }
 .bc-sort-handle {
   position: absolute;
+  z-index: 1;
   left: 0.15rem;
   top: 50%;
   translate: 0 -50%;

@@ -43,13 +43,14 @@ async fn handle(
 
     let mut tx = ctx.db.begin().await?;
     // slabs:allow-unscoped: single-tenant flat team where all teammates manage monitors
-    let res = sqlx::query("DELETE FROM monitors WHERE id = ?")
-        .bind(&monitor_id)
-        .execute(&mut *tx)
-        .await?;
-    if res.rows_affected() == 0 {
+    let deleted: Option<(String,)> =
+        sqlx::query_as("DELETE FROM monitors WHERE id = ? RETURNING name")
+            .bind(&monitor_id)
+            .fetch_optional(&mut *tx)
+            .await?;
+    let Some((name,)) = deleted else {
         return Err(SlabError::not_found("Monitor not found."));
-    }
+    };
 
     ctx.audit
         .record_in_tx(
@@ -64,12 +65,15 @@ async fn handle(
     tx.commit().await?;
     ctx.cache.delete(STATUS_SUMMARY_CACHE_KEY).await?;
 
+    // The Delete button lives on the monitor's own page, which no longer exists after this.
     if htmx::is_htmx(&headers) {
-        return Ok((
-            StatusCode::OK,
-            htmx::oob_delete(&format!("monitor-row-{monitor_id}")),
-        )
-            .into_response());
+        return Ok(htmx::flash_redirect(
+            &ctx.auth,
+            &headers,
+            jar,
+            crate::routes::monitors::list_monitors(),
+            &Flash::success(format!("Deleted {name} and its check history.")),
+        ));
     }
 
     Ok(StatusCode::NO_CONTENT.into_response())
@@ -117,9 +121,15 @@ mod tests {
             .header("hx-request", "true")
             .body(Body::empty())
             .unwrap();
+        // Deleting from the monitor page sends the teammate back to the list.
         app.request(req)
             .await
-            .assert_ok()
-            .assert_contains("hx-swap-oob=\"delete\"");
+            .assert_header("hx-redirect", "/monitors");
+        let (count,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM monitors WHERE id = ?")
+            .bind(&mon_id)
+            .fetch_one(app.ctx.db.reader())
+            .await
+            .unwrap();
+        assert_eq!(count, 0);
     }
 }

@@ -5,7 +5,9 @@ use axum_extra::extract::CookieJar;
 use serde::Deserialize;
 use slabs::prelude::*;
 
-use super::_helpers::{paused_badge, toggle_monitor_form};
+use super::_helpers::{
+    load_status_summary, paused_badge, render_status_summary, toggle_monitor_form,
+};
 use crate::discovered_slabs::_limits::STATUS_SUMMARY_CACHE_KEY;
 
 pub fn slab() -> SlabDef {
@@ -32,13 +34,13 @@ async fn handle(
 
     let mut tx = ctx.db.begin().await?;
     // slabs:allow-unscoped: single-tenant flat team where all teammates manage monitors
-    let row: Option<(String, i64)> =
-        sqlx::query_as("SELECT name, enabled FROM monitors WHERE id = ?")
+    let row: Option<(String, i64, String, String)> =
+        sqlx::query_as("SELECT name, enabled, status, created_at FROM monitors WHERE id = ?")
             .bind(&monitor_id)
             .fetch_optional(&mut *tx)
             .await?;
 
-    let Some((monitor_name, current_enabled)) = row else {
+    let Some((monitor_name, current_enabled, status, created_at)) = row else {
         return Err(SlabError::not_found("Monitor not found."));
     };
 
@@ -71,9 +73,28 @@ async fn handle(
     ctx.cache.delete(STATUS_SUMMARY_CACHE_KEY).await?;
 
     if htmx::is_htmx(&headers) {
+        // Only the monitor page shows the status summary line.
+        let summary = if query.from.as_deref() == Some("show") {
+            Some(
+                load_status_summary(
+                    ctx.db.reader(),
+                    &monitor_id,
+                    &status,
+                    next_enabled != 0,
+                    &created_at,
+                    ctx.clock.now(),
+                )
+                .await?,
+            )
+        } else {
+            None
+        };
         let fragment = maud! {
             (toggle_monitor_form(&monitor_id, next_enabled, query.from.as_deref()))
             (paused_badge(&monitor_id, next_enabled, true))
+            @if let Some(ref summary) = summary {
+                (render_status_summary(summary, true))
+            }
         };
         return Ok((StatusCode::OK, fragment).into_response());
     }

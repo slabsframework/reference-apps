@@ -1,5 +1,5 @@
 use axum::extract::{Path, State};
-use axum::http::HeaderMap;
+use axum::http::{HeaderMap, Method};
 use axum::response::{IntoResponse, Response};
 use axum_extra::extract::CookieJar;
 use serde::Deserialize;
@@ -7,9 +7,9 @@ use slabs::prelude::*;
 
 use super::_helpers::{
     build_monitor_href, fold_check_rows, format_expected_status, load_latency_buckets,
-    monitor_name_form, monitor_name_heading, paused_badge, render_check_log_item,
-    render_latency_chart, render_run_check_button, toggle_monitor_form, CheckLogEntry,
-    CheckLogItem, TimeWindow, TimeWindowBounds,
+    load_status_summary, monitor_name_form, monitor_name_heading, paused_badge,
+    render_check_log_item, render_latency_chart, render_run_check_button, render_status_summary,
+    toggle_monitor_form, CheckLogEntry, CheckLogItem, TimeWindow, TimeWindowBounds,
 };
 use super::_probes::ProbeType;
 use crate::discovered_slabs::_layout::{
@@ -27,7 +27,11 @@ struct ShowMonitorQuery {
     window: Option<String>,
     to: Option<i64>,
     rename: Option<u8>,
+    checks: Option<String>,
 }
+
+/// Check log rows shown before "Show older checks". Healthy runs count as one row.
+const RECENT_CHECK_ITEMS: usize = 20;
 
 #[derive(Debug, sqlx::FromRow)]
 struct MonitorDetail {
@@ -45,6 +49,7 @@ struct MonitorDetail {
     last_checked_at: Option<String>,
     enabled: i64,
     ping_token_enc: Option<String>,
+    created_at: String,
 }
 
 async fn handle(
@@ -62,7 +67,7 @@ async fn handle(
     // slabs:allow-unscoped: single-tenant flat team where all teammates view monitors
     let monitor: MonitorDetail = sqlx::query_as(
         "SELECT id, name, slug, url, probe_type, method, expected_status, interval_secs, status, \
-                last_status_code, last_latency_ms, last_checked_at, enabled, ping_token_enc \
+                last_status_code, last_latency_ms, last_checked_at, enabled, ping_token_enc, created_at \
          FROM monitors \
          WHERE id = ?",
     )
@@ -85,7 +90,16 @@ async fn handle(
     .bind(&monitor.id)
     .fetch_all(ctx.db.reader())
     .await?;
-    let check_items = fold_check_rows(&checks);
+    let all_check_items = fold_check_rows(&checks);
+    let show_all_checks = query.checks.as_deref() == Some("all");
+    let hidden_check_items = if show_all_checks {
+        0
+    } else {
+        all_check_items.len().saturating_sub(RECENT_CHECK_ITEMS)
+    };
+    let check_items = all_check_items
+        .get(..all_check_items.len() - hidden_check_items)
+        .unwrap_or(&all_check_items);
     let has_folded_runs = check_items
         .iter()
         .any(|item| matches!(item, CheckLogItem::HealthyRun { .. }));
@@ -101,7 +115,7 @@ async fn handle(
             header {
                 div class="flex flex-wrap items-center justify-between gap-3" {
                     div class="space-y-0.5" {
-                        h2 { "Latency history" }
+                        h2 { "Response times" }
                         p { (bounds.format_range_summary()) }
                     }
                     nav aria-label="Time window" class="bc-filter-group" {
@@ -137,6 +151,18 @@ async fn handle(
     }
 
     let probe_kind = ProbeType::parse(&monitor.probe_type);
+    let status_summary = load_status_summary(
+        ctx.db.reader(),
+        &monitor.id,
+        &monitor.status,
+        monitor.enabled != 0,
+        &monitor.created_at,
+        ctx.clock.now(),
+    )
+    .await?;
+    let delete_url = crate::routes::monitors::delete_monitor(&monitor.id);
+    let delete_headers =
+        htmx::action_token_headers(&ctx.auth, &session.id, &Method::DELETE, &delete_url);
 
     let body = maud! {
         div class="space-y-7" {
@@ -162,6 +188,7 @@ async fn handle(
                         }
                         (paused_badge(&monitor.id, monitor.enabled, false))
                     }
+                    (render_status_summary(&status_summary, false))
                     p class="text-sm font-mono text-muted-foreground break-all" {
                         @if probe_kind == ProbeType::Smtp {
                             "SMTP " (monitor.url) " · EHLO every " (monitor.interval_secs) "s"
@@ -181,7 +208,7 @@ async fn handle(
                 }
                 div class="flex flex-wrap items-center gap-2 shrink-0 max-w-full" {
                     a href=(crate::routes::status::show_service(&monitor.slug)) class="btn-outline btn-sm" {
-                        "Public history"
+                        "History"
                     }
                     (render_run_check_button(&monitor.id, window, false))
                     (toggle_monitor_form(&monitor.id, monitor.enabled, Some("show")))
@@ -214,7 +241,7 @@ async fn handle(
                 }
             }
 
-            article class="card min-w-0" {
+            article id="recent-checks" class="card min-w-0" {
                 header {
                     h2 { "Recent checks" }
                     @if has_folded_runs {
@@ -237,12 +264,39 @@ async fn handle(
                                     }
                                 }
                                 tbody id="monitor-checks-tbody" {
-                                    @for item in &check_items {
+                                    @for item in check_items {
                                         (render_check_log_item(item))
                                     }
                                 }
                             }
                         }
+                        @if hidden_check_items > 0 {
+                            a
+                                href=(format!("{}?checks=all#recent-checks", crate::routes::monitors::show_monitor(&monitor.id)))
+                                class="btn-outline btn-sm mt-3"
+                            {
+                                "Show older checks"
+                            }
+                        }
+                    }
+                }
+            }
+
+            article class="card min-w-0" {
+                header class="flex flex-wrap items-start justify-between gap-3" {
+                    div class="space-y-1 min-w-0" {
+                        h2 { "Delete this monitor" }
+                        p { "Removes the monitor from the status page and deletes all of its check history." }
+                    }
+                    button
+                        type="button"
+                        class="btn-outline btn-sm text-destructive shrink-0"
+                        hx-delete=(delete_url)
+                        hx-headers=(delete_headers)
+                        hx-confirm=(format!("Delete {} and all its check history?", monitor.name))
+                        hx-swap="none"
+                    {
+                        "Delete"
                     }
                 }
             }
@@ -368,5 +422,95 @@ mod tests {
             .assert_contains("Recovered")
             .assert_contains("Bad Gateway")
             .assert_contains("11 to 19 ms");
+    }
+
+    #[tokio::test]
+    async fn leads_with_how_long_the_monitor_has_been_down_and_offers_delete() {
+        let app = crate::test_app().await;
+        let cookie = app.acting_as("usr_1", "member").await;
+        let mon_id = id::new("mon");
+        let now_dt = app.ctx.clock.now();
+        let now = slabs::prelude::format_rfc3339(now_dt);
+
+        sqlx::query(
+            "INSERT INTO monitors (id, name, slug, url, method, expected_status, interval_secs, \
+             position, status, enabled, created_by, created_at, updated_at) \
+             VALUES (?, 'Core API', 'core-api', 'https://api.example.com', 'GET', 0, 60, 10.0, 'down', 1, 'usr_1', ?, ?)",
+        )
+        .bind(&mon_id)
+        .bind(&now)
+        .bind(&now)
+        .execute(app.ctx.db.writer())
+        .await
+        .unwrap();
+
+        // One passing check, then 25 failures starting 25 minutes ago.
+        let at = |mins_ago: i64| {
+            slabs::prelude::format_rfc3339(now_dt - time::Duration::minutes(mins_ago))
+        };
+        let mut seed = vec![("chk_000".to_string(), "up", at(26))];
+        for i in 0..25_i64 {
+            seed.push((format!("chk_{:03}", i + 1), "down", at(25 - i)));
+        }
+        for (chk_id, status, ts) in &seed {
+            sqlx::query(
+                "INSERT INTO check_results (id, monitor_id, status, status_code, latency_ms, error_message, checked_at) \
+                 VALUES (?, ?, ?, 502, 40, 'Bad Gateway', ?)",
+            )
+            .bind(chk_id)
+            .bind(&mon_id)
+            .bind(status)
+            .bind(ts)
+            .execute(app.ctx.db.writer())
+            .await
+            .unwrap();
+        }
+
+        let html = app
+            .get_with_cookie(&format!("/monitors/{mon_id}"), &cookie)
+            .await
+            .assert_ok()
+            .assert_contains("id=\"monitor-status-summary\"")
+            .assert_contains("Down since")
+            .assert_contains(", 25 minutes ago")
+            .assert_contains("Show older checks")
+            .assert_contains("Delete this monitor")
+            .assert_contains(&format!("hx-delete=\"/monitors/{mon_id}\""))
+            .assert_contains(">History<")
+            .text();
+        assert!(!html.contains("Public history"));
+
+        let all = app
+            .get_with_cookie(&format!("/monitors/{mon_id}?checks=all"), &cookie)
+            .await
+            .assert_ok()
+            .text();
+        assert!(!all.contains("Show older checks"));
+    }
+
+    #[tokio::test]
+    async fn says_how_long_a_healthy_monitor_has_been_up() {
+        let app = crate::test_app().await;
+        let cookie = app.acting_as("usr_1", "member").await;
+        let mon_id = id::new("mon");
+        let now_dt = app.ctx.clock.now();
+        let created = slabs::prelude::format_rfc3339(now_dt - time::Duration::days(14));
+
+        sqlx::query(
+            "INSERT INTO monitors (id, name, slug, url, method, expected_status, interval_secs, \
+             position, status, enabled, created_by, created_at, updated_at) \
+             VALUES (?, 'Core API', 'core-api', 'https://api.example.com', 'GET', 0, 60, 10.0, 'up', 1, 'usr_1', ?, ?)",
+        )
+        .bind(&mon_id)
+        .bind(&created)
+        .bind(&created)
+        .execute(app.ctx.db.writer())
+        .await
+        .unwrap();
+
+        app.get_with_cookie(&format!("/monitors/{mon_id}"), &cookie)
+            .await
+            .assert_ok()
+            .assert_contains("Up for 14 days");
     }
 }

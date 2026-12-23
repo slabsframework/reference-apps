@@ -7,8 +7,9 @@ use slabs::prelude::*;
 
 use super::_helpers::{
     check_result_row, clear_open_incidents_recovery_in_tx, is_in_active_maintenance,
-    load_latency_buckets, open_incident_recovery_state_in_tx, record_daily_uptime_in_tx,
-    render_latency_chart, resolve_open_incidents_in_tx, TimeWindow, TimeWindowBounds,
+    load_latency_buckets, load_status_summary, open_incident_recovery_state_in_tx,
+    record_daily_uptime_in_tx, render_latency_chart, render_status_summary,
+    resolve_open_incidents_in_tx, TimeWindow, TimeWindowBounds,
 };
 use super::_probes::{run_probe, ProbeSpec, ProbeType};
 use crate::discovered_slabs::_incident_state::{
@@ -202,6 +203,20 @@ async fn handle(
     if htmx::is_htmx(&headers) {
         let bounds = TimeWindowBounds::resolve(ctx.clock.now(), window, None);
         let chart = load_latency_buckets(ctx.db.reader(), &monitor.id, &bounds).await?;
+        let (enabled, created_at): (i64, String) =
+            sqlx::query_as("SELECT enabled, created_at FROM monitors WHERE id = ?")
+                .bind(&monitor.id)
+                .fetch_one(ctx.db.reader())
+                .await?;
+        let summary = load_status_summary(
+            ctx.db.reader(),
+            &monitor.id,
+            persisted_status,
+            enabled != 0,
+            &created_at,
+            ctx.clock.now(),
+        )
+        .await?;
         let detail = error_message.as_deref().unwrap_or("OK");
         let frag = maud! {
             div class="bc-panel px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-sm" {
@@ -215,6 +230,7 @@ async fn handle(
                 span class="text-xs text-muted-foreground" { (format_timestamp(&now)) }
             }
             span id="monitor-current-status" hx-swap-oob="outerHTML" { (status_badge(persisted_status)) }
+            (render_status_summary(&summary, true))
             (render_latency_chart(&monitor.id, &bounds, &chart, true))
             table hidden {
                 tbody id="monitor-checks-tbody" hx-swap-oob="afterbegin" {

@@ -1,5 +1,4 @@
 use axum::extract::State;
-use axum::http::Method;
 use axum_extra::extract::CookieJar;
 use slabs::prelude::*;
 
@@ -75,7 +74,7 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
 
                         details class="text-sm" {
                             summary class="cursor-pointer text-xs font-medium text-muted-foreground hover:text-foreground select-none" {
-                                "More options: probe type, name, HTTP method, status code, and header"
+                                "More options"
                             }
                             div class="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-4" {
                                 div class="space-y-1.5" {
@@ -117,12 +116,13 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
                     p { "Paste a URL above to start checking it every 60 seconds." }
                 }
             } @else {
+                p class="text-sm text-muted-foreground" {
+                    "Your status page lists services in this order. Drag a row by its handle to move it."
+                }
                 p id="sort-handle-hint" class="sr-only" { "Press the Up or Down arrow key to move this monitor." }
                 p id="monitor-order-status" class="sr-only" aria-live="polite" {}
                 div class="bc-panel bc-service-list" data-sortable-list data-sortable-status="monitor-order-status" {
                     @for m in &monitors {
-                        @let delete_url = crate::routes::monitors::delete_monitor(&m.id);
-                        @let delete_headers = htmx::action_token_headers(&ctx.auth, &session.id, &Method::DELETE, &delete_url);
                         @let probe_kind = ProbeType::parse(&m.probe_type);
                         article
                             id=(format!("monitor-row-{}", m.id))
@@ -136,7 +136,7 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
                                 div class="flex flex-wrap items-center gap-2" {
                                     (sort_handle(&m.name))
                                     (status_badge(&m.status))
-                                    a href=(crate::routes::monitors::show_monitor(&m.id)) class="font-semibold text-foreground hover:underline truncate" {
+                                    a href=(crate::routes::monitors::show_monitor(&m.id)) class="bc-row-link font-semibold text-foreground hover:underline truncate" {
                                         (m.name)
                                     }
                                     @if probe_kind != ProbeType::Http {
@@ -164,21 +164,8 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
                                     }
                                 }
                             }
-                            div class="flex flex-wrap items-center gap-2 shrink-0 pt-0.5 sm:pt-0" {
-                                a href=(crate::routes::monitors::show_monitor(&m.id)) class="btn-outline btn-sm" {
-                                    "Details"
-                                }
+                            div class="bc-row-controls flex flex-wrap items-center gap-2 shrink-0 pt-0.5 sm:pt-0" {
                                 (toggle_monitor_form(&m.id, m.enabled, Some("list")))
-                                button
-                                    type="button"
-                                    class="btn-outline btn-sm text-destructive"
-                                    hx-delete=(delete_url)
-                                    hx-headers=(delete_headers)
-                                    hx-confirm=(format!("Delete {} and all its check history?", m.name))
-                                    hx-swap="none"
-                                {
-                                    "Delete"
-                                }
                             }
                         }
                     }
@@ -234,6 +221,11 @@ mod tests {
             .await
             .assert_ok()
             .assert_contains("data-sortable-url=\"/monitors/mon_a/position\"")
-            .assert_contains("aria-label=\"Reorder Core API\"");
+            .assert_contains("aria-label=\"Reorder Core API\"")
+            .assert_contains("Your status page lists services in this order.")
+            .assert_contains("class=\"bc-row-link");
+        let html = app.get_with_cookie("/monitors", &cookie).await.text();
+        // Delete lives on the monitor page, not on every row.
+        assert!(!html.contains("hx-delete"));
     }
 }

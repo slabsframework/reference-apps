@@ -178,12 +178,13 @@ footer.wrap {
 .colophon { line-height: 1.6; }
 .colophon .brand {
   display: inline-flex;
+  align-items: baseline;
   margin-right: .15em;
   gap: .45rem;
   font-size: 1.05rem;
   color: var(--ink);
-  vertical-align: -.25em;
 }
+.colophon .brand img { align-self: center; }
 .colophon a:not(.brand) { color: var(--ink); font-weight: 650; text-decoration: underline; }
 footer ul {
   display: flex;

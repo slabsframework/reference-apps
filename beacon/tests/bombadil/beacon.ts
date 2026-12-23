@@ -183,7 +183,7 @@ const pageSnapshot = extract((state) => {
     liveBadgeText,
     liveBadgeLabel,
     hasThemeControl: Boolean(doc.querySelector('#theme-toggle, form[action="/prefs"]')),
-    hasIncidentFilter: Boolean(doc.querySelector('nav[aria-label="Filter incidents"]')),
+    hasIncidentHistory: Boolean(doc.querySelector("#past-incidents-heading")),
     hasLoginForm: Boolean(doc.querySelector('form[action="/auth/code"]')),
     hasSetupForm: Boolean(doc.querySelector('form[action="/setup"]')),
     adminMatches,
@@ -354,7 +354,7 @@ export const publicPagesPreserveCoreShell = always(() => {
   }
 
   if (s.pathname === "/incidents") {
-    return s.hasIncidentFilter;
+    return s.hasIncidentHistory;
   }
 
   if (s.pathname === "/login") {

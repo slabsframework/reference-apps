@@ -2091,6 +2091,68 @@ details.bc-disclosure[open] .bc-disclosure-close {
   overflow-y: auto;
 }
 
+/* Incident rows link as a whole; the title's link stretches over the row. */
+.bc-incident-row {
+  position: relative;
+}
+.bc-row-link::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+.bc-row-link:focus-visible {
+  outline: none;
+}
+.bc-row-link:focus-visible::after {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+  border-radius: inherit;
+}
+.bc-incident-row:hover .bc-row-link {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.bc-incident-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding-block: 0.8rem;
+}
+.bc-incident-meta {
+  display: flex;
+  flex-shrink: 0;
+  align-items: baseline;
+  gap: 0.75rem;
+  font-size: 0.75rem;
+  color: var(--muted-foreground);
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 640px) {
+  .bc-incident-line {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.35rem;
+  }
+}
+
+.bc-month-heading {
+  font-size: 0.85rem;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: var(--foreground);
+}
+
+.bc-all-clear {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  padding: 1rem 1.5rem;
+  font-size: 0.9rem;
+  color: var(--muted-foreground);
+}
+
 /* Ongoing incident rows and filter controls */
 .bc-service-row.bc-incident-row-ongoing {
   background-color: var(--bc-incident-ongoing-bg);
@@ -2136,21 +2198,6 @@ details.bc-disclosure[open] .bc-disclosure-close {
   font-weight: 600;
 }
 
-.bc-filter-count {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 1.2rem;
-  height: 1.2rem;
-  padding: 0 0.4rem;
-  border-radius: 9999px;
-  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
-  font-size: 0.75rem;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  background-color: light-dark(oklch(64% 0.22 14 / 0.14), oklch(64% 0.22 14 / 0.2));
-  color: light-dark(oklch(48% 0.2 14), oklch(80% 0.13 14));
-}
 
 /* Append-only incident journal timeline */
 .bc-journal {

@@ -346,10 +346,10 @@ pub fn build_incidents_seo(
     ctx: &AppCtx,
     headers: &HeaderMap,
     site_name: &str,
-    ongoing_only: bool,
+    older_page: bool,
 ) -> PageSeo {
-    let page_title = if ongoing_only {
-        format!("Ongoing incidents · {site_name}")
+    let page_title = if older_page {
+        format!("Older incidents · {site_name}")
     } else {
         format!("Incidents · {site_name}")
     };
@@ -363,7 +363,7 @@ pub fn build_incidents_seo(
         crate::routes::incidents::list_incidents(),
     );
     let breadcrumb_id = format!("{canonical}#breadcrumb");
-    let json_ld = if ongoing_only {
+    let json_ld = if older_page {
         Vec::new()
     } else {
         vec![json!({
@@ -392,8 +392,8 @@ pub fn build_incidents_seo(
     PageSeo {
         full_title: page_title,
         description,
-        canonical_url: (!ongoing_only).then(|| canonical.clone()),
-        robots: if ongoing_only {
+        canonical_url: (!older_page).then(|| canonical.clone()),
+        robots: if older_page {
             Robots::NoIndex
         } else {
             Robots::Index

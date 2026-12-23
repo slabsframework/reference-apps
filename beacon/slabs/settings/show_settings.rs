@@ -4,7 +4,7 @@ use axum_extra::extract::CookieJar;
 use slabs::prelude::*;
 
 use crate::discovered_slabs::_layout::{
-    format_timestamp, load_brand, load_viewer, shell, ShellNav,
+    avatar, format_timestamp, load_brand, load_viewer, shell, ShellNav, Viewer,
 };
 use crate::discovered_slabs::_webhooks::{webhook_reactivate_button, webhook_status};
 
@@ -19,6 +19,7 @@ struct TeamMemberRow {
     id: String,
     name: String,
     email: String,
+    avatar_blob_id: Option<String>,
 }
 
 #[derive(Debug, sqlx::FromRow)]
@@ -73,7 +74,7 @@ async fn handle(
 
     let members: Vec<TeamMemberRow> = sqlx::query_as(
         // slabs:allow-scan: single-tenant team table holds only a handful of teammates
-        "SELECT id, name, email FROM users ORDER BY created_at ASC, email ASC",
+        "SELECT id, name, email, avatar_blob_id FROM users ORDER BY created_at ASC, email ASC",
     )
     .fetch_all(ctx.db.reader())
     .await?;
@@ -237,7 +238,9 @@ async fn handle(
                             @let is_self = member.id == session.user_id;
                             @let remove_path = crate::routes::team::remove_member(&member.id);
                             @let remove_token = html::action_token(&ctx.auth, &session.id, &Method::POST, &remove_path);
+                            @let face = Viewer::new(&member.id, &member.name).with_photo(member.avatar_blob_id.clone());
                             div class="py-3 flex flex-wrap items-center justify-between gap-3 text-sm" {
+                                (avatar(&face, "bc-avatar-sm"))
                                 div class="min-w-0 flex-1" {
                                     span class="font-medium text-foreground" { (member.name) }
                                     @if is_self {

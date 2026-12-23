@@ -123,7 +123,7 @@ CREATE TABLE "users" (
     email TEXT NOT NULL UNIQUE,
     name TEXT NOT NULL,
     created_at TEXT NOT NULL
-);
+, avatar_blob_id TEXT);
 
 CREATE INDEX idx_check_results_checked_at ON check_results (checked_at);
 
@@ -186,6 +186,8 @@ CREATE INDEX idx_subscribers_unconfirmed_created
 CREATE INDEX idx_team_invitations_pending
     ON team_invitations (email)
     WHERE accepted_at IS NULL;
+
+CREATE INDEX idx_users_avatar_blob_id ON users (avatar_blob_id);
 
 -- Managed framework system tables (created automatically by slabs-db):
 -- slabs_access_tokens, slabs_audit_log, slabs_blobs, slabs_cache, slabs_idempotency_keys, slabs_incidents, slabs_jobs, slabs_magic_links, slabs_mail_outbox, slabs_sessions, slabs_webhook_deliveries, slabs_webhooks

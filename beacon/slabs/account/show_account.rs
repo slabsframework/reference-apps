@@ -16,11 +16,13 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
     let brand = load_brand(&ctx).await;
     let viewer = load_viewer(&ctx, Some(&session)).await;
 
-    let me: Option<(String, String)> = sqlx::query_as("SELECT name, email FROM users WHERE id = ?")
-        .bind(&session.user_id)
-        .fetch_optional(ctx.db.reader())
-        .await?;
-    let (my_name, my_email) = me.unwrap_or_else(|| ("Teammate".to_string(), String::new()));
+    let me: Option<(String, String, Option<String>)> =
+        sqlx::query_as("SELECT name, email, avatar_blob_id FROM users WHERE id = ?")
+            .bind(&session.user_id)
+            .fetch_optional(ctx.db.reader())
+            .await?;
+    let (my_name, my_email, my_photo) =
+        me.unwrap_or_else(|| ("Teammate".to_string(), String::new(), None));
 
     let logout_token = html::action_token(
         &ctx.auth,
@@ -28,15 +30,46 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
         &Method::POST,
         crate::routes::auth::logout(),
     );
-    let me = Viewer::new(&session.user_id, &my_name);
+    let has_photo = my_photo.is_some();
+    let me = Viewer::new(&session.user_id, &my_name).with_photo(my_photo);
 
     let body = maud! {
         div class="bc-account space-y-7" {
             header class="bc-account-header" {
                 (avatar(&me, "bc-avatar-xl"))
-                div class="min-w-0 space-y-1" {
-                    h1 class="truncate" { (my_name) }
-                    p class="text-sm font-mono text-muted-foreground truncate" { (my_email) }
+                div class="min-w-0 space-y-2" {
+                    div class="space-y-1" {
+                        h1 class="truncate" { (my_name) }
+                        p class="text-sm font-mono text-muted-foreground truncate" { (my_email) }
+                    }
+                    div class="bc-photo-actions" {
+                        form
+                            method="post"
+                            action=(crate::routes::account::upload_avatar())
+                            enctype="multipart/form-data"
+                            class="bc-photo-form"
+                        {
+                            label for="avatar-file" class="btn-outline btn-sm" {
+                                @if has_photo { "Change photo" } @else { "Add a photo" }
+                            }
+                            input
+                                id="avatar-file"
+                                name="avatar"
+                                type="file"
+                                required
+                                accept="image/png,image/jpeg,image/webp,image/gif"
+                                class="sr-only"
+                                data-autosubmit-file="";
+                            // Hidden once JavaScript submits the form as soon as a file is picked.
+                            button type="submit" class="btn-outline btn-sm" data-autosubmit-fallback="" { "Upload" }
+                        }
+                        @if has_photo {
+                            form method="post" action=(crate::routes::account::remove_avatar()) class="m-0" {
+                                button type="submit" class="btn-ghost btn-sm text-muted-foreground" { "Remove photo" }
+                            }
+                        }
+                    }
+                    p class="text-xs text-muted-foreground" { "PNG, JPEG, WebP, or GIF, up to 5 MB." }
                 }
             }
 

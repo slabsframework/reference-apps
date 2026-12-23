@@ -253,6 +253,8 @@ pub struct Viewer {
     pub name: String,
     pub initials: String,
     pub tone: u8,
+    /// Uploaded photo; without one the avatar shows initials.
+    pub photo_blob_id: Option<String>,
 }
 
 impl Viewer {
@@ -276,27 +278,44 @@ impl Viewer {
                 initials
             },
             tone: u8::try_from(tone).unwrap_or(0),
+            photo_blob_id: None,
         }
+    }
+
+    #[must_use]
+    pub fn with_photo(mut self, photo_blob_id: Option<String>) -> Self {
+        self.photo_blob_id = photo_blob_id.filter(|id| !id.is_empty());
+        self
     }
 }
 
 pub async fn load_viewer(ctx: &AppCtx, session: Option<&Session>) -> Option<Viewer> {
     let session = session?;
-    let row: Option<(String,)> = sqlx::query_as("SELECT name FROM users WHERE id = ?")
-        .bind(&session.user_id)
-        .fetch_optional(ctx.db.reader())
-        .await
-        .ok()?;
-    row.map(|(name,)| Viewer::new(&session.user_id, &name))
+    let row: Option<(String, Option<String>)> =
+        sqlx::query_as("SELECT name, avatar_blob_id FROM users WHERE id = ?")
+            .bind(&session.user_id)
+            .fetch_optional(ctx.db.reader())
+            .await
+            .ok()?;
+    row.map(|(name, photo)| Viewer::new(&session.user_id, &name).with_photo(photo))
 }
 
 #[must_use]
 pub fn avatar(viewer: &Viewer, size_class: &str) -> Markup {
     maud! {
-        span
-            class=(format!("bc-avatar bc-avatar-tone-{} {size_class}", viewer.tone))
-            aria-hidden="true"
-        { (viewer.initials) }
+        @if let Some(ref blob_id) = viewer.photo_blob_id {
+            img
+                src=(crate::routes::account::serve_avatar(blob_id))
+                alt=""
+                class=(format!("bc-avatar bc-avatar-photo {size_class}"))
+                loading="lazy"
+                decoding="async";
+        } @else {
+            span
+                class=(format!("bc-avatar bc-avatar-tone-{} {size_class}", viewer.tone))
+                aria-hidden="true"
+            { (viewer.initials) }
+        }
     }
 }
 

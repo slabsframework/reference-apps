@@ -50,7 +50,7 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
                         div class="space-y-1.5" {
                             label for="profile-name" class="label" { "Your name" }
                             input id="profile-name" name="name" type="text" required minlength="2" maxlength="100" value=(my_name) autocomplete="name" class="input w-full";
-                            p class="text-xs text-muted-foreground" { "Teammates see it in the team list under Settings." }
+                            p class="text-xs text-muted-foreground" { "Shown on incident updates you post and in the team list." }
                         }
                         button type="submit" class="btn-outline w-full sm:w-auto" { "Save name" }
                     }

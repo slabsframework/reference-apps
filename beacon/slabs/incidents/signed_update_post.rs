@@ -7,7 +7,7 @@ use axum_extra::extract::CookieJar;
 use serde::Deserialize;
 use slabs::prelude::*;
 
-use super::_helpers::append_incident_update;
+use super::_helpers::{append_incident_update, parse_next_update_minutes, NewIncidentUpdate};
 use crate::discovered_slabs::_incident_state::IncidentStatus;
 
 pub fn slab() -> SlabDef {
@@ -23,6 +23,8 @@ struct SignedUpdateInput {
     status: String,
     #[serde(default)]
     body_md: String,
+    #[serde(default)]
+    next_update: String,
 }
 
 async fn handle(
@@ -57,10 +59,13 @@ async fn handle(
     append_incident_update(
         &ctx,
         &incident_id,
-        next_status,
-        body_md,
-        "Team",
-        None,
+        NewIncidentUpdate {
+            next_status,
+            body_md,
+            author_name: "Team",
+            user_id: None,
+            next_update_minutes: parse_next_update_minutes(&input.next_update),
+        },
         Some(&headers),
     )
     .await?;

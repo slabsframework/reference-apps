@@ -9,6 +9,7 @@ use slabs::prelude::*;
 use std::collections::HashSet;
 use std::time::Duration;
 
+use super::_helpers::{next_update_at, parse_next_update_minutes};
 use crate::discovered_slabs::_incident_state::IncidentStatus;
 use crate::discovered_slabs::_limits::{
     parse_urlencoded_pairs, signed_incident_respond_url, STATUS_SUMMARY_CACHE_KEY,
@@ -26,6 +27,7 @@ struct CreateIncidentInput {
     status: String,
     monitor_ids: Vec<String>,
     body_md: String,
+    next_update: String,
 }
 
 fn parse_input(raw: &str) -> CreateIncidentInput {
@@ -36,6 +38,7 @@ fn parse_input(raw: &str) -> CreateIncidentInput {
             "title" => input.title = v,
             "status" => input.status = v,
             "body_md" => input.body_md = v,
+            "next_update" => input.next_update = v,
             "monitor_id" | "monitor_ids" => {
                 let trimmed = v.trim();
                 if !trimmed.is_empty() && seen.insert(trimmed.to_string()) {
@@ -122,8 +125,8 @@ async fn handle(
     let mut tx = ctx.db.begin().await?;
     sqlx::query(
         "INSERT INTO status_incidents \
-         (id, monitor_id, title, slug, severity, status, body_md, fingerprint, version, created_by, created_at, updated_at) \
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)",
+         (id, monitor_id, title, slug, severity, status, body_md, fingerprint, version, next_update_at, created_by, created_at, updated_at) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)",
     )
     .bind(&inc_id)
     .bind(&monitor_id)
@@ -133,6 +136,10 @@ async fn handle(
     .bind(status.as_str())
     .bind(body_md)
     .bind(&fp)
+    .bind(next_update_at(
+        &ctx,
+        parse_next_update_minutes(&input.next_update),
+    ))
     .bind(&session.user_id)
     .bind(&now)
     .bind(&now)

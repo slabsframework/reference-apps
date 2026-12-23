@@ -10,6 +10,53 @@ use crate::discovered_slabs::_incident_state::{
 };
 use crate::discovered_slabs::_limits::{format_downtime_duration, STATUS_SUMMARY_CACHE_KEY};
 
+/// Choices for when the team promises the next public update, in minutes.
+pub const NEXT_UPDATE_CHOICES: [(i64, &str); 3] = [
+    (15, "In 15 minutes"),
+    (30, "In 30 minutes"),
+    (60, "In 1 hour"),
+];
+
+/// Parse the `next_update` form field. Anything outside the offered choices means no promise.
+#[must_use]
+pub fn parse_next_update_minutes(raw: &str) -> Option<i64> {
+    let minutes: i64 = raw.trim().parse().ok()?;
+    NEXT_UPDATE_CHOICES
+        .iter()
+        .any(|(choice, _)| *choice == minutes)
+        .then_some(minutes)
+}
+
+/// The RFC 3339 time `minutes` from now, or `None` when no update was promised.
+#[must_use]
+pub fn next_update_at(ctx: &AppCtx, minutes: Option<i64>) -> Option<String> {
+    minutes.map(|m| format_rfc3339(ctx.clock.now() + slabs::time::Duration::minutes(m)))
+}
+
+/// The promised update time while it is still ahead. A time that has passed is hidden
+/// rather than shown as overdue. Stored times are UTC RFC 3339, so they compare as strings.
+#[must_use]
+pub fn upcoming_update<'a>(next_update_at: Option<&'a str>, ctx: &AppCtx) -> Option<&'a str> {
+    let now = ctx.clock.now_rfc3339();
+    next_update_at.filter(|next| *next > now.as_str())
+}
+
+/// The "Next update" select shared by every incident update form.
+pub fn next_update_select(field_id: &str) -> Markup {
+    maud! {
+        div class="space-y-1.5" {
+            label for=(field_id) class="label" { "Next update" }
+            select id=(field_id) name="next_update" class="select w-full" {
+                option value="" selected { "No time promised" }
+                @for (minutes, label) in NEXT_UPDATE_CHOICES {
+                    option value=(minutes) { (label) }
+                }
+            }
+            p class="text-xs text-muted-foreground" { "The status page shows visitors when to expect your next update." }
+        }
+    }
+}
+
 #[derive(sqlx::FromRow)]
 struct IncidentMetaRow {
     title: String,
@@ -19,15 +66,29 @@ struct IncidentMetaRow {
     created_at: String,
 }
 
+/// One timeline update as a teammate wrote it.
+pub struct NewIncidentUpdate<'a> {
+    pub next_status: IncidentStatus,
+    pub body_md: &'a str,
+    pub author_name: &'a str,
+    pub user_id: Option<&'a str>,
+    /// Minutes until the promised next update, or `None` for no promise.
+    pub next_update_minutes: Option<i64>,
+}
+
 pub async fn append_incident_update(
     ctx: &AppCtx,
     incident_id: &str,
-    next_status: IncidentStatus,
-    body_md: &str,
-    author_name: &str,
-    user_id: Option<&str>,
+    update: NewIncidentUpdate<'_>,
     headers: Option<&HeaderMap>,
 ) -> SlabResult<()> {
+    let NewIncidentUpdate {
+        next_status,
+        body_md,
+        author_name,
+        user_id,
+        next_update_minutes,
+    } = update;
     let now = ctx.clock.now_rfc3339();
     let upd_id = id::new("upd");
 
@@ -69,14 +130,22 @@ pub async fn append_incident_update(
         ResolvedAtOp::Clear => None,
     };
 
+    // A resolved incident needs no further updates, so it drops any promised time.
+    let promised_at = if transition.next.status == IncidentStatus::Resolved {
+        None
+    } else {
+        next_update_at(ctx, next_update_minutes)
+    };
+
     sqlx::query(
         "UPDATE status_incidents \
-         SET status = ?, body_md = ?, resolved_at = ?, updated_at = ? \
+         SET status = ?, body_md = ?, resolved_at = ?, next_update_at = ?, updated_at = ? \
          WHERE id = ?",
     )
     .bind(transition.next.status.as_str())
     .bind(body_md)
     .bind(&next_resolved_at)
+    .bind(&promised_at)
     .bind(&now)
     .bind(incident_id)
     .execute(&mut *tx)
@@ -176,4 +245,18 @@ pub async fn append_incident_update(
     ctx.cache.delete(STATUS_SUMMARY_CACHE_KEY).await?;
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_next_update_minutes;
+
+    #[test]
+    fn accepts_only_the_offered_next_update_choices() {
+        assert_eq!(parse_next_update_minutes("15"), Some(15));
+        assert_eq!(parse_next_update_minutes(" 60 "), Some(60));
+        assert_eq!(parse_next_update_minutes(""), None);
+        assert_eq!(parse_next_update_minutes("45"), None);
+        assert_eq!(parse_next_update_minutes("-15"), None);
+    }
 }

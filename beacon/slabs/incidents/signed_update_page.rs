@@ -5,6 +5,7 @@ use axum::{
 use axum_extra::extract::CookieJar;
 use slabs::prelude::*;
 
+use super::_helpers::next_update_select;
 use crate::discovered_slabs::_layout::{load_brand, shell, status_badge, ShellNav};
 
 pub fn slab() -> SlabDef {
@@ -80,6 +81,7 @@ async fn handle(
                                     class="textarea w-full"
                                 {}
                             }
+                            (next_update_select("respond-next"))
                             button type="submit" class="btn-primary w-full" { "Post update" }
                         }
                     }

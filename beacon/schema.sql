@@ -99,7 +99,7 @@ CREATE TABLE status_incidents (
     created_by TEXT NOT NULL,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
-, recovery_started_at TEXT);
+, recovery_started_at TEXT, next_update_at TEXT);
 
 CREATE TABLE "subscribers" (
     id TEXT PRIMARY KEY NOT NULL,

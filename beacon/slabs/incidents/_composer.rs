@@ -4,6 +4,7 @@ use slabs::prelude::*;
 use slabs::time::Duration;
 use time::{format_description::well_known::Rfc3339, macros::format_description, OffsetDateTime};
 
+use super::_helpers::next_update_select;
 use crate::discovered_slabs::_layout::{icon_close, icon_plus};
 
 /// Picker defaults for a new maintenance window: start now, run 30 minutes.
@@ -125,7 +126,7 @@ pub fn incident_composer(
                         }
                         div class="space-y-1.5" {
                             label for="inc-body" class="label" { "Update" }
-                            textarea id="inc-body" name="body_md" rows="3" required placeholder="Investigating slow responses on checkout. Next update in 15 minutes." class="textarea w-full" {}
+                            textarea id="inc-body" name="body_md" rows="3" required placeholder="Investigating slow responses on checkout." class="textarea w-full" {}
                             @if !opening_suggestions.is_empty() {
                                 div class="bc-suggestion-row" aria-label="Suggested opening updates" {
                                     @for suggestion in opening_suggestions {
@@ -139,6 +140,7 @@ pub fn incident_composer(
                                 }
                             }
                         }
+                        (next_update_select("inc-next"))
                         div class="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end" {
                         button type="button" class="btn-outline" commandfor="new-incident-dialog" command="close" { "Cancel" }
                         button type="submit" class="btn-primary" { "Post incident" }

@@ -7,7 +7,7 @@ use axum_extra::extract::CookieJar;
 use serde::Deserialize;
 use slabs::prelude::*;
 
-use super::_helpers::append_incident_update;
+use super::_helpers::{append_incident_update, parse_next_update_minutes, NewIncidentUpdate};
 use crate::discovered_slabs::_incident_state::IncidentStatus;
 
 pub fn slab() -> SlabDef {
@@ -22,6 +22,8 @@ struct PostUpdateInput {
     status: String,
     #[serde(default)]
     body_md: String,
+    #[serde(default)]
+    next_update: String,
 }
 
 async fn handle(
@@ -68,10 +70,13 @@ async fn handle(
     append_incident_update(
         &ctx,
         &incident_id,
-        next_status,
-        body_md,
-        &author_name,
-        Some(&session.user_id),
+        NewIncidentUpdate {
+            next_status,
+            body_md,
+            author_name: &author_name,
+            user_id: Some(&session.user_id),
+            next_update_minutes: parse_next_update_minutes(&input.next_update),
+        },
         Some(&headers),
     )
     .await?;
@@ -125,10 +130,23 @@ mod tests {
         app.post_plain_form_with_cookie(
             &format!("/incidents/{inc_id}/updates"),
             &cookie,
-            "status=degraded&body_md=Rolling+back+deploy.",
+            "status=degraded&body_md=Rolling+back+deploy.&next_update=30",
         )
         .await
         .assert_redirect(&format!("/incidents/{inc_id}"));
+
+        let next_update_at = || async {
+            sqlx::query_as::<_, (Option<String>,)>(
+                "SELECT next_update_at FROM status_incidents WHERE id = ?",
+            )
+            .bind(&inc_id)
+            .fetch_one(app.ctx.db.reader())
+            .await
+            .unwrap()
+            .0
+        };
+        let promised = next_update_at().await.expect("update promises a time");
+        assert!(promised > now, "the promised time is ahead of now");
 
         app.post_plain_form_with_cookie(
             &format!("/incidents/{inc_id}/updates"),
@@ -145,6 +163,7 @@ mod tests {
                 .await
                 .unwrap();
         assert_eq!(count, 2);
+        assert_eq!(next_update_at().await, None, "resolving drops the promise");
 
         let jobs = app.enqueued_jobs().await;
         assert_eq!(jobs.len(), 1);

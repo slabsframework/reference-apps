@@ -4,6 +4,7 @@ use axum_extra::extract::CookieJar;
 use serde::Serialize;
 use slabs::prelude::*;
 
+use super::_helpers::{next_update_select, upcoming_update};
 use super::_suggestions::load_followup_suggestions;
 use crate::discovered_slabs::_layout::{
     format_timestamp, icon_minus, icon_plus, load_brand, load_viewer, shell_with_seo, status_badge,
@@ -29,6 +30,7 @@ struct IncidentDetail {
     acknowledged_by: Option<String>,
     acknowledged_at: Option<String>,
     resolved_at: Option<String>,
+    next_update_at: Option<String>,
     created_at: String,
     updated_at: String,
 }
@@ -59,7 +61,7 @@ async fn handle(
 
     let incident: IncidentDetail = sqlx::query_as(
         "SELECT id, monitor_id, title, status, body_md, acknowledged_by, \
-                acknowledged_at, resolved_at, created_at, updated_at \
+                acknowledged_at, resolved_at, next_update_at, created_at, updated_at \
          FROM status_incidents \
          WHERE id = ?",
     )
@@ -134,6 +136,8 @@ async fn handle(
         },
     );
 
+    let promised_update = upcoming_update(incident.next_update_at.as_deref(), &ctx);
+
     let downtime = incident
         .resolved_at
         .as_deref()
@@ -176,6 +180,9 @@ async fn handle(
                             "Opened " (format_timestamp(&incident.created_at))
                             @if let Some(ref res) = incident.resolved_at {
                                 " · Resolved " (format_timestamp(res))
+                            }
+                            @if let Some(next) = promised_update {
+                                " · Next update by " (format_timestamp(next))
                             }
                         }
                     }
@@ -237,6 +244,7 @@ async fn handle(
                                         }
                                     }
                                 }
+                                div class="sm:max-w-xs" { (next_update_select("update-next")) }
                                 button type="submit" class="btn-primary w-full sm:w-auto" { "Post update" }
                             }
                         };

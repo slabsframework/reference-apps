@@ -18,8 +18,6 @@
 
 @media (prefers-reduced-motion: no-preference) {
   html { scroll-behavior: smooth; }
-  .back-to-top svg { transition: transform .18s ease; }
-  .back-to-top:hover svg { transform: translateY(-2px); }
 }
 
 * { box-sizing: border-box; }
@@ -37,19 +35,20 @@ h1 { font-size: clamp(3.1rem, 5.95vw, 5.6rem); line-height: .99; }
   flex-direction: column;
 }
 
-nav.wrap, footer.wrap, .brand, .actions, .live, .button, .back-to-top {
+nav.wrap, .brand, .actions, .live, .button {
   display: flex;
   align-items: center;
   gap: .5rem;
   font-weight: 650;
 }
-nav.wrap, footer.wrap { gap: clamp(1.25rem, 3vw, 3rem); padding-block: 1.75rem; }
+nav.wrap { gap: clamp(1.25rem, 3vw, 3rem); padding-block: 1.75rem; }
 .brand { margin-right: auto; font-size: 1.55rem; letter-spacing: -.045em; font-weight: 800; gap: .7rem; }
-.live-example, .button { border: 1.5px solid var(--ink); border-radius: 2rem; padding: .5rem 1.35rem; }
-.live-example { white-space: nowrap; }
-.live-example:hover, .button { background: var(--ink); color: white; }
-.live-example:hover, .button:hover, .brand:hover { text-decoration: none; }
-.back-to-top { gap: .3rem; white-space: nowrap; }
+.nav-link, .nav-cta { white-space: nowrap; }
+.nav-cta, .button { border: 1.5px solid var(--ink); border-radius: 2rem; padding: .5rem 1.35rem; background: var(--ink); color: white; }
+.nav-cta:hover, .button:hover { background: #174a68; border-color: #174a68; }
+.nav-cta[aria-current="page"] { background: transparent; color: var(--ink); }
+.nav-cta[aria-current="page"]:hover { background: var(--ink); border-color: var(--ink); color: white; }
+.nav-cta:hover, .button:hover, .brand:hover { text-decoration: none; }
 .hero { margin-block: auto; padding-block: 2rem max(8vw, 6.5rem); }
 .hero p, #hosting p { font-size: clamp(1.15rem, 1.55vw, 1.4rem); letter-spacing: -.015em; }
 .hero p { max-width: min(26em, 55%); margin: 1.5rem 0 2rem; }
@@ -58,7 +57,6 @@ nav.wrap, footer.wrap { gap: clamp(1.25rem, 3vw, 3rem); padding-block: 1.75rem; 
 .not-found .coast { flex: 1; }
 .actions { gap: 1.8rem; flex-wrap: wrap; font-size: 1.075rem; }
 .button { display: inline-flex; padding: .85rem 1.65rem; }
-.button:hover { background: #174a68; }
 
 .tour {
   display: grid;
@@ -162,13 +160,42 @@ figcaption { text-align: center; }
 .source p a { text-decoration: underline; font-weight: 650; color: #a9e7f6; }
 .source p a:hover { color: white; }
 .source .button { background: var(--sky); color: var(--ink); font-size: 1.1rem; gap: .65rem; }
-.source .button:hover { background: white; }
+.source .button:hover { background: white; border-color: white; }
 .source :focus-visible { outline-color: #ffd168; }
 
 #hosting { background: #e4f4f8; text-align: center; padding: 5.5rem 0; }
 #hosting p { max-width: 31em; margin: 1.25rem auto 1.8rem; }
-footer { font-size: .95rem; flex-wrap: wrap; }
-footer .brand { font-size: 1.15rem; }
+footer.wrap {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem 2rem;
+  padding-block: 2rem;
+  font-size: .95rem;
+  color: #384e5d;
+}
+.colophon { line-height: 1.6; }
+.colophon .brand {
+  display: inline-flex;
+  margin-right: .15em;
+  gap: .45rem;
+  font-size: 1.05rem;
+  color: var(--ink);
+  vertical-align: -.25em;
+}
+.colophon a:not(.brand) { color: var(--ink); font-weight: 650; text-decoration: underline; }
+footer ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .65rem 1.5rem;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  font-weight: 650;
+  color: var(--ink);
+}
+footer a[aria-current="page"] { text-decoration: underline; }
 
 @media (max-width: 65rem) {
   .wrap { width: 89%; }
@@ -178,11 +205,11 @@ footer .brand { font-size: 1.15rem; }
   .tour label span { display: grid; gap: .15rem; }
 }
 @media (max-width: 50rem) {
-  .section-link { display: none; }
+  .nav-link { display: none; }
   nav.wrap { padding-block: 1.25rem; gap: 1rem; }
   .brand { font-size: 1.22rem; gap: .45rem; }
   nav.wrap img { width: 31px; height: 31px; }
-  .live-example { padding: .4rem 1rem; font-size: .94rem; }
+  .nav-cta { padding: .4rem 1rem; font-size: .94rem; }
   .coast {
     background-image: linear-gradient(var(--sky), transparent 16%), url("coast.webp");
     background-size: 100% clamp(16rem, 60vw, 24rem), auto clamp(16rem, 60vw, 24rem);
@@ -198,8 +225,7 @@ footer .brand { font-size: 1.15rem; }
   .tour label span { display: block; }
   .source { background-size: auto 100%, 18px 18px, 18px 18px; background-position: center; }
   .questions summary { font-size: 1.12rem; }
-  footer.wrap { gap: .75rem 1.25rem; }
-  footer .brand { width: 100%; }
+  footer.wrap { gap: .85rem 1.25rem; padding-block: 1.5rem; }
 }
 @media (max-width: 26rem) {
   .actions, footer { font-size: .9rem; }

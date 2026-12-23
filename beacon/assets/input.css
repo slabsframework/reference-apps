@@ -406,21 +406,64 @@ button.badge-outline:hover {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 2rem;
-  height: 2rem;
+  width: 2.1rem;
+  height: 2.1rem;
   border-radius: 999px;
   border: 1px solid var(--bc-hairline-strong);
   color: var(--muted-foreground);
-  transition: color 150ms, border-color 150ms, background-color 150ms;
+  transition: color 150ms, box-shadow 150ms;
+}
+.bc-account-link:has(.bc-avatar) {
+  border: 0;
 }
 .bc-account-link:hover,
 .bc-account-link-active {
   color: var(--foreground);
-  border-color: var(--primary);
+  box-shadow: 0 0 0 2px var(--background), 0 0 0 4px var(--primary);
 }
 .bc-account-link:focus-visible {
   outline: 2px solid var(--ring);
-  outline-offset: 2px;
+  outline-offset: 3px;
+}
+
+/* Initials avatar. The tone comes from the teammate's id so it stays stable. */
+.bc-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  border-radius: 999px;
+  --bc-avatar-hue: 220;
+  background-color: oklch(0.6 0.12 var(--bc-avatar-hue));
+  color: oklch(0.99 0.01 var(--bc-avatar-hue));
+  font-weight: 650;
+  letter-spacing: 0.02em;
+  line-height: 1;
+  user-select: none;
+}
+.bc-avatar-tone-0 { --bc-avatar-hue: 20; }
+.bc-avatar-tone-1 { --bc-avatar-hue: 60; }
+.bc-avatar-tone-2 { --bc-avatar-hue: 140; }
+.bc-avatar-tone-3 { --bc-avatar-hue: 175; }
+.bc-avatar-tone-4 { --bc-avatar-hue: 220; }
+.bc-avatar-tone-5 { --bc-avatar-hue: 255; }
+.bc-avatar-tone-6 { --bc-avatar-hue: 295; }
+.bc-avatar-tone-7 { --bc-avatar-hue: 330; }
+.bc-avatar-sm {
+  width: 2.1rem;
+  height: 2.1rem;
+  font-size: 0.78rem;
+}
+.bc-avatar-xl {
+  width: 4.5rem;
+  height: 4.5rem;
+  font-size: 1.6rem;
+}
+
+.bc-account-header {
+  display: flex;
+  align-items: center;
+  gap: 1.1rem;
 }
 
 .bc-nav-link {

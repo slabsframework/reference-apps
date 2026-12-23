@@ -10,7 +10,7 @@ use serde::Serialize;
 use serde_json::json;
 use slabs::prelude::*;
 
-use crate::discovered_slabs::_layout::{load_brand, shell, ShellNav};
+use crate::discovered_slabs::_layout::{load_brand, load_viewer, shell, ShellNav};
 use crate::discovered_slabs::_limits::max_bug_storage_bytes;
 
 use super::_helpers::{
@@ -408,12 +408,13 @@ async fn handle(
     }
 
     let brand = load_brand(&ctx).await;
+    let viewer = load_viewer(&ctx, Some(&session)).await;
     Ok((
         StatusCode::CREATED,
         shell(
             &ctx,
             &brand,
-            &ShellNav::new(Some(&session), return_href),
+            &ShellNav::new(Some(&session), return_href).viewer(viewer.as_ref()),
             "Bug report submitted",
             None,
             confirmation,

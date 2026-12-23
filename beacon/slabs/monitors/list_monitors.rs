@@ -5,7 +5,7 @@ use slabs::prelude::*;
 
 use super::_helpers::{format_expected_status, paused_badge, sort_handle, toggle_monitor_form};
 use super::_probes::ProbeType;
-use crate::discovered_slabs::_layout::{load_brand, shell, status_badge, ShellNav};
+use crate::discovered_slabs::_layout::{load_brand, load_viewer, shell, status_badge, ShellNav};
 
 pub fn slab() -> SlabDef {
     SlabDef::get("/monitors", handle)
@@ -31,6 +31,7 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
     let session = ctx.auth.require_session(&jar).await?;
     let (jar, flash) = htmx::take_flash(&ctx.auth, jar);
     let brand = load_brand(&ctx).await;
+    let viewer = load_viewer(&ctx, Some(&session)).await;
 
     let monitors: Vec<MonitorRow> = sqlx::query_as(
         "SELECT id, name, url, probe_type, method, expected_status, status, \
@@ -189,7 +190,8 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
     let page = shell(
         &ctx,
         &brand,
-        &ShellNav::new(Some(&session), crate::routes::monitors::list_monitors()),
+        &ShellNav::new(Some(&session), crate::routes::monitors::list_monitors())
+            .viewer(viewer.as_ref()),
         "Monitors",
         flash.as_ref(),
         body,

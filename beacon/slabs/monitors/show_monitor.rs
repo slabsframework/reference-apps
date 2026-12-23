@@ -13,7 +13,7 @@ use super::_helpers::{
 };
 use super::_probes::ProbeType;
 use crate::discovered_slabs::_layout::{
-    format_timestamp, load_brand, shell, status_badge, ShellNav,
+    format_timestamp, load_brand, load_viewer, shell, status_badge, ShellNav,
 };
 
 pub fn slab() -> SlabDef {
@@ -57,6 +57,7 @@ async fn handle(
     let session = ctx.auth.require_session(&jar).await?;
     let (jar, flash) = htmx::take_flash(&ctx.auth, jar);
     let brand = load_brand(&ctx).await;
+    let viewer = load_viewer(&ctx, Some(&session)).await;
 
     // slabs:allow-unscoped: single-tenant flat team where all teammates view monitors
     let monitor: MonitorDetail = sqlx::query_as(
@@ -255,6 +256,7 @@ async fn handle(
             Some(&session),
             &crate::routes::monitors::show_monitor(&monitor.id),
         )
+        .viewer(viewer.as_ref())
         .section("Monitors"),
         &monitor.name,
         flash.as_ref(),

@@ -13,8 +13,8 @@ use super::_helpers::{
 };
 use crate::discovered_slabs::_layout::{
     format_timestamp, icon_alert_triangle, icon_check, icon_chevron_down, icon_close,
-    icon_info_circle, load_brand, render_probe_terminal, render_subscribe_cta, shell_with_seo,
-    status_badge, SeedProbe, ShellNav,
+    icon_info_circle, load_brand, load_viewer, render_probe_terminal, render_subscribe_cta,
+    shell_with_seo, status_badge, SeedProbe, ShellNav,
 };
 use crate::discovered_slabs::_limits::ProbeType;
 use crate::discovered_slabs::_seo::{build_dashboard_seo, DashboardSeoInput};
@@ -161,6 +161,7 @@ async fn handle(
     let session = ctx.auth.optional_session(&jar).await?;
     let (jar, flash) = htmx::take_flash(&ctx.auth, jar);
     let brand = load_brand(&ctx).await;
+    let viewer = load_viewer(&ctx, session.as_ref()).await;
     let snapshot = load_or_build_snapshot(&ctx).await?;
     let stats = summarize_snapshot(&snapshot);
     let data_script = json_script("beacon-status-data", &snapshot)?;
@@ -201,8 +202,9 @@ async fn handle(
         ),
     };
 
-    let nav =
-        ShellNav::new(session.as_ref(), crate::routes::status::show_status()).section("Status");
+    let nav = ShellNav::new(session.as_ref(), crate::routes::status::show_status())
+        .viewer(viewer.as_ref())
+        .section("Status");
 
     let body = HtmlOrJson::negotiate(
         &headers,

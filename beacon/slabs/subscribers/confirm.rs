@@ -7,7 +7,7 @@ use axum_extra::extract::CookieJar;
 use serde::Deserialize;
 use slabs::prelude::*;
 
-use crate::discovered_slabs::_layout::{load_brand, shell, ShellNav};
+use crate::discovered_slabs::_layout::{load_brand, load_viewer, shell, ShellNav};
 
 pub fn slab() -> SlabDef {
     SlabDef::get("/subscribe/confirm", handle)
@@ -48,6 +48,7 @@ async fn handle(
         .unwrap_or(uri.path());
     let session = ctx.auth.optional_session(&jar).await?;
     let brand = load_brand(&ctx).await;
+    let viewer = load_viewer(&ctx, session.as_ref()).await;
     let status_href = crate::routes::status::show_status();
 
     let body = maud! {
@@ -90,7 +91,7 @@ async fn handle(
     Ok(shell(
         &ctx,
         &brand,
-        &ShellNav::new(session.as_ref(), status_href),
+        &ShellNav::new(session.as_ref(), status_href).viewer(viewer.as_ref()),
         "Confirm subscription",
         None,
         body,

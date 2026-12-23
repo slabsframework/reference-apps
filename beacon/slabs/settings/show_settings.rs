@@ -3,7 +3,9 @@ use axum::http::{HeaderMap, Method};
 use axum_extra::extract::CookieJar;
 use slabs::prelude::*;
 
-use crate::discovered_slabs::_layout::{format_timestamp, load_brand, shell, ShellNav};
+use crate::discovered_slabs::_layout::{
+    format_timestamp, load_brand, load_viewer, shell, ShellNav,
+};
 use crate::discovered_slabs::_webhooks::{webhook_reactivate_button, webhook_status};
 
 pub fn slab() -> SlabDef {
@@ -59,6 +61,7 @@ async fn handle(
     let session = ctx.auth.require_session(&jar).await?;
     let (jar, flash) = htmx::take_flash(&ctx.auth, jar);
     let brand = load_brand(&ctx).await;
+    let viewer = load_viewer(&ctx, Some(&session)).await;
     let join_code = ensure_join_code(&ctx).await?;
     let join_url = ctx.public_url(Some(&headers), &crate::routes::team::show_join(&join_code));
     let rotate_join_token = html::action_token(
@@ -375,7 +378,8 @@ async fn handle(
     let page = shell(
         &ctx,
         &brand,
-        &ShellNav::new(Some(&session), crate::routes::settings::show_settings()),
+        &ShellNav::new(Some(&session), crate::routes::settings::show_settings())
+            .viewer(viewer.as_ref()),
         "Settings",
         flash.as_ref(),
         body,

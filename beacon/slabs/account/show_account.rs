@@ -1,8 +1,8 @@
-use axum::extract::State;
+use axum::{extract::State, http::Method};
 use axum_extra::extract::CookieJar;
 use slabs::prelude::*;
 
-use crate::discovered_slabs::_layout::{load_brand, shell, ShellNav};
+use crate::discovered_slabs::_layout::{avatar, load_brand, load_viewer, shell, ShellNav, Viewer};
 
 pub fn slab() -> SlabDef {
     SlabDef::get("/account", handle)
@@ -14,6 +14,7 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
     let session = ctx.auth.require_session(&jar).await?;
     let (jar, flash) = htmx::take_flash(&ctx.auth, jar);
     let brand = load_brand(&ctx).await;
+    let viewer = load_viewer(&ctx, Some(&session)).await;
 
     let me: Option<(String, String)> = sqlx::query_as("SELECT name, email FROM users WHERE id = ?")
         .bind(&session.user_id)
@@ -21,11 +22,22 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
         .await?;
     let (my_name, my_email) = me.unwrap_or_else(|| ("Teammate".to_string(), String::new()));
 
+    let logout_token = html::action_token(
+        &ctx.auth,
+        &session.id,
+        &Method::POST,
+        crate::routes::auth::logout(),
+    );
+    let me = Viewer::new(&session.user_id, &my_name);
+
     let body = maud! {
-        div class="space-y-7" {
-            header class="space-y-1" {
-                h1 { "Your account" }
-                p class="text-muted-foreground" { "Teammates see this name in the team list under Settings." }
+        div class="bc-account space-y-7" {
+            header class="bc-account-header" {
+                (avatar(&me, "bc-avatar-xl"))
+                div class="min-w-0 space-y-1" {
+                    h1 class="truncate" { (my_name) }
+                    p class="text-sm font-mono text-muted-foreground truncate" { (my_email) }
+                }
             }
 
             article class="card min-w-0" {
@@ -36,16 +48,18 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
                         class="space-y-4 max-w-md"
                     {
                         div class="space-y-1.5" {
-                            label for="profile-name" class="label" { "Name" }
-                            input id="profile-name" name="name" type="text" required minlength="2" maxlength="100" value=(my_name) class="input w-full";
-                        }
-                        div class="space-y-1" {
-                            span class="label" { "Email" }
-                            p class="text-sm font-mono text-muted-foreground" { (my_email) }
+                            label for="profile-name" class="label" { "Your name" }
+                            input id="profile-name" name="name" type="text" required minlength="2" maxlength="100" value=(my_name) autocomplete="name" class="input w-full";
+                            p class="text-xs text-muted-foreground" { "Teammates see it in the team list under Settings." }
                         }
                         button type="submit" class="btn-outline w-full sm:w-auto" { "Save name" }
                     }
                 }
+            }
+
+            form method="post" action=(crate::routes::auth::logout()) class="bc-account-signout" {
+                input type="hidden" name="csrf_token" value=(logout_token);
+                button type="submit" class="btn-outline" { "Sign out" }
             }
         }
     };
@@ -53,7 +67,8 @@ async fn handle(State(ctx): State<AppCtx>, jar: CookieJar) -> SlabResult<(Cookie
     let page = shell(
         &ctx,
         &brand,
-        &ShellNav::new(Some(&session), crate::routes::account::show_account()),
+        &ShellNav::new(Some(&session), crate::routes::account::show_account())
+            .viewer(viewer.as_ref()),
         "Account",
         flash.as_ref(),
         body,
@@ -72,8 +87,9 @@ mod tests {
         app.get_with_cookie("/account", &cookie)
             .await
             .assert_ok()
-            .assert_contains("Your account")
             .assert_contains(r#"action="/account""#)
+            .assert_contains(r#"action="/logout""#)
+            .assert_contains("bc-avatar-xl")
             .assert_contains(r#"aria-current="page""#);
 
         let settings = app

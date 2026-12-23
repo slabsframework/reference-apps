@@ -245,9 +245,66 @@ pub fn format_short_timestamp(raw: &str) -> Markup {
     }
 }
 
+const AVATAR_TONES: u32 = 8;
+
+/// The signed-in teammate, loaded once per page so the header can show who
+/// is signed in.
+#[derive(Debug, Clone)]
+pub struct Viewer {
+    pub name: String,
+    pub initials: String,
+    pub tone: u8,
+}
+
+impl Viewer {
+    #[must_use]
+    pub fn new(user_id: &str, name: &str) -> Self {
+        let initials: String = name
+            .split_whitespace()
+            .filter_map(|word| word.chars().next())
+            .take(2)
+            .flat_map(char::to_uppercase)
+            .collect();
+        // Stable per person, so a teammate keeps the same color everywhere.
+        let tone = user_id.bytes().fold(0u32, |acc, b| {
+            acc.wrapping_mul(31).wrapping_add(u32::from(b))
+        }) % AVATAR_TONES;
+        Self {
+            name: name.to_string(),
+            initials: if initials.is_empty() {
+                "?".to_string()
+            } else {
+                initials
+            },
+            tone: u8::try_from(tone).unwrap_or(0),
+        }
+    }
+}
+
+pub async fn load_viewer(ctx: &AppCtx, session: Option<&Session>) -> Option<Viewer> {
+    let session = session?;
+    let row: Option<(String,)> = sqlx::query_as("SELECT name FROM users WHERE id = ?")
+        .bind(&session.user_id)
+        .fetch_optional(ctx.db.reader())
+        .await
+        .ok()?;
+    row.map(|(name,)| Viewer::new(&session.user_id, &name))
+}
+
+#[must_use]
+pub fn avatar(viewer: &Viewer, size_class: &str) -> Markup {
+    maud! {
+        span
+            class=(format!("bc-avatar bc-avatar-tone-{} {size_class}", viewer.tone))
+            aria-hidden="true"
+        { (viewer.initials) }
+    }
+}
+
 #[derive(Clone, Copy)]
 pub struct ShellNav<'a> {
     pub session: Option<&'a Session>,
+    pub viewer: Option<&'a Viewer>,
     pub current_path: &'a str,
     pub active_section: &'a str,
 }
@@ -257,9 +314,16 @@ impl<'a> ShellNav<'a> {
     pub fn new(session: Option<&'a Session>, current_path: &'a str) -> Self {
         Self {
             session,
+            viewer: None,
             current_path,
             active_section: "",
         }
+    }
+
+    #[must_use]
+    pub const fn viewer(mut self, viewer: Option<&'a Viewer>) -> Self {
+        self.viewer = viewer;
+        self
     }
 
     #[must_use]
@@ -350,22 +414,22 @@ pub fn shell_with_seo(
                         span class="bc-nav-sep" aria-hidden="true" {}
 
                         div class="bc-nav-actions" {
-                            @if let Some(ses) = session {
+                            @if session.is_some() {
                                 a
                                     href=(crate::routes::account::show_account())
                                     class=(if title == "Account" { "bc-account-link bc-account-link-active" } else { "bc-account-link" })
-                                    aria-label="Your account"
-                                    title="Your account"
+                                    aria-label=(nav.viewer.map_or_else(|| "Your account".to_string(), |v| format!("Your account, signed in as {}", v.name)))
+                                    title=(nav.viewer.map_or("Your account", |v| v.name.as_str()))
                                     aria-current=[if title == "Account" { Some("page") } else { None }]
                                 {
-                                    svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" {
-                                        circle cx="12" cy="8" r="4" {}
-                                        path d="M4 21c0-4.4 3.6-7 8-7s8 2.6 8 7" {}
+                                    @if let Some(viewer) = nav.viewer {
+                                        (avatar(viewer, "bc-avatar-sm"))
+                                    } @else {
+                                        svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" {
+                                            circle cx="12" cy="8" r="4" {}
+                                            path d="M4 21c0-4.4 3.6-7 8-7s8 2.6 8 7" {}
+                                        }
                                     }
-                                }
-                                form method="post" action=(crate::routes::auth::logout()) class="inline-flex" {
-                                    input type="hidden" name="csrf_token" value=(html::action_token(&ctx.auth, &ses.id, &axum::http::Method::POST, crate::routes::auth::logout()));
-                                    button type="submit" class="btn-outline btn-sm" { "Sign out" }
                                 }
                             } @else {
                                 a href=(crate::routes::auth::show_login()) class="btn-outline btn-sm" { "Sign in" }
@@ -795,6 +859,19 @@ pub fn bug_report_form(source_file: &str) -> Markup {
 
 #[cfg(test)]
 mod tests {
+    use super::Viewer;
+
+    #[test]
+    fn viewer_initials_use_the_first_two_words_and_keep_a_stable_color() {
+        assert_eq!(Viewer::new("usr_1", "alex morgan smith").initials, "AM");
+        assert_eq!(Viewer::new("usr_1", "Cher").initials, "C");
+        assert_eq!(Viewer::new("usr_1", "   ").initials, "?");
+        assert_eq!(
+            Viewer::new("usr_1", "A").tone,
+            Viewer::new("usr_1", "B").tone
+        );
+    }
+
     #[tokio::test]
     async fn footer_links_to_beacon_even_with_a_custom_site_name() {
         let app = crate::empty_test_app().await;

@@ -6,7 +6,8 @@ use slabs::prelude::*;
 
 use super::_suggestions::load_followup_suggestions;
 use crate::discovered_slabs::_layout::{
-    format_timestamp, icon_minus, icon_plus, load_brand, shell_with_seo, status_badge, ShellNav,
+    format_timestamp, icon_minus, icon_plus, load_brand, load_viewer, shell_with_seo, status_badge,
+    ShellNav,
 };
 use crate::discovered_slabs::_limits::format_downtime_duration;
 use crate::discovered_slabs::_seo::{build_incident_detail_seo, IncidentDetailSeoInput};
@@ -119,6 +120,7 @@ async fn handle(
     };
 
     let brand = load_brand(&ctx).await;
+    let viewer = load_viewer(&ctx, session.as_ref()).await;
     let seo = build_incident_detail_seo(
         &ctx,
         &headers,
@@ -272,6 +274,7 @@ async fn handle(
                     session.as_ref(),
                     &crate::routes::incidents::show_incident(&incident.id),
                 )
+                .viewer(viewer.as_ref())
                 .section("Incidents"),
                 &seo,
                 flash.as_ref(),

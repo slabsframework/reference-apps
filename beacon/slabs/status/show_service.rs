@@ -7,7 +7,7 @@ use super::_helpers::{
     load_daily_uptime_series, load_or_build_snapshot, render_daily_uptime_strip,
 };
 use crate::discovered_slabs::_layout::{
-    format_timestamp, load_brand, shell, status_badge, ShellNav,
+    format_timestamp, load_brand, load_viewer, shell, status_badge, ShellNav,
 };
 use crate::discovered_slabs::_limits::ProbeType;
 
@@ -57,6 +57,7 @@ async fn handle(
     let session = ctx.auth.optional_session(&jar).await?;
     let (jar, flash) = htmx::take_flash(&ctx.auth, jar);
     let brand = load_brand(&ctx).await;
+    let viewer = load_viewer(&ctx, session.as_ref()).await;
 
     let service: ServiceRow = sqlx::query_as(
         "SELECT id, name, slug, url, probe_type, status, last_status_code, last_latency_ms, last_checked_at \
@@ -273,6 +274,7 @@ async fn handle(
             session.as_ref(),
             &crate::routes::status::show_service(&service.slug),
         )
+        .viewer(viewer.as_ref())
         .section("Status"),
         &service.name,
         flash.as_ref(),

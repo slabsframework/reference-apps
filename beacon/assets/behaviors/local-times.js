@@ -24,7 +24,7 @@
     const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
     const hint = form.querySelector("[data-time-zone-label]");
     if (hint && zone) {
-      hint.textContent = `Times are in ${zone.replace(/_/g, " ")}. A start time now or earlier begins right away.`;
+      hint.textContent = `Times are in ${zone.replace(/_/g, " ")}. Pick a start of now or earlier to begin the maintenance right away.`;
     }
 
     // Moving the start keeps the window the same length.

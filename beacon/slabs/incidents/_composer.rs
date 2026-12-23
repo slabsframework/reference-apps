@@ -209,7 +209,7 @@ pub fn incident_composer(
                             input type="hidden" name="starts_at_utc" value="";
                             input type="hidden" name="ends_at_utc" value="";
                             p class="text-xs text-muted-foreground" data-time-zone-label="" {
-                                "Times are in UTC. A start time now or earlier begins right away."
+                                "Times are in UTC. Pick a start of now or earlier to begin the maintenance right away."
                             }
                         }
                         @if !monitors.is_empty() {

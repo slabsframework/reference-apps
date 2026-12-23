@@ -100,20 +100,26 @@ fn month_label(month: &str) -> String {
     }
 }
 
-/// "under a minute", "43 min", "2 hr 5 min", "3 days".
+/// "under a minute", "43 minutes", "2 hours 5 minutes", "3 days".
 fn human_duration(from: &str, to: &str) -> Option<String> {
     let start = OffsetDateTime::parse(from, &Rfc3339).ok()?;
     let end = OffsetDateTime::parse(to, &Rfc3339).ok()?;
     let minutes = (end - start).whole_minutes().max(0);
     Some(match minutes {
         0 => "under a minute".to_string(),
-        1..=59 => format!("{minutes} min"),
+        1 => "1 minute".to_string(),
+        2..=59 => format!("{minutes} minutes"),
         60..=1439 => {
             let (h, m) = (minutes / 60, minutes % 60);
-            if m == 0 {
-                format!("{h} hr")
+            let hours = if h == 1 {
+                "1 hour".to_string()
             } else {
-                format!("{h} hr {m} min")
+                format!("{h} hours")
+            };
+            match m {
+                0 => hours,
+                1 => format!("{hours} 1 minute"),
+                _ => format!("{hours} {m} minutes"),
             }
         }
         _ => {
@@ -409,7 +415,7 @@ async fn handle(
                         }
                         @if groups.is_empty() {
                             div class="bc-panel px-6 py-8 text-center text-sm text-muted-foreground" {
-                                @if first_page { "No incidents recorded yet." } @else { "No older incidents." }
+                                @if first_page { "No incidents yet." } @else { "No older incidents." }
                             }
                         }
                         div id="past-incidents" class="space-y-6" {
@@ -510,7 +516,7 @@ mod tests {
             .await
             .assert_ok()
             .assert_contains("No ongoing incidents or maintenance.")
-            .assert_contains("No incidents recorded yet.");
+            .assert_contains("No incidents yet.");
 
         let cookie = app.acting_as("usr_1", "member").await;
         app.get_with_cookie("/incidents", &cookie)
@@ -586,8 +592,8 @@ mod tests {
         assert!(html.contains(" · 2 incidents"));
         assert!(html.contains("October 2026"));
         assert!(!html.contains("September 2026"));
-        assert!(html.contains("43 min"));
-        assert!(html.contains("2 hr 5 min"));
+        assert!(html.contains("43 minutes"));
+        assert!(html.contains("2 hours 5 minutes"));
         assert!(html.contains(r#"href="/incidents?before=2026-10""#));
 
         let older = app

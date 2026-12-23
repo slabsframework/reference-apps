@@ -617,6 +617,11 @@ button.badge-outline:hover {
   color: var(--foreground);
 }
 
+.bc-footer-powered {
+  font-weight: 400;
+  letter-spacing: normal;
+}
+
 .bc-footer-sep {
   opacity: 0.55;
   flex-shrink: 0;

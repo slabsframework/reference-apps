@@ -472,7 +472,10 @@ pub fn shell_with_seo(
                         div class="bc-footer-brand" {
                             a href="https://beaconprobes.com/" class="bc-footer-site" {
                                 img src=(ctx.assets.url("icon.svg")) alt="" width="22" height="22";
-                                "Powered by Beacon Probes"
+                                span {
+                                    span class="bc-footer-powered" { "Powered by" }
+                                    " Beacon Probes"
+                                }
                             }
                             span class="bc-footer-sep" aria-hidden="true" { "·" }
                             p class="bc-footer-tagline" { (brand.tagline) }
@@ -778,7 +781,7 @@ mod tests {
         }
         assert_eq!(footer.matches("<a ").count(), 3);
         for (href, label) in [
-            ("https://beaconprobes.com/", "Powered by Beacon Probes"),
+            ("https://beaconprobes.com/", " Beacon Probes</span>"),
             (super::BEACON_REPO_URL, "Open source"),
             (super::SLABS_HOMEPAGE_URL, "Slabs"),
         ] {
@@ -788,7 +791,8 @@ mod tests {
                 .find(|(a, _)| a.ends_with(label))
                 .unwrap()
                 .0;
-            if label == "Powered by Beacon Probes" {
+            if href == "https://beaconprobes.com/" {
+                assert!(link.contains("Powered by</span> Beacon Probes"));
                 assert!(link.contains(&app.ctx.assets.url("icon.svg")));
             }
             assert!(link.contains(&format!(r#"href="{href}""#)));

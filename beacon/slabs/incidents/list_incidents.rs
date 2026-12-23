@@ -7,7 +7,7 @@ use std::collections::HashMap;
 
 use super::_suggestions::{load_opening_update_suggestions, load_title_suggestions};
 use crate::discovered_slabs::_layout::{
-    format_timestamp, icon_minus, icon_plus, load_brand, shell_with_seo, status_badge, ShellNav,
+    format_timestamp, icon_close, icon_plus, load_brand, shell_with_seo, status_badge, ShellNav,
 };
 use crate::discovered_slabs::_seo::build_incidents_seo;
 
@@ -206,16 +206,46 @@ async fn handle(
 
                     @if let Some(ref ses) = session {
                         div class="grid gap-4 md:grid-cols-2" {
-                            details class="card bc-disclosure" {
-                                summary class="cursor-pointer flex items-center gap-3.5" {
-                                    span class="bc-disclosure-icon" aria-hidden="true" {
-                                        (icon_plus("h-4 w-4 bc-disclosure-open"))
-                                        (icon_minus("h-4 w-4 bc-disclosure-close"))
-                                    }
-                                    div class="space-y-0.5 min-w-0" {
-                                        p class="text-base font-semibold text-foreground" { "Post an incident" }
-                                        p class="text-xs text-muted-foreground" { "Tell customers what is affected and what you are doing." }
-                                    }
+                            button
+                                type="button"
+                                class="card bc-launcher"
+                                commandfor="new-incident-dialog"
+                                command="show-modal"
+                                aria-haspopup="dialog"
+                            {
+                                span class="bc-disclosure-icon" aria-hidden="true" { (icon_plus("h-4 w-4")) }
+                                span class="space-y-0.5 min-w-0 text-left" {
+                                    span class="block text-base font-semibold text-foreground" { "Post an incident" }
+                                    span class="block text-xs text-muted-foreground" { "Tell customers what is affected and what you are doing." }
+                                }
+                            }
+
+                            button
+                                type="button"
+                                class="card bc-launcher"
+                                commandfor="new-maintenance-dialog"
+                                command="show-modal"
+                                aria-haspopup="dialog"
+                            {
+                                span class="bc-disclosure-icon" aria-hidden="true" { (icon_plus("h-4 w-4")) }
+                                span class="space-y-0.5 min-w-0 text-left" {
+                                    span class="block text-base font-semibold text-foreground" { "Schedule maintenance" }
+                                    span class="block text-xs text-muted-foreground" { "Announce planned work and pause automated outage alerts while it runs." }
+                                }
+                            }
+                        }
+
+                        dialog
+                            id="new-incident-dialog"
+                            class="dialog bc-form-dialog"
+                            aria-labelledby="new-incident-dialog-title"
+                            aria-describedby="new-incident-dialog-desc"
+                            data-dismiss-on-backdrop=""
+                        {
+                            div {
+                                header {
+                                    h2 id="new-incident-dialog-title" { "Post an incident" }
+                                    p id="new-incident-dialog-desc" { "Tell customers what is affected and what you are doing." }
                                 }
                                 section {
                                     form
@@ -275,21 +305,27 @@ async fn handle(
                                                 }
                                             }
                                         }
-                                        button type="submit" class="btn-primary w-full sm:w-auto" { "Post incident" }
+                                        div class="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end" {
+                                        button type="button" class="btn-outline" commandfor="new-incident-dialog" command="close" { "Cancel" }
+                                        button type="submit" class="btn-primary" { "Post incident" }
+                                    }
                                     }
                                 }
+                                button type="button" aria-label="Close" commandfor="new-incident-dialog" command="close" { (icon_close("h-4 w-4")) }
                             }
+                        }
 
-                            details class="card bc-disclosure" {
-                                summary class="cursor-pointer flex items-center gap-3.5" {
-                                    span class="bc-disclosure-icon" aria-hidden="true" {
-                                        (icon_plus("h-4 w-4 bc-disclosure-open"))
-                                        (icon_minus("h-4 w-4 bc-disclosure-close"))
-                                    }
-                                    div class="space-y-0.5 min-w-0" {
-                                        p class="text-base font-semibold text-foreground" { "Schedule maintenance" }
-                                        p class="text-xs text-muted-foreground" { "Announce planned work and pause automated outage alerts while it runs." }
-                                    }
+                        dialog
+                            id="new-maintenance-dialog"
+                            class="dialog bc-form-dialog"
+                            aria-labelledby="new-maintenance-dialog-title"
+                            aria-describedby="new-maintenance-dialog-desc"
+                            data-dismiss-on-backdrop=""
+                        {
+                            div {
+                                header {
+                                    h2 id="new-maintenance-dialog-title" { "Schedule maintenance" }
+                                    p id="new-maintenance-dialog-desc" { "Announce planned work and pause automated outage alerts while it runs." }
                                 }
                                 section {
                                     form
@@ -339,9 +375,13 @@ async fn handle(
                                                 }
                                             }
                                         }
-                                        button type="submit" class="btn-outline w-full sm:w-auto" { "Save maintenance" }
+                                        div class="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end" {
+                                        button type="button" class="btn-outline" commandfor="new-maintenance-dialog" command="close" { "Cancel" }
+                                        button type="submit" class="btn-primary" { "Save maintenance" }
+                                    }
                                     }
                                 }
+                                button type="button" aria-label="Close" commandfor="new-maintenance-dialog" command="close" { (icon_close("h-4 w-4")) }
                             }
                         }
 
@@ -482,6 +522,9 @@ mod tests {
             .await
             .assert_ok()
             .assert_contains("Post an incident")
-            .assert_contains("Schedule maintenance");
+            .assert_contains("Schedule maintenance")
+            .assert_contains(r#"commandfor="new-incident-dialog" command="show-modal""#)
+            .assert_contains(r#"<dialog id="new-incident-dialog""#)
+            .assert_contains(r#"<dialog id="new-maintenance-dialog""#);
     }
 }

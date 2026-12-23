@@ -6,7 +6,7 @@ use slabs::prelude::*;
 use std::collections::HashMap;
 use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 
-use super::_composer::incident_composer;
+use super::_composer::{incident_composer, window_defaults};
 use super::_suggestions::{load_opening_update_suggestions, load_title_suggestions};
 use crate::discovered_slabs::_layout::{
     format_short_timestamp, format_timestamp, load_brand, load_viewer, shell_with_seo,
@@ -292,6 +292,7 @@ async fn handle(
         (Vec::new(), Vec::new())
     };
 
+    let window = window_defaults(ctx.clock.now())?;
     let brand = load_brand(&ctx).await;
     let viewer = load_viewer(&ctx, session.as_ref()).await;
     let seo = build_incidents_seo(&ctx, &headers, &brand.site_name, !first_page);
@@ -319,7 +320,7 @@ async fn handle(
 
                     @if first_page {
                         @if session.is_some() {
-                            (incident_composer(&monitors, &title_suggestions, &opening_suggestions))
+                            (incident_composer(&monitors, &title_suggestions, &opening_suggestions, &window))
                         }
 
                         section class="space-y-3" aria-labelledby="happening-now" {

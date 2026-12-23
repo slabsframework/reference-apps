@@ -1,13 +1,42 @@
 //! The "Post an incident" and "Schedule maintenance" launchers and their dialogs.
 
 use slabs::prelude::*;
+use slabs::time::Duration;
+use time::{format_description::well_known::Rfc3339, macros::format_description, OffsetDateTime};
 
 use crate::discovered_slabs::_layout::{icon_close, icon_plus};
+
+/// Picker defaults for a new maintenance window: start now, run 30 minutes.
+/// Rendered in UTC; the browser rewrites them in local time.
+pub struct WindowDefaults {
+    start_value: String,
+    end_value: String,
+    start_utc: String,
+    end_utc: String,
+}
+
+pub fn window_defaults(now: OffsetDateTime) -> SlabResult<WindowDefaults> {
+    let picker = format_description!("[year]-[month]-[day]T[hour]:[minute]");
+    let fail =
+        |e: time::error::Format| SlabError::internal(format!("format maintenance default: {e}"));
+    let start = now
+        .replace_second(0)
+        .and_then(|d| d.replace_nanosecond(0))
+        .map_err(|e| SlabError::internal(format!("round maintenance default: {e}")))?;
+    let end = start + Duration::minutes(30);
+    Ok(WindowDefaults {
+        start_value: start.format(picker).map_err(fail)?,
+        end_value: end.format(picker).map_err(fail)?,
+        start_utc: start.format(&Rfc3339).map_err(fail)?,
+        end_utc: end.format(&Rfc3339).map_err(fail)?,
+    })
+}
 
 pub fn incident_composer(
     monitors: &[(String, String)],
     title_suggestions: &[String],
     opening_suggestions: &[String],
+    window: &WindowDefaults,
 ) -> Markup {
     maud! {
         div class="grid gap-4 md:grid-cols-2" {
@@ -137,6 +166,7 @@ pub fn incident_composer(
                         method="post"
                         action=(crate::routes::maintenance::create_maintenance())
                         class="space-y-4"
+                        data-local-times=""
                     {
                         div class="space-y-1.5" {
                             label for="maint-title" class="label" { "Title" }
@@ -146,24 +176,38 @@ pub fn incident_composer(
                             label for="maint-note" class="label" { "What to expect" }
                             textarea id="maint-note" name="body_md" rows="2" placeholder="Brief read-only pause for about 5 minutes." class="textarea w-full" {}
                         }
-                        div class="grid gap-4 sm:grid-cols-2" {
-                            div class="space-y-1.5" {
-                                label for="maint-when" class="label" { "When" }
-                                select id="maint-when" name="start_mode" class="select w-full" {
-                                    option value="now" selected { "Start right now" }
-                                    option value="in_15m" { "In 15 minutes" }
-                                    option value="in_1h" { "In 1 hour" }
-                                    option value="in_24h" { "In 24 hours" }
+                        fieldset class="space-y-1.5" {
+                            legend class="sr-only" { "When" }
+                            div class="grid gap-4 sm:grid-cols-2" {
+                                div class="space-y-1.5" {
+                                    label for="maint-starts" class="label" { "Starts" }
+                                    input
+                                        id="maint-starts"
+                                        name="starts_at"
+                                        type="datetime-local"
+                                        required
+                                        value=(window.start_value)
+                                        data-utc-default=(window.start_utc)
+                                        data-utc-target="starts_at_utc"
+                                        class="input w-full";
+                                }
+                                div class="space-y-1.5" {
+                                    label for="maint-ends" class="label" { "Ends" }
+                                    input
+                                        id="maint-ends"
+                                        name="ends_at"
+                                        type="datetime-local"
+                                        required
+                                        value=(window.end_value)
+                                        data-utc-default=(window.end_utc)
+                                        data-utc-target="ends_at_utc"
+                                        class="input w-full";
                                 }
                             }
-                            div class="space-y-1.5" {
-                                label for="maint-duration" class="label" { "Expected duration" }
-                                select id="maint-duration" name="duration_minutes" class="select w-full" {
-                                    option value="15" { "15 minutes" }
-                                    option value="30" selected { "30 minutes" }
-                                    option value="60" { "1 hour" }
-                                    option value="120" { "2 hours" }
-                                }
+                            input type="hidden" name="starts_at_utc" value="";
+                            input type="hidden" name="ends_at_utc" value="";
+                            p class="text-xs text-muted-foreground" data-time-zone-label="" {
+                                "Times are in UTC. A start time now or earlier begins right away."
                             }
                         }
                         @if !monitors.is_empty() {

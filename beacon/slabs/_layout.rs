@@ -387,11 +387,14 @@ pub fn shell_with_seo(
                         }
 
                         div class="bc-nav-links" {
-                            a
-                                href=(crate::routes::status::show_status())
-                                class=(nav_pill(title == "Status"))
-                                aria-current=[if title == "Status" { Some("page") } else { None }]
-                            { "Status" }
+                            // Visitors reach the status page from the logo; teammates get it as a tab.
+                            @if session.is_some() {
+                                a
+                                    href=(crate::routes::status::show_status())
+                                    class=(nav_pill(title == "Status"))
+                                    aria-current=[if title == "Status" { Some("page") } else { None }]
+                                { "Status" }
+                            }
                             a
                                 href=(crate::routes::incidents::list_incidents())
                                 class=(nav_pill(title == "Incidents"))
@@ -432,7 +435,9 @@ pub fn shell_with_seo(
                                     }
                                 }
                             } @else {
-                                a href=(crate::routes::auth::show_login()) class="btn-outline btn-sm" { "Sign in" }
+                                // Visitors come to follow outages, so the one button subscribes them.
+                                // Teammates sign in at /login directly.
+                                a href=(format!("{}#subscribe", crate::routes::status::show_status())) class="btn-outline btn-sm" { "Get updates" }
                             }
                         }
                     }
@@ -447,27 +452,18 @@ pub fn shell_with_seo(
                 footer class="bc-footer" {
                     div class="bc-footer-inner mx-auto w-full max-w-4xl px-4 sm:px-6 text-xs text-muted-foreground" {
                         div class="bc-footer-brand" {
-                            a href="https://beaconprobes.com/" target="_blank" rel="noopener noreferrer" class="bc-footer-site" {
+                            a href="https://beaconprobes.com/" class="bc-footer-site" {
                                 img src=(ctx.assets.url("icon.svg")) alt="" width="22" height="22";
-                                "Beacon Probes"
+                                "Powered by Beacon Probes"
                             }
                             span class="bc-footer-sep" aria-hidden="true" { "·" }
                             p class="bc-footer-tagline" { (brand.tagline) }
                         }
                         div class="bc-footer-meta" {
-                            nav aria-label="Footer" class="bc-footer-nav" {
-                                a
-                                    href=(SLABS_HOMEPAGE_URL)
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    class="bc-footer-link"
-                                { "Built with Slabs" }
-                                a
-                                    href=(BEACON_REPO_URL)
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    class="bc-footer-link"
-                                { "Source code" }
+                            p class="bc-footer-credits" {
+                                a href=(BEACON_REPO_URL) class="bc-footer-link" { "Open source" }
+                                ", built with "
+                                a href=(SLABS_HOMEPAGE_URL) class="bc-footer-link" { "Slabs" }
                             }
                             @if session.is_some() {
                                 (bug_report_widget("slabs/_layout.rs"))
@@ -738,6 +734,11 @@ pub fn render_subscribe_cta() -> Markup {
                         class="input flex-1 min-w-0";
                     button type="submit" class="btn" { "Subscribe" }
                 }
+                p class="bc-cta-alt text-xs text-muted-foreground" {
+                    "Prefer a feed reader? "
+                    a href=(crate::routes::status::feed_rss()) class="underline underline-offset-2 hover:text-foreground" { "Follow the RSS feed" }
+                    "."
+                }
             }
         }
     }
@@ -891,9 +892,9 @@ mod tests {
         }
         assert_eq!(footer.matches("<a ").count(), 3);
         for (href, label) in [
-            ("https://beaconprobes.com/", "Beacon Probes"),
-            (super::SLABS_HOMEPAGE_URL, "Built with Slabs"),
-            (super::BEACON_REPO_URL, "Source code"),
+            ("https://beaconprobes.com/", "Powered by Beacon Probes"),
+            (super::BEACON_REPO_URL, "Open source"),
+            (super::SLABS_HOMEPAGE_URL, "Slabs"),
         ] {
             let link = footer
                 .split("<a ")
@@ -901,13 +902,34 @@ mod tests {
                 .find(|(a, _)| a.ends_with(label))
                 .unwrap()
                 .0;
-            if label == "Beacon Probes" {
+            if label == "Powered by Beacon Probes" {
                 assert!(link.contains(&app.ctx.assets.url("icon.svg")));
             }
             assert!(link.contains(&format!(r#"href="{href}""#)));
-            assert!(link.contains(r#"target="_blank""#));
-            assert!(link.contains(r#"rel="noopener noreferrer""#));
+            // Readers decide where a link opens.
+            assert!(!link.contains("target="));
         }
+    }
+
+    #[tokio::test]
+    async fn visitors_get_a_subscribe_button_and_teammates_get_the_status_tab() {
+        let app = crate::test_app().await;
+        let visitor = app.get("/incidents").await.assert_ok().text();
+        let (header, _) = visitor.split_once("<main").unwrap();
+        assert!(header.contains(r##"href="/#subscribe""##));
+        assert!(header.contains("Get updates"));
+        assert!(!header.contains(r#"href="/login""#));
+        assert!(!header.contains(">Status<"));
+
+        let cookie = app.acting_as("usr_1", "member").await;
+        let teammate = app
+            .get_with_cookie("/incidents", &cookie)
+            .await
+            .assert_ok()
+            .text();
+        let (header, _) = teammate.split_once("<main").unwrap();
+        assert!(header.contains(">Status<"));
+        assert!(!header.contains("Get updates"));
     }
 
     #[tokio::test]

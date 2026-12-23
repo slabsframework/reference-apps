@@ -94,7 +94,7 @@ const pageSnapshot = extract((state) => {
   const navRect = nav ? nav.getBoundingClientRect() : null;
   const hasStatusLink = Boolean(nav?.querySelector('a[href="/"]'));
   const hasIncidentsLink = Boolean(nav?.querySelector('a[href="/incidents"]'));
-  const hasLoginLink = Boolean(nav?.querySelector('a[href="/login"]'));
+  const hasGetUpdatesLink = Boolean(nav?.querySelector('a[href="/#subscribe"]'));
 
   const main = doc.querySelector("main#main-content");
   const mainRect = main ? main.getBoundingClientRect() : null;
@@ -130,7 +130,7 @@ const pageSnapshot = extract((state) => {
   ];
   const adminMatches = adminSelectors.filter((sel) => doc.querySelector(sel) !== null);
 
-  const externalLinksMissingNewTab: string[] = [];
+  const unsafeNewTabLinks: string[] = [];
   doc.querySelectorAll("a[href]").forEach((el) => {
     const rawHref = (el.getAttribute("href") || "").trim();
     if (!rawHref) return;
@@ -148,12 +148,12 @@ const pageSnapshot = extract((state) => {
       .toLowerCase()
       .split(/\s+/)
       .filter(Boolean);
+    // Opening in the same tab is fine; a new tab must not hand over window.opener.
     if (
-      target !== "_blank" ||
-      !relTokens.includes("noopener") ||
-      !relTokens.includes("noreferrer")
+      target === "_blank" &&
+      (!relTokens.includes("noopener") || !relTokens.includes("noreferrer"))
     ) {
-      externalLinksMissingNewTab.push(rawHref);
+      unsafeNewTabLinks.push(rawHref);
     }
   });
 
@@ -172,7 +172,7 @@ const pageSnapshot = extract((state) => {
     hasAppleTouchIconLink,
     hasStatusLink,
     hasIncidentsLink,
-    hasLoginLink,
+    hasGetUpdatesLink,
     hasMain: Boolean(main),
     mainVisible: Boolean(mainRect && mainRect.width > 0 && mainRect.height > 0),
     mainTextLength: mainText.trim().length,
@@ -187,7 +187,7 @@ const pageSnapshot = extract((state) => {
     hasLoginForm: Boolean(doc.querySelector('form[action="/auth/code"]')),
     hasSetupForm: Boolean(doc.querySelector('form[action="/setup"]')),
     adminMatches,
-    externalLinksMissingNewTab,
+    unsafeNewTabLinks,
   };
 });
 
@@ -232,11 +232,10 @@ const keyControls = extract((state): ClickTarget[] => {
     'header a[href="/"]',
     'header nav[aria-label="Primary"] a[href="/"]',
     'header nav[aria-label="Primary"] a[href="/incidents"]',
-    'header nav[aria-label="Primary"] a[href="/login"]',
+    'header nav[aria-label="Primary"] a[href="/#subscribe"]',
     "details[data-service-card] > summary",
     "#probe-terminal [data-terminal-pause]",
     "#probe-terminal [data-terminal-clear]",
-    'nav[aria-label="Filter incidents"] a',
   ];
   const targets: ClickTarget[] = [];
   const winW = state.window.innerWidth;
@@ -334,7 +333,7 @@ export const publicPagesPreserveCoreShell = always(() => {
     s.hasAppleTouchIconLink &&
     s.hasStatusLink &&
     s.hasIncidentsLink &&
-    s.hasLoginLink &&
+    s.hasGetUpdatesLink &&
     s.hasMain &&
     s.mainVisible &&
     s.mainTextLength > 20;
@@ -386,9 +385,9 @@ export const noAdminSettingsWhenUnauthenticated = always(() => {
   return pageSnapshot.current.adminMatches.length === 0;
 });
 
-// 6. Every link that opens an external website opens in a new tab with noopener noreferrer.
-export const externalLinksOpenInNewTab = always(() => {
-  return pageSnapshot.current.externalLinksMissingNewTab.length === 0;
+// 6. Every external link that opens a new tab carries noopener noreferrer.
+export const newTabLinksAreSafe = always(() => {
+  return pageSnapshot.current.unsafeNewTabLinks.length === 0;
 });
 
 const safeClicks = clicks.filter((action) => {

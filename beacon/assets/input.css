@@ -608,11 +608,12 @@ button.badge-outline:hover {
   gap: 0.75rem 1rem;
 }
 
-.bc-footer-nav {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.5rem 1rem;
+.bc-footer-credits {
+  margin: 0;
+}
+
+.bc-cta-alt {
+  margin-top: 0.6rem;
 }
 
 .bc-footer-link {
@@ -654,9 +655,6 @@ button.badge-outline:hover {
     gap: 0.75rem;
     padding-top: 0.85rem;
     border-top: 1px solid var(--bc-hairline);
-  }
-  .bc-footer-nav {
-    gap: 0.25rem 1.25rem;
   }
   .bc-footer-link {
     display: inline-flex;

@@ -5,8 +5,8 @@ use serde_json::json;
 use slabs::prelude::*;
 
 pub fn slab() -> SlabDef {
-    SlabDef::post("/settings/profile", handle)
-        .name("settings.update_profile")
+    SlabDef::post("/account", handle)
+        .name("account.update_account")
         .summary("Update the signed-in teammate's display name")
 }
 
@@ -32,7 +32,7 @@ async fn handle(
                 &ctx.auth,
                 &headers,
                 jar,
-                crate::routes::settings::show_settings(),
+                crate::routes::account::show_account(),
                 &Flash::error("Enter a name between 2 and 100 characters."),
             ));
         }
@@ -61,7 +61,7 @@ async fn handle(
         &ctx.auth,
         &headers,
         jar,
-        crate::routes::settings::show_settings(),
+        crate::routes::account::show_account(),
         &Flash::success("Name updated."),
     ))
 }
@@ -73,9 +73,9 @@ mod tests {
         let app = crate::test_app().await;
         let cookie = app.acting_as("usr_1", "member").await;
 
-        app.post_plain_form_with_cookie("/settings/profile", &cookie, "name=Alex+Morgan")
+        app.post_plain_form_with_cookie("/account", &cookie, "name=Alex+Morgan")
             .await
-            .assert_redirect("/settings");
+            .assert_redirect("/account");
 
         let (name,): (String,) = sqlx::query_as("SELECT name FROM users WHERE id = 'usr_1'")
             .fetch_one(app.ctx.db.reader())

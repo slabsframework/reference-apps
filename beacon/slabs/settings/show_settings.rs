@@ -9,7 +9,7 @@ use crate::discovered_slabs::_webhooks::{webhook_reactivate_button, webhook_stat
 pub fn slab() -> SlabDef {
     SlabDef::get("/settings", handle)
         .name("settings.show_settings")
-        .summary("Manage site branding, team access, outgoing webhooks, subscribers, and profile")
+        .summary("Manage site branding, team access, outgoing webhooks, and subscribers")
 }
 
 #[derive(Debug, sqlx::FromRow)]
@@ -67,12 +67,6 @@ async fn handle(
         &Method::POST,
         crate::routes::team::regenerate_join_code(),
     );
-
-    let me: Option<(String, String)> = sqlx::query_as("SELECT name, email FROM users WHERE id = ?")
-        .bind(&session.user_id)
-        .fetch_optional(ctx.db.reader())
-        .await?;
-    let (my_name, my_email) = me.unwrap_or_else(|| ("Teammate".to_string(), String::new()));
 
     let members: Vec<TeamMemberRow> = sqlx::query_as(
         // slabs:allow-scan: single-tenant team table holds only a handful of teammates
@@ -372,29 +366,6 @@ async fn handle(
                                 }
                             }
                         }
-                    }
-                }
-            }
-
-            article id="profile-card" class="card min-w-0" {
-                header {
-                    h2 { "Your profile" }
-                }
-                section {
-                    form
-                        method="post"
-                        action=(crate::routes::settings::update_profile())
-                        class="space-y-4 max-w-md"
-                    {
-                        div class="space-y-1.5" {
-                            label for="profile-name" class="label" { "Name" }
-                            input id="profile-name" name="name" type="text" required minlength="2" maxlength="100" value=(my_name) class="input w-full";
-                        }
-                        div class="space-y-1" {
-                            span class="label" { "Email" }
-                            p class="text-sm font-mono text-muted-foreground" { (my_email) }
-                        }
-                        button type="submit" class="btn-outline w-full sm:w-auto" { "Save name" }
                     }
                 }
             }

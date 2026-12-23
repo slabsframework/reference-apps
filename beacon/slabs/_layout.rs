@@ -351,6 +351,18 @@ pub fn shell_with_seo(
 
                         div class="bc-nav-actions" {
                             @if let Some(ses) = session {
+                                a
+                                    href=(crate::routes::account::show_account())
+                                    class=(if title == "Account" { "bc-account-link bc-account-link-active" } else { "bc-account-link" })
+                                    aria-label="Your account"
+                                    title="Your account"
+                                    aria-current=[if title == "Account" { Some("page") } else { None }]
+                                {
+                                    svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" {
+                                        circle cx="12" cy="8" r="4" {}
+                                        path d="M4 21c0-4.4 3.6-7 8-7s8 2.6 8 7" {}
+                                    }
+                                }
                                 form method="post" action=(crate::routes::auth::logout()) class="inline-flex" {
                                     input type="hidden" name="csrf_token" value=(html::action_token(&ctx.auth, &ses.id, &axum::http::Method::POST, crate::routes::auth::logout()));
                                     button type="submit" class="btn-outline btn-sm" { "Sign out" }

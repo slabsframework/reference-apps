@@ -25,7 +25,7 @@ Beacon Probes is a single-tenant uptime monitor and public status page built on 
 
 ## Structure
 
-- **58 slabs.** Slabs cover `auth`, `incidents`, `maintenance`, `monitors`, `pwa`, `realtime`, `seo`, `settings`, `status`, `subscribers`, `support`, `team`, and `webhooks`. They share `html::Page` layouts in [`slabs/_layout.rs`](slabs/_layout.rs).
+- **59 slabs.** Slabs cover `account`, `auth`, `incidents`, `maintenance`, `monitors`, `pwa`, `realtime`, `seo`, `settings`, `status`, `subscribers`, `support`, `team`, and `webhooks`. They share `html::Page` layouts in [`slabs/_layout.rs`](slabs/_layout.rs).
 - **3 background jobs.** `jobs/check_monitors.rs` advances maintenance windows and runs checks every 60 seconds, and it skips a tick when the previous sweep is still running. `jobs/send_alert_email.rs` delivers email. `jobs/prune_checks.rs` rolls up daily uptime, deletes passing checks after 24 hours, and deletes failed checks after 30 days or past the 20,000-row cap.
 - **Schema snapshot.** The schema lives in [`schema.sql`](schema.sql) and [`migrations/`](migrations/).
 

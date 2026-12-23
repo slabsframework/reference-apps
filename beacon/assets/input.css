@@ -402,6 +402,27 @@ button.badge-outline:hover {
   flex-shrink: 0;
 }
 
+.bc-account-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2rem;
+  height: 2rem;
+  border-radius: 999px;
+  border: 1px solid var(--bc-hairline-strong);
+  color: var(--muted-foreground);
+  transition: color 150ms, border-color 150ms, background-color 150ms;
+}
+.bc-account-link:hover,
+.bc-account-link-active {
+  color: var(--foreground);
+  border-color: var(--primary);
+}
+.bc-account-link:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
 .bc-nav-link {
   display: inline-flex;
   align-items: center;

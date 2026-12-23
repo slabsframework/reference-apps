@@ -145,7 +145,7 @@ async fn handle(State(ctx): State<AppCtx>, headers: HeaderMap) -> SlabResult<imp
 
     md.push_str("## Public pages\n\n");
     md.push_str(&format!(
-        "- [Live status page]({status_url}): Monitored services, 30-day uptime bars, scheduled maintenance, live check log, and email alert subscription.\n"
+        "- [Live status page]({status_url}): Monitored services, 30-day uptime bars, ongoing incidents, scheduled maintenance, and email alert subscription.\n"
     ));
     md.push_str(&format!(
         "- [Incidents]({incidents_url}): Open and resolved incident reports with append-only update timelines.\n"

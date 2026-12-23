@@ -1,40 +1,17 @@
 use axum::{extract::State, http::HeaderMap};
 use axum_extra::extract::CookieJar;
 use slabs::prelude::*;
-use time::{
-    format_description::{well_known::Rfc3339, FormatItem},
-    macros::format_description,
-    Duration, OffsetDateTime, UtcOffset,
-};
 
 use super::_helpers::{
-    format_window_uptime_pct, load_or_build_snapshot, render_daily_uptime_strip,
-    summarize_snapshot, StatusSnapshot, RECENT_CHECKS_LIMIT,
+    load_or_build_snapshot, render_daily_uptime_strip, summarize_snapshot, ActiveIncident,
+    StatusSnapshot,
 };
 use crate::discovered_slabs::_layout::{
-    format_timestamp, icon_alert_triangle, icon_check, icon_chevron_down, icon_close,
-    icon_info_circle, load_brand, load_viewer, render_probe_terminal, render_subscribe_cta,
-    shell_with_seo, status_badge, SeedProbe, ShellNav,
+    format_timestamp, icon_alert_triangle, icon_check, icon_close, icon_info_circle, load_brand,
+    load_viewer, render_subscribe_cta, shell_with_seo, status_badge, ShellNav,
 };
-use crate::discovered_slabs::_limits::ProbeType;
+use crate::discovered_slabs::_limits::format_downtime_duration;
 use crate::discovered_slabs::_seo::{build_dashboard_seo, DashboardSeoInput};
-
-const FMT_FULL_UTC: &[FormatItem<'static>] =
-    format_description!("[month repr:short] [day padding:none], [year] · [hour]:[minute] UTC");
-const FMT_HM_UTC: &[FormatItem<'static>] = format_description!("[hour]:[minute] UTC");
-const FMT_HM: &[FormatItem<'static>] = format_description!("[hour]:[minute]");
-const FMT_MD_HM_UTC: &[FormatItem<'static>] =
-    format_description!("[month repr:short] [day padding:none] [hour]:[minute] UTC");
-const FMT_MD_HM: &[FormatItem<'static>] =
-    format_description!("[month repr:short] [day padding:none] [hour]:[minute]");
-const FMT_RFC3339_SECS: &[FormatItem<'static>] =
-    format_description!("[year]-[month]-[day]T[hour]:[minute]:[second]Z");
-
-fn fmt_utc(dt: OffsetDateTime, fmt: &[FormatItem<'static>]) -> String {
-    dt.to_offset(UtcOffset::UTC)
-        .format(fmt)
-        .unwrap_or_else(|_| format_rfc3339(dt))
-}
 
 pub fn slab() -> SlabDef {
     SlabDef::get("/", handle)
@@ -43,114 +20,10 @@ pub fn slab() -> SlabDef {
         .public()
 }
 
-fn compute_slot_times(
-    recent_checked_at: &[String],
-    interval_secs: i64,
-    fallback_end: &str,
-) -> Vec<OffsetDateTime> {
-    let step = interval_secs.max(60);
-    let mut parsed: Vec<OffsetDateTime> = recent_checked_at
-        .iter()
-        .filter_map(|raw| OffsetDateTime::parse(raw, &Rfc3339).ok())
-        .map(|dt| dt.to_offset(UtcOffset::UTC))
-        .collect();
-    if parsed.len() > RECENT_CHECKS_LIMIT {
-        parsed = parsed.split_off(parsed.len() - RECENT_CHECKS_LIMIT);
-    }
-    let anchor = parsed
-        .first()
-        .copied()
-        .or_else(|| {
-            OffsetDateTime::parse(fallback_end, &Rfc3339)
-                .ok()
-                .map(|dt| dt.to_offset(UtcOffset::UTC))
-        })
-        .unwrap_or(OffsetDateTime::UNIX_EPOCH);
-
-    let pad_count = RECENT_CHECKS_LIMIT.saturating_sub(parsed.len());
-    let mut slots = Vec::with_capacity(RECENT_CHECKS_LIMIT);
-    for idx in 0..pad_count {
-        let back = i64::try_from(pad_count - idx).unwrap_or(1);
-        slots.push(anchor - Duration::seconds(step.saturating_mul(back)));
-    }
-    slots.extend(parsed);
-    slots
-}
-
-fn render_uptime_strip(recent: &[String], slot_times: &[OffsetDateTime]) -> Markup {
-    let pad = RECENT_CHECKS_LIMIT.saturating_sub(recent.len());
-    maud! {
-        div class="uptime-strip" role="img" aria-label="Last 60 checks" {
-            @for idx in 0..RECENT_CHECKS_LIMIT {
-                @let dt = slot_times.get(idx).copied().unwrap_or(OffsetDateTime::UNIX_EPOCH);
-                @let ts = fmt_utc(dt, FMT_FULL_UTC);
-                @if idx < pad {
-                    span class="uptime-bar uptime-bar-empty" title=(format!("{ts} · No check")) {}
-                } @else {
-                    @let status = recent.get(idx - pad).map(String::as_str).unwrap_or("pending");
-                    @let (cls, lbl) = match status {
-                        "up" => ("uptime-bar uptime-bar-up", "Operational"),
-                        "degraded" => ("uptime-bar uptime-bar-degraded", "Degraded"),
-                        "down" => ("uptime-bar uptime-bar-down", "Down"),
-                        _ => ("uptime-bar uptime-bar-empty", "Pending"),
-                    };
-                    span class=(cls) title=(format!("{ts} · {lbl}")) {}
-                }
-            }
-        }
-    }
-}
-
-fn render_uptime_axis(slot_times: &[OffsetDateTime]) -> Markup {
-    let first = slot_times
-        .first()
-        .copied()
-        .unwrap_or(OffsetDateTime::UNIX_EPOCH);
-    let last = slot_times
-        .last()
-        .copied()
-        .unwrap_or(OffsetDateTime::UNIX_EPOCH);
-    let multi_day = first.date() != last.date();
-    let indices = [0, 15, 30, 45, RECENT_CHECKS_LIMIT - 1];
-
-    maud! {
-        div class="uptime-axis" aria-label="Check timeline" {
-            @for (pos, &idx) in indices.iter().enumerate() {
-                @let dt = slot_times.get(idx).copied().unwrap_or(last);
-                @let is_minor = pos == 1 || pos == 3;
-                @let cls = if is_minor { "uptime-axis-tick uptime-axis-minor" } else { "uptime-axis-tick" };
-                @let label = if multi_day {
-                    if pos == 4 { fmt_utc(dt, FMT_MD_HM_UTC) } else { fmt_utc(dt, FMT_MD_HM) }
-                } else if pos == 0 || pos == 4 {
-                    fmt_utc(dt, FMT_HM_UTC)
-                } else {
-                    fmt_utc(dt, FMT_HM)
-                };
-                time class=(cls) datetime=(fmt_utc(dt, FMT_RFC3339_SECS)) title=(fmt_utc(dt, FMT_FULL_UTC)) {
-                    (label)
-                }
-            }
-        }
-    }
-}
-
-fn build_probe_terminal(snapshot: &StatusSnapshot) -> Markup {
-    let seeded: Vec<SeedProbe<'_>> = snapshot
-        .monitors
-        .iter()
-        .filter_map(|m| {
-            let checked_at = m.last_checked_at.as_deref()?;
-            Some(SeedProbe {
-                name: &m.name,
-                probe_type: &m.probe_type,
-                status: &m.status,
-                status_code: m.last_status_code,
-                latency_ms: m.last_latency_ms,
-                checked_at,
-            })
-        })
-        .collect();
-    render_probe_terminal(&seeded)
+/// The promised update time while it is still ahead. Stored times are UTC RFC 3339,
+/// so they compare as strings. A passed promise is hidden rather than shown as overdue.
+fn upcoming_update<'a>(inc: &'a ActiveIncident, now: &str) -> Option<&'a str> {
+    inc.next_update_at.as_deref().filter(|next| *next > now)
 }
 
 async fn handle(
@@ -165,6 +38,7 @@ async fn handle(
     let snapshot = load_or_build_snapshot(&ctx).await?;
     let stats = summarize_snapshot(&snapshot);
     let data_script = json_script("beacon-status-data", &snapshot)?;
+    let now = ctx.clock.now_rfc3339();
 
     let service_pairs: Vec<(&str, &str)> = snapshot
         .monitors
@@ -202,6 +76,14 @@ async fn handle(
         ),
     };
 
+    // The hero quotes the team's latest words when something is wrong, so visitors read
+    // what is happening before any service list.
+    let lead_incident = snapshot.active_incidents.first();
+    let lead_maintenance = snapshot
+        .active_maintenances
+        .iter()
+        .find(|m| m.status == "in_progress");
+
     let nav = ShellNav::new(session.as_ref(), crate::routes::status::show_status())
         .viewer(viewer.as_ref())
         .section("Status");
@@ -219,31 +101,34 @@ async fn handle(
                     (data_script)
 
                     section class=(hero_cls) data-overall-status=(snapshot.overall_status) {
-                        div class="bc-hero-top flex flex-wrap items-start justify-between gap-4" {
-                            div class="flex items-center gap-4 min-w-0" {
-                                span class=(emblem_cls) aria-hidden="true" {
-                                    @match snapshot.overall_status.as_str() {
-                                        "major_outage" => { (icon_close("h-5 w-5")) }
-                                        "degraded" => { (icon_alert_triangle("h-5 w-5")) }
-                                        "maintenance" => { (icon_info_circle("h-5 w-5")) }
-                                        _ => { (icon_check("h-5 w-5")) }
-                                    }
-                                }
-                                div class="space-y-0.5 min-w-0" {
-                                    h1 class="text-foreground" {
-                                        (snapshot.overall_label)
-                                    }
-                                    p class="text-muted-foreground" { (brand.tagline) }
+                        div class="bc-hero-top flex items-start gap-4 min-w-0" {
+                            span class=(emblem_cls) aria-hidden="true" {
+                                @match snapshot.overall_status.as_str() {
+                                    "major_outage" => { (icon_close("h-5 w-5")) }
+                                    "degraded" => { (icon_alert_triangle("h-5 w-5")) }
+                                    "maintenance" => { (icon_info_circle("h-5 w-5")) }
+                                    _ => { (icon_check("h-5 w-5")) }
                                 }
                             }
-                            @if session.is_none() {
-                                a
-                                    href="#probe-terminal"
-                                    class="status-pill pill-info hover:opacity-90 transition-opacity"
-                                    data-live-badge=""
-                                {
-                                    span class="beacon-dot beacon-dot-up" aria-hidden="true" {}
-                                    span data-live-badge-label="" { "Live" }
+                            div class="space-y-1 min-w-0" {
+                                h1 class="text-foreground" { (snapshot.overall_label) }
+                                @if let Some(inc) = lead_incident {
+                                    p class="text-foreground max-w-[65ch]" data-hero-update="" {
+                                        span class="font-semibold" { (inc.title) ": " }
+                                        (html::markdown_to_plain_text(&inc.body_md))
+                                    }
+                                    @if let Some(next) = upcoming_update(inc, &now) {
+                                        p class="text-sm text-muted-foreground" {
+                                            "Next update by " (format_timestamp(next))
+                                        }
+                                    }
+                                } @else if let Some(m) = lead_maintenance {
+                                    p class="text-foreground max-w-[65ch]" data-hero-update="" {
+                                        span class="font-semibold" { (m.title) }
+                                        " runs until " (format_timestamp(&m.ends_at)) "."
+                                    }
+                                } @else {
+                                    p class="text-muted-foreground" { (brand.tagline) }
                                 }
                             }
                         }
@@ -251,11 +136,7 @@ async fn handle(
                         div class="bc-hero-footer" {
                             span {
                                 @if stats.total_count > 0 {
-                                    (stats.up_count) " of " (stats.total_count) " services up"
-                                    @if let Some(ms) = stats.avg_latency {
-                                        " · " (ms) " ms average"
-                                    }
-                                    " · "
+                                    (stats.up_count) " of " (stats.total_count) " services up · "
                                 }
                                 "Updated " (format_timestamp(&snapshot.generated_at))
                             }
@@ -283,6 +164,7 @@ async fn handle(
 
                             div class="bc-panel bc-service-list" {
                                 @for inc in &snapshot.active_incidents {
+                                    @let started = format_downtime_duration(&inc.created_at, &now);
                                     article class="bc-service-row bc-incident-row-ongoing space-y-2" data-incident-status=(inc.status) {
                                         div class="flex items-start justify-between gap-3" {
                                             a href=(crate::routes::incidents::show_incident(&inc.id)) class="font-semibold text-foreground hover:underline break-words min-w-0 flex-1" {
@@ -299,12 +181,18 @@ async fn handle(
                                                 }
                                                 p class="text-sm text-muted-foreground max-w-[65ch]" { (html::markdown_to_plain_text(&inc.body_md)) }
                                                 p class="text-xs text-muted-foreground" {
+                                                    @if let Some(ref ago) = started {
+                                                        "Started " (ago) " ago · "
+                                                    }
                                                     "Updated " (format_timestamp(&inc.updated_at))
+                                                    @if let Some(next) = upcoming_update(inc, &now) {
+                                                        " · Next update by " (format_timestamp(next))
+                                                    }
                                                 }
                                             }
                                             div class="flex items-center justify-end w-full sm:w-auto shrink-0" {
                                                 a href=(crate::routes::incidents::show_incident(&inc.id)) class="btn-outline btn-sm shrink-0" {
-                                                    "Timeline"
+                                                    "Read updates"
                                                 }
                                             }
                                         }
@@ -345,7 +233,7 @@ async fn handle(
 
                     section id="live-status" class="space-y-3" {
                         div class="flex flex-wrap items-center justify-between gap-3" {
-                            h2 { "Monitored services" }
+                            h2 { "Services" }
                             span class="text-xs font-mono text-muted-foreground" {
                                 (snapshot.monitors.len())
                                 @if snapshot.monitors.len() == 1 { " service" } @else { " services" }
@@ -388,126 +276,27 @@ async fn handle(
                             div class="bc-panel bc-service-list" {
                                 @let today_iso = snapshot.generated_at.get(..10).unwrap_or("1970-01-01");
                                 @for monitor in &snapshot.monitors {
-                                    @let daily_pct = format_window_uptime_pct(&monitor.daily_uptimes);
-                                    @let has_daily = daily_pct.is_some();
-                                    @let uptime_label = daily_pct.or_else(|| {
-                                        if monitor.recent_statuses.is_empty() {
-                                            None
-                                        } else {
-                                            let ok = monitor.recent_statuses.iter().filter(|s| s.as_str() == "up").count();
-                                            Some(format!("{}%", (ok * 100) / monitor.recent_statuses.len()))
-                                        }
-                                    });
                                     @let effective_status = if monitor.under_maintenance { "maintenance" } else { monitor.status.as_str() };
-                                    @let probe_kind = ProbeType::parse(&monitor.probe_type);
-                                    details class="bc-service-row bc-service-disclosure" data-service-card="" {
-                                        summary class="bc-service-summary flex flex-col items-stretch sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-x-3 text-sm w-full" {
-                                            div class="bc-service-identity min-w-0 w-full sm:w-auto flex-1" {
-                                                div class="bc-service-status shrink-0" {
-                                                    (status_badge(effective_status))
+                                    article class="bc-service-row space-y-3" data-service-row="" {
+                                        div class="flex items-center justify-between gap-3 min-w-0" {
+                                            div class="flex items-center gap-2.5 min-w-0" {
+                                                (status_badge(effective_status))
+                                                a href=(crate::routes::status::show_service(&monitor.slug))
+                                                    class="font-semibold text-foreground hover:underline truncate"
+                                                {
+                                                    (monitor.name)
                                                 }
-                                                div class="bc-service-title flex items-center gap-2 min-w-0" {
-                                                    span class="font-semibold text-foreground truncate" { (monitor.name) }
-                                                    @if probe_kind != ProbeType::Http {
-                                                        span class="badge-outline font-mono shrink-0" { (probe_kind.badge_label()) }
-                                                    }
-                                                }
-                                                div class="bc-service-url text-xs font-mono text-muted-foreground truncate" { (monitor.url) }
                                             }
-                                            div class="flex items-center justify-between sm:justify-end gap-2.5 text-xs text-muted-foreground w-full sm:w-auto shrink-0" {
-                                                div class="flex items-center gap-2.5 min-w-0" {
-                                                    @if monitor.last_status_code.is_some() || monitor.last_latency_ms.is_some() {
-                                                        span class="bc-inline-meta bc-compact-only" {
-                                                            @if let Some(code) = monitor.last_status_code {
-                                                                span { (probe_kind.code_prefix()) " " (code) }
-                                                            }
-                                                            @if monitor.last_status_code.is_some() && monitor.last_latency_ms.is_some() {
-                                                                span class="bc-inline-meta-sep" aria-hidden="true" { "·" }
-                                                            }
-                                                            @if let Some(ms) = monitor.last_latency_ms {
-                                                                span { (ms) " ms" }
-                                                            }
-                                                        }
-                                                    }
-                                                    @if let Some(ref pct) = uptime_label {
-                                                        span class="bc-detail-only text-xs font-mono font-semibold text-foreground" {
-                                                            (pct) " uptime"
-                                                        }
-                                                    }
-                                                }
-                                                div class="flex items-center gap-2 shrink-0" {
-                                                    @if probe_kind != ProbeType::Smtp {
-                                                        a href=(crate::routes::status::visit_monitor(&monitor.slug))
-                                                            class="badge-outline"
-                                                            target="_blank"
-                                                            rel="nofollow noopener noreferrer"
-                                                            aria-label=(format!("Visit {}", monitor.name))
-                                                        {
-                                                            "Visit"
-                                                        }
-                                                    }
-                                                    span class="bc-service-chevron" aria-hidden="true" {
-                                                        (icon_chevron_down("h-4 w-4"))
-                                                    }
+                                            @if session.is_some() {
+                                                a href=(crate::routes::monitors::show_monitor(&monitor.id))
+                                                    class="badge-outline shrink-0"
+                                                    aria-label=(format!("Details for {}", monitor.name))
+                                                {
+                                                    "Details"
                                                 }
                                             }
                                         }
-
-                                        div class="bc-service-detail space-y-3" {
-                                            @if has_daily {
-                                                (render_daily_uptime_strip(&monitor.daily_uptimes, today_iso))
-                                            } @else {
-                                                @let slot_times = compute_slot_times(
-                                                    &monitor.recent_checked_at,
-                                                    monitor.interval_secs,
-                                                    monitor
-                                                        .last_checked_at
-                                                        .as_deref()
-                                                        .unwrap_or(&snapshot.generated_at),
-                                                );
-                                                div {
-                                                    (render_uptime_strip(&monitor.recent_statuses, &slot_times))
-                                                    (render_uptime_axis(&slot_times))
-                                                }
-                                            }
-
-                                            div class="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground" {
-                                                div class="flex flex-wrap items-center gap-2" {
-                                                    @if monitor.last_status_code.is_some() || monitor.last_latency_ms.is_some() {
-                                                        span class="bc-inline-meta" {
-                                                            @if let Some(code) = monitor.last_status_code {
-                                                                span { (probe_kind.code_prefix()) " " (code) }
-                                                            }
-                                                            @if monitor.last_status_code.is_some() && monitor.last_latency_ms.is_some() {
-                                                                span class="bc-inline-meta-sep" aria-hidden="true" { "·" }
-                                                            }
-                                                            @if let Some(ms) = monitor.last_latency_ms {
-                                                                span { (ms) " ms" }
-                                                            }
-                                                        }
-                                                    }
-                                                    @if let Some(ref ts) = monitor.last_checked_at {
-                                                        span { "Checked " (format_timestamp(ts)) }
-                                                    }
-                                                }
-                                                div class="flex items-center gap-2" {
-                                                    a href=(crate::routes::status::show_service(&monitor.slug))
-                                                        class="badge-outline"
-                                                        aria-label=(format!("History for {}", monitor.name))
-                                                    {
-                                                        "History"
-                                                    }
-                                                    @if session.is_some() {
-                                                        a href=(crate::routes::monitors::show_monitor(&monitor.id))
-                                                            class="badge-outline"
-                                                            aria-label=(format!("Inspect {}", monitor.name))
-                                                        {
-                                                            "Inspect"
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
+                                        (render_daily_uptime_strip(&monitor.daily_uptimes, today_iso))
                                     }
                                 }
                             }
@@ -515,7 +304,6 @@ async fn handle(
                     }
 
                     @if session.is_none() {
-                        (build_probe_terminal(&snapshot))
                         (render_subscribe_cta())
                     }
                 },
@@ -530,6 +318,20 @@ async fn handle(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use time::Duration;
+
+    fn strip_scripts(html: &str) -> String {
+        let mut out = String::with_capacity(html.len());
+        let mut rest = html;
+        while let Some(start) = rest.find("<script") {
+            out.push_str(&rest[..start]);
+            rest = rest[start..]
+                .find("</script>")
+                .map_or("", |end| &rest[start + end + "</script>".len()..]);
+        }
+        out.push_str(rest);
+        out
+    }
     use axum::{
         body::Body,
         http::{header, Method, Request},
@@ -558,15 +360,19 @@ mod tests {
             .assert_ok()
             .assert_contains("All systems operational")
             .assert_contains("Core API")
-            .assert_contains("id=\"probe-terminal\"")
             .assert_contains("id=\"subscribe\"")
             .text();
         let services_pos = html.find("id=\"live-status\"").unwrap();
-        let terminal_pos = html.find("id=\"probe-terminal\"").unwrap();
         let subscribe_pos = html.find("id=\"subscribe\"").unwrap();
         assert!(!html.contains("id=\"ongoing-incidents\""));
-        assert!(services_pos < terminal_pos && terminal_pos < subscribe_pos);
+        assert!(services_pos < subscribe_pos);
         assert!(!html.contains("Slabs v"));
+        // Visitors see plain service rows: no live check log, endpoint URL, or latency.
+        // The JSON data and SEO scripts still carry the URL for API clients.
+        let visible = strip_scripts(&html);
+        assert!(!visible.contains("probe-terminal"));
+        assert!(!visible.contains("https://api.example.com/health"));
+        assert!(!visible.contains("42 ms"));
 
         let inc_id = id::new("inc");
         sqlx::query(
@@ -586,7 +392,15 @@ mod tests {
             .await
             .unwrap();
 
-        let outage_html = app.get("/").await.assert_ok().text();
+        let outage_html = app
+            .get("/")
+            .await
+            .assert_ok()
+            .assert_contains("data-hero-update")
+            .assert_contains("Investigating elevated error rate.")
+            .assert_contains("Read updates")
+            .assert_contains("Started less than a minute ago")
+            .text();
         let incidents_pos = outage_html.find("id=\"ongoing-incidents\"").unwrap();
         let outage_services_pos = outage_html.find("id=\"live-status\"").unwrap();
         assert!(incidents_pos < outage_services_pos);
@@ -615,7 +429,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn maintenance_masks_down_monitor_and_smtp_renders_smtp_code_prefix() {
+    async fn maintenance_masks_down_monitor_and_leads_hero_with_the_window() {
         let app = crate::test_app().await;
         let now_dt = app.ctx.clock.now();
         let now = format_rfc3339(now_dt);
@@ -660,10 +474,11 @@ mod tests {
             .await
             .assert_ok()
             .assert_contains("Maintenance in progress")
-            .assert_contains("SMTP 250")
+            .assert_contains("Relay upgrade")
+            .assert_contains(" runs until ")
             .text();
         assert!(!html.contains("Service outage"));
-        assert!(!html.contains("HTTP 250"));
+        assert!(!html.contains("SMTP 250"));
 
         let json_req = Request::builder()
             .method(Method::GET)
@@ -674,5 +489,50 @@ mod tests {
         let snapshot: StatusSnapshot = app.request(json_req).await.assert_ok().json();
         assert_eq!(snapshot.overall_status, "maintenance");
         assert!(snapshot.monitors[0].under_maintenance);
+    }
+
+    #[tokio::test]
+    async fn shows_promised_next_update_only_while_it_is_ahead() {
+        let app = crate::test_app().await;
+        let now_dt = app.ctx.clock.now();
+        let now = format_rfc3339(now_dt);
+        let ahead = format_rfc3339(now_dt + Duration::minutes(30));
+        let passed = format_rfc3339(now_dt - Duration::minutes(5));
+        let insert = |id: &'static str, next: String| {
+            let now = now.clone();
+            let db = app.ctx.db.writer().clone();
+            async move {
+                sqlx::query(
+                    "INSERT INTO status_incidents (id, title, slug, severity, status, body_md, fingerprint, next_update_at, created_by, created_at, updated_at) \
+                     VALUES (?, ?, ?, 'major', 'down', 'Rolling back.', ?, ?, 'usr_1', ?, ?)",
+                )
+                .bind(id)
+                .bind(format!("Title {id}"))
+                .bind(id)
+                .bind(format!("fp_{id}"))
+                .bind(next)
+                .bind(&now)
+                .bind(&now)
+                .execute(&db)
+                .await
+                .unwrap();
+            }
+        };
+        insert("inc_ahead", ahead).await;
+        let html = app.get("/").await.assert_ok().text();
+        assert!(html.contains("Next update by"));
+
+        sqlx::query("UPDATE status_incidents SET next_update_at = ? WHERE id = 'inc_ahead'")
+            .bind(&passed)
+            .execute(app.ctx.db.writer())
+            .await
+            .unwrap();
+        app.ctx
+            .cache
+            .delete(crate::discovered_slabs::_limits::STATUS_SUMMARY_CACHE_KEY)
+            .await
+            .unwrap();
+        let html = app.get("/").await.assert_ok().text();
+        assert!(!html.contains("Next update by"));
     }
 }

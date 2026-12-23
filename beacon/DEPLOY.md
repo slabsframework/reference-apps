@@ -108,7 +108,7 @@ export BEACON_DOMAIN=example-status.com
 docker compose -f deploy/docker-compose.yml up -d --build
 ```
 
-Caddy obtains and renews TLS certificates and redirects HTTP to HTTPS. It disables response buffering with `flush_interval -1` so the live Server-Sent Events check log streams without delay. It also strips `CF-Connecting-IP` and `Fly-Client-IP` headers from incoming requests.
+Caddy obtains and renews TLS certificates and redirects HTTP to HTTPS. It disables response buffering with `flush_interval -1` so the live Server-Sent Events status stream reaches clients without delay. It also strips `CF-Connecting-IP` and `Fly-Client-IP` headers from incoming requests.
 
 To upgrade later, pull the latest commits and rebuild.
 

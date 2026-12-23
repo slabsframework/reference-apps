@@ -100,17 +100,11 @@ const pageSnapshot = extract((state) => {
   const mainRect = main ? main.getBoundingClientRect() : null;
   const mainText = main ? (main as HTMLElement).innerText || "" : "";
 
-  const probeTerminal = doc.querySelector("section#probe-terminal[data-probe-terminal]");
-  const probeRect = probeTerminal ? probeTerminal.getBoundingClientRect() : null;
-  const hasTerminalBody = Boolean(probeTerminal?.querySelector("[data-terminal-body]"));
-  const hasTerminalWaiting = Boolean(probeTerminal?.querySelector("[data-terminal-waiting]"));
-
-  const liveBadge = doc.querySelector("[data-live-badge]");
-  const liveBadgeText = liveBadge ? (liveBadge as HTMLElement).innerText || "" : null;
-  const liveBadgeLabelEl = doc.querySelector("[data-live-badge-label]");
-  const liveBadgeLabel = liveBadgeLabelEl
-    ? (liveBadgeLabelEl as HTMLElement).innerText || ""
-    : null;
+  const hero = doc.querySelector("section[data-overall-status]");
+  const heroRect = hero ? hero.getBoundingClientRect() : null;
+  const heroHeading = hero?.querySelector("h1");
+  const heroHeadingText = heroHeading ? (heroHeading as HTMLElement).innerText || "" : null;
+  const serviceList = doc.querySelector("section#live-status");
 
   const adminSelectors = [
     'a[href="/settings"]',
@@ -176,12 +170,10 @@ const pageSnapshot = extract((state) => {
     hasMain: Boolean(main),
     mainVisible: Boolean(mainRect && mainRect.width > 0 && mainRect.height > 0),
     mainTextLength: mainText.trim().length,
-    hasProbeTerminal: Boolean(probeTerminal),
-    probeTerminalVisible: Boolean(probeRect && probeRect.width > 0 && probeRect.height > 0),
-    hasTerminalBody,
-    hasTerminalWaiting,
-    liveBadgeText,
-    liveBadgeLabel,
+    hasHero: Boolean(hero),
+    heroVisible: Boolean(heroRect && heroRect.width > 0 && heroRect.height > 0),
+    heroHeadingText,
+    hasServiceList: Boolean(serviceList),
     hasThemeControl: Boolean(doc.querySelector('#theme-toggle, form[action="/prefs"]')),
     hasIncidentHistory: Boolean(doc.querySelector("#past-incidents-heading")),
     hasLoginForm: Boolean(doc.querySelector('form[action="/auth/code"]')),
@@ -233,9 +225,7 @@ const keyControls = extract((state): ClickTarget[] => {
     'header nav[aria-label="Primary"] a[href="/"]',
     'header nav[aria-label="Primary"] a[href="/incidents"]',
     'header nav[aria-label="Primary"] a[href="/#subscribe"]',
-    "details[data-service-card] > summary",
-    "#probe-terminal [data-terminal-pause]",
-    "#probe-terminal [data-terminal-clear]",
+    "#live-status [data-service-row] a",
   ];
   const targets: ClickTarget[] = [];
   const winW = state.window.innerWidth;
@@ -299,18 +289,15 @@ const LEAKED_JSON_PATTERNS = [
   '"monitors":[',
 ];
 
-// 2. No raw JSON leaked into the hero Live badge or visible page body.
+// 2. No raw JSON leaked into the hero heading or visible page body.
 export const noRawJsonLeaked = always(() => {
   const s = pageSnapshot.current;
-  if (s.liveBadgeText !== null) {
+  if (s.heroHeadingText !== null) {
     if (
-      s.liveBadgeText.includes("{") ||
-      s.liveBadgeText.includes("}") ||
-      s.liveBadgeText.includes('":')
+      s.heroHeadingText.includes("{") ||
+      s.heroHeadingText.includes("}") ||
+      s.heroHeadingText.includes('":')
     ) {
-      return false;
-    }
-    if (s.liveBadgeLabel !== null && s.liveBadgeLabel.trim() !== "Live") {
       return false;
     }
   }
@@ -318,7 +305,7 @@ export const noRawJsonLeaked = always(() => {
 });
 
 // 3. Public pages (`/`, `/incidents`, `/login`, `/setup`) preserve primary
-// navigation, `#main-content`, and `#probe-terminal` on `/`.
+// navigation, `#main-content`, and the status hero and service list on `/`.
 export const publicPagesPreserveCoreShell = always(() => {
   const s = pageSnapshot.current;
   if (!PUBLIC_ROUTES.has(s.pathname)) {
@@ -344,11 +331,7 @@ export const publicPagesPreserveCoreShell = always(() => {
 
   if (s.pathname === "/") {
     return (
-      s.hasProbeTerminal &&
-      s.probeTerminalVisible &&
-      s.hasTerminalBody &&
-      s.hasTerminalWaiting &&
-      s.liveBadgeText !== null
+      s.hasHero && s.heroVisible && s.heroHeadingText !== null && s.hasServiceList
     );
   }
 

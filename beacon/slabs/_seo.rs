@@ -97,7 +97,7 @@ pub const fn spec_items() -> &'static [SpecItem] {
         },
         SpecItem {
             capability: "Public status history and feeds",
-            detail: "30-day daily uptime strips with downtime tooltips, per-service history pages at /services/{slug}, a live SSE check log, /feed.rss, and Statuspage v2 JSON at /api/v2/summary.json and /api/v2/status.json",
+            detail: "30-day daily uptime strips with downtime tooltips, per-service history pages at /services/{slug}, a live SSE status stream, /feed.rss, and Statuspage v2 JSON at /api/v2/summary.json and /api/v2/status.json",
         },
         SpecItem {
             capability: "Check retention",

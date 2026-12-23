@@ -9,7 +9,6 @@ use time::{
 use crate::discovered_slabs::_limits::STATUS_SUMMARY_CACHE_KEY;
 
 const STATUS_CACHE_TTL_SECS: i64 = 15;
-pub const RECENT_CHECKS_LIMIT: usize = 60;
 pub const DAILY_UPTIME_DAYS: usize = 30;
 
 const FMT_ISO_DAY: &[FormatItem<'static>] = format_description!("[year]-[month]-[day]");
@@ -126,7 +125,7 @@ pub fn render_daily_uptime_strip(days: &[DailyUptimeDay], today_iso: &str) -> Ma
                     @if let Some(ref pct) = pct_label {
                         (pct) " uptime"
                     } @else {
-                        "No data yet"
+                        "No checks yet"
                     }
                 }
                 span { "Today" }
@@ -227,6 +226,8 @@ pub struct ActiveIncident {
     pub created_at: String,
     pub updated_at: String,
     #[serde(default)]
+    pub next_update_at: Option<String>,
+    #[serde(default)]
     pub monitor_names: Vec<String>,
 }
 
@@ -238,6 +239,7 @@ struct ActiveIncidentRow {
     slug: String,
     status: String,
     body_md: String,
+    next_update_at: Option<String>,
     created_at: String,
     updated_at: String,
 }
@@ -280,7 +282,6 @@ pub struct StatusSnapshot {
 pub struct SnapshotStats {
     pub up_count: usize,
     pub total_count: usize,
-    pub avg_latency: Option<i64>,
 }
 
 pub fn summarize_snapshot(snapshot: &StatusSnapshot) -> SnapshotStats {
@@ -290,21 +291,9 @@ pub fn summarize_snapshot(snapshot: &StatusSnapshot) -> SnapshotStats {
         .filter(|m| m.status == "up")
         .count();
     let total_count = snapshot.monitors.len();
-    let latencies: Vec<i64> = snapshot
-        .monitors
-        .iter()
-        .filter_map(|m| m.last_latency_ms)
-        .collect();
-    let avg_latency = if latencies.is_empty() {
-        None
-    } else {
-        let sum: i64 = latencies.iter().copied().sum();
-        i64::try_from(latencies.len()).ok().map(|n| sum / n)
-    };
     SnapshotStats {
         up_count,
         total_count,
-        avg_latency,
     }
 }
 
@@ -420,7 +409,7 @@ pub async fn load_or_build_snapshot(ctx: &AppCtx) -> SlabResult<StatusSnapshot> 
     }
 
     let incident_rows: Vec<ActiveIncidentRow> = sqlx::query_as(
-        "SELECT id, monitor_id, title, slug, status, body_md, created_at, updated_at \
+        "SELECT id, monitor_id, title, slug, status, body_md, next_update_at, created_at, updated_at \
          FROM status_incidents \
          WHERE status != 'resolved' \
          ORDER BY updated_at DESC, id DESC \
@@ -453,6 +442,7 @@ pub async fn load_or_build_snapshot(ctx: &AppCtx) -> SlabResult<StatusSnapshot> 
             slug: inc.slug,
             status: inc.status,
             body_md: inc.body_md,
+            next_update_at: inc.next_update_at,
             created_at: inc.created_at,
             updated_at: inc.updated_at,
             monitor_names: names,

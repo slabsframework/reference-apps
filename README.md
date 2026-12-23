@@ -6,7 +6,7 @@
 
 # Reference apps
 
-These four Rust web applications use [Slabs v0.22.1](https://github.com/slabsframework/slabs/releases/tag/v0.22.1). Each app includes its own `Cargo.toml`, `Cargo.lock`, `Dockerfile`, deployment files, `AGENTS.md`, and bundled `.agents/skills/`. Clone a single app from its standalone mirror repository, or copy its directory from this repository, to run or deploy it on its own.
+These four Rust web applications use [Slabs v0.22.2](https://github.com/slabsframework/slabs/releases/tag/v0.22.2). Each app includes its own `Cargo.toml`, `Cargo.lock`, `Dockerfile`, deployment files, `AGENTS.md`, and bundled `.agents/skills/`. Clone a single app from its standalone mirror repository, or copy its directory from this repository, to run or deploy it on its own.
 
 - **Homepage.** [slabsframework.github.io/slabs](https://slabsframework.github.io/slabs/)
 - **Documentation.** [slabsframework.github.io/slabs/docs](https://slabsframework.github.io/slabs/docs/)
